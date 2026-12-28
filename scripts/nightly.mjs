@@ -106,6 +106,7 @@ export function nextNightly({ version = pkg.version, head, code = head, tests, d
 // Every file a nightly's draft must hold before it is published; chips: the Mac builds that passed. The
 // Mac's .dmg is what a person downloads, its .zip what P9's updater takes; the .dmg says its chip in words (package-mac.mjs).
 const CHIPS = { x64: 'intel', arm64: 'apple-chip' };
+const chipsOn = assets => Object.keys(CHIPS).filter(arch => assets.some(a => new RegExp(`-mac-(${arch}|${CHIPS[arch]})(\\.|$)`).test(a.name)));
 const macFiles = (version, arch) => updateFiles(version, `mac-${arch}`);
 export const draftFiles = (version, chips = ['x64', 'arm64']) => [
   ...['x64', 'arm64'].flatMap(arch => [`p9-event-horizon-${version}-windows-${arch}.exe`, `p9-event-horizon-${version}-windows-${arch}.exe.blockmap`]),
@@ -120,7 +121,7 @@ export const draftFiles = (version, chips = ['x64', 'arm64']) => [
 // { sha256 (hex), sha512 (base64) } } of the downloaded installers. Returns the problems.
 export function checkDraft(version, assets, files, hashes) {
   const problems = [], byName = new Map(assets.map(a => [a.name, a]));
-  const chips = Object.keys(CHIPS).filter(arch => assets.some(a => new RegExp(`-mac-(${arch}|${CHIPS[arch]})(\\.|$)`).test(a.name)));
+  const chips = chipsOn(assets);
   // merge-latest.mjs: what keeps an older P9 off the other chip's app.
   if (chips.length === 1 && !/^minimumSystemVersion: 99\.0\.0$/m.test(files['latest-mac.yml'] ?? '')) problems.push('latest-mac.yml names one chip and does not hold older apps back');
   const whole = draftFiles(version, chips);
@@ -188,6 +189,15 @@ export function releaseBody(changes, head) {
   return (changes.length ? changes.map(line => '- ' + line).join('\n') : 'No new lines in the update list.') + `\n\nBuilt from ${head} by the nightly.\n`;
 }
 
+// The release body with one plain line for the Mac chips whose files are not on the draft, and none when both are. A line an
+// earlier try left goes first, so a rerun never adds a second, or keeps one for files that have come since.
+const NO_MAC = 'This beta has no download for ';
+export function macNote(body, assets) {
+  const there = chipsOn(assets), missing = Object.entries({ x64: 'Intel Macs', arm64: 'Apple chip Macs' }).filter(([arch]) => !there.includes(arch)).map(([, name]) => name);
+  const own = body.split('\n').filter(line => !line.startsWith(NO_MAC)).join('\n').trimEnd();
+  return own + (missing.length ? `\n\n${NO_MAC}${missing.join(' or ')}. The next beta should have it.` : '') + '\n';
+}
+
 const listOf = async file => file ? (await import(pathToFileURL(file).href)).WHATS_NEW.changes : [];
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
@@ -236,7 +246,11 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     console.log(whatsNewSource(args[0], JSON.parse(args[1])));
   } else if (command === 'body') {
     console.log(releaseBody(JSON.parse(args[0]), args[1]));
+  } else if (command === 'mac-note') {
+    // mac-note <the draft's { assets, body } json>: its body with the missing Mac chips named, or nothing when it is right as it is.
+    const { assets, body } = JSON.parse(args[0]), noted = macNote(body, assets);
+    if (noted.trimEnd() !== body.trimEnd()) console.log(noted.trimEnd());
   } else {
-    throw new Error('usage: nightly.mjs last|newest|docs-only|poll|next|notes|whats-new|body|check-draft|publish-check ...');
+    throw new Error('usage: nightly.mjs last|newest|docs-only|poll|next|notes|whats-new|body|mac-note|check-draft|publish-check ...');
   }
 }

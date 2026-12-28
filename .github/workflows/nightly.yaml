@@ -246,6 +246,10 @@ jobs:
             echo "::error::Draft $TAG ($url) stays unpublished: ${refusal:-the check failed}. Nothing was deleted."
             exit 1
           fi
+          # Which Mac chips have no files here, said in the notes while this is still a draft.
+          held=$(gh release view "$TAG" -R "$GITHUB_REPOSITORY" --json assets,body)
+          node scripts/nightly.mjs mac-note "$held" > "$RUNNER_TEMP/body.md"
+          if [ -s "$RUNNER_TEMP/body.md" ]; then gh release edit "$TAG" -R "$GITHUB_REPOSITORY" --notes-file "$RUNNER_TEMP/body.md"; fi
           npm pkg set "version=$VERSION"
           if [ -n "$NOTES" ]; then
             node scripts/nightly.mjs whats-new "$VERSION" "$NOTES" > "$RUNNER_TEMP/whats-new.mjs"

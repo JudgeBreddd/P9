@@ -7,7 +7,7 @@ import { createHash } from 'node:crypto';
 import path from 'node:path';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
-import { nextNightly, fullRun, FULL_TITLE, parseTags, nightlyNotes, notesOr, whatsNewSource, releaseBody, docsOnly, testsPoll, checkDraft, draftFiles, publishCheck, newestRelease, newestBelow } from '../scripts/nightly.mjs';
+import { nextNightly, fullRun, FULL_TITLE, parseTags, nightlyNotes, notesOr, whatsNewSource, releaseBody, macNote, docsOnly, testsPoll, checkDraft, draftFiles, publishCheck, newestRelease, newestBelow } from '../scripts/nightly.mjs';
 import { updateFiles } from '../scripts/merge-latest.mjs';
 import { candidateVersion, buildVersion } from '../scripts/candidate-version.mjs';
 import { pathToFileURL } from 'node:url';
@@ -477,6 +477,7 @@ const fakeGh = async dir => {
 echo "$*" >> "${dir}/calls"
 case "$*" in
   "release view"*isDraft,url*) echo "$DRAFT https://example.invalid/$3 $TARGET" ;;
+  "release view"*assets,body*) echo "$HELD" ;;
   "release view"*isDraft,targetCommitish*) [ "$DRAFT" != missing ] || exit 1; echo "$DRAFT $TARGET" ;;
   "release view"*) looks=($AFTER); n=$(grep -c 'json isDraft -q' "${dir}/calls"); look=\${looks[n-1]:-\${looks[-1]}}
     [ "$look" != unreadable ] || exit 1; echo "$look" ;;
@@ -496,6 +497,18 @@ esac
   for (const name of ['gh', 'sleep']) await chmod(path.join(dir, name), 0o755);
 };
 const calls = async dir => (await readFile(path.join(dir, 'calls'), 'utf8').catch(() => '')).split('\n').filter(Boolean);
+
+test('the notes name each Mac chip whose files are missing, once, and nothing when both are there', () => {
+  const v = '0.1.9-beta.23', on = chips => draftFiles(v, chips).map(name => ({ name })), body = releaseBody(['One change'], head);
+  assert.equal(macNote(body, on(['x64', 'arm64'])), body, 'a complete nightly');
+  for (const [chips, missing] of [[['x64'], 'Apple chip Macs'], [['arm64'], 'Intel Macs'], [[], 'Intel Macs or Apple chip Macs']]) {
+    const noted = macNote(body, on(chips));
+    assert.equal(noted, `${body}\nThis beta has no download for ${missing}. The next beta should have it.\n`);
+    assert.equal(macNote(noted, on(chips)), noted, 'a rerun adds no second line');
+    assert.equal(macNote(noted.replaceAll('\n', '\r\n'), on(chips)).match(/no download for/g).length, 1);
+    assert.equal(macNote(noted, on(['x64', 'arm64'])), body, 'the files came on a rerun: the line goes');
+  }
+});
 
 test('a retry never writes to a published release: each upload checks its release is still a draft', async () => {
   const yaml = await readFile(path.join(root, '.github/workflows/windows-installer.yaml'), 'utf8');
@@ -643,6 +656,7 @@ test('publish: an already public release is only checked; a draft goes out only 
   const yaml = await readFile(path.join(root, '.github/workflows/nightly.yaml'), 'utf8');
   const [block] = runBlocks(yaml, 'publish-check');
   const releases = list => JSON.stringify(list.map(([tagName, isDraft]) => ({ tagName, isDraft })));
+  const held = (chips, body = releaseBody(['One change'], head)) => JSON.stringify({ assets: draftFiles('0.1.9-beta.23', chips).map(name => ({ name })), body });
   const go = async ({ tagged, keepsTags, ...env }) => {
     // The step commits and pushes, so it runs in a scratch repo with a bare origin.
     const dir = await mkdtemp(path.join(os.tmpdir(), 'nightly-publish-')), work = path.join(dir, 'work'), origin = path.join(dir, 'origin.git');
@@ -672,10 +686,10 @@ test('publish: an already public release is only checked; a draft goes out only 
       const at = (...args) => run('git', ['-C', origin, ...args]).then(r => r.stdout.trim());
       const before = await at('for-each-ref', '--format=%(objectname)', tag);
       const result = await run('bash', ['-ec', block], { cwd: work, env: { ...process.env, PATH: `${dir}:${process.env.PATH}`, TAG: 'v0.1.9-beta.23', VERSION: '0.1.9-beta.23', NOTES: '["One change"]',
-        STAMP: 'nightly version commit for', RUNNER_TEMP: dir, HEAD_SHA: main, TARGET: main, BASE: main, GITHUB_REPOSITORY: 'o/r', ON_MAIN: 'ahead', COMPARE: 'ahead', ...env } })
+        HELD: held(['x64', 'arm64']), STAMP: 'nightly version commit for', RUNNER_TEMP: dir, HEAD_SHA: main, TARGET: main, BASE: main, GITHUB_REPOSITORY: 'o/r', ON_MAIN: 'ahead', COMPARE: 'ahead', ...env } })
         .then(r => ({ ...r, code: 0 }), error => error);
       const after = await at('for-each-ref', '--format=%(objectname)', tag);
-      return { ...result, main, before, after, edits: (await calls(dir)).filter(call => call.startsWith('release edit')), waits: (await calls(dir)).filter(call => call.startsWith('sleep')),
+      return { ...result, main, before, after, notes: await readFile(path.join(dir, 'body.md'), 'utf8').catch(() => ''), edits: (await calls(dir)).filter(call => call.startsWith('release edit')), waits: (await calls(dir)).filter(call => call.startsWith('sleep')),
         ...after && after !== before && after !== main && { parent: await at('rev-parse', after + '^'), subject: await at('log', '-1', '--format=%s', after),
           version: JSON.parse(await at('show', after + ':package.json')).version, whatsNew: await at('show', after + ':apps/web/src/whats-new.mjs') } };
     } finally { await rm(dir, { recursive: true, force: true }); }
@@ -697,6 +711,15 @@ test('publish: an already public release is only checked; a draft goes out only 
   // Its tag: one commit on main's, with the version and the update list written in.
   assert.deepEqual([fresh.parent, fresh.version, fresh.subject], [fresh.main, '0.1.9-beta.23', 'nightly version commit for v0.1.9-beta.23']);
   assert.match(fresh.whatsNew, /One change/);
+  // A Mac chip's files are missing: the draft's notes say so before it goes public, and a rerun leaves them as they are.
+  const oneMac = await go({ ...draft, HELD: held(['x64']) });
+  assert.equal(oneMac.code, 0); assert.match(oneMac.notes, /^This beta has no download for Apple chip Macs\. The next beta should have it\.$/m);
+  assert.deepEqual(oneMac.edits.map(call => call.replace(/ \S+body\.md$/, '')), ['release edit v0.1.9-beta.23 -R o/r --notes-file', ...edit]);
+  const again = await go({ ...draft, HELD: held(['x64'], oneMac.notes) });
+  assert.equal(again.code, 0); assert.deepEqual(again.edits, edit);
+  // The line can't be written: the draft stays unpublished, with no tag.
+  const unsaid = await go({ ...draft, HELD: held(['x64']), EDIT_FAILS: '1' });
+  assert.deepEqual([unsaid.code, unsaid.after, unsaid.edits.length], [1, '', 1]);
   // Publishing failed: the tag comes off a release that is still a draft, and stays on one that went public or can't be read.
   const refused = await go({ ...draft, EDIT_FAILS: '1', AFTER: 'true' });
   assert.deepEqual([refused.code, refused.after], [1, '']); assert.match(refused.stdout, /its tag was taken off again/);
