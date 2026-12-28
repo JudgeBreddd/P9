@@ -13,6 +13,7 @@ import { answerContent } from "../chat-events.mjs"
 // only be declined or answered in a message. draft: the card's ID with its question and field keys (an agent restarted
 // may number a new question's request as an old one's); what was picked and typed is kept under it, so a chat switch and
 // back finds it as left, also after a send that failed. sending: its answer is on its way, so nothing in it can change or be sent again.
+// early: it is on the phone's saved screen, so it can be filled in but not sent until the fresh list is in.
 // ponytail: drafts are kept while the page stays loaded, a few strings a question, not across a reload.
 export type QuestionField = {
   kind: "radio" | "multi" | "text"
@@ -70,6 +71,7 @@ function QuestionForm({
   unsupported,
   draft,
   sending,
+  early,
   queued,
   onAnswer,
 }: {
@@ -77,6 +79,7 @@ function QuestionForm({
   unsupported?: boolean
   draft: string
   sending?: boolean
+  early?: boolean
   queued?: boolean
   onAnswer: (vals: Record<string, string> | null, touched?: Set<string>) => void
 }) {
@@ -112,7 +115,7 @@ function QuestionForm({
       className="mt-2.5 flex flex-col gap-3"
       onSubmit={(e) => {
         e.preventDefault()
-        if (sending) return
+        if (sending || early) return
         setChecked(true)
         if (refusals(fields, vals, touched).some(Boolean) || tooLong(fields, vals, touched)) return
         onAnswer(vals, touched)
@@ -181,11 +184,11 @@ function QuestionForm({
       <p className="text-xs text-muted-foreground">{queued ? QUEUED_HINT : "Sending a message declines this question and sends the message instead."}</p>
       <div className="flex gap-1.5">
         {!unsupported && (
-          <Button type="submit" size="sm" disabled={sending}>
+          <Button type="submit" size="sm" disabled={sending || early}>
             Submit answer
           </Button>
         )}
-        <Button type="button" size="sm" variant="outline" disabled={sending} onClick={() => onAnswer(null)}>
+        <Button type="button" size="sm" variant="outline" disabled={sending || early} onClick={() => onAnswer(null)}>
           Decline
         </Button>
       </div>

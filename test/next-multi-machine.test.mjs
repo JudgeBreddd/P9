@@ -1328,7 +1328,7 @@ test('/next UI: Your machines expands a bare name, says so before linking, and i
   }
 });
 
-test('/next: P9 notices name the linked machine even when its poll fails', { timeout: 60000 }, async (t) => {
+test('/next: P9 notices name the linked machine even when its poll fails', { timeout: 120000 }, async (t) => {
   const { server, browser } = await openDist(t);
   const origin = `http://127.0.0.1:${server.address().port}`;
   const peer = { id: randomUUID(), name: 'Maple Server', address: 'https://maple.example.test', protocol: 1 };
@@ -1490,7 +1490,7 @@ async function noticeDesk(t, { server: serverAnswer = null, own = {} } = {}) {
   await page.goto(`http://127.0.0.1:${server.address().port}/next/`);
   const center = page.locator('[data-slot="notification-center"]');
   return { ...desk, page, center,
-    toast: (text) => page.locator('[data-slot="toast"]').getByText(text, { exact: true }).first().waitFor({ timeout: 10000 }),
+    toast: (text) => page.locator('[data-slot="toast"]').getByText(text, { exact: true }).first().waitFor({ timeout: 20000 }), // "stopped answering" is said after 10 s
     said: () => page.evaluate(() => window.said.join('\n')),
     openCenter: async () => { await page.getByRole('button', { name: /^Notification Center/ }).click(); await center.waitFor(); },
     has: (text) => center.getByText(text, { exact: true }).waitFor({ timeout: 5000 }),

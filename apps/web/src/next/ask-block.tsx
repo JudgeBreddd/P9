@@ -67,8 +67,9 @@ const keep = (id: string, more: { text?: string; picked?: string[] }) => unsent.
 // for an answer in the user's own words; its age while it waits. Once its agent went on with a choice: that choice and why,
 // with Keep it as the main button instead (sent as the choice itself, which asks.mjs reads as kept).
 // pick some: the options are tick boxes and one Send. Answered, being delivered or withdrawn: one line.
+// early: it is on the phone's saved screen, so it can be filled in but not sent until the fresh list is in.
 // prose: draws the Ask's texts (not its answer buttons) with their #N as links to the PR view (NextApp.tsx's askProse).
-export function AskBlock({ ask, onAnswer, onJump, prose = (s) => s }: { ask: UserAsk; onAnswer: (text: string) => void; onJump?: () => void; prose?: (text: string) => ReactNode }) {
+export function AskBlock({ ask, early, onAnswer, onJump, prose = (s) => s }: { ask: UserAsk; early?: boolean; onAnswer: (text: string) => void; onJump?: () => void; prose?: (text: string) => ReactNode }) {
   const [text, setText] = useState(unsent.get(ask.id)?.text ?? "")
   const [picked, setPicked] = useState<string[]>(unsent.get(ask.id)?.picked ?? ask.ticked ?? [])
   const [, tick] = useState(0)
@@ -80,7 +81,7 @@ export function AskBlock({ ask, onAnswer, onJump, prose = (s) => s }: { ask: Use
   }, [open])
   if (!open) return <AskLine ask={ask} />
   const age = ago(Date.parse(ask.at))
-  const busy = !!ask.sending, some = ask.pick === "some", chose = ask.chose
+  const busy = !!ask.sending || !!early, some = ask.pick === "some", chose = ask.chose
   // What the main button does not already say. After a choice, the recommended answer is one of the others.
   const others = [...new Set([...(chose && ask.recommended ? [ask.recommended] : []), ...(ask.options ?? [])])].filter((o) => o !== (chose ? chose.choice : ask.recommended) && o !== NONE)
   const agent = ask.agent ?? "The agent", left = ask.ifNoAnswer ? Math.max(1, Math.ceil((Date.parse(ask.ifNoAnswer.at) - Date.now()) / 60000)) : 0
@@ -161,9 +162,9 @@ export function AskBlock({ ask, onAnswer, onJump, prose = (s) => s }: { ask: Use
             if (text.trim() && !busy) onAnswer([...picked, text.trim()].join("\n")) // the ticks stay (picked is empty unless pick some)
           }}
         >
-          <Input value={text} maxLength={ANSWER_MAX} disabled={busy} aria-label="Your answer" placeholder="Your own answer" onChange={(e) => { keep(ask.id, { text: e.target.value }); setText(e.target.value) }} className="pointer-coarse:h-11" />
+          <Input value={text} maxLength={ANSWER_MAX} disabled={ask.sending} aria-label="Your answer" placeholder="Your own answer" onChange={(e) => { keep(ask.id, { text: e.target.value }); setText(e.target.value) }} className="pointer-coarse:h-11" />
           <Button type="submit" variant="outline" disabled={busy || !text.trim()} className="pointer-coarse:h-11">
-            {busy ? "Sending…" : "Send"}
+            {ask.sending ? "Sending…" : "Send"}
           </Button>
         </form>
         {ask.error && <p role="alert" className="text-xs text-destructive">{ask.error}</p>}
