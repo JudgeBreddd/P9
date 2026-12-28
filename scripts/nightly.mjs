@@ -195,7 +195,7 @@ const NO_MAC = 'This beta has no download for ';
 export function macNote(body, assets) {
   const there = chipsOn(assets), missing = Object.entries({ x64: 'Intel Macs', arm64: 'Apple chip Macs' }).filter(([arch]) => !there.includes(arch)).map(([, name]) => name);
   const own = body.split('\n').filter(line => !line.startsWith(NO_MAC)).join('\n').trimEnd();
-  return own + (missing.length ? `\n\n${NO_MAC}${missing.join(' or ')}. The next beta brings it.` : '') + '\n';
+  return own + (missing.length ? `\n\n${NO_MAC}${missing.join(' or ')}. The next beta should have it.` : '') + '\n';
 }
 
 const listOf = async file => file ? (await import(pathToFileURL(file).href)).WHATS_NEW.changes : [];

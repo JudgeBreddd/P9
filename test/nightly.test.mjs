@@ -503,7 +503,7 @@ test('the notes name each Mac chip whose files are missing, once, and nothing wh
   assert.equal(macNote(body, on(['x64', 'arm64'])), body, 'a complete nightly');
   for (const [chips, missing] of [[['x64'], 'Apple chip Macs'], [['arm64'], 'Intel Macs'], [[], 'Intel Macs or Apple chip Macs']]) {
     const noted = macNote(body, on(chips));
-    assert.equal(noted, `${body}\nThis beta has no download for ${missing}. The next beta brings it.\n`);
+    assert.equal(noted, `${body}\nThis beta has no download for ${missing}. The next beta should have it.\n`);
     assert.equal(macNote(noted, on(chips)), noted, 'a rerun adds no second line');
     assert.equal(macNote(noted.replaceAll('\n', '\r\n'), on(chips)).match(/no download for/g).length, 1);
     assert.equal(macNote(noted, on(['x64', 'arm64'])), body, 'the files came on a rerun: the line goes');
@@ -713,10 +713,13 @@ test('publish: an already public release is only checked; a draft goes out only 
   assert.match(fresh.whatsNew, /One change/);
   // A Mac chip's files are missing: the draft's notes say so before it goes public, and a rerun leaves them as they are.
   const oneMac = await go({ ...draft, HELD: held(['x64']) });
-  assert.equal(oneMac.code, 0); assert.match(oneMac.notes, /^This beta has no download for Apple chip Macs\. The next beta brings it\.$/m);
+  assert.equal(oneMac.code, 0); assert.match(oneMac.notes, /^This beta has no download for Apple chip Macs\. The next beta should have it\.$/m);
   assert.deepEqual(oneMac.edits.map(call => call.replace(/ \S+body\.md$/, '')), ['release edit v0.1.9-beta.23 -R o/r --notes-file', ...edit]);
   const again = await go({ ...draft, HELD: held(['x64'], oneMac.notes) });
   assert.equal(again.code, 0); assert.deepEqual(again.edits, edit);
+  // The line can't be written: the draft stays unpublished, with no tag.
+  const unsaid = await go({ ...draft, HELD: held(['x64']), EDIT_FAILS: '1' });
+  assert.deepEqual([unsaid.code, unsaid.after, unsaid.edits.length], [1, '', 1]);
   // Publishing failed: the tag comes off a release that is still a draft, and stays on one that went public or can't be read.
   const refused = await go({ ...draft, EDIT_FAILS: '1', AFTER: 'true' });
   assert.deepEqual([refused.code, refused.after], [1, '']); assert.match(refused.stdout, /its tag was taken off again/);
