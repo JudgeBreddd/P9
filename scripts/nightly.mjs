@@ -24,11 +24,11 @@ export function parseTags(text) {
 }
 
 // A push that changes only Markdown starts no Tests run (test.yaml's paths: everything but **.md, except these).
-const testedMarkdown = /^(LICENSES\.md|docs\/guide\.md|third-party\/.*)$/;
+const testedMarkdown = /^(LICENSES\.md|contracts\.md|docs\/guide\.md|third-party\/.*)$/;
 export const docsOnly = files => files.length > 0 && files.every(f => f.endsWith('.md') && !testedMarkdown.test(f));
 
-// One look at head's Tests push runs: 'done' when there is a finished run, or none will come; else 'wait'.
-export const testsPoll = (tests, docs) => tests?.status === 'completed' || (!tests && docs) ? 'done' : 'wait';
+// One look at the Tests push runs of main's newest code: 'done' when there is a finished run, or no code to ask about; else 'wait'.
+export const testsPoll = (tests, docs) => docs || tests?.status === 'completed' ? 'done' : 'wait';
 
 // The newest published nightly of this version's x.y.z, or null.
 export function lastNightly(version, released) {
@@ -67,8 +67,9 @@ export function publishCheck({ tag, head, released, compare = null, onMain = nul
   return null;
 }
 
-// head: main's head. tests: its Tests push run ({ headSha, status, conclusion }) after the wait, or null. docs: head
-// changed only Markdown. tags: Map from parseTags. released: the tag names of published releases; drafts: of draft
+// head: main's head. code: the newest commit up to it that changed more than Markdown (nightly.yaml finds it), head itself unless
+// Markdown was merged on top. tests: code's Tests push run ({ headSha, status, conclusion }) after the wait, or null.
+// docs: no commit since the last nightly changed more than Markdown. tags: Map from parseTags. released: the tag names of published releases; drafts: of draft
 // ones, whose tag may not exist yet. compare: GitHub's compare status of head against the last nightly's commit
 // ('ahead', 'behind', 'identical', 'diverged'). full: main's last finished full Tests run ({ headSha, conclusion }, fullRun),
 // the only kind with the editor host, so the only one that runs the Dev Focus tests (a push run skips them). Returns { version, tag, last }
@@ -78,20 +79,18 @@ export function publishCheck({ tag, head, released, compare = null, onMain = nul
 export const FULL_TITLE = 'Tests full';
 export const fullRun = (runs) => runs.find((r) => r.event === 'schedule' || (r.event === 'workflow_dispatch' && r.displayTitle === FULL_TITLE)) ?? null;
 
-export function nextNightly({ version = pkg.version, head, tests, docs = false, tags, released, drafts = [], compare = null, full }) {
+export function nextNightly({ version = pkg.version, head, code = head, tests, docs = false, tags, released, drafts = [], compare = null, full }) {
   const core = version.replace(/-.*$/, '');
   if (!/^\d+\.\d+\.\d+$/.test(core) || !/^[0-9a-f]{40}$/.test(head ?? '')) throw new Error('bad-input: version or head');
   const last = lastNightly(version, released);
   // identical: the last nightly's tag is a version commit on top of head (compared from its main commit, nightly.yaml).
   const unchanged = last && (tags.get(last) === head || compare === 'identical');
   const missed = stop => (unchanged || (last && compare === 'behind') ? { stop } : { stop, missed: true });
-  if (!tests) {
-    return docs ? { stop: `main's head ${head} changed only Markdown, which runs no Tests: the next code merge cuts` }
-      : missed(`no Tests push run for main's head ${head} appeared within the hour`);
-  }
-  if (tests.headSha !== head) throw new Error('bad-input: the Tests run is not for main\'s head');
-  if (tests.status && tests.status !== 'completed') return missed(`Tests on main's head ${head} is still ${tests.status} after an hour`);
-  if (tests.conclusion !== 'success') return missed(`main is not green: Tests ${tests.conclusion} on ${head}`);
+  if (docs) return { stop: unchanged ? `main is unchanged since ${last} (${head})` : `only Markdown changed since ${last}: the next code merge cuts` };
+  if (!tests) return missed(`no Tests push run for main's newest code ${code} appeared within the hour`);
+  if (tests.headSha !== code) throw new Error('bad-input: the Tests run is not for main\'s newest code');
+  if (tests.status && tests.status !== 'completed') return missed(`Tests on main's newest code ${code} is still ${tests.status} after an hour`);
+  if (tests.conclusion !== 'success') return missed(`main is not green: Tests ${tests.conclusion} on ${code}`);
   if (!full) return missed('main has no finished full Tests run (the scheduled one, or one run by hand with evidence and no files)');
   if (full.conclusion !== 'success') return missed(`main's last full Tests run is not green: ${full.conclusion} on ${full.headSha}`);
   if (released.includes(`v${core}`)) return missed(`v${core} is out, and its betas come before it: raise package.json's version`);
@@ -200,13 +199,13 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     // docs-only <changed files, one a line>: true or false.
     console.log(docsOnly(args[0].split('\n').filter(Boolean)));
   } else if (command === 'poll') {
-    // poll <tests json> <docs-only>: done or wait.
+    // poll <tests json> <no code since the last nightly>: done or wait.
     console.log(testsPoll(JSON.parse(args[0])[0] ?? null, args[1] === 'true'));
   } else if (command === 'next') {
-    // next <head> <tests json> <docs-only> <ls-remote text> <releases json> <compare status or ''> <main's finished Tests runs json, newest first>: GITHUB_OUTPUT lines.
-    const [head, tests, docs, lsRemote, releases, compare, full] = args;
+    // next <head> <code> <tests json> <no code since the last nightly> <ls-remote text> <releases json> <compare status or ''> <main's finished Tests runs json, newest first>: GITHUB_OUTPUT lines.
+    const [head, code, tests, docs, lsRemote, releases, compare, full] = args;
     const list = JSON.parse(releases), names = draft => list.filter(r => r.isDraft === draft).map(r => r.tagName);
-    const answer = nextNightly({ head, tests: JSON.parse(tests)[0] ?? null, docs: docs === 'true', tags: parseTags(lsRemote),
+    const answer = nextNightly({ head, code, tests: JSON.parse(tests)[0] ?? null, docs: docs === 'true', tags: parseTags(lsRemote),
       released: names(false), drafts: names(true), compare: compare || null, full: fullRun(JSON.parse(full || '[]')) });
     console.log(answer.stop ? `go=false\nstop=${answer.stop}${answer.missed ? '\nmissed=true' : ''}` : `go=true\nversion=${answer.version}\ntag=${answer.tag}\nlast=${answer.last ?? ''}`);
   } else if (command === 'newest') {

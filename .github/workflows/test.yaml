@@ -3,7 +3,7 @@
 # break main together show within minutes), or by hand
 # from Actions -> Tests -> Run workflow (optionally naming test files; bare runs the bare-machine install instead).
 # The repo is public, so the runs cost nothing. 0.1.8 F1: the Linux tests run as 7 shards at once (test/shard.mjs) and the
-# Windows-only tests in their own job here, so a push answers in under 10 minutes; the installers build on tags only
+# Windows-only tests in their own job here, so a push answers in under 10 minutes; the installers build for a release only
 # (windows-installer.yaml). Every run keeps each shard's test output as an artifact, pass or fail (0.1.8 O2).
 # The machine gets what the tests need and a laptop has: Chromium's sandbox and unshare (user namespaces),
 # a systemd user manager, tmux, ss, GTK 3, a display (Xvfb) and gitleaks 8.19 or newer.
@@ -20,11 +20,13 @@ on:
     # `quick` says whether the change needs the heavy jobs; a job it skips counts as passed.
   push:
     branches: [main]
-    # A merge of only Markdown runs nothing, except the files tests read (the guide's editor pin, the licence notices).
+    # A merge of only Markdown runs nothing, except the files tests read (the guide's editor pin, the agents' pins, the licence
+    # notices); scripts/nightly.mjs's testedMarkdown is the same list.
     paths:
       - '**'
       - '!**.md'
       - 'LICENSES.md'
+      - 'contracts.md'
       - 'docs/guide.md'
       - 'third-party/**'
   # O293: every night the whole suite on main with the editor host, so the Dev Focus tests a push run skips (they need it) go
