@@ -246,7 +246,7 @@ test('O308: the daemon keeps only the newest 20 archive checks', { timeout: 1200
 });
 
 // The check run in this process, so a job's age can come from a stand-in /proc and a cancelled message from the chat's own calls.
-test('O816: a chat with a subagent at work or a recent job left running stays, one with only an old leftover process goes; an empty chat whose queued message was cancelled goes, one whose message still waits stays', async (t) => {
+test('O816: a running chat with a subagent at work or a recent job left running stays, a stopped one or one with only an old leftover process goes, and a chat whose check fails stops no other; an empty chat whose queued message was cancelled goes, one whose message still waits stays', async (t) => {
   const { createChat } = await import('../apps/server/chat.mjs'), { openLedger } = await import('../apps/server/ledger.mjs'), { createLifecycle } = await import('../apps/server/lifecycle.mjs');
   const { autoArchive } = await import('../apps/server/auto-archive.mjs'), { scopeJobOf, JOB_HOLD, SUBAGENT_HOLD } = await import('../apps/server/idle-stop.mjs');
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'p9-o816-')), was = process.env.P9_TEST_HOME;
@@ -260,10 +260,18 @@ test('O816: a chat with a subagent at work or a recent job left running stays, o
   const now = Date.now() + 49 * 3600_000;
 
   const names = {};
-  for (const name of ['unused', 'subagent', 'subagentDone', 'recentJob', 'oldJob', 'oldAndRecent', 'waiting', 'resumed', 'noted', 'replaced']) names[name] = await make();
+  // The list has one order: a chat whose check fails is made first and last, so one of them comes before all the others.
+  for (const name of ['brokenFirst', 'unused', 'subagent', 'subagentDone', 'subagentStopped', 'recentJob', 'oldJob', 'oldAndRecent', 'waiting', 'resumed', 'noted', 'replaced', 'brokenLast']) names[name] = await make();
+  // Only a running chat has work of its own; subagentStopped is never started.
+  for (const name of ['subagent', 'subagentDone', 'recentJob', 'oldJob', 'oldAndRecent']) {
+    assert.equal((await chat.prompt(names[name], { text: 'hello' })).status, 202);
+    const ended = db.prepare("SELECT 1 FROM events WHERE conversation = ? AND type = 'turn-end'");
+    for (const until = Date.now() + 20_000; !ended.get(names[name]);) { assert.ok(Date.now() < until, name + ' never ended its turn'); await new Promise((r) => setTimeout(r, 50)); }
+    assert.equal(chat.isLive(names[name]), true);
+  }
 
-  // A subagent mid-tool, written just now, and one not written for longer than SUBAGENT_HOLD.
-  for (const [name, age] of [['subagent', 60_000], ['subagentDone', SUBAGENT_HOLD + 60_000]]) {
+  // A subagent mid-tool, written just now, one not written for longer than SUBAGENT_HOLD, and one whose chat is stopped.
+  for (const [name, age] of [['subagent', 60_000], ['subagentDone', SUBAGENT_HOLD + 60_000], ['subagentStopped', 60_000]]) {
     const session = randomUUID(), folder = path.join(dir, '.claude', 'projects', '-w', session, 'subagents'), file = path.join(folder, 'agent-a1.jsonl');
     fs.mkdirSync(folder, { recursive: true });
     fs.writeFileSync(file, JSON.stringify({ type: 'assistant', message: { role: 'assistant', content: [{ type: 'tool_use', id: 'tu1', name: 'Bash', input: {} }] } }) + '\n');
@@ -302,9 +310,19 @@ test('O816: a chat with a subagent at work or a recent job left running stays, o
   write(names.replaced, 'held', { id: 'newer', text: 'not sent yet', replaces: 'replaced' });
 
   chat.setArchiveAfter(48);
-  const done = autoArchive({ chat, db, now, job: scopeJobOf({ scopeOf }, () => slice, proc, JOB_HOLD) });
-  assert.deepEqual(Object.keys(names).filter((name) => done.includes(names[name])), ['unused', 'subagentDone', 'oldJob', 'cancelled']);
+  const job = scopeJobOf({ scopeOf }, () => slice, proc, JOB_HOLD), broken = [names.brokenFirst, names.brokenLast];
+  const failing = Object.assign(Object.create(chat), { info: (id) => { if (broken.includes(id)) throw new Error('cannot be read'); return chat.info(id); } });
+  const log = t.mock.method(console, 'error', () => {});
+  const done = autoArchive({ chat: failing, db, now, job });
+  const failed = log.mock.calls.map((call) => String(call.arguments[0])).filter((line) => line.includes('P9_AUTO_ARCHIVE_FAILED')).map((line) => JSON.parse(line).conversation);
+  log.mock.restore();
+  assert.deepEqual(failed.sort(), [...broken].sort(), 'each failed chat is logged, and the others still go');
+  assert.deepEqual(Object.keys(names).filter((name) => done.includes(names[name])), ['unused', 'subagentDone', 'subagentStopped', 'oldJob', 'cancelled']);
+  // A job whose age cannot be read keeps its chat.
+  assert.equal(job(names.oldJob), false);
+  fs.rmSync(path.join(proc, 'uptime'));
+  assert.equal(job(names.oldJob), true);
   // Nothing is deleted: the empty delete still leaves a chat that was once sent a message.
   assert.equal(chat.projects.chats.sentTo(names.cancelled), true);
-  console.log('PASS O816: kept a subagent at work, a recent job and a waiting message; archived an old job and a cancelled message');
+  console.log('PASS O816: kept a subagent at work, a recent job and a waiting message; archived an old job, a stopped chat and a cancelled message');
 });

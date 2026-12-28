@@ -51,12 +51,14 @@ export function autoArchive({ chat, db, now = Date.now(), job = scopeJobOf(chat,
   const back = db.prepare("SELECT at FROM events WHERE conversation = ? AND type = 'archived' ORDER BY cursor DESC LIMIT 1");
   const session = db.prepare('SELECT session FROM conversations WHERE id = ?'), done = [];
   for (const c of open) {
-    if (c.imported || used.get(top(c)) > before || held.has(top(c)) || c.waiting || c.unprompted || c.tasks || c.limit?.waiting || parents.has(c.id) || scheduled.has(c.id) || asking.has(c.id) || far.has(c.id)) continue;
-    if ((back.get(c.id)?.at ?? 0) > before) continue; // brought back from Archived: the hours start again
-    if (!c.sent && chat.holdsUnsent(c.id)) continue;
-    const info = chat.info(c.id);
-    if (!info || unsettled(info) || ownWork(c, session.get(c.id)?.session, job, now)) continue;
-    if (chat.projects.chats.archive(c.id, { archived: true }, { hours, at: now }).status === 200) done.push(c.id);
+    try {
+      if (c.imported || used.get(top(c)) > before || held.has(top(c)) || c.waiting || c.unprompted || c.tasks || c.limit?.waiting || parents.has(c.id) || scheduled.has(c.id) || asking.has(c.id) || far.has(c.id)) continue;
+      if ((back.get(c.id)?.at ?? 0) > before) continue; // brought back from Archived: the hours start again
+      if (!c.sent && chat.holdsUnsent(c.id)) continue;
+      const info = chat.info(c.id);
+      if (!info || unsettled(info) || (chat.isLive(c.id) && ownWork(c, session.get(c.id)?.session, job, now))) continue; // a stopped chat has no work of its own, and the look is slow
+      if (chat.projects.chats.archive(c.id, { archived: true }, { hours, at: now }).status === 200) done.push(c.id);
+    } catch (error) { console.error(JSON.stringify({ event: 'P9_AUTO_ARCHIVE_FAILED', conversation: c.id, code: error?.code ?? error?.message })); } // it waits for the next check; the others still go
   }
   // ponytail: the newest 20 checks; a window closed over more says the newest 20.
   if (done.length) db.prepare("INSERT INTO prefs (key, value) VALUES ('archive-checks', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").run(JSON.stringify([...chat.archiveChecks(), { hours, at: now, ids: done }].slice(-20)));
