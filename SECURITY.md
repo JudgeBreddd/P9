@@ -1984,7 +1984,10 @@ before P9 (§ Earlier chats, "Learning from them"). It needs the notes
   A chat not found here may be another machine's, so P9 keeps it under the title the window gave and cannot check that it exists.
 - **An idea moved to a project.** The daemon refuses a project that does not exist on this machine. The idea takes its list of chats along and
   loses the link to the chat it came from. The notes it was read from stay as they are; P9 marks the idea as moved, so
-  neither they nor a fork's notes bring it back. What you say of it after the move is a new idea in that chat's own project.
+  neither they nor a fork's notes bring it back. Words of yours newer than the ones you moved, edited or deleted are a new idea in that
+  chat's own project, also when its notes got them only afterwards, unless they only repeat what the idea says. The mark knows the idea by its topic, and by its first and its latest words in the notes. Three
+  limits: a fork of a fork can bring the idea back once the chat in the middle is deleted; so can a chat whose old project was
+  deleted, under another topic, as the words went with the project; and what an agent writes in a fork under the moved idea's topic stays hidden, even in quite other words.
 - **How long it lives.** Deleting an idea, or its project, deletes its list of chats. A deleted chat stays on that list, shown as "A deleted chat" without a link; P9 keeps the title
   it had when the idea was last sent to it.
   A deleted chat's lines stay on the page, without a link. Deleting a project deletes its decisions, ideas, page and

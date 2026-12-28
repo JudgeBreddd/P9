@@ -356,6 +356,36 @@ test('A fork, and a fork of it, do not put a moved idea back; what the user says
   memory.take(chatNo(7), P, ideas('Cold: a frost alarm')); assert.deepEqual(both()[0], ['a frost alarm|', 'a siren|', 'turn it|']);
 });
 
+test('Words said just before a move, an edit or a delete, and noted after it, are a new idea; what the user did stays', () => {
+  const newer = 'a frost alarm that also texts Sara', noted = `Frost (2026-01-06): "${newer}"`;
+  for (const [change, inP, inQ] of [[['a frost alarm', Q], [newer + '|'], ['a frost alarm|b']], [['a loud alarm', Q], [newer + '|'], ['a loud alarm|b']],
+    [['a loud alarm'], [newer + '|', 'a loud alarm|b'], []], [[null], [newer + '|'], []], [[newer, Q], [], [newer + '|b']], [[newer], [newer + '|b'], []]]) {
+    const { memory, clock, say } = setup(), both = () => [held(memory, P), held(memory, Q)], label = JSON.stringify(change);
+    say(A, 'a frost alarm'); memory.take(A, P, ideas('Frost (2026-01-05): "a frost alarm"')); memory.sendIdea(memory.list(P, 'idea')[0].id, B, 'First');
+    clock.at += DAY; say(A, newer); clock.at += 60_000; memory.setLine(memory.list(P, 'idea')[0].id, ...change); clock.at += 60_000;
+    for (const line of [noted, noted, 'Frost: an alarm', 'Frost (2026-01-05): "a frost alarm"', noted]) { memory.take(A, P, ideas(line)); assert.deepEqual(both(), [inP, inQ], label + line); clock.at += DAY; }
+  }
+  // Edited first and moved after, the words said before the edit still count; the old ones, said again in them, do not.
+  const { memory, clock, say } = setup();
+  say(A, 'a frost alarm'); memory.take(A, P, ideas('Frost (2026-01-05): "a frost alarm"')); clock.at += DAY; say(A, newer);
+  clock.at += 1000; memory.setLine(memory.list(P, 'idea')[0].id, 'a loud alarm'); clock.at += 1000; memory.setLine(memory.list(P, 'idea')[0].id, 'a loud alarm', Q); clock.at += 1000;
+  memory.take(A, P, ideas('Frost: "a frost alarm"', 'Cold nights: "a frost alarm"')); assert.deepEqual([held(memory, P), held(memory, Q)], [[], ['a loud alarm|']]);
+  memory.take(A, P, ideas(noted)); assert.deepEqual([held(memory, P), held(memory, Q)], [[newer + '|'], ['a loud alarm|']]);
+});
+
+test('A moved idea reworded in the notes stays out when its first or its latest words come under another topic', () => {
+  const { memory, both } = moved(), there = [[], ['a frost alarm|']];
+  for (const line of ['Frost: tell me when it freezes', 'Frost: a text when it freezes', 'Cold nights (2026-01-05): "a frost alarm"', 'Winter: a text when it freezes']) { memory.take(A, P, ideas(line)); assert.deepEqual(both(), there, line); }
+});
+
+test('With a thousand moved ideas, 200 new ones are read at once', () => {
+  const { memory, db, clock } = setup(), long = (n) => `${n} ` + 'words '.repeat(60);
+  for (let n = 0; n < 1000; n += 1) { memory.take(chatNo(10 + n % 10), P, ideas(`T${n}: ${long(n)}`)); memory.setLine(memory.list(P, 'idea')[0].id, long(n), Q); clock.at += 1; }
+  const from = performance.now(); memory.take(A, P, ideas(...Array.from({ length: 200 }, (_, n) => `N${n}: ${long('n' + n)}`))); const took = performance.now() - from;
+  assert.equal(memory.list(P, 'idea').length, 200); assert.equal(db.prepare("SELECT COUNT(*) AS n FROM project_memory WHERE mark = 'moved'").get().n, 1000);
+  console.log(`200 new ideas beside 1,000 moved ones: ${Math.round(took)} ms`); assert.ok(took < 500, `${took} ms`);
+});
+
 test('The hidden lines of a moved idea have a limit', () => {
   const { memory, db, both } = moved();
   for (let n = 0; n < 1100; n += 1) memory.take(A, P, ideas(`T${n}: a frost alarm`));
