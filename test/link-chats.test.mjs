@@ -45,6 +45,10 @@ async function forged(a, b, body) {
   return (await b.remote('/machines/chats', { method: 'POST', omitOrigin: true, headers: { authorization: 'Bearer ' + token }, body })).body;
 }
 const times = (text, part) => text.split(part).length - 1;
+const stateOf = async (peer, id) => (await rows(peer)).find((c) => c.id === id)?.state;
+const lower = (peer, p, mode) => call(peer, `/chat/${p.conversation}/prompt`, 'POST', { text: 'mode', mode });
+// What alpha still owes its linked workers (link_workers.stopping).
+const marksOf = (peer) => { const db = new DatabaseSync(ledgerPath(peer), { readOnly: true }); try { return db.prepare('SELECT stopping FROM link_workers WHERE stopping != 0').all().map((r) => r.stopping); } finally { db.close(); } };
 
 test('a worker on a linked machine: started by name, read, messaged, and its end reaches its parent', async (t) => {
   const { a, b, idA } = await pair(t);
@@ -408,6 +412,210 @@ test('at full, a chat it did not start: never into the user\'s running turn, and
   assert.equal((await send()).error, 'waiting-for-user', 'its own turns do not open it');
   await call(b, `/chat/${user.conversation}/prompt`, 'POST', { text: 'the user goes on' });
   assert.ok(!(await send()).error);
+});
+
+test('a parent whose mode drops stops only the linked workers in a wider mode', { timeout: 120_000 }, async (t) => {
+  const { a, b } = await pair(t);
+  const p = await agent(t, a);
+  const open = async (mode, text) => { const made = await p.tool('open_chat', { machine: 'Bravo', text, mode }); assert.ok(made.chat && !made.error, JSON.stringify(made)); return made.chat; };
+  const state = async (id) => (await rows(b)).find((c) => c.id === id).state;
+  const marks = () => { const db = new DatabaseSync(ledgerPath(a), { readOnly: true }); try { return db.prepare('SELECT count(*) AS n FROM link_workers WHERE stopping != 0').get().n; } finally { db.close(); } };
+  const auto = await open('Auto', 'mcp'), wide = await open('Bypass permissions', 'slow');
+  const w = await connect(t, b, auto);
+  await p.done(auto);
+  assert.ok(!(await p.tool('send_chat', { chat: auto, text: 'slow' })).error);
+  await eventually('both work', async () => await state(auto) === 'turn' && await state(wide) === 'turn');
+
+  // The message runs the parent in the sender's mode, Auto: the worker in Bypass stops, the sender works on.
+  assert.ok(!(await w.tool('send_chat', { chat: p.conversation, text: 'word from bravo' })).error);
+  await eventually('the wider one is stopped', async () => await state(wide) === 'stopped');
+  await eventually('the drop is delivered', () => marks() === 0);
+  assert.equal(await state(auto), 'turn', 'the sender keeps its turn');
+  assert.ok(!(await events(b, auto)).some((e) => e.type === 'stopped'));
+
+  // The user lowers the parent while that machine does not answer: kept, and only the wider one stops once it does.
+  const manual = await open('Manual', 'slow');
+  await eventually('it works', async () => await state(manual) === 'turn');
+  b.child.kill('SIGSTOP');
+  try {
+    assert.equal((await call(a, `/chat/${p.conversation}/prompt`, 'POST', { text: 'mode', mode: 'Manual' })).status, 202);
+    await until(a, (e) => e.conversation === p.conversation && e.data?.content?.text === 'mode:default');
+    await pause(1500);
+    assert.equal(marks(), 3, 'kept while that machine is off, for the stopped one too');
+  } finally { b.child.kill('SIGCONT'); }
+  await eventually('the wider one is stopped', async () => await state(auto) === 'stopped');
+  await eventually('the drop is delivered', () => marks() === 0);
+  assert.equal(await state(manual), 'turn');
+});
+
+test('the user lowering a parent stops a linked worker in a wider mode and leaves one that is not', { timeout: 90_000 }, async (t) => {
+  const { a, b } = await pair(t);
+  const p = await agent(t, a);
+  const open = async (mode) => { const made = await p.tool('open_chat', { machine: 'Bravo', text: 'slow', mode }); assert.ok(made.chat && !made.error, JSON.stringify(made)); return made.chat; };
+  const state = async (id) => (await rows(b)).find((c) => c.id === id).state;
+  const auto = await open('Auto'), manual = await open('Manual');
+  await eventually('both work', async () => await state(auto) === 'turn' && await state(manual) === 'turn');
+  assert.equal((await call(a, `/chat/${p.conversation}/prompt`, 'POST', { text: 'mode', mode: 'Manual' })).status, 202);
+  await eventually('the wider one is stopped', async () => await state(auto) === 'stopped');
+  assert.equal(await state(manual), 'turn');
+  assert.equal((await call(a, `/chat/${p.conversation}/stop`, 'POST', { close: true })).status, 200);
+  await eventually('a stop still stops every one', async () => await state(manual) === 'stopped');
+});
+
+test('a mode drop reaches the workers below a linked worker by the same rule', { timeout: 90_000 }, async (t) => {
+  const { a, b } = await pair(t);
+  const p = await agent(t, a);
+  const made = await p.tool('open_chat', { machine: 'Bravo', text: 'mcp', mode: 'Bypass permissions' });
+  assert.ok(made.chat && !made.error, JSON.stringify(made));
+  const w = await connect(t, b, made.chat);
+  await p.done(made.chat);
+  const open = async (mode) => { const below = await w.tool('open_chat', { text: 'slow', mode }); assert.ok(below.chat && !below.error, JSON.stringify(below)); return below.chat; };
+  const wide = await open('Bypass permissions'), auto = await open('Auto');
+  const state = async (id) => (await rows(b)).find((c) => c.id === id).state;
+  await eventually('both work', async () => await state(wide) === 'turn' && await state(auto) === 'turn');
+  assert.equal((await call(a, `/chat/${p.conversation}/prompt`, 'POST', { text: 'mode', mode: 'Auto' })).status, 202);
+  await eventually('the wider ones are stopped', async () => await state(wide) === 'stopped' && await state(made.chat) === 'stopped');
+  assert.equal(await state(auto), 'turn');
+});
+
+// The first drop stopped the linked worker, and one below it stayed: what comes next still reaches that one.
+for (const next of ['a stop', 'a second drop']) test(`${next} reaches a worker below a linked worker that a mode drop stopped`, { timeout: 90_000 }, async (t) => {
+  const { a, b } = await pair(t);
+  const p = await agent(t, a);
+  const made = await p.tool('open_chat', { machine: 'Bravo', text: 'mcp', mode: 'Bypass permissions' });
+  assert.ok(made.chat && !made.error, JSON.stringify(made));
+  const w = await connect(t, b, made.chat);
+  await p.done(made.chat);
+  const auto = await w.tool('open_chat', { text: 'slow', mode: 'Auto' });
+  assert.ok(auto.chat && !auto.error, JSON.stringify(auto));
+  await eventually('it works', async () => await stateOf(b, auto.chat) === 'turn');
+  assert.equal((await lower(a, p, 'Auto')).status, 202);
+  await eventually('the linked worker is stopped', async () => await stateOf(b, made.chat) === 'stopped' && !marksOf(a).length);
+  assert.equal(await stateOf(b, auto.chat), 'turn');
+  const stops = async () => (await events(b, made.chat)).filter((e) => e.type === 'stopped').length, before = await stops();
+  assert.equal((await (next === 'a stop' ? call(a, `/chat/${p.conversation}/stop`, 'POST', { close: true }) : lower(a, p, 'Manual'))).status, next === 'a stop' ? 200 : 202);
+  await eventually('the one below is stopped', async () => await stateOf(b, auto.chat) === 'stopped' && !marksOf(a).length);
+  assert.equal(await stops(), before, 'the stopped one is not stopped again');
+});
+
+test('a second mode drop reaches a linked worker below a local worker the first one stopped', { timeout: 90_000 }, async (t) => {
+  const { a, b } = await pair(t);
+  const p = await agent(t, a), here = await p.tool('open_chat', { text: 'mcp', mode: 'Bypass permissions' });
+  assert.ok(here.chat && !here.error, JSON.stringify(here));
+  const w = await connect(t, a, here.chat);
+  await p.done(here.chat);
+  const far = await w.tool('open_chat', { machine: 'Bravo', text: 'slow', mode: 'Auto' });
+  assert.ok(far.chat && !far.error, JSON.stringify(far));
+  await eventually('it works', async () => await stateOf(b, far.chat) === 'turn');
+  assert.equal((await lower(a, p, 'Auto')).status, 202);
+  await eventually('the local one is stopped', async () => await stateOf(a, here.chat) === 'stopped' && !marksOf(a).length);
+  assert.equal(await stateOf(b, far.chat), 'turn');
+  assert.equal((await lower(a, p, 'Manual')).status, 202);
+  await eventually('the linked one is stopped', async () => await stateOf(b, far.chat) === 'stopped');
+});
+
+// As chat.test.mjs's failed scope query: systemctl says nothing about a unit named by the text in broken, "inactive" about any other.
+function stuckScopes() {
+  const dir = fs.mkdtempSync(path.join(process.env.TMPDIR ?? '/tmp', 'p9-unit-')), broken = path.join(dir, 'broken'), units = path.join(dir, 'units');
+  fs.chmodSync(dir, 0o700); fs.mkdirSync(path.join(dir, 'systemd'));
+  for (const file of ['bus', 'systemd/private', 'units']) fs.writeFileSync(path.join(dir, file), '');
+  fs.writeFileSync(path.join(dir, 'systemd-run'), `#!/bin/sh\nwhile [ "$1" != "--" ]; do [ "$1" = --unit ] && echo "$2" >> '${units}'; shift; done\nshift\nexec "$@"\n`, { mode: 0o755 });
+  fs.writeFileSync(path.join(dir, 'systemctl'), `#!/bin/sh\nif [ -e '${broken}' ]; then case "$*" in *"$(cat '${broken}')"*) exit 1;; esac; fi\n[ "$2" = is-active ] && echo inactive && exit 3\nexit 0\n`, { mode: 0o755 });
+  return { options: { ...FAST, path: `${dir}:${process.env.PATH}`, env: { XDG_RUNTIME_DIR: dir } },
+    stick: (unit) => fs.writeFileSync(broken, unit), free: () => fs.unlinkSync(broken),
+    chats: () => fs.readFileSync(units, 'utf8').split('\n').filter((unit) => unit.startsWith('p9-chat-')) };
+}
+
+test('a mode drop is not delivered while the wider worker could not be stopped', { timeout: 90_000, skip: process.platform !== 'linux' }, async (t) => {
+  const scopes = stuckScopes();
+  scopes.stick('.scope');
+  const { a, b } = await pair(t, scopes.options);
+  const p = await agent(t, a), made = await p.tool('open_chat', { machine: 'Bravo', text: 'slow', mode: 'Bypass permissions' });
+  assert.ok(made.chat && !made.error, JSON.stringify(made));
+  await eventually('it works', async () => await stateOf(b, made.chat) === 'turn');
+  assert.equal((await lower(a, p, 'Auto')).status, 202);
+  const failed = async () => (await events(b, made.chat)).filter((e) => e.type === 'stopped' && e.data.result === 'cleanup-failed').length;
+  await eventually('its stop fails more than once', async () => await failed() > 1);
+  assert.deepEqual(marksOf(a), [5], 'the drop is still owed');
+  scopes.free();
+  await eventually('it is stopped', async () => await stateOf(b, made.chat) === 'stopped' && !marksOf(a).length);
+});
+
+// The deepest one goes first: when its stop fails, the one above it is still tried, and the failure is what the parent hears.
+for (const by of ['a mode drop', 'a stop', 'stop_chat with close']) test(`${by} stops a linked worker above one that cannot be stopped`, { timeout: 120_000, skip: process.platform !== 'linux' }, async (t) => {
+  const scopes = stuckScopes();
+  const { a, b } = await pair(t, scopes.options);
+  const p = await agent(t, a), made = await p.tool('open_chat', { machine: 'Bravo', text: 'mcp', mode: 'Bypass permissions' });
+  assert.ok(made.chat && !made.error, JSON.stringify(made));
+  const w = await connect(t, b, made.chat);
+  await p.done(made.chat);
+  const before = scopes.chats(), deep = await w.tool('open_chat', { text: 'slow', mode: 'Bypass permissions' });
+  assert.ok(deep.chat && !deep.error, JSON.stringify(deep));
+  await eventually('it works', async () => await stateOf(b, deep.chat) === 'turn');
+  const own = scopes.chats().slice(before.length);
+  assert.equal(own.length, 1, 'one scope started: ' + own);
+  scopes.stick(own[0]);
+  const close = () => p.tool('stop_chat', { chat: made.chat, machine: 'Bravo', close: true });
+  if (by === 'a mode drop') assert.equal((await lower(a, p, 'Auto')).status, 202);
+  else if (by === 'a stop') assert.equal((await call(a, `/chat/${p.conversation}/stop`, 'POST', { close: true })).status, 200);
+  else { const no = await close(); assert.equal(no.error, 'stop-failed', JSON.stringify(no)); assert.equal(no.chat, deep.chat); }
+  await eventually('the linked worker is stopped', async () => await stateOf(b, made.chat) === 'stopped', 15_000);
+  assert.notEqual(await stateOf(b, deep.chat), 'stopped');
+  assert.ok(!(await rows(b)).some((c) => [made.chat, deep.chat].includes(c.id) && c.archived), 'nothing is archived');
+  if (by !== 'stop_chat with close') assert.deepEqual(marksOf(a), [by === 'a stop' ? 1 : 5], 'it is still owed');
+  scopes.free();
+  if (by === 'stop_chat with close') assert.equal((await close()).action, 'stopped');
+  await eventually('both are stopped', async () => await stateOf(b, deep.chat) === 'stopped' && !marksOf(a).length);
+});
+
+test('a message refused by a linked worker leaves the Stop that waits for its machine', { timeout: 120_000 }, async (t) => {
+  const { a, b } = await pair(t);
+  const p = await agent(t, a), made = await p.tool('open_chat', { machine: 'Bravo', text: 'slow', mode: 'Bypass permissions' });
+  assert.ok(made.chat && !made.error, JSON.stringify(made));
+  await eventually('it works', async () => await stateOf(b, made.chat) === 'turn');
+  let sent;
+  b.child.kill('SIGSTOP');
+  try {
+    assert.equal((await lower(a, p, 'Auto')).status, 202);
+    await eventually('the drop waits', () => marksOf(a)[0] === 5);
+    assert.equal((await call(a, `/chat/${p.conversation}/stop`, 'POST', { close: true })).status, 200);
+    assert.deepEqual(marksOf(a), [1]);
+    assert.equal((await call(a, `/chat/${p.conversation}/prompt`, 'POST', { text: 'mcp', mode: 'Auto' })).status, 202);
+    const again = await connect(t, a, p.conversation, p.cursor);
+    sent = again.tool('send_chat', { chat: made.chat, text: 'go on' });
+    await pause(1500);
+    assert.deepEqual(marksOf(a), [1], 'the Stop is kept while the message is on its way');
+  } finally { b.child.kill('SIGCONT'); }
+  assert.ok((await sent).error, JSON.stringify(await sent));
+  await eventually('the wider one is stopped', async () => await stateOf(b, made.chat) === 'stopped' && !marksOf(a).length);
+});
+
+test('lowering a parent takes back the approval a linked start waits for, so a late yes starts nothing', { timeout: 90_000 }, async (t) => {
+  const { a, b } = await pair(t);
+  assert.equal((await a.desk('/delegation', 'POST', { start: 'ask' })).status, 200);
+  const p = await agent(t, a), start = p.tool('open_chat', { machine: 'Bravo', text: 'slow', mode: 'Bypass permissions' });
+  const { hit } = await until(a, (e) => e.conversation === p.conversation && e.type === 'approval');
+  assert.equal((await lower(a, p, 'Auto')).status, 202);
+  await until(a, (e) => e.conversation === p.conversation && e.data?.content?.text === 'mode:auto');
+  assert.equal((await call(a, `/chat/${p.conversation}/answer`, 'POST', { request: hit.data.request, answer: { optionId: 'allow' } })).status, 404);
+  assert.equal((await start).error, 'not-allowed');
+  assert.deepEqual(await rows(b), [], 'nothing was started there');
+});
+
+test('a mode drop that waits for a machine is delivered after this P9 restarts', { timeout: 120_000 }, async (t) => {
+  const { a, b } = await pair(t);
+  const p = await agent(t, a), made = await p.tool('open_chat', { machine: 'Bravo', text: 'slow', mode: 'Bypass permissions' });
+  assert.ok(made.chat && !made.error, JSON.stringify(made));
+  await eventually('it works', async () => await stateOf(b, made.chat) === 'turn');
+  b.child.kill('SIGSTOP');
+  try {
+    assert.equal((await lower(a, p, 'Auto')).status, 202);
+    await eventually('the drop waits', () => marksOf(a)[0] === 5);
+    await stopChild(a.child);
+    await restartPeer(t, a, 'state-a2');
+    assert.deepEqual(marksOf(a), [5]);
+  } finally { b.child.kill('SIGCONT'); }
+  await eventually('the wider one is stopped', async () => await stateOf(b, made.chat) === 'stopped' && !marksOf(a).length);
 });
 
 test('stopping a parent stops its workers there, also one whose machine was off', async (t) => {

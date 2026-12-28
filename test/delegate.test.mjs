@@ -1291,7 +1291,7 @@ const archiveFamily = (states, { fail, hold, cascade, after } = {}) => {
     projects: { chats: { archive: (id) => { archived.push(id); return { status: 200 }; } } },
     gauge: () => ({}), note: async () => {}, pin: () => {}, turnEnded: () => {}, settled: () => {}, restarted: async () => ({ chats: [], storm: false }) };
   const tools = createDelegate({ chat });
-  return { ids: { lead, mid, d1, d2 }, state, archived, stops, release, reached, archive: () => tools.archive_chat({ chat: mid }, lead) };
+  return { ids: { lead, mid, d1, d2 }, state, archived, stops, release, reached, archive: () => tools.archive_chat({ chat: mid }, lead), close: () => tools.stop_chat({ chat: mid, close: true }, lead) };
 };
 test('Delegate O350 r3: archive_chat names the chat whose stop failed and the ones already stopped', async () => {
   const f = archiveFamily({}, { fail: '00000000-0000-0000-0000-0000000000b3' }), { mid, d1, d2 } = f.ids;
@@ -1299,6 +1299,12 @@ test('Delegate O350 r3: archive_chat names the chat whose stop failed and the on
   assert.deepEqual(f.archived, [], 'a chat was archived after a failed stop');
   assert.ok(!f.stops.includes(mid), 'the worker was stopped after one of its own failed to stop');
   console.log('PASS O350 r3 stop-failed: the reply named the failed chat and the one already stopped');
+});
+test('Delegate: stop_chat with close still stops the worker above one that cannot be stopped, names that one and archives nothing', async () => {
+  const f = archiveFamily({}, { fail: '00000000-0000-0000-0000-0000000000b3' }), { mid, d1, d2 } = f.ids;
+  assert.deepEqual(await f.close(), { error: 'stop-failed', chat: d1, stopped: [d2, mid] });
+  assert.equal(f.state.get(mid), 'stopped');
+  assert.deepEqual(f.archived, [], 'a chat was archived after a failed stop');
 });
 test('Delegate O350 r3: a cleanup-failed sub-worker is stopped again and archived with its parent; a stopping one refuses as chat-not-settled', async () => {
   const f = archiveFamily({ '00000000-0000-0000-0000-0000000000b3': 'cleanup-failed' }), { mid, d1, d2 } = f.ids;
@@ -2387,6 +2393,23 @@ test('chat safety: a parent lowering its mode stops a worker whose provider did 
   assert.equal((await rows(box)).find(({ id }) => id === child.chat).state, 'stopped');
   const gone = await reviewPrompt(box, child.chat, 'mode', 'Auto');
   assert.deepEqual([gone.status, gone.body.error], [409, 'mode-escalation']);
+});
+
+test('chat safety: a message from an Auto worker to its Bypass parent stops nobody in Auto', { timeout: 35000 }, async (t) => {
+  const box = await start(t);
+  const project = (await call(box, '/projects', 'POST', { name: 'Up', work: { kind: 'new', parent: '', name: 'up' } })).body.project.id;
+  const lead = await agent(t, box, { project, mode: 'Bypass permissions' });
+  const child = await lead.tool('open_chat', { mode: 'Auto', text: 'mcp' });
+  assert.ok(child.chat, JSON.stringify(child));
+  const worker = await connect(t, box, child.chat);
+  await lead.done(child.chat);
+  assert.ok(!(await lead.tool('send_chat', { chat: child.chat, text: 'slow' })).error);
+  await until(box, (e) => e.conversation === child.chat && e.data?.content?.text === 'working');
+  const sent = await worker.tool('send_chat', { chat: lead.conversation, text: 'mode' });
+  assert.ok(!sent.error, JSON.stringify(sent));
+  await until(box, (e) => e.conversation === lead.conversation && e.data?.content?.text === 'mode:auto', lead.cursor);
+  await pause(300);
+  assert.equal((await rows(box)).find(({ id }) => id === child.chat).state, 'turn');
 });
 
 test('chat safety: after a parent exits, it reconciles a live worker when its restored mode settles', { timeout: 35000 }, async (t) => {
