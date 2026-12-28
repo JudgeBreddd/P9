@@ -90,7 +90,8 @@ async function repoKit(t) {
   const named = (text) => {
     if (/git repository is its working folder again\./.test(text)) return 'own';
     const away = /git repository is (.+?), but that folder cannot be reached now: do not run/.exec(text)?.[1];
-    return away ? 'away ' + away : /git repository is (.+?), not its working folder/.exec(text)?.[1] ?? null;
+    const late = /git repository is (.+?), but that folder has not answered yet: git may be tried there \(git -C \1 \.\.\.\), but do not run this chat's git in another folder instead\./.exec(text)?.[1];
+    return away ? 'away ' + away : late ? 'late ' + late : /git repository is (.+?), not its working folder/.exec(text)?.[1] ?? null;
   };
   const told = async (id) => named((await got(id)).note);
   const fork = async (id, reply) => {
@@ -206,35 +207,116 @@ test('git repository folder: a set folder that is gone is told as not reachable,
   assert.equal(await told(chat), 'own', 'cleared by the user');
 });
 
-// The stalled check is made in the daemon's own fs.open, which only Linux's folder walk goes through.
-test('git repository folder: a folder that never answers holds a message for a moment only, one check at a time, and a Stop ends the turn', { timeout: 120000, skip: process.platform !== 'linux' }, async (t) => {
-  const kit = await repoKit(t), { dir, open, set, told, ended, post } = kit, chat = await open();
-  const stalled = path.join(kit.instance.directory, 'stalled'), preload = path.join(kit.instance.directory, 'stall.mjs');
+// Restarts the kit's P9 with folder checks this test can hold: slow('never') or slow(ms) for the ones that start from then on,
+// slow(null) for none; checks() is how many were held. Done in the daemon's own fs.open, which only Linux's folder walk goes through.
+const HOLDS = { timeout: 120000, skip: process.platform !== 'linux' };
+async function holdChecks(t, kit, env = {}, args = []) {
+  const file = path.join(kit.instance.directory, 'slow'), log = file + '.log', preload = file + '.mjs';
   await writeFile(preload, `import fs from 'node:fs'; import fsp from 'node:fs/promises'; import { syncBuiltinESMExports } from 'node:module';
-    const open = fsp.open, file = ${JSON.stringify(stalled)};
-    fsp.open = (at, ...args) => { if (!/\\/(one|two)$/.test(String(at)) || !fs.existsSync(file)) return open(at, ...args); fs.appendFileSync(file, at + '\\n'); return new Promise(() => {}); };
+    const open = fsp.open, held = []; // held: as a real open does, or the walk waiting on it is collected with its open folder, which ends P9
+    fsp.open = async (at, ...args) => {
+      const how = /\\/(one|two)$/.test(String(at)) ? fs.readFileSync(${JSON.stringify(file)}, 'utf8') : '';
+      if (how) { fs.appendFileSync(${JSON.stringify(log)}, at + '\\n'); await new Promise((resolve) => how === 'never' ? held.push(resolve) : setTimeout(resolve, Number(how))); }
+      return open(at, ...args);
+    };
     syncBuiltinESMExports();`);
+  const slow = (how) => writeFile(file, String(how ?? ''));
+  await slow(null); await writeFile(log, '');
   kit.instance.child.kill('SIGTERM'); await once(kit.instance.child, 'exit');
-  kit.instance = await restart(t, { ...kit.instance, extra: { ...kit.instance.extra, env: { ...kit.instance.extra.env, NODE_OPTIONS: '--import=' + pathToFileURL(preload).href } } }, 'state-stall');
+  kit.instance = await restart(t, { ...kit.instance, extra: { ...kit.instance.extra, args: [...kit.instance.extra.args, ...args], env: { ...kit.instance.extra.env, ...env, NODE_OPTIONS: '--import=' + pathToFileURL(preload).href } } }, 'state-slow');
+  return { slow, checks: async () => (await readFile(log, 'utf8')).split('\n').length - 1 };
+}
+const soon = async (work) => { for (let i = 0; i < 200 && !await work(); i += 1) await pause(20); };
+
+test('git repository folder: a folder that never answers holds a message for a moment only, one check at a time, and a Stop ends the turn', HOLDS, async (t) => {
+  const kit = await repoKit(t), { dir, open, set, told, ended, post } = kit, chat = await open(), { slow, checks } = await holdChecks(t, kit);
   await set(chat, 'one');
   assert.equal(await told(chat), null);
   await set(chat, 'two');
   assert.equal(await told(chat), dir('two'));
-  await writeFile(stalled, '');
+  await slow('never');
   // A Stop while the check is out: the turn ends, and the message is not sent.
   const before = (await kit.replies(chat)).length;
   assert.equal((await post(chat, 'prompt', { text: 'tmp' })).status, 202);
-  for (let i = 0; i < 100 && !(await readFile(stalled, 'utf8')); i += 1) await pause(20);
+  await soon(checks);
   assert.equal((await post(chat, 'cancel')).status, 200);
   const end = ended(chat); end.catch(() => {});
   const stop = await Promise.race([end, pause(8000)]);
   assert.ok(stop, 'the turn ended after the Stop');
   assert.deepEqual([stop.type, stop.data.stopReason], ['turn-end', 'cancelled']);
   assert.equal((await kit.replies(chat)).length, before, 'nothing went to the agent');
-  // The next ones go, told once that the folder cannot be reached, and no second check joins the one still out.
-  assert.equal(await told(chat), 'away ' + dir('two'));
+  // The next ones go, told once that the folder has not answered yet, and no second check joins the one still out.
+  assert.equal(await told(chat), 'late ' + dir('two'));
   assert.equal(await told(chat), null);
-  assert.equal((await readFile(stalled, 'utf8')).trim().split('\n').length, 1);
+  assert.equal(await checks(), 1);
+});
+
+test('git repository folder: an agent start waits for a slow folder, and a Stop ends that wait', HOLDS, async (t) => {
+  const kit = await repoKit(t), { dir, open, set, told, stop, post } = kit;
+  const chat = await open(), { slow, checks } = await holdChecks(t, kit, {}, ['--acp-share', 'codex']), logs = ['', 'main'].map((d) => path.join(kit.instance.workspace, d, 'dirs.log'));
+  assert.equal(await told(chat), null);
+  await stop(chat); await set(chat, 'one'); await slow(6000); for (const log of logs) await writeFile(log, '');
+  const waking = told(chat);
+  await soon(checks); await slow(null); // awake after this one
+  assert.equal(await waking, dir('one'));
+  const given = (await Promise.all(logs.map((log) => readFile(log, 'utf8')))).join('').trim().split('\n').map((line) => JSON.parse(line).dirs);
+  assert.ok(given[0]?.includes(dir('one')), 'the agent was given it');
+  for (const provider of ['claude', 'codex']) { // codex: in a process chats share, which a Stop does not end
+    const other = await open(provider), before = await checks();
+    await set(other, 'two'); await slow('never');
+    const sent = post(other, 'prompt', { text: 'tmp' });
+    await soon(async () => await checks() > before);
+    const from = Date.now();
+    assert.equal((await stop(other)).status, 200);
+    assert.equal((await sent).status, 409, provider);
+    assert.ok(Date.now() - from < 5000, provider + ': the Stop did not wait for the folder');
+    await slow(null);
+  }
+});
+
+test('git repository folder: a check that never settled is made again after a while, and two at most stay open', HOLDS, async (t) => {
+  const kit = await repoKit(t), { dir, open, set, told } = kit, chat = await open(), { slow, checks } = await holdChecks(t, kit, { P9_REPO_AGAIN_MS: '3000' });
+  await set(chat, 'one');
+  assert.equal(await told(chat), null);
+  await slow('never');
+  assert.notEqual(await told(chat), null);
+  await slow(null); await pause(3000);
+  assert.equal(await told(chat), dir('one'), 'found again, with the first check still open');
+  await slow('never');
+  assert.notEqual(await told(chat), null);
+  assert.equal(await checks(), 2);
+  await pause(3000);
+  assert.equal(await told(chat), null);
+  assert.equal(await checks(), 2, 'no third one');
+});
+
+test('git repository folder: changed back after a turn that failed with the note read, the agent is told', { timeout: 120000 }, async (t) => {
+  const { instance, dir, open, set, told, send, post, ended } = await repoKit(t), chat = await open();
+  const record = () => { const db = new DatabaseSync(path.join(instance.directory, '.local/state/p9-foundation/p9.db'), { timeout: 5000 }); try { return JSON.parse(db.prepare('SELECT value FROM prefs WHERE key = ?').get('repo-told:' + chat).value); } finally { db.close(); } };
+  await set(chat, 'one');
+  assert.equal(await told(chat), null);
+  await set(chat, 'two');
+  assert.equal((await post(chat, 'prompt', { text: 'slow fail' })).status, 202);
+  await soon(async () => (await events(instance, chat)).some(said(chat, 'working')));
+  const meanwhile = record();
+  assert.equal((await ended(chat)).type, 'error');
+  await set(chat, 'one');
+  assert.equal(await told(chat), dir('one'));
+  assert.equal(await told(chat), null, 'once');
+  assert.ok(record().session);
+  assert.equal(meanwhile.session, undefined, 'not known while the note was on its way, so nor if P9 is killed then');
+  await set(chat, 'two'); await send(chat, 'squeezefail'); await set(chat, 'one');
+  assert.equal(await told(chat), dir('one'), 'a turn that compacted and then failed');
+  await set(chat, 'two'); await send(chat, 'crash'); await set(chat, 'one');
+  assert.equal(await told(chat), dir('one'), 'an agent that died with the note');
+});
+
+test('git repository folder: back after a turn that failed with the agent told it was gone, the agent is told', { timeout: 120000 }, async (t) => {
+  const { dir, open, set, told, send } = await repoKit(t), chat = await open();
+  await set(chat, 'one');
+  assert.equal(await told(chat), null);
+  await rename(dir('one'), dir('moved')); await send(chat, 'slow fail'); await rename(dir('moved'), dir('one'));
+  assert.equal(await told(chat), dir('one'));
 });
 
 test('git repository folder: a fork of a fork, cut before the change, is told it too', { timeout: 120000 }, async (t) => {
