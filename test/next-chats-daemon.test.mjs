@@ -448,6 +448,25 @@ test('/next desktop: words typed in a chat never sent to are still in its box wh
   await page.waitForFunction(() => document.querySelector('[data-slot="chat-dock"] textarea')?.value === 'half a thought', null, { timeout: 10000 });
 });
 
+test('/next desktop: words typed in a chat never sent to, then stopped, are still there after a reload', { timeout: 120000 }, async (t) => {
+  const instance = await daemon(t, undefined, false, async () => ({ args: ['--acp-override', fake] }));
+  const make = async () => (await call(instance, '/chat', 'POST', { provider: 'claude' })).conversation;
+  const typed = await make();
+  const { page } = await open(t, instance);
+  const box = page.locator('[data-slot="chat-dock"] textarea').first(), rows = page.locator('[data-slot="sidebar-thread"]');
+  await box.waitFor(); await box.fill('half a thought');
+  await sleep(1000); // kept a moment after typing
+  const bare = await make(), used = await make();
+  await call(instance, `/chat/${used}/prompt`, 'POST', { text: 'hello' });
+  for (const id of [typed, bare]) await call(instance, `/chat/${id}/stop`, 'POST');
+  await page.reload();
+  await page.locator('[data-slot="sidebar-thread-card"][data-active="true"]').waitFor();
+  await sleep(1500);
+  const seen = [];
+  for (let i = 0; i < await rows.count(); i += 1) { await rows.nth(i).click(); await sleep(300); seen.push(await box.inputValue()); }
+  assert.deepEqual(seen.sort(), ['', 'half a thought'], 'the used chat and the one with words, not the empty one');
+});
+
 test('/next desktop: Settings > Chats: Archive unused chats after is read from P9 and saved; each check is one bell line, no toast, none twice; a skipped page, a failed read or an older P9 counts each chat once', { timeout: 180000 }, async (t) => {
   const instance = await daemon(t, undefined, false, async () => ({ args: ['--acp-override', fake] }));
   const { DatabaseSync } = await import('node:sqlite');

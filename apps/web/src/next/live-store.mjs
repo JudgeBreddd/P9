@@ -1495,6 +1495,8 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
     // The chat's quick note: args {} reads it, { text, rev } saves it (quick-note-state.mjs holds the box's state).
     quickNote: (id, args) => call('quickNote', { id, ...args }),
     selectChat(chatId) { if (!chats.has(chatId)) return false; openChat(chatId); return true; },
+    // A chat with something unsent in its box is listed, one stopped before anything was sent (quiet) too. False: no such chat.
+    keepListed(chatId) { const c = chats.get(chatId); if (!c || hidden.has(chatId)) return false; if (c.quiet) { c.quiet = false; emit(); } return true; },
     // The bell's x and Dismiss all: one chat a call (multi-store.mjs routes it by the id), drawn once for them all.
     dismissUnseen(id) { mark(id); if (!clearing) { clearing = true; queueMicrotask(() => { clearing = false; emit(); }); } },
     setDrawn(fn) { isDrawn = fn; },
