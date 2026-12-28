@@ -698,3 +698,61 @@ test('/next update question: it counts down once, keeps a half-typed message and
   await at('q8', 8); await ask.getByText('the new project you are filling in').waitFor();
   assert.deepEqual(errors, []);
 });
+
+test('/next Files: one Files panel at every width as the window is resized both ways, with the search, the open folder, and the open file and its unsaved text still there', { timeout: 90000 }, async (t) => {
+  const { page, ed, text, errors, settled, shot } = await open(t, { width: 800 });
+  await page.evaluate(() => { window.folders = { '': [{ name: 'docs', dir: true }, { name: 'small.py' }], docs: [{ name: 'plan.py' }, { name: 'other.py' }] }; });
+  const files = page.locator('[data-slot="files-panel"]'), search = files.getByRole('textbox', { name: 'Search files' }), panels = page.getByRole('button', { name: 'Close panels' });
+  // The most Files panels in the page at once, read at every change of it.
+  await page.evaluate(() => { window.most = 0; new MutationObserver(() => { window.most = Math.max(window.most, document.querySelectorAll('[data-slot="files-panel"]').length); }).observe(document.body, { childList: true, subtree: true }); });
+  const wide = async () => { await page.setViewportSize({ width: 1440, height: 900 }); await page.locator('[data-slot="right-panel-column"]').waitFor(); await settled(); };
+  // Narrower, the cards close on purpose, and their button opens them as a drawer.
+  const narrow = async () => { await page.setViewportSize({ width: 800, height: 900 }); await page.locator('[data-slot="right-panel-column"]').waitFor({ state: 'detached' }); await settled(); };
+  const drawer = async () => { await page.click('button[aria-label="Toggle side cards"]'); await files.waitFor(); await settled(); };
+  const one = async (when) => { assert.equal(await files.count(), 1, when); assert.equal(await page.evaluate(() => window.most), 1, when + ': never two at once'); };
+
+  await filesPane(page);
+  await panels.waitFor();
+  await files.getByRole('button', { name: 'Workspace' }).click();
+  await files.getByText('docs', { exact: true }).click();
+  await files.getByText('plan.py').waitFor();
+  await search.fill('plan');
+  await wide();
+  await one('widened');
+  assert.equal(await panels.count(), 0, 'the drawer is gone');
+  assert.equal(await search.inputValue(), 'plan');
+  await files.getByText('plan.py').waitFor({ timeout: 5000 });
+  await page.getByRole('textbox', { name: 'Message composer' }).click({ timeout: 5000 }); // nothing lies over the chat
+  await shot('widened-dark');
+  // The left bar's picture is a dark one, so the light shot goes without it, as when it can't be loaded.
+  await page.evaluate(() => { document.querySelector('[data-slot="space-art"] img')?.dispatchEvent(new Event('error')); document.documentElement.classList.remove('dark'); });
+  await page.locator('[data-slot="space-art"]').waitFor({ state: 'detached' }); await settled();
+  await shot('widened-light');
+  await narrow(); await drawer();
+  await one('narrowed');
+  assert.equal(await search.inputValue(), 'plan');
+  await search.fill('');
+  await files.getByText('other.py').waitFor({ timeout: 5000 });
+
+  // A file open over the drawer, with text not saved.
+  await files.getByText('small.py').click();
+  await ed.locator('.cc-keyword').first().waitFor();
+  await text.press('ControlOrMeta+Home'); await page.keyboard.type('# mine ');
+  await wide();
+  await one('widened with a file open');
+  await ed.waitFor({ timeout: 5000 });
+  await page.waitForFunction(() => document.querySelector('[data-slot="file-editor"] [data-slot="file-text"]')?.textContent.includes('# mine def step'), null, { timeout: 5000 });
+  await narrow(); await drawer();
+  await ed.waitFor({ timeout: 5000 });
+  assert.match(await text.textContent(), /# mine def step/);
+  await one('narrowed with a file open');
+  await page.keyboard.press('Escape'); await ed.waitFor({ state: 'detached' });
+
+  // Closed by hand, the card opens fresh.
+  await wide();
+  await search.fill('gone');
+  await files.getByRole('button', { name: /^Close/ }).click(); await files.waitFor({ state: 'detached' });
+  await filesPane(page);
+  assert.equal(await search.inputValue(), '');
+  assert.deepEqual(errors, []);
+});

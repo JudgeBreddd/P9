@@ -229,7 +229,7 @@ test('a linked machine that stops answering is down at once, keeps its store unt
   assert.deepEqual([on(), !!made[1].stopped], [['offline', false, false, true, true], true]);
 });
 
-test('linked machines with no answer yet are each counted on their own: one that answers is not lost, one that begins to wait later is', async (t) => {
+test('linked machines with no answer yet are each counted on their own: none is lost before its 30 s, one that answers is not lost, one that begins to wait later is', async (t) => {
   t.mock.timers.enable({ apis: ['setTimeout', 'setInterval', 'Date'], now: Date.now() });
   const advance = async (s) => { for (let i = 0; i < s * 2; i++) { t.mock.timers.tick(500); await new Promise((resolve) => setImmediate(resolve)); } };
   const store = (name) => { const st = { start: () => st, stop() {}, subscribe: () => () => {}, allOpenAsks: () => [], selectChat: () => true, setOthers() {}, heardAt: () => Date.now(),
@@ -242,9 +242,9 @@ test('linked machines with no answer yet are each counted on their own: one that
     for (const address of addresses) catalog.addMachine({ address });
     const multi = createMultiStore(store('desk'), catalog, { createStore: () => store('peer') });
     catalog.start();
-    // [lost in Library, lost in the machine menu], for each linked machine in turn.
-    // Read once, at the end: then this page is closed.
-    return { catalog, lost: () => { const menu = multi.getState().machines.filter((m) => !m.local); const said = multi.machineStores().filter((m) => !m.local).map((m, i) => [!!m.lost, !!menu[i].lost]); multi.stop(); return said; } };
+    // [lost in Library, lost in the machine menu], for each linked machine in turn. lost: read at the end, then this page is closed.
+    const now = () => { const menu = multi.getState().machines.filter((m) => !m.local); return multi.machineStores().filter((m) => !m.local).map((m, i) => [!!m.lost, !!menu[i].lost]); };
+    return { catalog, now, lost: () => { const said = now(); multi.stop(); return said; } };
   };
   const yes = [true, true], no = [false, false], said = {};
   const a = open([first, second], new Set([first]));
@@ -252,7 +252,9 @@ test('linked machines with no answer yet are each counted on their own: one that
   said['the first answers, the second never does'] = a.lost();
   const b = open([first], new Set());
   await advance(5); b.catalog.addMachine({ address: second });
-  await advance(40);
+  await advance(23);
+  assert.deepEqual(b.now(), [no, no], '28 s and 23 s with no answer: not lost before their 30 s');
+  await advance(17);
   said['both are off, the second added 5 s later'] = b.lost();
   const on = new Set(), c = open([first], on);
   await advance(5); c.catalog.addMachine({ address: second });

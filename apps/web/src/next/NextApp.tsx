@@ -72,6 +72,7 @@ import { ChatModelMenu } from "./chat-model-menu"
 import { Panel, PanelRow } from "@/components/ui/panel"
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
 import { ProjectIcon } from "./project-icon"
+import { KeepState } from "./view-frame"
 import { ProjectSwitcher } from "@/components/ui/project-switcher"
 import {
   ResizableHandle,
@@ -1116,6 +1117,9 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
 
   // Right-side floating overlay panels: Macros anchored in top slot; Workspace, Files, Artifacts, Tasks stack below it.
   const [showFiles, setShowFiles] = React.useState(false)
+  // What is open and searched in the Files card, for when a resize draws it in its other place (drawer or beside the chat);
+  // dropped once the card or the cards are closed by hand, or the mode (Chat, Dev, Bento) changes. Another chat keeps it.
+  const filesKept = React.useMemo(() => new Map<string, unknown>(), [showFiles, snap.focus, cardsPref === false]) // eslint-disable-line react-hooks/exhaustive-deps
   filesShown.current = panelShown ? side.front === "tree" && "tab" : showFiles && cardsOpen
   const [showArtifacts, setShowArtifacts] = React.useState(false)
   // ponytail: the Artifacts/Changes tab is one choice for every chat and resets on reload (the old screen kept it per chat in
@@ -3288,7 +3292,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
         {showFiles && isLive && (
           <div className={wrapClass}>
             <React.Suspense fallback={null}>
-              <LiveFiles at={fileRoot} host={daemon?.remote} send={sendFiles} last={lastRemote} onClose={() => setShowFiles(false)} className={panelClass} openAt={filesAt} find={findFiles} found={() => setFindFiles(false)} ask={askFromFile} onOpen={(name) => openSide(fileTab(name) as SideTab)} />
+              <KeepState value={filesKept}><LiveFiles at={fileRoot} host={daemon?.remote} send={sendFiles} last={lastRemote} onClose={() => setShowFiles(false)} className={panelClass} openAt={filesAt} find={findFiles} found={() => setFindFiles(false)} ask={askFromFile} onOpen={(name) => openSide(fileTab(name) as SideTab)} /></KeepState>
             </React.Suspense>
           </div>
         )}
@@ -4638,7 +4642,8 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
             {rowNote.undo && <Button size="sm" variant="ghost" onClick={() => { const u = rowNote.undo; setRowNote(null); u?.() }}>Undo</Button>}
           </div>
         )}
-        <Dialog open={drawerOpen} onOpenChange={(open) => { if (!open) { if (navOpen) setMobileDrawer(null); else closeCards() } }}>
+        {/* Not drawn while the cards float: a closing drawer still shows its last cards, beside the floating ones. */}
+        {!floatStack && <Dialog open={drawerOpen} onOpenChange={(open) => { if (!open) { if (navOpen) setMobileDrawer(null); else closeCards() } }}>
           <DialogContent
             showCloseButton={false}
             aria-label={navOpen ? "Chats" : "Workspace panels"}
@@ -4661,7 +4666,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
               </>
             )}
           </DialogContent>
-        </Dialog>
+        </Dialog>}
       </div>
       {/* The status bar: what feeds the chats, how many run, and the daemon or remote's state. A phone shows it at the
           foot of its Chats drawer instead, so the chat screen keeps the room; the footer still holds the dialogs below. */}

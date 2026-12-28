@@ -8,6 +8,10 @@ import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/compone
 // elements that fill it, and what the reader did there (the inner tab, a half-written note) is kept while another tab is in front.
 const Tab = React.createContext<Map<string, unknown> | null>(null)
 
+const Held = React.createContext<Map<string, unknown> | null>(null)
+/** The same keeping for a card that is drawn in another place at another width: not a tab, so its look stays its own. */
+export const KeepState = Held.Provider
+
 /** Draws its views as a tab's content. keep: the tab's own store, held by the panel for as long as the tab is open. */
 export const InTab = Tab.Provider
 /** A box of a view (a comment, a question): in a tab it runs the full width and one thin line ends it. */
@@ -60,9 +64,9 @@ export function useSamePlace(flow: boolean, panel: React.RefObject<HTMLElement |
   }, [flow]) // eslint-disable-line react-hooks/exhaustive-deps
 }
 
-/** React's useState, except that in a tab the value is still there when the tab comes back to the front. */
+/** React's useState, except that in a tab the value is still there when the tab comes back to the front (KeepState: when the card is drawn again). */
 export function useKept<T>(name: string, initial: T | (() => T)) {
-  const keep = React.useContext(Tab)
+  const tab = React.useContext(Tab), held = React.useContext(Held), keep = tab ?? held
   const state = React.useState<T>(() => keep?.has(name) ? keep.get(name) as T : initial instanceof Function ? initial() : initial)
   React.useLayoutEffect(() => { keep?.set(name, state[0]) }, [keep, name, state[0]]) // eslint-disable-line react-hooks/exhaustive-deps
   return state

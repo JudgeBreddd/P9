@@ -23,6 +23,7 @@ export const PROJECT_COLORS = {
 
 // className carries the place's own size and its colour for a project with none picked; a picked colour wins.
 export function ProjectIcon({ icon, color, className }: { icon?: string; color?: string; className?: string }) {
-  const Icon = PROJECT_ICONS[icon as keyof typeof PROJECT_ICONS] ?? FolderIcon
-  return <Icon aria-hidden="true" data-icon={icon || "folder"} className={cn("shrink-0", className, PROJECT_COLORS[color as keyof typeof PROJECT_COLORS])} />
+  // Only P9's own names: "constructor" is on every object.
+  const Icon = Object.hasOwn(PROJECT_ICONS, icon ?? "") ? PROJECT_ICONS[icon as keyof typeof PROJECT_ICONS] : FolderIcon
+  return <Icon aria-hidden="true" data-icon={icon || "folder"} className={cn("shrink-0", className, Object.hasOwn(PROJECT_COLORS, color ?? "") && PROJECT_COLORS[color as keyof typeof PROJECT_COLORS])} />
 }

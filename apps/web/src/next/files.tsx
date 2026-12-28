@@ -859,7 +859,7 @@ export function LiveFiles({ at, host, send, last, onClose, className, openAt, fi
   const [did, setDid] = useKept<typeof shown>("tree-shown", null)
   const back = React.useRef(did) // the folder already shown when a tab comes back: the tree keeps it as it was left, closed too
   React.useEffect(() => { if (shown && shown !== did) { setDid(shown); setScope("workspace"); setQuery("") } }, [shown]) // a search would hide the folder's files
-  const [openName, setOpenName] = React.useState<string | null>(null)
+  const [openName, setOpenName] = useKept<string | null>("tree-file", null)
   const [sending, setSending] = React.useState(false), [reads, setReads] = React.useState(0)
   const root = scope === "workspace" ? "" : at.root, label = scope === "workspace" ? "Workspace" : at.label
   // A project's own files are not a folder on disk to send (the old screen's #xferBtn, the same).
