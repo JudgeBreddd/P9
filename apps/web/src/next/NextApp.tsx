@@ -1673,6 +1673,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
     title: title ?? (isPhone ? "Start chat in" : undefined), verb, authorize, exact, note, workspaceRelative: true,
     done: (f) => { setServerFolders(null); done(f) },
   }))), [store])
+  const counted = React.useRef(new Map<string, { st: import("./library-rows").LibStore; line: string }[]>())
   React.useEffect(() => store.onReplaced?.(async (old: string, id: string) => {
     if (!pane) setSplit((s) => (s.id === old || s.next === old ? { ...s, id: old, next: id, key: s.key ?? s.id } : s)) // a replaced right-pane chat stays in the right pane
     chatsSeen.current = chatsSeen.current.map((x) => (x === old ? id : x))
@@ -1681,6 +1682,9 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
     draftsRef.current = move(draftsRef.current)
     setDrafts(move)
     movedRef.current.set(old, id); panelTabs.moveChat(old, id)
+    const ideas = counted.current.get(old) ?? []
+    if (counted.current.delete(old)) counted.current.set(id, ideas)
+    for (const { st, line } of ideas) void st.memoryLines({ line, chat: id, title: "New chat", was: old }).catch(() => {})
   }), [store])
   const quoteNo = React.useRef(0)
   // One that would put the box over a limit waits whole behind it (waiting), as does every one after it.
@@ -2816,13 +2820,27 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
     const t = setTimeout(() => { setMacroWait(null); setRowNote({ text: `${macroWait.macro.name} did not run: this chat did not open in time. Run it from the chat's Macros card.` }) }, 20000)
     return () => clearTimeout(t)
   }, [macroWait])
+  // An idea goes in a chat's box, after what is there, and that chat is counted with it. counted: which idea each was
+  // counted for, as an empty chat started again under another id takes its count along (onReplaced).
+  const sendIdea: import("./library-rows").Lib["sendIdea"] = async (m, project, { store: st }, to, text) => {
+    if (to && !(store.selectChat(to) as unknown as boolean)) return setRowNote({ text: "That chat could not be opened. The idea is still in your list." })
+    if (to) { store.setFocus("chat"); handleSelectThread(to) }
+    const chat = to ?? (await newChatFor(project)) // not made: the chat screen says why, as for New chat
+    if (!chat) return
+    addText(text, chat); typeIn(composerBox)
+    if (!m.sent || !st) return // its P9 is too old to count
+    counted.current.set(chat, [...(counted.current.get(chat) ?? []), { st, line: m.id }])
+    const r = await st.memoryLines({ line: m.id, chat, title: chats.find((c) => c.id === chat)?.title ?? "New chat" }).catch(() => null)
+    if (r?.status !== 200) setRowNote({ text: "The idea is in the box, but this chat could not be counted with it." })
+    setSchedStamp((n) => n + 1)
+  }
   // What the Library, a project's page and Settings read and open. Undefined in sample data, which keeps none of it.
   const lib: import("./library-rows").Lib | undefined = !isLive || pane || !(page === "library" || projectPage || settingsUp) ? undefined : {
     machines: (store as any).machineStores?.() ?? [{ id: null, name: "This computer", local: true, store, down: liveOffline }],
     projects: (snap.projects as { id: string; name: string; archived?: boolean }[]).filter((p) => !p.archived), archived: archivedProjects,
-    chats: chats as any, skills: skillsApi, stamp: schedStamp, bump: () => setSchedStamp((n) => n + 1),
+    chats: chats as any, chatsIn: liveReady && chatsIn !== false, skills: skillsApi, stamp: schedStamp, bump: () => setSchedStamp((n) => n + 1),
     openProject: openProjectPage, openChat: (id) => { setSettingsOpen(false); setSettingsAt(null); store.setFocus("chat"); handleSelectThread(id) },
-    newChat: (id) => void newChatFor(id), startChat: (id, text) => void newChatFor(id).then((chat) => { if (chat) { addText(text, chat); typeIn(composerBox) } }), newProject: () => { projectFor.current = null; setNewProject(true) }, archive: (p) => void archiveProject(p, true),
+    newChat: (id) => void newChatFor(id), startChat: (id, text) => void newChatFor(id).then((chat) => { if (chat) { addText(text, chat); typeIn(composerBox) } }), sendIdea, newProject: () => { projectFor.current = null; setNewProject(true) }, archive: (p) => void archiveProject(p, true),
     macroForm: setMacroEdit, schedForm: (id, editing) => setSched({ id, start: "", editing }), runMacro: (p, m, chat) => void runMacroIn(p, m, chat),
   }
   // Bento's Omakase: a New chat on that agent (the saved New chats defaults), its prompt sent as the chat box

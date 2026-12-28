@@ -171,7 +171,7 @@ export function createProjectPages({ home, workspace, db, memory, notes, records
     unseed: safe(() => { for (const project of memory.unseed()) touch(project); }),
     dropped: safe((project) => { left.add(project); memory.dropProject(project); dirty.delete(project); touch(null); }),
     // The user's change to a line: { error }, or {}.
-    setLine(id, words) { const out = memory.setLine(id, words); if (out.error) return out; safe(settled)(out.stale); safe(touch)(out.project); return {}; },
+    setLine(id, words, to) { const out = memory.setLine(id, words, to); if (out.error) return out; safe(settled)(out.stale); safe(touch)(out.project); if (to) safe(touch)(to); return {}; },
     // An idea the user typed. { error }, or {}.
     addIdea(project, words) { const out = memory.addIdea(project, words); if (out.error) return out; safe(touch)(project); return {}; },
     // The user's change to a learned rule: the reason it was refused, or null. Files of its project follow.
