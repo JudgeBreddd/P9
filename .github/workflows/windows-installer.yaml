@@ -7,7 +7,8 @@
 # A release (AU3): its tag comes last, as a nightly's does, since GitHub's releases feed lists a bare tag too.
 #   1. Make a draft release with the tag's name and a full commit as its target, and no tag:
 #      gh release create v0.1.9 --draft --target <40-character commit> --title v0.1.9 --notes-file <file>
-#   2. Run this by hand (Actions -> Installers -> Run workflow) with that tag. It builds the draft's commit.
+#   2. Run this by hand (Actions -> Installers -> Run workflow) with that tag, from a branch whose newest commit is that one.
+#      It builds the commit it starts on, and stops at once when the draft targets another.
 #   3. When the run is green, publish the draft (gh release edit v0.1.9 --draft=false). GitHub makes the tag then, on that
 #      commit, and no build starts.
 # It attaches the installers, their .blockmap and SHA256SUMS-x64, -arm64 and -linux-x64, and only then the update feeds
@@ -29,7 +30,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: Tag name of the draft release to build and attach the installers to (its target a full commit, its tag not made yet). Empty runs the check on the chosen branch
+        description: Tag name of the draft release to build and attach the installers to (its target the chosen branch's newest commit, its tag not made yet). Empty runs the check on the chosen branch
         required: false
         default: ''
       version:
@@ -69,34 +70,25 @@ permissions:
   contents: read
 
 jobs:
-  # The commit every job below builds: the nightly's, a release's (its draft's target, as its tag does not exist yet), or the
-  # chosen branch's for a check run.
+  # Every job builds the nightly's commit or the one this run started on, never one looked up. For a release this first checks,
+  # before an hour of builds, that its draft targets that commit and its tag does not exist yet.
   source:
     runs-on: ubuntu-26.04
     timeout-minutes: 5
     permissions:
       contents: write
-    outputs:
-      ref: ${{ steps.source.outputs.ref }}
     steps:
-      - name: The commit to build
-        id: source
+      - name: The release is a draft of this commit, with no tag yet
+        if: inputs.tag != '' && inputs.ref == ''
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ inputs.tag }}
-          REF: ${{ inputs.ref }}
         run: |
-          ref=${REF:-$GITHUB_SHA}
-          if [ -n "$TAG" ] && [ -z "$REF" ]; then
-            state=$(gh release view "$TAG" -R "$GITHUB_REPOSITORY" --json isDraft,targetCommitish -q '"\(.isDraft) \(.targetCommitish)"') || { echo "::error::Make a draft release for $TAG first, with a full commit as its target, then run this again"; exit 1; }
-            ref=${state#* }
-            if [ "${state%% *}" != true ]; then echo "::error::$TAG is already public, and its files are never replaced: release a new version"; exit 1; fi
-            if ! [[ $ref =~ ^[0-9a-f]{40}$ ]]; then echo "::error::Draft $TAG targets $ref, which can move: gh release edit $TAG --target <40-character commit>, then run this again"; exit 1; fi
-            tagged=$(gh api "repos/$GITHUB_REPOSITORY/git/matching-refs/tags/$TAG" -q ".[] | select(.ref == \"refs/tags/$TAG\") | .ref")
-            if [ -n "$tagged" ]; then echo "::error::The tag $TAG already exists, and apps see it before its files: delete the tag (publishing the draft makes it), then run this again"; exit 1; fi
-          fi
-          echo "Building $ref"
-          echo "ref=$ref" >> "$GITHUB_OUTPUT"
+          state=$(gh release view "$TAG" -R "$GITHUB_REPOSITORY" --json isDraft,targetCommitish -q '"\(.isDraft) \(.targetCommitish)"') || { echo "::error::Make a draft release for $TAG first, with $GITHUB_SHA as its target, then run this again"; exit 1; }
+          if [ "${state%% *}" != true ]; then echo "::error::$TAG is already public, and its files are never replaced: release a new version"; exit 1; fi
+          if [ "${state#* }" != "$GITHUB_SHA" ]; then echo "::error::Draft $TAG targets ${state#* }, and this run builds $GITHUB_SHA: run this from a branch whose newest commit is the draft's, or move the draft (gh release edit $TAG --target $GITHUB_SHA), then run this again"; exit 1; fi
+          tagged=$(gh api "repos/$GITHUB_REPOSITORY/git/matching-refs/tags/$TAG" -q ".[] | select(.ref == \"refs/tags/$TAG\") | .ref")
+          if [ -n "$tagged" ]; then echo "::error::The tag $TAG already exists, and apps see it before its files: delete the tag (publishing the draft makes it), then run this again"; exit 1; fi
 
   installer:
     needs: source
@@ -120,7 +112,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
-          ref: ${{ needs.source.outputs.ref }}
+          ref: ${{ inputs.ref || github.sha }}
       - uses: pnpm/action-setup@v6
       - uses: actions/setup-node@v7
         with:
@@ -1151,7 +1143,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
-          ref: ${{ needs.source.outputs.ref }}
+          ref: ${{ inputs.ref || github.sha }}
       - uses: pnpm/action-setup@v6
       - uses: actions/setup-node@v7
         with:
@@ -1273,7 +1265,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
-          ref: ${{ needs.source.outputs.ref }}
+          ref: ${{ inputs.ref || github.sha }}
       - uses: pnpm/action-setup@v6
       - uses: actions/setup-node@v7
         with:
@@ -1334,7 +1326,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
-          ref: ${{ needs.source.outputs.ref }}
+          ref: ${{ inputs.ref || github.sha }}
           persist-credentials: false
       - uses: actions/setup-node@v7
         with:
@@ -1378,7 +1370,7 @@ jobs:
       - name: Attach the Windows and Linux files
         env:
           GH_TOKEN: ${{ github.token }}
-          REF: ${{ needs.source.outputs.ref }}
+          REF: ${{ inputs.ref || github.sha }}
         run: |
           if [ "$(gh release view "$TAG" --json isDraft,targetCommitish -q '"\(.isDraft) \(.targetCommitish)"')" != "true $REF" ]; then echo "::error::$TAG is not a draft of $REF: files go on this build's own draft only, never onto a public release or another build's draft"; exit 1; fi
           # --clobber deletes before it uploads: a file already there with the same checksum is left alone, so a rerun for a
@@ -1393,7 +1385,7 @@ jobs:
       - name: Attach the Mac files and the update feeds
         env:
           GH_TOKEN: ${{ github.token }}
-          REF: ${{ needs.source.outputs.ref }}
+          REF: ${{ inputs.ref || github.sha }}
         run: |
           if [ "$(gh release view "$TAG" --json isDraft,targetCommitish -q '"\(.isDraft) \(.targetCommitish)"')" != "true $REF" ]; then echo "::error::$TAG is not a draft of $REF: files go on this build's own draft only, never onto a public release or another build's draft"; exit 1; fi
           mapfile -t files < out/macs

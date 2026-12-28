@@ -54,5 +54,5 @@ The one place for these rules. Workflow and script comments say only what their 
   then asks it for an update file that is not there. The publish step pushes the tag right before the release goes public; a
   failed nightly leaves only its draft, which holds its number.
 - **A stable release's tag comes last too.** Make a draft release with a full commit as its target and no tag, run Installers by
-  hand with the tag's name, and publish the draft when that run is green: GitHub makes the tag then, and no build starts. Never
+  hand with the tag's name from a branch whose newest commit is that one, and publish the draft when that run is green: GitHub makes the tag then, and no build starts. Never
   push a `v*` tag yourself on main's code. A branch cut before this change (`release/0.1`) still has its own older workflow, which a tag push starts.

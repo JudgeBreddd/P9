@@ -218,7 +218,8 @@ test('a nightly\'s tag is made only in the publish step, and every build takes m
   assert.match(yaml, /\n  installers:\n(?: {4}.*\n)*? {6}ref: \$\{\{ needs\.gate\.outputs\.head \}\}\n/);
   const builds = await readFile(path.join(root, '.github/workflows/windows-installer.yaml'), 'utf8');
   const refs = [...builds.matchAll(/uses: actions\/checkout@.*\n {8}with:\n(?: {10}.*\n)*? {10}ref: (.*)/g)].map(m => m[1]);
-  assert.deepEqual(refs, Array(4).fill('${{ needs.source.outputs.ref }}'), 'Windows, AppImage, Mac and feed');
+  assert.deepEqual(refs, Array(4).fill('${{ inputs.ref || github.sha }}'), 'Windows, AppImage, Mac and feed');
+  assert.equal(builds.split('          REF: ${{ inputs.ref || github.sha }}\n').length, 3, 'both uploads check for the commit that was built');
   for (const job of ['installer', 'appimage', 'mac']) assert.match(builds, new RegExp(`\\n  ${job}:\\n    needs: source\\n`), job);
   assert.match(builds, /\n  feed:\n    needs: \[source, installer, appimage, mac\]\n/);
 });
@@ -231,24 +232,26 @@ test('publishing a stable release starts no build: nothing runs the installers b
   for (const file of await readdir(dir)) assert.doesNotMatch(on(await readFile(path.join(dir, file), 'utf8')), /^ +(tags|release|create):/m, file);
 });
 
-test('a release builds its draft\'s commit, and only while it is a draft on a full commit with no tag yet', async () => {
-  const [block] = runBlocks(await readFile(path.join(root, '.github/workflows/windows-installer.yaml'), 'utf8'), 'Building $ref');
+test('a release build starts only for a draft of the commit it runs on, with no tag yet', async () => {
+  const yaml = await readFile(path.join(root, '.github/workflows/windows-installer.yaml'), 'utf8');
+  const [block] = runBlocks(yaml, 'Make a draft release for');
+  // A check run has no release, and a nightly brings its commit: its publish may have left the tag.
+  assert.match(yaml, /with no tag yet\n        if: inputs\.tag != '' && inputs\.ref == ''\n/);
   const go = async env => {
     const dir = await mkdtemp(path.join(os.tmpdir(), 'release-source-'));
     try {
       await fakeGh(dir);
-      const { code = 0, stdout } = await run('bash', ['-e', '-o', 'pipefail', '-c', block], { cwd: dir, env: { ...process.env, PATH: `${dir}:${process.env.PATH}`, TAG: 'v1.0.0', REF: '', GITHUB_SHA: old,
-        GITHUB_REPOSITORY: 'o/r', GITHUB_OUTPUT: path.join(dir, 'output'), DRAFT: 'true', TARGET: head, TAG_REF: '', ...env } }).catch(error => error);
-      return [code, /^ref=(.*)$/m.exec(await readFile(path.join(dir, 'output'), 'utf8').catch(() => ''))?.[1] ?? /::error::(.*)/.exec(stdout)?.[1]];
+      const { code = 0, stdout } = await run('bash', ['-e', '-o', 'pipefail', '-c', block], { cwd: dir, env: { ...process.env, PATH: `${dir}:${process.env.PATH}`, TAG: 'v1.0.0', GITHUB_SHA: head,
+        GITHUB_REPOSITORY: 'o/r', DRAFT: 'true', TARGET: head, TAG_REF: '', ...env } }).catch(error => error);
+      return [code, /::error::(.*)/.exec(stdout)?.[1] ?? ''];
     } finally { await rm(dir, { recursive: true, force: true }); }
   };
-  assert.deepEqual(await go({}), [0, head], 'the draft\'s target, not the branch the run was started from');
-  assert.deepEqual(await go({ TAG: '' }), [0, old], 'a check run builds its branch');
-  assert.deepEqual(await go({ REF: head, DRAFT: 'false', TAG_REF: 'refs/tags/v1.0.0' }), [0, head], 'a nightly brings its commit: its publish may have left the tag');
-  const refused = async (env, why) => { const [code, said] = await go(env); assert.equal(code, 1); assert.match(said ?? '', why); };
+  assert.deepEqual(await go({}), [0, '']);
+  const refused = async (env, why) => { const [code, said] = await go(env); assert.equal(code, 1); assert.match(said, why); };
   await refused({ DRAFT: 'missing' }, /Make a draft release for v1\.0\.0 first/);
   await refused({ DRAFT: 'false' }, /already public/);
-  await refused({ TARGET: 'main' }, /targets main, which can move/);
+  await refused({ TARGET: 'main' }, /targets main, and this run builds/);
+  await refused({ TARGET: old }, new RegExp(`targets ${old}, and this run builds ${head}`));
   await refused({ TAG_REF: 'refs/tags/v1.0.0' }, /The tag v1\.0\.0 already exists/);
   await refused({ TAG_REF: 'unreadable' }, /^$/);
 });
