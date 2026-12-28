@@ -424,6 +424,30 @@ test('/next desktop: Settings > Notices: a refused, thrown or hung first read sa
 // The unused-chats check on a real daemon: checks the window missed and the save's own each get one quiet line in the bell,
 // never a toast, and none is said again after a reload. Main's p9:chat handler is wrapped so a live page can be skipped
 // (a catch-up then reads the checks), the read can fail once, or answer as an older P9 (a count, no ids).
+test('/next desktop: words typed in a chat never sent to are still in its box when it is opened from Archived after the unused-chats check and a reload', { timeout: 120000 }, async (t) => {
+  const instance = await daemon(t, undefined, false, async () => ({ args: ['--acp-override', fake] }));
+  const { DatabaseSync } = await import('node:sqlite');
+  const db = new DatabaseSync(path.join(instance.directory, '.local', 'state', 'p9-foundation', 'p9.db'), { timeout: 5000 });
+  t.after(() => db.close());
+  const empty = (await call(instance, '/chat', 'POST', { provider: 'claude' })).conversation;
+  const { page } = await open(t, instance);
+  const box = page.locator('[data-slot="chat-dock"] textarea').first(), group = page.locator('[data-slot="sidebar-archived-group"]');
+  await box.waitFor(); await box.fill('half a thought');
+  await sleep(1000); // kept a moment after typing
+  const used = (await call(instance, '/chat', 'POST', { provider: 'claude' })).conversation;
+  await call(instance, `/chat/${used}/prompt`, 'POST', { text: 'hello' });
+  db.prepare('UPDATE events SET at = at - ? WHERE conversation = ?').run(100 * 3600_000, empty);
+  db.prepare('UPDATE conversations SET created = created - ? WHERE id = ?').run(100 * 3600_000, empty);
+  assert.equal((await call(instance, '/auto-archive', 'POST', { hours: 48 })).archived, 1);
+  db.prepare("UPDATE conversations SET state = 'stopped' WHERE id = ?").run(empty); // as one whose agent was started and stopped
+  await page.reload();
+  await page.locator('[data-slot="sidebar-thread-card"][data-active="true"]').waitFor();
+  assert.notEqual(await box.inputValue(), 'half a thought', 'the archived chat was opened by itself');
+  await group.getByRole('button', { name: /^Archived/ }).click();
+  await group.locator('[data-slot="sidebar-thread"]').click();
+  await page.waitForFunction(() => document.querySelector('[data-slot="chat-dock"] textarea')?.value === 'half a thought', null, { timeout: 10000 });
+});
+
 test('/next desktop: Settings > Chats: Archive unused chats after is read from P9 and saved; each check is one bell line, no toast, none twice; a skipped page, a failed read or an older P9 counts each chat once', { timeout: 180000 }, async (t) => {
   const instance = await daemon(t, undefined, false, async () => ({ args: ['--acp-override', fake] }));
   const { DatabaseSync } = await import('node:sqlite');
