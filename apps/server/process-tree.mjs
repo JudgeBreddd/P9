@@ -183,14 +183,19 @@ async function scopeCap(tree) {
 // A process in a chat's scope that its agent no longer owns: one whose parent is outside the scope (a `nohup` or `setsid`
 // job whose shell exited is handed to the user manager), other than the scope's first process (the agent, whose parent is
 // P9 or, after an update kept it, the user manager). Its pid, or null. Stopping the chat stops the scope, so that job ends
-// with it (idle-stop.mjs). dir: the scope's cgroup folder; proc: /proc (a test passes its own).
-export function scopeJob(dir, proc = '/proc') {
+// with it (idle-stop.mjs). dir: the scope's cgroup folder; proc: /proc (a test passes its own). within: only a job started
+// in the last that many ms counts; one whose age cannot be read counts too.
+export function scopeJob(dir, proc = '/proc', within = Infinity) {
   let pids = [];
   try { pids = readFileSync(path.join(dir, 'cgroup.procs'), 'utf8').split('\n').filter(Boolean); } catch { return null; }
   const procs = new Map(pids.map((pid) => [Number(pid), procStat(Number(pid), proc)]).filter(([, p]) => p && p.state !== 'Z'));
   // The first process by start time; a child started in the same clock tick has its parent in the scope anyway.
   const first = Math.min(...[...procs.values()].map((p) => Number(p.start)));
-  for (const [pid, p] of procs) if (Number(p.start) !== first && !procs.has(p.ppid)) return pid;
+  let up = NaN;
+  try { up = Number(readFileSync(path.join(proc, 'uptime'), 'utf8').split(' ')[0]) * 1000; } catch { /* no age: every job counts */ }
+  // A start time is in ticks since boot, which Linux always gives as 100 a second.
+  // ponytail: a container that shows its own uptime (LXC) makes a job look younger than it is, so it counts for longer, never shorter.
+  for (const [pid, p] of procs) if (Number(p.start) !== first && !procs.has(p.ppid) && !(up - Number(p.start) * 10 > within)) return pid;
   return null;
 }
 

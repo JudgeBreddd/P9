@@ -1509,6 +1509,19 @@ test('operation IDs older than a week are refused after a restart, never run aga
   console.log('PASS operation expiry: an 8-day-old ID got 409 operation-expired after restart; still one conversation');
 });
 
+test('O816: "Archive unused chats after" keeps a chat whose agent left a job running', { skip: !userBus && 'no systemd user bus' }, async (t) => {
+  const instance = await start(t, { XDG_RUNTIME_DIR: process.env.XDG_RUNTIME_DIR, DBUS_SESSION_BUS_ADDRESS: process.env.DBUS_SESSION_BUS_ADDRESS });
+  const ids = [await create(instance), await create(instance)];
+  for (const [i, text] of ['leave-job', 'hello'].entries()) {
+    await call(instance, `/chat/${ids[i]}/prompt`, 'POST', { text });
+    await until(instance, (e) => e.conversation === ids[i] && e.type === 'turn-end');
+  }
+  const db = new DatabaseSync(path.join(instance.directory, '.local', 'state', 'p9-foundation', 'p9.db'), { timeout: 5000 }); t.after(() => db.close());
+  for (const id of ids) { db.prepare('UPDATE events SET at = at - ? WHERE conversation = ?').run(100 * 3600_000, id); db.prepare('UPDATE conversations SET created = created - ? WHERE id = ?').run(100 * 3600_000, id); }
+  await call(instance, '/auto-archive', 'POST', { hours: 48 });
+  assert.deepEqual(ids.map((id) => db.prepare('SELECT archived FROM conversations WHERE id = ?').get(id).archived), [0, 1], 'the job holds its chat; the other goes');
+});
+
 test('daemon shutdown with a long poll open stops the agent scope and exits cleanly inside 2 s', { skip: !userBus && 'no systemd user bus' }, async (t) => {
   const instance = await start(t, { XDG_RUNTIME_DIR: process.env.XDG_RUNTIME_DIR, DBUS_SESSION_BUS_ADDRESS: process.env.DBUS_SESSION_BUS_ADDRESS });
   const id = await create(instance);

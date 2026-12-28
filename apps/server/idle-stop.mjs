@@ -65,6 +65,11 @@ export function subagentAtWork(session, now = Date.now(), home = process.env.P9_
 // Work of a chat's own that its session does not list: a Claude subagent, or a job its agent left running in its scope.
 export const ownWork = (c, session, job, now) => !!(SUBAGENT_FILES[c.provider] && subagentAtWork(session, now)) || !!job(c.id);
 
+// How long such a job keeps an unused chat in the list (auto-archive.mjs), from the job's start: a week, as long as P9 waits
+// at most for a usage limit's reset (limit-resume.mjs LONGEST). It must be longer than the usual 24 to 72 hours a chat sits
+// unused, since a job starts before its chat's last use; a dev server left behind stops holding its chat after it.
+export const JOB_HOLD = 7 * 24 * 3600_000;
+
 export const STOP_MINUTES = [0, 61, 120, 240, 1440]; // 0: never. The choices Settings offers.
 
 // The ids it began stopping.
@@ -76,8 +81,8 @@ export const RECENT = 10 * 60_000; // a chat used this recently is one the user 
 // Where the chats' scopes sit: p9.slice under the user manager. A daemon started outside that manager (an ssh or tty login,
 // a CI runner) still has it start them there, so the slice is found from the uid when not from the daemon's own cgroup.
 export const chatSlice = (own = findCgroup(), managed = hasUserManager()) => own.slice ?? (managed ? path.join(managerDir(), SLICE) : null);
-// job(id): a job left running in that chat's scope; a test passes its own.
-export const scopeJobOf = (chat, slice = chatSlice, proc = '/proc') => { let dir; return (id) => { const unit = chat.scopeOf?.(id); if (!unit) return false; dir ??= slice() ?? ''; return !!dir && scopeJob(path.join(dir, unit + '.scope'), proc) != null; }; };
+// job(id): a job left running in that chat's scope, started within the last so many ms; a test passes its own.
+export const scopeJobOf = (chat, slice = chatSlice, proc = '/proc', within = Infinity) => { let dir; return (id) => { const unit = chat.scopeOf?.(id); if (!unit) return false; dir ??= slice() ?? ''; return !!dir && scopeJob(path.join(dir, unit + '.scope'), proc, within) != null; }; };
 // except: a chat that stays. stop(id, by): what is done with each; the memory guard also asks only for the names.
 export function idleStop({ chat, db, now = Date.now(), only, oldest, list, job = scopeJobOf(chat), except = null, stop = chat.stopIdle, kept = () => false }) {
   const minutes = oldest ? 0 : chat.stopAfter();

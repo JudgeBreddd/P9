@@ -517,6 +517,9 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
     (SELECT at FROM events WHERE conversation = ?1 AND type IN (${RAISE.map((t) => `'${t}'`).join(', ')}) AND (type <> 'error' OR (json_valid(data) AND data ->> '$.ends' = 1)) AND (type <> 'ask' OR (json_valid(data) AND data ->> '$.state' = 'open')) ORDER BY cursor DESC LIMIT 1) AS raised,
     EXISTS (SELECT 1 FROM events WHERE conversation = ?1 AND type = 'renamed') AS named,
     EXISTS (SELECT 1 FROM events a WHERE ${openAsk('?1')}) AS waiting`);
+  // A message still to be sent: no unheld took it back. Resume's ('resumed') and a note P9 keeps ('noted') left the queue but still go.
+  const stillHeld = db.prepare("SELECT 1 FROM events h WHERE h.conversation = ? AND h.type = 'held' AND json_valid(h.data) AND NOT EXISTS (SELECT 1 FROM events u WHERE u.conversation = h.conversation AND u.type = 'unheld' AND u.cursor > h.cursor"
+    + " AND json_valid(u.data) AND u.data ->> '$.id' = h.data ->> '$.id' AND u.data ->> '$.why' NOT IN ('resumed', 'noted')) LIMIT 1");
   const archivedOnce = db.prepare("SELECT 1 FROM events WHERE conversation = ? AND type = 'archived' LIMIT 1"); // read only for a chat never sent to: it has few events
   const turnAtStmt = db.prepare(`SELECT COALESCE(
       (SELECT at FROM events WHERE conversation = ?1 AND type = 'user' AND cursor > e.n ORDER BY cursor LIMIT 1),
@@ -5723,8 +5726,8 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
     },
     // Not use of the chat, but the idle stop counts its minutes from here: a keep-warm message, or its agent started or taken back.
     warmedAt: (id) => db.prepare("SELECT at FROM events WHERE conversation = ? AND type IN ('warm', 'config', 'mode', 'resumed', 'connected') ORDER BY cursor DESC LIMIT 1").get(id)?.at,
-    // What a chat never sent to still holds that P9 knows of: a Quick note, or a file uploaded for a message not sent.
-    holdsUnsent: (id) => { const dir = ownFolder(attachDir, id); return !!ledger.quickNote(id).text.trim() || !!dir && readdirSync(dir).length > 0; },
+    // What a chat never sent to still holds that P9 knows of: a Quick note, a file uploaded for a message not sent, or a message waiting.
+    holdsUnsent: (id) => { const dir = ownFolder(attachDir, id); return !!ledger.quickNote(id).text.trim() || !!dir && readdirSync(dir).length > 0 || !!stillHeld.get(id); },
     // Only a running chat still idle by row state too (a prompt sets 'turn' before its first await).
     idleStuck: (id) => idleFailed.has(id) && row(id)?.state === 'cleanup-failed', // an idle stop that did not end: its next message ends it and starts the chat
     stopIdle: (id, by) => { if (!['idle', 'running'].includes(row(id)?.state)) return null; idling.add(id); const p = stopConversation(id, { quiet: true, by }).finally(() => { idling.delete(id); const r = row(id); if (r?.state === 'cleanup-failed') idleFailed.add(id); else if (r?.archived) dropTmp(id); }); p.catch(() => {}); return p; },
