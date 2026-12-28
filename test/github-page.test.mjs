@@ -173,6 +173,8 @@ const releaseNotes = [
   '',
   'See the [upgrade checklist](../docs/upgrade.md).',
   '',
+  '<p>See the <a href="../docs/&lt;overview&gt;.md">archived checklist</a>.</p>',
+  '',
   '```py',
   'def retries():',
   '    return 3',
@@ -299,6 +301,14 @@ test('the GitHub page: Needs me first over every linked repository, main\'s line
       } };
     }, given);
     await page.addInitScript(() => {
+      // Older template serializers left angle brackets in attribute values as written.
+      const html = Object.getOwnPropertyDescriptor(Element.prototype, 'innerHTML');
+      Object.defineProperty(HTMLTemplateElement.prototype, 'innerHTML', {
+        ...html,
+        get() {
+          return html.get.call(this).replace(/ title="[^"]*"/g, value => value.replaceAll('&lt;', '<').replaceAll('&gt;', '>'));
+        },
+      });
       Object.defineProperty(navigator, 'clipboard', { value: { writeText: async (text) => { window.copiedCode = text; } } });
     });
     const colours = Promise.withResolvers();
@@ -435,9 +445,12 @@ test('the GitHub page: Needs me first over every linked repository, main\'s line
     ]);
     await api.locator('summary').click();
     assert.deepEqual(await details.locator('sup, sub, strike').allTextContents(), ['6', '2', 'Old limit']);
-    const fallbackLink = details.locator('span[title="../docs/upgrade.md"]');
-    assert.equal(await fallbackLink.textContent(), 'upgrade checklist');
-    assert.equal(await details.getByRole('link', { name: 'upgrade checklist' }).count(), 0);
+    const refused = details.locator('span').filter({ hasText: /^(upgrade|archived) checklist$/ });
+    assert.deepEqual(await refused.evaluateAll(labels => labels.map(label => [label.textContent, label.getAttributeNames()])), [
+      ['upgrade checklist', []], ['archived checklist', []],
+    ]);
+    assert.equal(await details.getByRole('link', { name: /^(upgrade|archived) checklist$/ }).count(), 0);
+    assert.equal(await details.locator('b[style], [title*="overview"]').count(), 0);
     const compatibility = overview.locator('details[open]').filter({ has: page.getByText('Compatibility', { exact: true }) });
     assert.match(await compatibility.innerText(), /Works on existing installations/);
     await details.getByRole('button', { name: 'Copy', exact: true }).click();

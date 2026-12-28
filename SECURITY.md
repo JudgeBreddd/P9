@@ -3034,8 +3034,8 @@ answers whichever screen the window loaded (https or http only).
   details, summaries and links in an inert template, and unwraps supported containers. Formatting includes
   subscript, superscript and strikethrough. Comments and image
   sources are dropped, and images become alt text. Source attributes used for behavior are validated web link
-  destinations, ordered list starts, table alignment and the boolean disclosure `open` attribute. Other link
-  destinations appear in a text label tooltip. The browser parses the serialized output again,
+  destinations, ordered list starts, table alignment and the boolean disclosure `open` attribute. A link outside the web URL policy
+  shows only its text. The browser parses the serialized output again,
   including app-generated link and code controls. Links use the same http(s) check and opening flow as chat
   links. The shared Markdown view escapes raw HTML for GitHub comments, chat replies, artifacts, plans and previews.
 - **Pull request artifacts.** `GET /chat/:id/github/:number/artifacts` (desktop and phone) reads what GitHub holds beside a

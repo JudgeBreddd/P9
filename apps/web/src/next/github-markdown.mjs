@@ -68,11 +68,8 @@ function appendClean(parent, node, codeMarker, depth = 0) {
     if (['left', 'center', 'right'].includes(align)) fresh.setAttribute('align', align);
   }
   if (tag !== 'a') return;
+  if (!url) return;
   fresh.className = 'link';
-  if (!url) {
-    if (href !== null) fresh.title = href;
-    return;
-  }
   fresh.href = url.href;
   fresh.target = '_blank';
   fresh.rel = 'noopener noreferrer';
