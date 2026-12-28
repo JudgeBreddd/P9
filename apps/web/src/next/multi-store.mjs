@@ -136,18 +136,20 @@ export function createMultiStore(primaryStore, catalog, { sendCap, preload, usag
   const waited = new Map();
   let waitTimer = null;
   const countWaits = () => {
+    // Worked out at each count, not kept from the first: a machine answers, or another begins to wait, while the timer runs.
     const ids = catalog.list().filter((m) => !m.local && !secondaries.has(m.id) && !wereLost.has(m.id) && tried(m)).map((m) => m.id);
     for (const id of waited.keys()) if (!ids.includes(id)) waited.delete(id);
-    if (!ids.length || stopped) { clearInterval(waitTimer); waitTimer = null; return; }
+    if (!ids.length || stopped) { clearInterval(waitTimer); waitTimer = null; return ids; }
     waitTimer ??= setInterval(() => {
       const counts = !globalThis.document?.hidden && answers(primaryStore);
       let lost = false;
-      for (const id of ids) {
+      for (const id of countWaits()) {
         waited.set(id, counts ? (waited.get(id) ?? 0) + 1 : 0);
         if (waited.get(id) >= GRACE) { wereLost.add(id); lost = true; }
       }
       if (lost) { countWaits(); emit(); }
     }, 1000);
+    return ids;
   };
   // Start a live store for each newly connected peer machine; stop stores for removed or outdated peers, and for one that
   // does not answer once that is said.

@@ -227,6 +227,39 @@ test('a linked machine that stops answering is down at once, keeps its store unt
   assert.deepEqual([on(), !!made[1].stopped], [['offline', false, false, true, true], true]);
 });
 
+test('linked machines with no answer yet are each counted on their own: one that answers is not lost, one that begins to wait later is', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'setInterval', 'Date'], now: Date.now() });
+  const advance = async (s) => { for (let i = 0; i < s * 2; i++) { t.mock.timers.tick(500); await new Promise((resolve) => setImmediate(resolve)); } };
+  const store = (name) => { const st = { start: () => st, stop() {}, subscribe: () => () => {}, allOpenAsks: () => [], selectChat: () => true, setOthers() {}, heardAt: () => Date.now(),
+    getState: () => ({ chats: [], activeChatId: null, projects: [], archivedProjects: [], openAsks: [], live: { ready: true, offline: false } }) }; return st; };
+  const first = 'https://first.tailnet.ts.net', second = 'https://second.tailnet.ts.net';
+  // One that is off does not refuse: each call to it hangs for 20 s, then fails.
+  const open = (addresses, on) => {
+    const catalog = createMachineCatalog({ primaryChat: async () => ({ status: 200, body: { id: 'desk', name: 'Desk', protocol: 1 } }), storage: memStorage(),
+      transportFor: ({ address }) => async () => on.has(address) ? { status: 200, body: { id: address, name: address, protocol: 1 } } : new Promise((resolve) => setTimeout(resolve, 20_000, { status: 503 })) });
+    for (const address of addresses) catalog.addMachine({ address });
+    const multi = createMultiStore(store('desk'), catalog, { createStore: () => store('peer') });
+    catalog.start();
+    // [lost in Library, lost in the machine menu], for each linked machine in turn.
+    // Read once, at the end: then this page is closed.
+    return { catalog, lost: () => { const menu = multi.getState().machines.filter((m) => !m.local); const said = multi.machineStores().filter((m) => !m.local).map((m, i) => [!!m.lost, !!menu[i].lost]); multi.stop(); return said; } };
+  };
+  const yes = [true, true], no = [false, false], said = {};
+  const a = open([first, second], new Set([first]));
+  await advance(60);
+  said['the first answers, the second never does'] = a.lost();
+  const b = open([first], new Set());
+  await advance(5); b.catalog.addMachine({ address: second });
+  await advance(40);
+  said['both are off, the second added 5 s later'] = b.lost();
+  const on = new Set(), c = open([first], on);
+  await advance(5); c.catalog.addMachine({ address: second });
+  await advance(5); on.add(first);
+  await advance(40);
+  said['the same, and the first answers after all'] = c.lost();
+  assert.deepEqual(said, { 'the first answers, the second never does': [no, yes], 'both are off, the second added 5 s later': [yes, yes], 'the same, and the first answers after all': [no, yes] });
+});
+
 test('what an update would lose is asked of every machine, whichever one the open chat is on', async (t) => {
   t.mock.timers.enable({ apis: ['setTimeout'] });
   const edits = { desk: false, peer: false };
@@ -477,9 +510,13 @@ test('/next UI: two real daemons show mono machine icons on sidebar rows, Asks f
   const TOO_OLD = 'Codex 0.150.0 is too old for P9, which needs 0.180.0 or newer.';
   const tooOld = (r) => ({ ...r, body: { ...r.body, ...(Array.isArray(r.body?.events) && { events: r.body.events.map((e) => e.type === 'user' && e.data?.text === TOO_OLD ? { ...e, type: 'error', data: { message: TOO_OLD } } : e) }) } });
   const wire = async (page) => {
-  await page.exposeFunction('__p9Primary', (action, payload) => { record(action, payload); return tA(action, payload); });
+  await page.clock.install();
+  // The live poll is held 100 ms, not 8 s: `until` moves the page's clock on faster than the daemons'.
+  const brief = (payload) => payload?.wait ? { ...payload, wait: Math.min(payload.wait, 100) } : payload;
+  await page.exposeFunction('__p9Primary', (action, payload) => { record(action, payload); return tA(action, brief(payload)); });
   await page.exposeFunction('__p9Peer', (address, action, payload) => {
     record(action, payload);
+    payload = brief(payload);
     if (address === 'https://laptop.tailnet.ts.net') return wire.laptopGone ? { status: 503, body: { error: 'daemon-unavailable' } } : tB(action, payload).then(tooOld);
     if (address === 'https://old.tailnet.ts.net' && action === 'machine') return { status: 404, body: { error: 'not-found' } };
     return { status: 503, body: { error: 'daemon-unavailable' } };
@@ -646,8 +683,10 @@ test('/next UI: two real daemons show mono machine icons on sidebar rows, Asks f
   const emptyOn = async (call, before) => { let made = []; for (let i = 0; i < 50 && made.length !== 1; i++) { made = (await listed(call)).filter((id) => !before.includes(id)); if (made.length !== 1) await page.waitForTimeout(200); } return made; };
   const dock = page.locator('[data-slot="chat-dock"]'), chip = dock.locator('[data-slot="machine-chip"]'), box = dock.locator('textarea').first();
   const choice = (pg, name) => pg.getByRole('menuitemradio', { name });
+  // The page's clock moved on, a second at a time, until this is so: P9 waits 30 s before it says a machine is offline.
+  const until = async (pg, what, so) => { for (let i = 0; i < 90; i++) { if (await so()) return; await pg.clock.runFor(1000); await pg.waitForTimeout(40); } assert.fail('not in 90 s: ' + what); };
   // A machine that does not answer reads "Connecting…" until its tries run out; the rows are read only after that.
-  const unreachable = (pg) => choice(pg, 'Attic Box').filter({ hasText: 'Offline' }).waitFor({ timeout: 30000 });
+  const unreachable = (pg) => until(pg, 'Attic Box Offline', () => choice(pg, 'Attic Box').filter({ hasText: 'Offline' }).isVisible());
   await showChat();
   await chip.waitFor({ timeout: 15000 });
   assert.deepEqual([await chip.evaluate((el) => el.tagName), (await chip.innerText()).trim()], ['SPAN', 'Home Server'], 'a started chat only says where it runs');
@@ -743,12 +782,11 @@ test('/next UI: two real daemons show mono machine icons on sidebar rows, Asks f
   // The laptop stops answering after the list said it was connected: the chip says so, it cannot be picked, and New chat
   // starts on this page's own machine. Once it answers again it can be picked.
   wire.laptopGone = true;
-  const laptopSays = (words, off) => page.waitForFunction(([words, off]) => { const el = [...document.querySelectorAll('[role="menuitemradio"]')].find((x) => x.textContent.includes('Work Laptop'));
-    return el && el.innerText.replace(/\s+/g, ' ').trim() === words && el.hasAttribute('data-disabled') === off; }, [words, off], { timeout: 60000 }); // Offline is said after 30 s
-  await laptopSays('Work Laptop Offline', true);
+  const laptopSays = async (words, off) => { const row = choice(page, 'Work Laptop'); return await row.isVisible() && await row.evaluate((el, [words, off]) => el.innerText.replace(/\s+/g, ' ').trim() === words && el.hasAttribute('data-disabled') === off, [words, off]); };
+  await until(page, 'Work Laptop Offline', () => laptopSays('Work Laptop Offline', true));
   // Past its failed checks P9 gives the laptop up and its chats leave the list: the chip and its menu stay, and say the same.
-  await rowLaptop.waitFor({ state: 'detached', timeout: 45000 });
-  await laptopSays('Work Laptop Offline', true);
+  await until(page, 'its chats gone', async () => !await rowLaptop.count());
+  assert.ok(await laptopSays('Work Laptop Offline', true));
   assert.equal((await chip.innerText()).trim(), 'Home Server');
   await shots(page, 'machine-chip-menu-offline');
   await page.keyboard.press('Escape');
@@ -758,7 +796,7 @@ test('/next UI: two real daemons show mono machine icons on sidebar rows, Asks f
   wire.laptopGone = false;
   assert.deepEqual(await listed(tB), goneB);
   await chip.click();
-  await laptopSays('Work Laptop', false);
+  await until(page, 'Work Laptop back', () => laptopSays('Work Laptop', false));
   await page.keyboard.press('Escape');
 
   // The same chip on a phone: on the new-chat screen, inside the box's row, with a menu that fits the screen.
