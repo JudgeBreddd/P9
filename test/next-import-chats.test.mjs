@@ -60,7 +60,7 @@ test('the words', () => {
   assert.equal(broughtText({ chats: 0, failed: 0, projects: 0 }), 'Nothing new.');
   assert.equal(broughtText({ chats: 0, failed: 3 }), '3 chats could not be copied; try again in Settings > General.');
   assert.equal(outsideText([{ chats: 40 }, { chats: 1 }, { chats: 1 }]), "42 chats are from 3 folders P9 can't open yet.");
-  assert.equal(usedText(1), "1 chat moved to the folder's project."); assert.equal(usedText(0), 'No chats were waiting for that folder.');
+  assert.equal(usedText(1, 'garden'), '1 chat moved to the project garden.'); assert.equal(usedText(0), 'No chats were waiting for that folder.');
   assert.equal(leftText({ automated: 1187, here: 4, short: 1 }), 'Left out: 1,187 automated runs, 1 chat with one message.'); assert.equal(leftText({ here: 4 }), '');
 });
 
@@ -186,7 +186,7 @@ test('Not now, on a phone too, is asked once; nothing to bring in and the open s
   await part(phone.page).scrollIntoViewIfNeeded(); await shot(phone.page, 'import-settings-phone');
   await part(phone.page).getByRole('button', { name: 'Use this folder' }).click(); await dialog(phone.page).getByRole('button', { name: 'Use this folder' }).waitFor(); await shot(phone.page, 'use-folder-ask-phone');
   await dialog(phone.page).getByRole('button', { name: 'Use this folder' }).click();
-  await part(phone.page).getByText("3 chats moved to the folder's project.").waitFor({ timeout: 15000 });
+  await part(phone.page).getByText("3 chats moved to the project garden.").waitFor({ timeout: 15000 });
 });
 
 test('Settings checks for newer chats and reuses an approved outside project', { timeout: 180000 }, async (t) => {
@@ -226,10 +226,14 @@ test('Use this folder makes the project and moves the waiting chats in; its page
   await dialog(page).getByRole('button', { name: 'Cancel' }).click(); await dialog(page).waitFor({ state: 'detached' });
   assert.equal(await garden(), undefined); assert.equal((await m.state()).outside.length, 1, 'Cancel saves nothing'); assert.equal(calls.includes('allowProjectFolder'), false);
   await press.click(); await dialog(page).getByRole('button', { name: 'Use this folder' }).click();
-  await part(page).getByText("3 chats moved to the folder's project.").waitFor({ timeout: 15000 });
+  await part(page).getByText("3 chats moved to the project garden.").waitFor({ timeout: 15000 });
   assert.equal(await part(page).locator('[data-slot="import-outside"]').count(), 0, 'nothing waits');
   const made = await garden(); assert.deepEqual([made.outside, made.chats, (await m.state()).imported], ['allowed', 3, 6]);
+  
+  assert.equal(await page.locator('[data-slot="toast"]:not([data-ending-style])').filter({ hasText: "P9 can't open yet" }).count(), 0, 'the notice that they wait is gone');
   await shot(page, 'use-folder-done'); await page.keyboard.press('Escape');
+  await page.locator('[data-slot="bell"]').click(); await page.locator('[data-slot="notification-center"]').waitFor();
+  assert.equal(await page.locator('[data-slot="center-notice"]').filter({ hasText: "P9 can't open yet" }).count(), 0, 'nor kept'); await page.keyboard.press('Escape');
 
   const box = page.getByPlaceholder('Search chats and projects...'), chat = page.getByRole('option').filter({ hasText: 'Plan bed 1' }).first();
   await until('search knows it', async () => { await box.fill(''); await box.fill('Plan bed'); await page.waitForTimeout(700); return await chat.count() > 0; });
@@ -242,6 +246,9 @@ test('Use this folder makes the project and moves the waiting chats in; its page
   await line.getByRole('button', { name: 'Cancel' }).click(); await line.getByRole('button', { name: 'Take it back…' }).click();
   await line.getByRole('button', { name: 'Take it back', exact: true }).click();
   await card.getByText('Folder not allowed').waitFor(); assert.equal((await garden()).outside, 'taken'); await shot(page, 'folder-taken');
+  await page.locator('[data-slot="project-page"]').getByRole('button', { name: 'New chat' }).click();
+  await page.getByText("This project's folder is not allowed: it was taken back. Allow it again on the project's page to start a chat.").first().waitFor(); await shot(page, 'folder-new-chat');
+  assert.equal((await garden()).chats, 3, 'no chat was made'); await crumb.click(); await card.getByText('Folder not allowed').waitFor();
   await card.getByRole('button', { name: 'Allow again' }).click(); await dialog(page).getByRole('button', { name: 'Cancel' }).click(); await dialog(page).waitFor({ state: 'detached' });
   assert.equal((await garden()).outside, 'taken', 'Cancel gives nothing');
   await card.getByRole('button', { name: 'Allow again' }).click(); await shot(page, 'folder-allow-again'); await dialog(page).getByRole('button', { name: 'Use this folder' }).click();

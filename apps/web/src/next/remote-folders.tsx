@@ -108,7 +108,7 @@ export default function RemoteFolders({ pick }: { pick: FolderPick | null }) {
     <Dialog open={!!pick} onOpenChange={(open) => { if (!open) pick?.done(undefined) }}>
       <DialogContent data-slot="remote-folders" showCloseButton={false} className={review ? "sm:max-w-lg border-2! border-destructive" : "sm:max-w-lg"}>
         {warning ? <>
-          <DialogTitle className="wrap-anywhere text-destructive">{warning.title}</DialogTitle>
+          <DialogTitle className="wrap-anywhere leading-normal text-destructive">{warning.title}</DialogTitle>
           <DialogDescription className="whitespace-pre-line">{[warning.body, warning.volume, warning.risk, pick?.exact && note].filter(Boolean).join("\n\n")}</DialogDescription>
           <DialogFooter>
             <Button type="button" variant="outline" autoFocus onClick={() => pick?.done(undefined)}>Cancel</Button>

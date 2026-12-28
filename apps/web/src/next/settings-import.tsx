@@ -4,9 +4,10 @@ import * as React from "react"
 import { Button } from "@/components/ui/button"
 import { settle, type Import } from "./import-ask"
 import { plural } from "../plural.mjs"
-import { broughtText, leftText, outsideText, USE, usedText, useNote } from "./import-words.mjs"
+import { broughtText, leftText, outsideText, USE, usedText, useNote, WAITS } from "./import-words.mjs"
 import { ownCall, ownChat } from "./phone-chat.mjs"
 import type { FolderPick } from "./remote-folders"
+import { notices } from "./say"
 import { Row } from "./settings"
 
 const RemoteFolders = React.lazy(() => import("./remote-folders"))
@@ -24,6 +25,8 @@ export default function EarlierChats() {
   const gone = React.useRef(false)
   const watch = () => settle(() => gone.current, setNow).then((end) => { if (!gone.current && !end) setBad("P9 did not answer; try again in a moment."); return end })
   React.useEffect(() => { gone.current = false; if (ownChat()) void watch(); return () => { gone.current = true } }, []) // eslint-disable-line react-hooks/exhaustive-deps
+  const none = !!now && !now.running && !now.outside.length
+  React.useEffect(() => { if (none) notices.forget(WAITS) }, [none])
   if (!ownChat()) return null
   const begin = async (what: "bring" | "remove") => {
     setAsking(false); setBad(""); setUsed("")
@@ -45,7 +48,7 @@ export default function EarlierChats() {
       const r: any = await ownCall("importChats", { folder: o.folder }).catch(() => null)
       if (gone.current) return
       setChecking(false)
-      if (r?.status === 200) { setNow(r.body); setUsed(usedText(r.body.used.chats)) } else setBad("P9 could not use that folder; try again in a moment.")
+      if (r?.status === 200) { setNow(r.body); setUsed(usedText(r.body.used.chats, r.body.used.name)) } else setBad("P9 could not use that folder; try again in a moment.")
     } })
   if (!now) return bad ? <p role="status" className="py-2 text-xs text-destructive">Earlier chats: {bad}</p> : null
   const running = now.running ?? null, ended = running ? null : now.ended
@@ -66,7 +69,7 @@ export default function EarlierChats() {
         <div data-slot="import-outside" className="pb-2 text-xs">
           <p><b className="font-medium">{outsideText(now.outside)}</b>{" "}
             <Button variant="link" size="xs" className="h-auto p-0" aria-expanded={folders} onClick={() => setFolders((on) => !on)}>{folders ? "Hide folders" : "Show folders"}</Button></p>
-          <p className="text-muted-foreground">They are in P9 and in search, with no project. {USE} puts them in one.</p>
+          <p className="text-muted-foreground">They are in P9 and in search, with no project. To give them one, press {USE}.</p>
           {folders && <ul className="mt-1 flex flex-col gap-1">{now.outside.map((o) => (
             <li key={o.folder} className="flex flex-wrap items-center gap-x-3 gap-y-1"><span className="min-w-0 flex-1 basis-48 font-mono break-all">{o.folder}</span><span className="shrink-0 text-muted-foreground">{plural(o.chats, "chat")}</span>
               <Button variant="outline" size="xs" className="pointer-coarse:h-11" disabled={checking} aria-label={`${USE}: ${o.folder}`} onClick={() => use(o)}>{USE}</Button></li>

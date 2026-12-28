@@ -213,7 +213,7 @@ test('"Use this folder" makes one project and moves the waiting chats in, once; 
   const pref = (key) => JSON.parse(s.all('SELECT value FROM prefs WHERE key = ?', key)[0].value);
   assert.deepEqual([pref('fork:' + plain).start, pref('fork:' + plain).history, pref('imported:' + plain).shut], [folder, undefined, undefined], 'its first message goes on from the original');
   const twice = await s.chat.importRun.use(target);
-  assert.deepEqual([twice.status, twice.body.used], [200, { project: project.id, chats: 0 }]);
+  assert.deepEqual([twice.status, twice.body.used], [200, { project: project.id, name: project.name, chats: 0 }]);
   assert.equal((await s.chat.projects.list()).projects.length, 2); assert.equal(s.all('SELECT count(*) AS n FROM conversations')[0].n, before, 'nothing is brought in again');
   assert.deepEqual((await s.imports.bring()).chats, 0);
   // Taken back, a chat that has not begun is refused, never started in the workspace instead.
@@ -233,7 +233,7 @@ test('"Use this folder" on an older project with no saved identity asks the user
   assert.equal(JSON.parse(fs.readFileSync(file, 'utf8')).work.identity, undefined, 'and nothing is saved without a press');
   const swapped = await s.chat.importRun.use({ ...target, identity: '1:1' });
   assert.equal(swapped.status, 400, 'a folder replaced since the question');
-  assert.deepEqual((await s.chat.importRun.use(target)).body.used, { project: project.id, chats: 1 });
+  assert.deepEqual((await s.chat.importRun.use(target)).body.used, { project: project.id, name: project.name, chats: 1 });
   assert.equal(JSON.parse(fs.readFileSync(file, 'utf8')).work.identity, target.identity);
   await s.imports.remove();
   assert.equal((await s.chat.projects.list()).projects.length, 1, 'the user\'s own project stays');

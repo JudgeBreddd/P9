@@ -170,6 +170,7 @@ test('project folder: taken back, its open chats stop and nothing starts there, 
   const refusedNow = async (why) => {
     assert.deepEqual(await turn(instance, mine).then(({ sent }) => [sent.status, sent.body.error]), [409, 'folder-unavailable'], why);
     await no(make(instance, undefined, { project: id }), why + ', a new chat');
+    assert.match((await make(instance, undefined, { project: id })).body.detail, /not allowed: it was taken back/, 'and says why');
     assert.equal((await call(instance, '/files/list?' + new URLSearchParams({ project: id, path: '' }))).status >= 400, true, why + ', its files');
     const line = (await call(instance, `/chat/${mine}/folder`)).body;
     assert.deepEqual([line.folderToConfirm, line.folderProject], [one, id], why);

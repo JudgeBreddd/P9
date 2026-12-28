@@ -174,7 +174,7 @@ export function createImportChats({ db, ledger, projects, workspace, home, apart
       put.run('imported:' + id, JSON.stringify(rest));
       chats += 1;
     }
-    return { status: 200, project, chats };
+    return { status: 200, project, name: made.project.name, chats };
   }
 
   // A chat the user has not touched since: no event after the copy but what P9 writes by itself, nothing set on it and no

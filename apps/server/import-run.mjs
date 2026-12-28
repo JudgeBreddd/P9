@@ -58,7 +58,7 @@ export function createImportRun({ db, load, stopping, done, tell = () => {}, now
       try { out = await (await load()).use(target); } finally { running = null; }
       if (out.status !== 200) return { status: out.status, body: { error: out.error } };
       done();
-      return { status: 200, body: { ...state(), used: { project: out.project, chats: out.chats } } };
+      return { status: 200, body: { ...state(), used: { project: out.project, name: out.name, chats: out.chats } } };
     },
     // Opened, by the user: listed from now on like any chat, in every window (tell).
     opened(id) {

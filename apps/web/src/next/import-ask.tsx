@@ -43,7 +43,7 @@ export default function ImportAsk() {
   const bring = async () => {
     setFound(null)
     const said = await bringIn(() => ownCall("importChats", { do: "bring" }).catch(() => null), () => settle(() => false))
-    if (said) say({ kind: "Earlier chats", txt: said[0], level: said[1] })
+    if (said) say({ kind: "Earlier chats", txt: said[0], level: said[1], key: said[2] || undefined })
   }
   if (!found || setup) return null
   return (
