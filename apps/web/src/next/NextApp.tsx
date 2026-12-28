@@ -1383,8 +1383,8 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
   const anyCard = showFiles || showArtifacts || showAsks || showWorkspace || !!preview
   const hasRightPanel = cardsOpen && floatStack && anyCard
   const clearCards = !pane && floatStack && hasRightPanel && !splitShown
-  // The plan windows are read only while the card's usage section is drawn, floating or in the drawer (watchUsage).
-  const usageShown = cardsOpen && showWorkspace && !cardHidden.includes("usage")
+  // The plan windows are read only while the card's usage section is drawn, floating or in the drawer, and not behind a phone's Chats list (watchUsage).
+  const usageShown = cardsOpen && !navOpen && showWorkspace && !cardHidden.includes("usage")
   React.useEffect(() => (usageShown ? store.watchUsage?.() : undefined), [usageShown, store])
   // Every control opens and closes the cards through these two, so the drawer and the floating stack never disagree
   const openCards = () => {

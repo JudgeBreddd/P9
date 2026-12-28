@@ -37,7 +37,8 @@ const GIT_LINE = { 'not-a-repo': 'No git repository', 'git-missing': 'Git is not
 
 // Each agent's last row that named a window, by the read it came from: what the card draws. A read that fails, or answers
 // with no row for an agent, leaves its last one (a row carries its own reset times), and another machine's card on the
-// same read starts with them. Only signed out takes a row away.
+// same read starts with them. Only signed out takes a row away: after an account change the old account's figures stay
+// until the new one's first figures arrive (an answer names no account).
 const planRows = new WeakMap();
 
 // call: the store's bridge call; usage: window.p9.usage; chat: id -> the chat now (a read replaces the object);

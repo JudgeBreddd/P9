@@ -9,6 +9,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createLiveStore, toMessages, ago, quoteContext, nearestAt } from '../apps/web/src/next/live-store.mjs';
 import { liveCard } from '../apps/web/src/next/live-card.mjs';
+import { phoneUsage } from '../apps/web/src/next/phone-chat.mjs';
 import { createSeededFakeStore } from '../apps/web/src/next/demo-store.mjs';
 import { lastModels, lastPickers, listsAt, listState, listDef, listMark } from '../apps/web/src/model-lists.mjs';
 import { startMode, LOOSEST } from '../apps/web/src/security.mjs';
@@ -226,6 +227,9 @@ test('live card: the plan lines stay through a failed or empty read, a hidden wi
   const chat = { id: 'a', loaded: true, agent: 'claude', folder: '/w', events: [] };
   const make = () => liveCard({ call: async () => ({ status: 503, body: {} }), usage, chat: () => chat, emit() {}, later });
   const had = Object.getOwnPropertyDescriptor(globalThis, 'document'), page = Object.assign(new EventTarget(), { hidden: false });
+  let shownBy = 0; const add = page.addEventListener, drop = page.removeEventListener; // who waits for the page to be shown again
+  page.addEventListener = (type, fn) => { if (type === 'visibilitychange') shownBy++; add.call(page, type, fn); };
+  page.removeEventListener = (type, fn) => { if (type === 'visibilitychange') shownBy--; drop.call(page, type, fn); };
   Object.defineProperty(globalThis, 'document', { value: page, configurable: true, writable: true });
   const card = make(), lines = (c = card) => c.view(chat).usage.windows.map(w => w.label + ' ' + w.usedPercent);
   t.after(() => { if (had) Object.defineProperty(globalThis, 'document', had); else delete globalThis.document; });
@@ -251,7 +255,35 @@ test('live card: the plan lines stay through a failed or empty read, a hidden wi
   answer = { status: 200, body: { limits: { claude: null, signedOut: ['claude'] } } };
   card.usage(); await tick();
   assert.deepEqual(lines(), []);
-  card.stop(); far.stop();
+  assert.equal(shownBy, 1);
+  card.stop();
+  assert.equal(shownBy, 0, 'a stopped card leaves no listener behind');
+  far.stop();
+});
+
+// A phone whose network changed can have a read that never answers: it is given up, so the lines stay and the next read comes.
+test('live card: a phone\'s plan read that never answers is given up: the lines stay and the next read comes', async (t) => {
+  const tick = () => new Promise(r => setTimeout(r, 0)), limits = { claude: { fiveHour: { usedPercent: 40, resetsAt: Date.now() + 9e6 } }, signedOut: [] };
+  const giveUp = new AbortController(), waits = []; let hang = false, reads = 0;
+  t.mock.method(AbortSignal, 'timeout', ms => { waits.push(ms); return giveUp.signal; });
+  t.mock.method(globalThis, 'fetch', async (url, { signal }) => {
+    assert.equal(url, '/usage'); reads++;
+    if (hang) return new Promise((_, no) => signal?.addEventListener('abort', () => no(signal.reason)));
+    return Response.json({ limits });
+  });
+  const chat = { id: 'a', loaded: true, agent: 'claude', folder: '/w', events: [] };
+  const card = liveCard({ call: async () => ({ status: 503, body: {} }), usage: phoneUsage, chat: () => chat, emit() {}, later: () => 1 });
+  t.after(() => card.stop());
+  const lines = () => card.view(chat).usage.windows.map(w => w.label + ' ' + w.usedPercent);
+  card.watch(); await waitFor(() => lines().length, 'the first read');
+  hang = true; card.usage(); await tick();
+  card.usage(); await tick();
+  assert.equal(reads, 2, 'one read at a time');
+  hang = false; limits.claude.fiveHour.usedPercent = 55; giveUp.abort();
+  assert.deepEqual(lines(), ['5h 40']);
+  await waitFor(() => lines()[0] === '5h 55', 'the next read');
+  assert.equal(reads, 3);
+  assert.ok(waits.length === 3 && waits.every(ms => ms > 0 && ms <= 60000), 'every read has a limit: ' + waits);
 });
 
 // Checks still running on an open chat's PR are read again every 30 s; the read due while another chat was open

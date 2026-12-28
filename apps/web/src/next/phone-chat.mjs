@@ -41,14 +41,14 @@ export function toLogin() {
 // One request from a phone's /next to this origin (or a peer machine's baseUrl): a write carries the CSRF token and an
 // operation ID (op, else a new one), a 401 signs in again on the primary origin. Cross-origin writes never fall back to
 // the primary origin's CSRF token and require a peer-scoped csrf getter. Answers { status, body }; no answer at all is 503.
-/** @param {string} method @param {string} path @param {unknown} [body] @param {{ fetch?: typeof globalThis.fetch, csrf?: typeof csrfToken, toLogin?: typeof toLogin, op?: string, baseUrl?: string }} [o] */
-export async function phoneRequest(method, path, body, { fetch = globalThis.fetch, csrf, toLogin: leave = toLogin, op, baseUrl = '' } = {}) {
+/** @param {string} method @param {string} path @param {unknown} [body] @param {{ fetch?: typeof globalThis.fetch, csrf?: typeof csrfToken, toLogin?: typeof toLogin, op?: string, baseUrl?: string, signal?: AbortSignal }} [o] */
+export async function phoneRequest(method, path, body, { fetch = globalThis.fetch, csrf, toLogin: leave = toLogin, op, baseUrl = '', signal } = {}) {
   const write = method !== 'GET', token = write ? (csrf ? csrf() : baseUrl ? '' : csrfToken()) : '';
   // A reopened phone with no token left signs in again for a fresh one, as the phone page does.
   if (write && !token) { if (!baseUrl) leave(); return { status: 401, body: { error: 'login-required' } }; }
   let response, answer;
   try {
-    response = await fetch(baseUrl + path, { method, cache: 'no-store', ...(baseUrl && { credentials: 'include' }), body: body === undefined ? undefined : JSON.stringify(body),
+    response = await fetch(baseUrl + path, { method, signal, cache: 'no-store', ...(baseUrl && { credentials: 'include' }), body: body === undefined ? undefined : JSON.stringify(body),
       headers: { ...(write && { 'x-p9-csrf': token, 'x-p9-op': op ?? crypto.randomUUID() }), ...(body !== undefined && { 'content-type': 'application/json' }) } });
     // Only a body that is not JSON is an empty answer; a connection lost while reading it is no answer at all.
     answer = await response.json().catch((error) => { if (error instanceof SyntaxError) return {}; throw error; });
@@ -63,7 +63,8 @@ export async function phoneRequest(method, path, body, { fetch = globalThis.fetc
 }
 
 // The plan windows for a phone's card: the read its Usage tab makes, in the place of the desktop bridge's usage().
-export const phoneUsage = () => phoneRequest('GET', '/usage');
+// One that never answers (the network changed) fails after 20 s, so the card's next read comes.
+export const phoneUsage = () => phoneRequest('GET', '/usage', undefined, { signal: AbortSignal.timeout(20000) });
 
 // The daemon this page belongs to, for a Settings page: the window's bridge, else the phone's own; null in neither.
 export const ownChat = () => { const p9 = /** @type {any} */ (globalThis).p9; return p9?.chat ? p9.chat.bind(p9) : document.querySelector('meta[name="p9-remote"]') ? phoneChat() : null; };

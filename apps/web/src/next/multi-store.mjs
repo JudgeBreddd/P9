@@ -56,7 +56,6 @@ export function createMultiStore(primaryStore, catalog, { sendCap, preload, usag
       if (!storeFor(now)?.selectChat(open)) activeOwner = was;
       state = getState();
     }
-    followUsage();
     for (const fn of listeners) fn(state);
   };
 
@@ -74,15 +73,6 @@ export function createMultiStore(primaryStore, catalog, { sendCap, preload, usag
   };
 
   const ownerStore = () => storeFor(activeOwner) ?? primaryStore;
-  // The card's plan usage is the open chat's, so while a card shows it the watch is on that chat's store and moves with it:
-  // left on the store open when the card was, another machine's chat had no lines until the section was switched off and on.
-  let usageWatchers = 0, usageStore = null, usageOff = null;
-  const followUsage = () => {
-    const st = usageWatchers ? ownerStore() : null;
-    if (st === usageStore) return;
-    usageOff?.();
-    usageStore = st; usageOff = st?.watchUsage?.() ?? null;
-  };
   // The list says connected from its last check; a machine whose own store has since stopped hearing from it is down.
   const down = (id) => !!storeFor(id)?.getState(false).live?.offline;
   // The machines that can take a new chat now: connected, not on hold, and still answering. The one rule for New chat,
@@ -386,11 +376,9 @@ export function createMultiStore(primaryStore, catalog, { sendCap, preload, usag
       emit();
       return res;
     },
-    watchUsage() {
-      usageWatchers++; followUsage();
-      let on = true;
-      return () => { if (on) { on = false; usageWatchers--; followUsage(); } };
-    },
+    // The plan windows are this page's own P9's, so its own store reads them, whichever machine's chat is open; a linked
+    // chat's card draws the same rows (live-card.mjs planRows). Its store reads none: they would grey out its agents.
+    watchUsage: () => primaryStore.watchUsage?.(),
     setSelectedProject(projectId) {
       const res = primaryStore.setSelectedProject?.(projectId);
       emit();
