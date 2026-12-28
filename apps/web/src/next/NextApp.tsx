@@ -117,7 +117,7 @@ import { SpaceArt } from "./space-art"
 const AskBlock = lazy(() => import("./ask-block"), "AskBlock")
 const PhoneUpdates = lazy(() => import("./server-update"), "UpdatesButton")
 const InlineVisual = lazy(() => import("./visual"))
-import { beforeLogin, cantKeep, openTab, phoneChat, phoneRequest, shownChat } from "./phone-chat.mjs"
+import { beforeLogin, cantKeep, openTab, phoneChat, phoneRequest, phoneUsage, shownChat } from "./phone-chat.mjs"
 import { askDrafts, useCantKeep } from "./cant-keep"
 import { holdPlace, showTop } from "./hold-place.mjs"
 import { atEnd, blank, columnHeight, follow, gap, movedUp as movedUpFrom, readAt, restTop, trim } from "./stick.mjs"
@@ -668,10 +668,10 @@ const CARD_STORAGE_KEY = "p9-next-workspace-card"
 const offAtFirst = (id: CardSection) => id === "note"
 // The switcher's own list (focus-switcher.tsx is pinned), for dropping the modes switched off in Settings.
 const FOCUS_ITEMS: FocusItem[] = [{ id: "chat", label: "Chat", shortcut: keyText("Ctrl 1") }, { id: "dev", label: "Dev", shortcut: keyText("Ctrl 2") }, { id: "bento", label: "Bento", shortcut: keyText("Ctrl 3") }]
-// A phone's /next (the daemon marks the page it serves one; no desktop bridge): the daemon refuses a phone the
-// plan windows, so that section leaves its card and its checklist; Dev is the desktop's screen.
+// A phone's /next (the daemon marks the page it serves one; no desktop bridge): Dev is the desktop's
+// screen, so that section leaves its card and its checklist.
 const onPhone = () => !(window as { p9?: { chat?: unknown } }).p9?.chat && !!document.querySelector('meta[name="p9-remote"]')
-const PHONE_OFF: CardSection[] = ["usage", "dev"]
+const PHONE_OFF: CardSection[] = ["dev"]
 // The phone's bottom nav, in order; a tab other than Chat is a footer page.
 const PHONE_TABS: { id: "chat" | "usage" | "library" | "files" | "terminal" | "bento"; label: string; Icon: React.ComponentType }[] = [
   { id: "chat", label: "Chat", Icon: MessageSquareIcon },
@@ -740,7 +740,7 @@ const PAGE_COPY: Record<Exclude<FooterPage, "usage" | "github" | "library" | "fi
 function makeStore(demo?: Store): Store {
   const fake = demo ?? createFakeStore()
   if ((window as { p9?: { chat?: unknown } }).p9?.chat) return createLiveStore(fake).start()
-  return document.querySelector('meta[name="p9-remote"]') ? createLiveStore(fake, phoneChat()).start() : fake
+  return document.querySelector('meta[name="p9-remote"]') ? createLiveStore(fake, phoneChat(), undefined, undefined, phoneUsage).start() : fake
 }
 
 type Store = ReturnType<typeof createFakeStore>
@@ -772,7 +772,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
     let multi: { stop?: () => void } | null = null
     import("./multi-store.mjs").then(({ attachMultiMachine }) => {
       if (dead) return
-      multi = attachMultiMachine(store, primaryChat, { isDesktop: !!p9?.chat, machineChat: p9?.machineChat, desktopMachine: (entry: { local?: boolean; name: string }) => {
+      multi = attachMultiMachine(store, primaryChat, { isDesktop: !!p9?.chat, usage: p9?.chat ? undefined : phoneUsage, machineChat: p9?.machineChat, desktopMachine: (entry: { local?: boolean; name: string }) => {
         const m = noticeMachine.current ?? null
         return { count: m ? remoteHosts({ ...m, hosts: Object.keys(m.names ?? {}) }).length + Number(!noLocal()) : 0, name: displayMachineName(entry, m) }
       }, named: () => !p9?.server || noticeMachine.current !== undefined })
@@ -1383,8 +1383,8 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
   const anyCard = showFiles || showArtifacts || showAsks || showWorkspace || !!preview
   const hasRightPanel = cardsOpen && floatStack && anyCard
   const clearCards = !pane && floatStack && hasRightPanel && !splitShown
-  // The plan windows are read only while the card's usage section is drawn, floating or in the drawer (watchUsage).
-  const usageShown = cardsOpen && showWorkspace && !cardHidden.includes("usage") && !isPhone
+  // The plan windows are read only while the card's usage section is drawn, floating or in the drawer, and not behind a phone's Chats list (watchUsage).
+  const usageShown = cardsOpen && !navOpen && showWorkspace && !cardHidden.includes("usage")
   React.useEffect(() => (usageShown ? store.watchUsage?.() : undefined), [usageShown, store])
   // Every control opens and closes the cards through these two, so the drawer and the floating stack never disagree
   const openCards = () => {

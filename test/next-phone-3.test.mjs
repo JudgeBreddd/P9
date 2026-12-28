@@ -430,6 +430,28 @@ test('a phone\'s /next keeps the words when the file cannot be stored, and does 
   assert.deepEqual(errors, []);
 });
 
+test('a phone\'s card reads the plan each minute while it shows, and not behind the Chats list', { timeout: 120000 }, async (t) => {
+  const { page, errors } = await phoneWithChat(t, 'next-usage-list');
+  let reads = 0;
+  await page.route(/\/usage$/, (route) => { reads++; return route.fulfill({ json: { state: 'ok', contexts: [], limits: { claude: { fiveHour: { usedPercent: 40, resetsAt: Date.now() + 9e6 } } } } }); });
+  await page.clock.install();
+  await page.reload();
+  await page.getByText('echo:hello from the desk', { exact: true }).waitFor({ timeout: 30000 });
+  await page.getByRole('button', { name: 'Open workspace panels', exact: true }).click();
+  await page.locator('[data-slot="workspace-panel"] [data-slot="usage-pace"]').getByText('5h').first().waitFor({ timeout: 15000 });
+  const minute = async () => { const was = reads; await page.clock.fastForward('01:01'); await page.waitForTimeout(500); return reads - was; };
+  assert.equal(await minute(), 1, 'the card shows it');
+  await page.goBack();
+  const list = page.getByRole('dialog', { name: 'Chats' });
+  await list.waitFor({ timeout: 10000 });
+  assert.equal(await minute(), 0, 'the Chats list is over the card');
+  assert.equal(await minute(), 0);
+  await list.getByText('Claude', { exact: true }).first().click();
+  await list.waitFor({ state: 'detached', timeout: 10000 });
+  assert.equal(await minute(), 1, 'the card shows again');
+  assert.deepEqual(errors, []);
+});
+
 test('a phone\'s /next Back on a chat opens the Chats list; Back from the list leaves', { timeout: 120000 }, async (t) => {
   const { page, errors } = await phoneWithChat(t, 'next-back-list');
   const drawer = page.getByRole('dialog', { name: 'Chats' });

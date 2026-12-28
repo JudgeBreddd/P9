@@ -25,7 +25,7 @@ export function attachMultiMachine(primaryStore, primaryChat, transportOrOpts) {
     const list = res?.status === 200 && (opts.isDesktop ? res.body?.links : res.body?.peers);
     return Array.isArray(list) ? list.some((m) => m?.machineId === id) : null;
   };
-  return createMultiStore(primaryStore, catalog, { linked, desktopMachine: opts.desktopMachine, named: () => read && (opts.named?.() ?? true) });
+  return createMultiStore(primaryStore, catalog, { usage: opts.usage, linked, desktopMachine: opts.desktopMachine, named: () => read && (opts.named?.() ?? true) });
 }
 
 const STORE_HOOKS = ['onPutBack', 'onReplaced', 'onAskInputs', 'onOpenPreview', 'onPickRemote'];
@@ -376,6 +376,9 @@ export function createMultiStore(primaryStore, catalog, { sendCap, preload, usag
       emit();
       return res;
     },
+    // The plan windows are this page's own P9's, so its own store reads them, whichever machine's chat is open; a linked
+    // chat's card draws the same rows (live-card.mjs planRows). Its store reads none: they would grey out its agents.
+    watchUsage: () => primaryStore.watchUsage?.(),
     setSelectedProject(projectId) {
       const res = primaryStore.setSelectedProject?.(projectId);
       emit();
