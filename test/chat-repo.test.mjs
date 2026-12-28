@@ -7,8 +7,9 @@ import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import { DatabaseSync } from 'node:sqlite';
 import path from 'node:path';
 import { once } from 'node:events';
+import { pathToFileURL } from 'node:url';
 import { restart } from './helpers.mjs';
-import { start, call, until, events, rows } from './delegate-helpers.mjs';
+import { start, call, until, events, rows, pause } from './delegate-helpers.mjs';
 
 const said = (conversation, prefix) => (event) => event.conversation === conversation && event.type === 'update'
   && event.data.sessionUpdate === 'agent_message_chunk' && event.data.content.text?.startsWith(prefix);
@@ -72,20 +73,38 @@ test('git repository folder: set before the first message, the agent is given it
   assert.equal(db.prepare('SELECT value FROM prefs WHERE key = ?').get('repo:' + chat), undefined);
 });
 
-test('git repository folder: changed while the chat is stopped, the resumed agent is told with the next message that reaches it, once', { timeout: 180000 }, async (t) => {
-  let instance = await start(t);
-  for (const name of ['main', 'one', 'two', 'forks', 'main/forks']) await mkdir(path.join(instance.workspace, name)); // forks: the stand-in can fork a session
-  const dir = (name) => path.join(instance.workspace, name), prefs = (work) => { const db = new DatabaseSync(path.join(instance.directory, '.local/state/p9-foundation/p9.db'), { timeout: 5000 }); try { return work(db); } finally { db.close(); } };
-  const at = {}, stop = (id) => call(instance, `/chat/${id}/stop`, 'POST', {});
-  const open = async (provider = 'claude') => (await call(instance, '/chat', 'POST', { provider, folder: 'main' })).body.conversation;
-  const set = async (id, folder) => assert.equal((await call(instance, `/chat/${id}/repo`, 'POST', { folder })).status, 200);
-  const send = async (id, text) => { assert.equal((await call(instance, `/chat/${id}/prompt`, 'POST', { text })).status, 202); const r = await until(instance, (e) => e.conversation === id && (e.type === 'turn-end' || e.type === 'error' && e.data.ends), at[id]); at[id] = r.cursor; };
-  // The repository line of the note this message carried: a folder, 'own' for the working folder, or null.
-  const told = async (id) => {
-    const from = at[id] ?? 0; await send(id, 'tmp');
-    const { note } = JSON.parse((await events(instance, id)).find((e) => e.cursor > from && said(id, 'tmp:')(e)).data.content.text.slice(4));
-    return /git repository is its working folder again\./.test(note) ? 'own' : /git repository is (.+?), not its working folder/.exec(note)?.[1] ?? null;
+// Chats in main/ with the folders one, two and three beside it, and what each message told the agent about the repository.
+async function repoKit(t) {
+  const instance = await start(t), kit = { instance }, at = {};
+  for (const name of ['main', 'one', 'two', 'three', 'forks', 'main/forks']) await mkdir(path.join(instance.workspace, name)); // forks: the stand-in can fork a session
+  const post = (id, route, body = {}) => call(kit.instance, `/chat/${id}/${route}`, 'POST', body);
+  const dir = (name) => path.join(instance.workspace, name), stop = (id) => post(id, 'stop');
+  const open = async (provider = 'claude') => (await call(kit.instance, '/chat', 'POST', { provider, folder: 'main' })).body.conversation;
+  const set = async (id, folder) => assert.equal((await post(id, 'repo', { folder })).status, 200);
+  const ended = async (id) => { const r = await until(kit.instance, (e) => e.conversation === id && (e.type === 'turn-end' || e.type === 'error' && e.data.ends), at[id]); at[id] = r.cursor; return r.hit; };
+  const send = async (id, text) => { assert.equal((await post(id, 'prompt', { text })).status, 202); return ended(id); };
+  const replies = async (id) => (await events(kit.instance, id)).filter(said(id, 'tmp:'));
+  // What the agent got with this message: its system prompt, and the note in front of the message.
+  const got = async (id) => { const from = at[id] ?? 0; await send(id, 'tmp'); return JSON.parse((await replies(id)).find((e) => e.cursor > from).data.content.text.slice(4)); };
+  // The repository a text names: a folder, 'own' for the working folder, 'away <folder>' for one that cannot be reached, or null.
+  const named = (text) => {
+    if (/git repository is its working folder again\./.test(text)) return 'own';
+    const away = /git repository is (.+?), but that folder cannot be reached now: do not run/.exec(text)?.[1];
+    return away ? 'away ' + away : /git repository is (.+?), not its working folder/.exec(text)?.[1] ?? null;
   };
+  const told = async (id) => named((await got(id)).note);
+  const fork = async (id, reply) => {
+    const made = (await post(id, 'fork', { at: reply })).body.conversation;
+    at[made] = (await events(kit.instance, made)).at(-1).cursor;
+    return made;
+  };
+  return Object.assign(kit, { post, dir, stop, open, set, ended, send, replies, got, named, told, fork });
+}
+
+test('git repository folder: changed while the chat is stopped, the resumed agent is told with the next message that reaches it, once', { timeout: 180000 }, async (t) => {
+  const kit = await repoKit(t), { dir, stop, open, set, send, told } = kit;
+  let instance = kit.instance;
+  const prefs = (work) => { const db = new DatabaseSync(path.join(instance.directory, '.local/state/p9-foundation/p9.db'), { timeout: 5000 }); try { return work(db); } finally { db.close(); } };
 
   const chat = await open();
   await set(chat, 'one');
@@ -114,19 +133,16 @@ test('git repository folder: changed while the chat is stopped, the resumed agen
   await set(chat, null); await set(old, 'two');
   prefs((db) => { for (const id of [old, still]) assert.equal(db.prepare('DELETE FROM prefs WHERE key = ?').run('repo-told:' + id).changes, 1); });
   instance.child.kill('SIGTERM'); await once(instance.child, 'exit');
-  instance = await restart(t, instance, 'state-2');
+  instance = kit.instance = await restart(t, instance, 'state-2');
   assert.equal(await told(chat), 'own', 'told after a restart of P9');
   assert.equal(await told(old), dir('two'), 'its events show the change');
-  assert.equal(await told(still), null, 'nothing shows a change, so nothing is said');
+  assert.equal(await told(still), dir('one'), 'what it was told is not known, so it is told what holds now');
+  assert.equal(await told(still), null, 'once');
 
-  // The set folder is gone at the resume: the same path.
-  await stop(old); await rename(dir('two'), dir('moved'));
-  assert.equal(await told(old), 'own');
   // A fork made after a change, whose cut may be before it was told.
-  const reply = (await events(instance, old)).findLast(said(old, 'tmp:')).cursor;
+  const reply = (await kit.replies(old)).at(-1).cursor;
   await set(old, 'one');
-  const fork = (await call(instance, `/chat/${old}/fork`, 'POST', { at: reply })).body.conversation;
-  at[fork] = (await events(instance, fork)).at(-1).cursor;
+  const fork = await kit.fork(old, reply);
   assert.equal(await told(fork), dir('one'), 'a fork that took over the session');
   assert.equal(await told(fork), null);
 
@@ -143,4 +159,105 @@ test('git repository folder: changed while the chat is stopped, the resumed agen
   }
   assert.equal((await call(instance, `/chat/${chat}/delete`, 'POST', {})).status, 200);
   assert.equal(prefs((db) => db.prepare('SELECT value FROM prefs WHERE key = ?').get('repo-told:' + chat)), undefined);
+});
+
+test('git repository folder: an agent the chat is switched back to is told what changed while another one had the chat', { timeout: 120000 }, async (t) => {
+  const { dir, open, set, told, got, named, post } = await repoKit(t), chat = await open('codex');
+  const to = async (provider) => assert.equal((await post(chat, 'switch', { provider })).status, 200);
+  await set(chat, 'one');
+  assert.equal(named((await got(chat)).system), dir('one'));
+  await to('claude'); await set(chat, 'two');
+  assert.equal(named((await got(chat)).system), dir('two'));
+  await to('codex');
+  assert.equal(await told(chat), dir('two'), 'Codex goes on in its own older session');
+  assert.equal(await told(chat), null, 'once');
+  await set(chat, null); await to('claude');
+  assert.equal(await told(chat), 'own', 'and Claude in its own');
+});
+
+test('git repository folder: told in a message, it is told again after a compaction; from the system prompt, or never set, it is not', { timeout: 120000 }, async (t) => {
+  const { dir, open, set, send, stop, told } = await repoKit(t), chat = await open(), plain = await open(), first = await open();
+  assert.equal(await told(chat), null);
+  await set(chat, 'one');
+  assert.equal(await told(chat), dir('one'));
+  await send(chat, 'squeeze'); await stop(chat);
+  assert.equal(await told(chat), dir('one'), 'after a compaction and a stop');
+  assert.equal(await told(chat), null, 'once');
+  await set(chat, 'two'); await send(chat, 'squeeze'); // carries the note, and compacts in the same turn
+  assert.equal(await told(chat), dir('two'), 'compacted in the turn that told it');
+  await set(first, 'one');
+  for (const id of [plain, first]) { assert.equal(await told(id), null); await send(id, 'squeeze'); assert.equal(await told(id), null); }
+});
+
+test('git repository folder: a set folder that is gone is told as not reachable, never as cleared, and told again once it is back', { timeout: 120000 }, async (t) => {
+  const { dir, open, set, stop, told, got, named } = await repoKit(t), chat = await open();
+  await set(chat, 'one');
+  assert.equal(await told(chat), null);
+  await rename(dir('one'), dir('moved'));
+  assert.equal(await told(chat), 'away ' + dir('one'), 'the agent runs');
+  assert.equal(await told(chat), null, 'once');
+  await stop(chat);
+  assert.equal(await told(chat), null, 'nor at a resume');
+  const late = await open(); await set(late, 'two'); await rename(dir('two'), dir('moved-2'));
+  assert.equal(named((await got(late)).system), 'away ' + dir('two'), 'a new session starts with it');
+  await rename(dir('moved'), dir('one'));
+  assert.equal(await told(chat), dir('one'), 'back');
+  await rename(dir('one'), dir('moved')); await set(chat, null);
+  assert.equal(await told(chat), 'own', 'cleared by the user');
+});
+
+// The stalled check is made in the daemon's own fs.open, which only Linux's folder walk goes through.
+test('git repository folder: a folder that never answers holds a message for a moment only, one check at a time, and a Stop ends the turn', { timeout: 120000, skip: process.platform !== 'linux' }, async (t) => {
+  const kit = await repoKit(t), { dir, open, set, told, ended, post } = kit, chat = await open();
+  const stalled = path.join(kit.instance.directory, 'stalled'), preload = path.join(kit.instance.directory, 'stall.mjs');
+  await writeFile(preload, `import fs from 'node:fs'; import fsp from 'node:fs/promises'; import { syncBuiltinESMExports } from 'node:module';
+    const open = fsp.open, file = ${JSON.stringify(stalled)};
+    fsp.open = (at, ...args) => { if (!/\\/(one|two)$/.test(String(at)) || !fs.existsSync(file)) return open(at, ...args); fs.appendFileSync(file, at + '\\n'); return new Promise(() => {}); };
+    syncBuiltinESMExports();`);
+  kit.instance.child.kill('SIGTERM'); await once(kit.instance.child, 'exit');
+  kit.instance = await restart(t, { ...kit.instance, extra: { ...kit.instance.extra, env: { ...kit.instance.extra.env, NODE_OPTIONS: '--import=' + pathToFileURL(preload).href } } }, 'state-stall');
+  await set(chat, 'one');
+  assert.equal(await told(chat), null);
+  await set(chat, 'two');
+  assert.equal(await told(chat), dir('two'));
+  await writeFile(stalled, '');
+  // A Stop while the check is out: the turn ends, and the message is not sent.
+  const before = (await kit.replies(chat)).length;
+  assert.equal((await post(chat, 'prompt', { text: 'tmp' })).status, 202);
+  for (let i = 0; i < 100 && !(await readFile(stalled, 'utf8')); i += 1) await pause(20);
+  assert.equal((await post(chat, 'cancel')).status, 200);
+  const end = ended(chat); end.catch(() => {});
+  const stop = await Promise.race([end, pause(8000)]);
+  assert.ok(stop, 'the turn ended after the Stop');
+  assert.deepEqual([stop.type, stop.data.stopReason], ['turn-end', 'cancelled']);
+  assert.equal((await kit.replies(chat)).length, before, 'nothing went to the agent');
+  // The next ones go, told once that the folder cannot be reached, and no second check joins the one still out.
+  assert.equal(await told(chat), 'away ' + dir('two'));
+  assert.equal(await told(chat), null);
+  assert.equal((await readFile(stalled, 'utf8')).trim().split('\n').length, 1);
+});
+
+test('git repository folder: a fork of a fork, cut before the change, is told it too', { timeout: 120000 }, async (t) => {
+  const { instance, dir, open, set, send, told, replies, fork, got, named } = await repoKit(t), chat = await open();
+  await set(chat, 'one');
+  assert.equal(await told(chat), null);
+  await set(chat, 'two');
+  assert.equal(await told(chat), dir('two'));
+  const first = await fork(chat, (await replies(chat))[0].cursor);
+  await send(first, '/tmp'); // a slash command carries no note, so this reply is from before the fork was told
+  const types = async (id) => (await events(instance, id)).map((e) => e.type), last = (await events(instance, first)).findLast(said(first, '')).cursor;
+  const second = await fork(first, last);
+  assert.equal(await told(second), dir('two'));
+  assert.equal(await told(second), null, 'once');
+  assert.ok(!(await types(second)).includes('from-history'), 'its session was cut from the first fork\'s');
+  assert.equal(await told(first), dir('two'));
+  // Cut at a reply that was copied, the agent has no point to cut at: a new session, whose system prompt has the folder.
+  const third = await fork(first, (await replies(first))[0].cursor);
+  assert.equal(named((await got(third)).system), dir('two'));
+  assert.ok((await types(third)).includes('from-history'));
+  // Set and cleared again: the fork's session may still name the old one. Never set: nothing to say.
+  await set(chat, null);
+  assert.equal(await told(await fork(chat, (await replies(chat))[0].cursor)), 'own');
+  const plain = await open(); await send(plain, 'tmp');
+  assert.equal(await told(await fork(plain, (await replies(plain))[0].cursor)), null);
 });

@@ -1585,7 +1585,9 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
     session.squeezing = update.status === 'failed' ? null : key;
     if (update.status === 'completed') notesSqueezed(session, id, !session.typedCompact);
   };
-  const notesSqueezed = (session, id, now) => { session.squeezed = session.squeezing; session.squeezing = null; session.notesDue = false; chatNotes.compacted(id, now); pagesAgain(session, id, now); };
+  const notesSqueezed = (session, id, now) => { session.squeezed = session.squeezing; session.squeezing = null; session.notesDue = false; chatNotes.compacted(id, now); repoSqueezed(session, id); pagesAgain(session, id, now); };
+  // The repository note went as a message too: not known now, nor once a prompt still running with one ends.
+  const repoSqueezed = (session, id) => { const told = keptPref('repo-told:' + id); session.repoNote = null; if (told?.said) repoTold(id, { dir: told.dir }); };
   const notesEnded = (id, turn, solo) => { const session = live.get(id); if (session?.squeezing) notesSqueezed(session, id, false); if (session?.notesDue) { session.notesDue = false; chatNotes.full(id, false); } if (!solo) { chatNotes.ended(id); pages.ended(id); } };
   turnEndedHooks.add(notesEnded); turnFailedHooks.add(notesEnded);
   // A compaction the agent reports (sprint spec D4): a worker is told its notes path again, with its next message from
@@ -1940,24 +1942,41 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
   const projectPrFolders = new Map();
   const allowed = new Map(), folderPreviews = new Map(), ALLOW_MS = 2 * 60000;
   // A chat's git repository folder (prefs repo:<chat>), set by the user when the repository P9's git card, gh and the
-  // agent should use is not the chat's own folder. Checked like the chat folder at every use; null when unset or gone.
+  // agent should use is not the chat's own folder. Checked like the chat folder at every use; null when unset, gone, or
+  // silent for REPO_CHECK_MS. A dead network folder holds a file thread for each check, so callers share the one still out:
+  // once late, it reads as not reachable at once, until it answers.
+  const REPO_CHECK_MS = 2000, repoChecks = new Map();
   const repoOf = (id) => db.prepare('SELECT value FROM prefs WHERE key = ?').get('repo:' + id)?.value ?? null;
   const repoDir = async (id) => {
     const repo = repoOf(id);
     if (repo === null) return null;
-    if (!path.isAbsolute(repo)) return folderCheck(repo).then(() => folderPath(repo), () => null);
-    return outsideCheck(repo, keptPref('outside-repo:' + id)?.identity).then((found) => found.folder, () => null);
+    const identity = path.isAbsolute(repo) ? keptPref('outside-repo:' + id)?.identity : undefined, key = JSON.stringify([repo, identity]);
+    if (!repoChecks.has(key)) {
+      const found = (path.isAbsolute(repo) ? outsideCheck(repo, identity) : folderCheck(repo)).then(() => folderPath(repo), () => null).finally(() => repoChecks.delete(key));
+      repoChecks.set(key, Promise.race([found, wait(REPO_CHECK_MS).then(() => null)]));
+    }
+    return repoChecks.get(key);
   };
-  const CLEARED = "This chat's git repository is its working folder again.";
-  const repoText = (dir) => `This chat's git repository is ${dir}, not its working folder: run git there (git -C ${dir} ...), and gh from there or with -R and that repository's GitHub name.`;
-  // The repository folder a chat's agent was last told (prefs repo-told:<chat>), '' for its working folder: by the system prompt
-  // of a new session, then by each message that carried a note. A resumed agent keeps the system prompt its session was made
-  // with, so a change is told in a message (dispatch). null: not known, so whatever holds now is told.
-  // A chat with none stored (from before P9 kept it, or a fork) was told what its session began with, unless its events show a change since.
-  const repoMoved = (id) => Boolean(db.prepare("SELECT 1 FROM events WHERE conversation = ? AND type = 'repo' AND cursor > (SELECT MIN(cursor) FROM events WHERE conversation = ? AND type = 'user') LIMIT 1").get(id, id));
-  const repoNote = async (id) => {
-    const dir = await repoDir(id) ?? '', told = db.prepare('SELECT value FROM prefs WHERE key = ?').get('repo-told:' + id);
-    return (told ? keptPref('repo-told:' + id) !== dir : repoMoved(id)) ? { dir, text: dir ? repoText(dir) : CLEARED } : null;
+  // What holds now, as the agent is told it. dir: the folder, '' for the working folder, 'away:<folder>' for a set one that
+  // cannot be reached: the setting stands, so that is never told as cleared. at: the folder, when it is there.
+  const repoNow = async (id) => {
+    const set = repoOf(id), at = await repoDir(id), dir = at ?? (set === null ? '' : folderPath(set));
+    if (at) return { dir, at, text: `This chat's git repository is ${dir}, not its working folder: run git there (git -C ${dir} ...), and gh from there or with -R and that repository's GitHub name.` };
+    return dir ? { dir: 'away:' + dir, text: `This chat's git repository is ${dir}, but that folder cannot be reached now: do not run this chat's git in another folder instead.` }
+      : { dir, text: "This chat's git repository is its working folder again." };
+  };
+  // What an agent session was last told (prefs repo-told:<chat>): { session, dir }, dir null when no repository was ever set;
+  // said: by a message, which a compaction can take, not by the system prompt its session was made with. A record of another
+  // session (a switch, a fork), or none, means not known: what holds now is told, if the chat ever had a repository set.
+  const repoTold = (id, told) => { if (row(id)) setPref('repo-told:' + id, told); };
+  const hadRepo = (id) => repoOf(id) !== null || typeof keptPref('repo-told:' + id)?.dir === 'string' || Boolean(db.prepare("SELECT 1 FROM events WHERE conversation = ? AND type = 'repo' LIMIT 1").get(id));
+  // The note this session is owed with its next message, or null.
+  const repoNote = async (id, session) => {
+    const now = await repoNow(id), told = keptPref('repo-told:' + id);
+    if (told?.session === session) return (told.dir ?? '') === now.dir ? null : now;
+    if (hadRepo(id)) return now;
+    repoTold(id, { session, dir: null });
+    return null;
   };
   // Where a chat starts, checked at every start (row 24). IN_P9 (N1b): its project's own files/, from the project id, never
   // a path a client sent; a chat no longer in an In P9 project starts in the workspace.
@@ -3083,13 +3102,13 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
         // A2 step 1: the chat's files folder, on new and on resume (claude-agent-acp restarts a resumed query once when it changes).
         // And its temp folder, so writing there never asks (the agent is told to use it).
         // The chat's git repository, when the user set one other than its folder: given to the agent and told with the temp folder.
-        const repo = await repoDir(conversation.id);
+        const now = await repoNow(conversation.id), repo = now.at;
         // Its notes file, told and given to the agent (chat-notes.mjs).
         const noted = chatNotes.text(conversation.id);
         const extra = attachDir ? { additionalDirectories: [filesOf(conversation.id), ...(tmp ? [tmp] : []), ...(repo ? [repo] : []), ...(noted && chatNotes.folder(conversation.id) ? [chatNotes.folder(conversation.id)] : [])] } : {};
         const takes = init.agentCapabilities?.sessionCapabilities?.systemPrompt;
         const frontText = api.front(conversation.id) && api.capcomPrompt('front');
-        const told = [frontText, api.laneOf(conversation.id) && api.capcomPrompt('lane'), tmp && tmpText(tmp, !!pool), takes && repo && repoText(repo), noted].filter(Boolean).join('\n');
+        const told = [frontText, api.laneOf(conversation.id) && api.capcomPrompt('lane'), tmp && tmpText(tmp, !!pool), takes && now.dir && now.text, noted].filter(Boolean).join('\n');
         // The temp folder is told through the connection (ACP systemPrompt, append) when the agent takes it; else once, in its first prompt.
         // A front chat's prompt can change under it, so an agent of RECORDS_PROMPT is asked for no record, on every start: one start
         // without that, and the old prompt is back.
@@ -3169,7 +3188,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
           const fromHistory = fork && !created && (fork.text ?? historyOf(conversation.id, { through: fork.imported ? fork.through : forkedAt(conversation.id), max: HANDOVER_MAX - AGENT_MAX, leaving: agentLabel(conversation.provider, profile), chat: conversation.id }));
           if (!created) {
             created = await bounded(session.agent.newSession(start));
-            setPref('repo-told:' + conversation.id, takes && repo || ''); // an agent that takes no system prompt is told with its first message
+            if (takes && now.dir) repoTold(conversation.id, { session: created.sessionId, dir: now.dir }); // else told with its first message
             pages.lost(conversation.id); // a session that starts empty was told nothing yet
             if (noted && (fresh || extra.systemPrompt)) { chatNotes.made(conversation.id, noted); if (session.tmpNote === NOTES_FROM + noted) session.tmpNote = null; }
           }
@@ -4638,7 +4657,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
       const dispatch = async () => {
         const waited = await ready;
         page = await paged;
-        const repo = await repoNote(id);
+        const repo = await repoNote(id, session.sessionId);
         // O275: the barrier again, for a set added during the snapshot (a lock pressed meanwhile); then admit(), with no
         // await from it to the prompt, so a toggle is either seen here or reaches the agent after the prompt.
         if (session.setWaits) await settled(session);
@@ -4671,7 +4690,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
         const notes = command ? [] : [repo?.text, tmpNote].filter(Boolean);
         const prompted = session.agent.prompt({ sessionId: session.sessionId, prompt: notes.length ? [{ type: 'text', text: notes.join('\n') + '\n\n' }, ...prompt] : prompt });
         // Told only once the prompt went: a failed one leaves it owed. A chat deleted meanwhile keeps no setting.
-        if (repo && !command) prompted.then(() => { if (row(id)) setPref('repo-told:' + id, repo.dir); }).catch(() => {});
+        if (repo && !command) { session.repoNote = repo; prompted.then(() => repoTold(id, { dir: repo.dir, ...(session.repoNote === repo && { session: session.sessionId, said: true }) })).catch(() => {}); }
         steeringReady.resolve();
         return prompted;
       };
@@ -5039,7 +5058,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
         db.prepare('INSERT INTO prefs (key, value) VALUES (?, ?)').run('fork:' + fork, JSON.stringify({ from: id, session: now.session, through: cut.through, ...(cut.cursorId && { cursorId: cut.cursorId }), ...(cut.step && { step: cut.step }), ...(cut.history && { history: true }), text, since }));
         const copyRepo = db.prepare('INSERT INTO prefs (key, value) SELECT ?, value FROM prefs WHERE key = ?');
         for (const key of ['repo:', 'outside-repo:']) copyRepo.run(key + fork, key + id);
-        if (repoMoved(id)) setPref('repo-told:' + fork, null); // the cut may be older than what the original was told
+        if (hadRepo(id)) setPref('repo-told:' + fork, { dir: '' }); // its 'repo' events are not copied; no session, as the cut may be older than what the original was told
         db.exec('COMMIT');
       } catch (error) { db.exec('ROLLBACK'); await projects.chats.delete(fork); throw error; }
       if (!copy) {
