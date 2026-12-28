@@ -3704,6 +3704,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
       pickers: { ...l?.def?.pickers, ...(value && { [effort.id]: value }) } };
   };
   const titled = (id) => { const c = row(id); return c ? { id, title: c.title } : null; };
+  const sentNow = (sent) => sent.map((c) => { const mine = titled(c.id); return { ...c, ...mine, here: !!mine }; }); // a chat here under its name now, any other as it was sent
   // The projects' pages, the router and what P9 learned of how the user works (project-pages.mjs).
   const projectMemory = createProjectMemory({ db });
   const pages = createProjectPages({
@@ -5400,15 +5401,23 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
     // What a project's page holds that the user can change; and every idea, for the Library.
     async projectMemory(id) {
       if (!await projects.record(id)) return refused(404, 'unknown-project');
-      const lines = (kind) => projectMemory.list(id, kind).map(({ key, project, kind: _, date, ...line }) => ({ ...line, from: line.chat && titled(line.chat) }));
+      const lines = (kind) => projectMemory.list(id, kind).map(({ key, project, kind: _, date, ...line }) => ({ ...line, from: line.chat && titled(line.chat), ...(line.sent && { sent: sentNow(line.sent) }) }));
       return { status: 200, on: chatNotes.on(), decisions: lines('decision'), ideas: lines('idea') };
     },
-    ideas: () => ({ status: 200, on: chatNotes.on(), ideas: projectMemory.ideas().map((idea) => ({ ...idea, from: idea.chat && titled(idea.chat) })) }),
-    // { line, words }: a page's line changed, words null: removed. { idea, project }: one the user typed.
+    ideas: () => ({ status: 200, on: chatNotes.on(), ideas: projectMemory.ideas().map((idea) => ({ ...idea, from: idea.chat && titled(idea.chat), sent: sentNow(idea.sent) })) }),
+    // { line, words }: a page's line changed, words null: removed; with project, an idea goes to that one too (null: none).
+    // { idea, project }: one the user typed. { line, chat, title }: an idea was put in that chat's box; was: the empty chat
+    // it took the place of. A chat not found here may be another machine's, so it is kept under the title given.
     async setLines(body) {
       const keys = body && typeof body === 'object' && !Array.isArray(body) ? Object.keys(body).sort().join() : '';
       let out = { error: 'request-refused' };
       if (keys === 'line,words' && typeof body.line === 'string' && (body.words === null || typeof body.words === 'string')) out = pages.setLine(body.line, body.words);
+      else if (keys === 'line,project,words' && typeof body.line === 'string' && typeof body.words === 'string') {
+        if (body.project !== null && !await projects.record(body.project)) return refused(404, 'unknown-project');
+        stillAuthorized();
+        out = pages.setLine(body.line, body.words, body.project);
+      } else if (/^chat,line,title(,was)?$/.test(keys) && typeof body.line === 'string' && [body.chat, body.was ?? body.chat].every((id) => typeof id === 'string' && ID.test(id)) && typeof body.title === 'string' && body.title.length <= 2000)
+        out = projectMemory.sendIdea(body.line, body.chat, titled(body.chat)?.title ?? body.title, body.was);
       else if (keys === 'idea,project' && typeof body.idea === 'string') {
         if (body.project !== null && !await projects.record(body.project)) return refused(404, 'unknown-project');
         stillAuthorized();

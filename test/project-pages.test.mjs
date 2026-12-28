@@ -291,5 +291,23 @@ test('The routes: rules for every chat, learning, a learned rule edited, made th
   assert.equal((await post('/work-memory/lines', { idea: 'x', project: P })).status, 404); assert.equal((await post('/work-memory/lines', { idea: 'x' })).status, 400);
   assert.deepEqual((await call(s, '/work-memory/ideas')).body.ideas.map((i) => [i.words, i.project]).sort(), [['Gift cards', project], ['Sail', null]]);
   assert.equal((await call(s, `/projects/${P}/memory`)).status, 404);
+
+  // An idea from the notes, put in two chats and moved: the notes read again bring it back in neither place, nor lose its chats.
+  const wrote = async (lines) => { fs.writeFileSync(notes, decided('Database: "Use Postgres"') + '## Ideas\n' + lines.map((l) => `- ${l}\n`).join('')); await say('go on'); };
+  const all = async () => (await call(s, '/work-memory/ideas')).body.ideas, frost = async () => (await all()).find((i) => /frost/.test(i.words)), lines = (body) => post('/work-memory/lines', body);
+  await wrote(['Alarm: tell me of frost']); const idea = await wait(frost, 'the idea'), other = (await post('/projects', { name: 'Shed', work: { kind: 'p9' } })).body.project.id;
+  assert.deepEqual([idea.project, idea.sent], [project, []]);
+  const title = (await call(s, '/chat')).body.conversations.find((c) => c.id === chat).title;
+  assert.equal((await lines({ line: idea.id, chat, title: 'As it was called' })).status, 200); assert.equal((await lines({ line: idea.id, chat: P, title: 'On another machine' })).status, 200);
+  const sent = (i) => i.sent.map((c) => [c.id, c.title, c.here]).sort(), two = [[chat, title, true], [P, 'On another machine', false]].sort();
+  assert.deepEqual(sent(await frost()), two, 'a chat here goes by its name now');
+  assert.deepEqual([await lines({ line: idea.id, words: 'tell me of frost', project: P }), await lines({ line: 'none', chat, title: 'x' }), await lines({ line: idea.id, chat: '../x', title: 'x' }), await lines({ line: idea.id, chat, title: 'x'.repeat(2001) }), await lines({ line: idea.id, chat, title: 'x', was: 7 }), await lines({ line: idea.id, words: null, project: other })].map((r) => r.status), [404, 404, 400, 400, 400, 400]);
+  assert.deepEqual(sent(await frost()), two, 'a refused one changed something');
+  assert.equal((await lines({ line: idea.id, words: 'tell me of frost', project: other })).status, 200);
+  await wrote(['Alarm: tell me of frost at night', 'Compost: turn it weekly']); await wait(async () => (await all()).some((i) => i.words === 'turn it weekly'), 'the notes read again');
+  assert.deepEqual((await all()).filter((i) => /frost/.test(i.words)).map((i) => [i.words, i.project, sent(i)]), [['tell me of frost', other, two]]);
+  assert.deepEqual([(await page()).ideas.some((i) => /frost/.test(i.words)), (await call(s, `/projects/${other}/memory`)).body.ideas.map(sent)], [false, [two]]);
+  assert.equal((await lines({ line: (await frost()).id, words: 'tell me of frost', project: null })).status, 200); assert.equal((await frost()).project, null);
+  assert.equal((await lines({ line: (await frost()).id, words: null })).status, 200); assert.equal(await frost(), undefined);
   assert.equal((await post('/work-memory', { learn: 'off' })).body.learn, 'off');
 });

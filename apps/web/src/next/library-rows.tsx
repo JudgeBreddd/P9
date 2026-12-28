@@ -5,11 +5,12 @@ import * as React from "react"
 import { ChevronRightIcon } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog"
+import { Input } from "@/components/ui/input"
 import { LIVE, plan, seen, upper, waits, wentHow, when, wentBad, runsSay } from "../schedule-rules.mjs"
 import { JobRuns } from "./job-runs"
 import JobForm, { type Job, type JobStore } from "./jobs"
 import { ORDER, type Macro, type MacroProject } from "./macro-form"
-import { Said, WordsWindow, memoActs, newIdea, readMemory, type Memo } from "./memory"
+import { Said, WordsWindow, ideaText, memoActs, newIdea, readMemory, type Memo } from "./memory"
 import { AddSkill, SkillWindow, why as skillWhy, type Skill, type SkillsApi } from "./project-skills"
 
 type Answer = { status?: number; body?: any }
@@ -30,13 +31,14 @@ export type LibStore = JobStore & {
 }
 export type Machine = { id: string | null; name: string; local: boolean; down: boolean; store: LibStore | null }
 export type Project = { id: string; name: string; folder?: string; machineId?: string }
-type Chat = { id: string; title: string; projectId?: string | null; archived?: boolean; updated?: string }
+type Chat = { id: string; title: string; projectId?: string | null; projectName?: string; archived?: boolean; updated?: string; usedAt?: number; worker?: boolean; parentId?: string | null; machineId?: string }
 // What NextApp hands the Library page and a project's page. stamp: the lists are read again when it changes; bump changes it.
 export type Lib = {
   machines: Machine[]
   projects: Project[]
   archived: Project[] // in no list or picker, but their chats, macros and jobs still name them
   chats: Chat[]
+  chatsIn: boolean // every machine's chats are read, so one that is not there is gone
   skills?: SkillsApi
   stamp: number
   bump: () => void
@@ -45,6 +47,7 @@ export type Lib = {
   newChat: (project: string) => void
   newProject: () => void
   startChat: (project: string | null, text: string) => void // a new chat with text in its box, not sent
+  sendIdea: (m: Memo, project: string | null, machine: Machine, chat: string | null, text: string) => void // text in that chat's box, or a new one's (null), not sent
   archive: (p: Project) => void
   // The macro form. ask: on its Delete question; run: what its Save and run does.
   macroForm: (at: { project: MacroProject; macro: Macro | null; ask?: boolean; run: (m: Macro) => void }) => void
@@ -162,30 +165,39 @@ export function useItems(lib: Lib, tab: Tab, only: string | null) {
 
 // The windows a row or New opens. at: which one; node: it, to draw once in the page.
 export function useWindows(lib: Lib) {
-  const [at, setAt] = React.useState<{ job: Job | null; project: string | null; machine?: Machine; macro?: string } | { run: Macro; project: string } | { add: string | null; scope: string } | null>(null)
+  const [at, setAt] = React.useState<{ job: Job | null; project: string | null; machine?: Machine; macro?: string } | { run: Macro; project: string } | { idea: Memo; project: string | null; machine: Machine } | { add: string | null; scope: string } | null>(null)
   const [memo, setMemo] = React.useState<Parameters<typeof WordsWindow>[0]["at"] | null>(null)
   const [skill, setSkill] = React.useState<{ id: string | null; skill: Skill; scope: string } | null>(null)
   const [did, setDid] = React.useState("") // what the last press did, where its row cannot show it
   const close = () => setAt(null)
   const run = (project: string, m: Macro) => setAt({ run: m, project })
-  const chats = at && "run" in at ? lib.chats.filter((c) => c.projectId === at.project && !c.archived) : []
+  const [q, setQ] = React.useState("")
+  // Which chats the window offers. An idea may go to any open chat that can be reached, those of its own project first.
+  const ofIdea = (c: Chat) => at && "idea" in at && (c.projectId ?? null) === at.project
+  const reached = (c: Chat) => !(lib.machines.find((m) => m.id === (c.machineId ?? null)) ?? lib.machines[0]).down
+  const chats = at && "run" in at ? lib.chats.filter((c) => c.projectId === at.project && !c.archived)
+    : at && "idea" in at ? lib.chats.filter((c) => !c.archived && !c.worker && !c.parentId && reached(c) && `${c.title}\n${c.projectName ?? ""}`.toLowerCase().includes(q.trim().toLowerCase()))
+      .sort((a, b) => Number(ofIdea(b)) - Number(ofIdea(a)) || (b.usedAt ?? 0) - (a.usedAt ?? 0)) : []
+  const pick = (chat: string | null) => { close(); if (at && "run" in at) lib.runMacro(at.project, at.run, chat); else if (at && "idea" in at) lib.sendIdea(at.idea, at.project, at.machine, chat, ideaText(at.idea, chat, lib)) }
   // An archived project is offered only for its own job, or from its own page.
   const own = at && "job" in at ? at.job?.start?.project ?? at.job?.script?.project ?? at.project : null
   const node = (<>
     {at && "job" in at && <JobForm job={at.job} project={at.project} macro={at.macro} close={(saved) => { close(); if (saved) lib.bump() }}
       projects={[...lib.projects, ...lib.archived.filter((p) => p.id === own)].flatMap((p) => { const m = machineOf(lib, p.id); return m.store && (at.machine ? m.id === at.machine.id : !m.down) ? [{ id: p.id, name: p.name + (lib.machines.length > 1 ? " · " + m.name : ""), store: m.store }] : [] })} />}
-    {at && "run" in at && (
+    {at && ("run" in at || "idea" in at) && (
       <Dialog open onOpenChange={(o) => { if (!o) close() }}>
         <DialogContent data-slot="run-macro" className="flex max-h-[calc(100%-2rem)] flex-col sm:max-w-md">
-          <DialogTitle className="wrap-anywhere">Run {at.run.name}</DialogTitle>
-          <DialogDescription>In which chat? It runs in that chat's folder, and the chat opens.</DialogDescription>
+          <DialogTitle className="wrap-anywhere">{"run" in at ? `Run ${at.run.name}` : "Send to chat"}</DialogTitle>
+          <DialogDescription>{"run" in at ? "In which chat? It runs in that chat's folder, and the chat opens." : "In which chat? It goes in that chat's message box, and nothing is sent until you send it."}</DialogDescription>
+          <Button type="button" variant="outline" size="sm" className="shrink-0 justify-start" onClick={() => pick(null)}><span className="truncate">New chat{"idea" in at && at.project && ` in ${projectOf(lib, at.project)?.name ?? "its project"}`}</span></Button>
+          {"idea" in at && <Input type="search" aria-label="Search chats" placeholder="Search chats" value={q} onChange={(e) => setQ(e.currentTarget.value)} className="shrink-0 text-sm" />}
           <div className="flex min-h-0 flex-col gap-0.5 overflow-y-auto">
-            <Button type="button" variant="outline" size="sm" className="mb-1 shrink-0 justify-start" onClick={() => { close(); lib.runMacro(at.project, at.run, null) }}>New chat</Button>
             {chats.map((c) => (
-              <Button key={c.id} type="button" variant="ghost" size="sm" className="shrink-0 justify-start gap-3 font-normal" onClick={() => { close(); lib.runMacro(at.project, at.run, c.id) }}>
-                <span className="min-w-0 flex-1 truncate text-left">{c.title}</span><span className="text-xs text-muted-foreground">{c.updated}</span>
+              <Button key={c.id} type="button" variant="ghost" size="sm" className="shrink-0 justify-start gap-3 font-normal" onClick={() => pick(c.id)}>
+                <span className="min-w-0 flex-1 truncate text-left">{c.title}</span>{"idea" in at && !ofIdea(c) && <span className="max-w-[40%] truncate text-xs text-muted-foreground">{c.projectName}</span>}<span className="text-xs text-muted-foreground">{c.updated}</span>
               </Button>
             ))}
+            {"idea" in at && !chats.length && <p className="px-2 py-1 text-sm text-muted-foreground">{q.trim() ? "No open chat matches." : "No open chats."}</p>}
           </div>
         </DialogContent>
       </Dialog>
@@ -208,6 +220,7 @@ export function useWindows(lib: Lib) {
     macro: (project: MacroProject, macro: Macro | null, ask?: boolean) => lib.macroForm({ project, macro, ask, run: (m) => run(project.id, m) }),
     skill: (id: string | null, s: Skill, scope: string) => setSkill({ id, skill: s, scope }),
     words: setMemo,
+    send: (idea: Memo, project: string | null, machine: Machine) => { setQ(""); setAt({ idea, project, machine }) },
     addSkill: (id: string | null, scope: string) => setAt({ add: id, scope }),
   }
 }
@@ -238,7 +251,7 @@ function acts(x: Item, lib: Lib, w: Windows): Act[] {
       ...(mine ? [{ label: "Edit", main: true, go: () => lib.schedForm(home, id) }] : []),
       { label: "Remove", fail: "Not removed", gone: true, go: () => st.removeSchedule(home, id, by) }] }
   if (x.kind === "macro") return [{ label: "Run", go: () => w.run(x.of.id, x.raw) }, ...(x.raw.kind === "command" ? [{ label: "Schedule", go: () => w.job(null, x.of.id, x.machine, x.raw.id) }] : []), { label: "Edit", main: true, go: () => w.macro(x.of, x.raw) }, { label: "Delete", go: () => w.macro(x.of, x.raw, true) }]
-  if (x.kind === "memo") return memoActs(x.raw, x.project, x.machine, lib, w.words)
+  if (x.kind === "memo") return memoActs(x.raw, x.project, x.machine, lib, w.words, w.send)
   const api = lib.skills!, open = () => w.skill(x.of, x.raw, x.scope)
   return [
     // Switching on and Remove go through the window: its SKILL.md is read first, and its Remove is the only one.
