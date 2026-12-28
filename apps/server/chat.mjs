@@ -2107,7 +2107,8 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
     const value = session?.ready ? session.preLockMode ?? session.back ?? session.mode : MODES[provider]?.[lastMode(id)];
     return { provider, value, tier: tierOf(provider, value) ?? 0 };
   };
-  const requestedTier = (session) => tierOf(session.provider, session.back ?? session.mode) ?? 4;
+  // How wide a chat is against a parent whose mode dropped, here or on a linked machine: a mode that is not known counts as the widest.
+  const requestedTier = (session) => tierOf(session.provider, session.preLockMode ?? session.back ?? session.mode) ?? 4;
   const modeTier = (session) => {
     const tier = tierOf(session.provider, session.mode) ?? 0;
     return UNPROVEN[session.provider] && !session.confirmedMode ? Math.min(tier, 1) : tier;
@@ -2119,14 +2120,11 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
   };
   const reconcileWorkers = (session, dropped = false) => {
     if (!session.ready || session.stopping || locked || session.preLockMode !== undefined || session.back !== undefined) return;
-    const now = ownMode(session.id).tier, below = [session.id];
-    for (const [id, child] of live) {
-      for (let parent = row(id)?.parent; parent; parent = row(parent)?.parent) {
-        if (parent !== session.id) continue;
-        below.push(id);
-        if (child.ready && requestedTier(child) > now) void stopConversation(id, { quiet: true, by: { by: 'parent-mode' } }).catch(() => {});
-        break;
-      }
+    // From the table: one already stopped here may still have workers at work on a linked machine.
+    const now = ownMode(session.id).tier, below = db.prepare('WITH RECURSIVE f(id) AS (SELECT ? UNION SELECT c.id FROM conversations c JOIN f ON c.parent = f.id) SELECT id FROM f').all(session.id).map((c) => c.id);
+    for (const id of below) {
+      const child = id !== session.id && live.get(id);
+      if (child && child.ready && requestedTier(child) > now) void stopConversation(id, { quiet: true, by: { by: 'parent-mode' } }).catch(() => {});
     }
     if (!dropped) return;
     withdrawUserOnly(below);
@@ -3761,7 +3759,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
       return provider && value ? modeName(provider, value) : null;
     },
     // The mode of a parent on a linked machine dropped to tier: of ids (its worker here and those below it) only the ones in a
-    // wider mode stop, as in reconcileWorkers. A mode that is not known counts as wider. The IDs stopped, or the one that did not.
+    // wider mode stop, as in reconcileWorkers, and one whose stop has not worked yet is stopped again. The IDs stopped, or the one that did not.
     async narrow(ids, tier) {
       await recovered;
       withdrawUserOnly(ids);
@@ -3769,7 +3767,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
       const stopped = [];
       for (const id of ids) {
         const s = live.get(id);
-        if (!s || tierOf(s.provider, s.preLockMode ?? s.back ?? s.mode) <= tier) continue;
+        if (!['stopping', 'cleanup-failed'].includes(row(id)?.state) && !(s && requestedTier(s) > tier)) continue;
         if (await stopConversation(id, { quiet: true, by: { by: 'parent-mode' } }) !== 'stopped') return { failed: id, stopped };
         stopped.push(id);
       }

@@ -206,3 +206,40 @@ test('a front chat stopped with a worker at its limit is not started again by th
   await it.deliver({ chat, kind: 'limit', text: 'was stopped by the user', stopped: true });
   assert.equal(it.said.length, 0, texts(it)); assert.equal(it.ledger.workers[chat].status, 'was stopped by the user');
 });
+
+test('a message to a worker whose Stop waits: only one that arrived replaces the Stop, by the limit it was sent at', async () => {
+  let send = () => ({}), off = true, during;
+  const it = setup({ answer: async (body, at) => {
+    if (body.op === 'send') { during = await tier(); return send(); }
+    return body.op === 'stop' ? off ? { error: 'machine-offline' } : { chat: body.chat, action: body.above === undefined ? 'stopped' : 'narrowed', chats: [] } : polled(body, at);
+  } });
+  const id = it.worker(), row = () => it.db.prepare('SELECT stopping, req FROM link_workers').get(), sent = () => it.calls.filter((c) => c.op === 'stop').at(-1);
+  const tier = () => it.far.serve({ machine_id: it.machine }, { op: 'parent-tier', req: row().req, parent: it.parent, chat: id });
+  const write = () => it.far.route('send_chat', it.parent, { chat: id, text: 'go on' });
+  it.chats.get(it.parent).mode = 'Edits';
+  it.far.stopped([it.parent], 1); it.far.stopped([it.parent]); await pause(20);
+  for (const error of ['outcome-unknown', 'mode-escalation', 'machine-offline']) {
+    send = () => ({ error });
+    assert.ok((await write()).error); await pause(20);
+    assert.equal(row().stopping, 1, error + ': the Stop is kept');
+    assert.equal(during.tier, 2, 'the message itself may go in, at the limit it is sent at'); assert.equal((await tier()).error, 'link-not-yours'); assert.equal(sent().above, undefined);
+  }
+  // A Stop pressed while the message is on its way wins, a drop meanwhile lowers the limit.
+  send = () => { it.far.stopped([it.parent]); return { chat: id }; };
+  assert.ok(!(await write()).error); await pause(20); assert.equal(row().stopping, 1);
+  send = () => { it.far.stopped([it.parent], 1); return { chat: id }; };
+  assert.ok(!(await write()).error); await pause(20); assert.equal(row().stopping, 3);
+  it.far.stopped([it.parent]); await pause(20);
+  send = () => ({ chat: id });
+  assert.ok(!(await write()).error); await pause(20); assert.equal(row().stopping, 4); assert.equal(sent().above, 2);
+  off = false; await it.deliver(); assert.equal(row().stopping, 0);
+});
+
+test('a Stop or a mode drop also marks a worker that already stopped, for those below it, and not an archived one', async () => {
+  const it = setup({ answer: (body, at) => (body.op === 'stop' ? { error: 'machine-offline' } : polled(body, at)) });
+  const id = it.worker(undefined, { state: 'stopped' }), gone = it.worker(undefined, { state: 'stopped' });
+  it.db.prepare('UPDATE link_workers SET archived = 1 WHERE chat = ?').run(gone);
+  const mark = (chat) => it.db.prepare('SELECT stopping FROM link_workers WHERE chat = ?').get(chat).stopping;
+  it.far.stopped([it.parent], 2); assert.deepEqual([mark(id), mark(gone)], [4, 0]);
+  it.far.stopped([it.parent]); assert.deepEqual([mark(id), mark(gone)], [1, 0]);
+});

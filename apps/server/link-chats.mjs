@@ -248,20 +248,24 @@ export function createLinkChats({ db, chat, links, d }) {
   async function stopHere(peer, body) {
     const may = mayAct(peer, body);
     if (may.error) return may;
-    const ids = [...d.below(chat.family(), body.chat).reverse(), body.chat], stopped = [];
+    const ids = [...d.below(chat.family(), body.chat).reverse(), body.chat], ended = [];
     if (body.close && body.keep && Number.isInteger(body.above) && body.above >= 0 && body.above <= 4) {
       const done = await chat.narrow(ids, body.above);
       return done.failed ? { error: 'stop-failed', chat: done.failed, stopped: done.stopped } : { chat: body.chat, action: 'narrowed', chats: done.stopped };
     }
     const by = `stop_chat from another chat's agent, "${clean(body.parentTitle)}" on ${clean(peer.name)}`;
+    // A parent's Stop, as chat.stop does it for the chats below: one already stopped is left alone (one being started is
+    // not), and the workers each has on another machine are stopped too.
+    if (body.close && body.keep) stopped(ids);
     for (const id of ids) {
+      if (body.close && body.keep && !seats.has(id) && ['stopped', 'moving', 'moved'].includes(chat.info(id)?.state)) continue;
       const result = body.close ? await chat.stop(id) : await chat.cancel(id, by, undefined, 'stop-chat');
-      if (result.status === 200) stopped.push(id);
-      else if (body.close) return { error: 'stop-failed', chat: id, stopped };
+      if (result.status === 200) ended.push(id);
+      else if (body.close) return { error: 'stop-failed', chat: id, stopped: ended };
     }
-    if (!body.close) return { chat: body.chat, action: 'interrupted', chats: stopped };
-    if (body.keep) return { chat: body.chat, action: 'stopped', chats: stopped };
-    return { chat: body.chat, action: 'stopped', chats: stopped, ...(chat.lock().on ? { archived: [], note: 'The agent lock is on: stopped, not archived.' } : d.shelve(stopped)) };
+    if (!body.close) return { chat: body.chat, action: 'interrupted', chats: ended };
+    if (body.keep) return { chat: body.chat, action: 'stopped', chats: ended };
+    return { chat: body.chat, action: 'stopped', chats: ended, ...(chat.lock().on ? { archived: [], note: 'The agent lock is on: stopped, not archived.' } : d.shelve(ended)) };
   }
 
   async function archiveHere(peer, body) {
@@ -337,10 +341,11 @@ export function createLinkChats({ db, chat, links, d }) {
       case 'worker-folder': return workerFolder(peer, body.folder);
       case 'parent-tier': {
         const worker = ID.test(body.req ?? '') && one('SELECT * FROM link_workers WHERE machine = ? AND req = ?', peer.machine_id, body.req);
-        if (!worker || worker.archived || worker.stopping === 1 || worker.parent !== body.parent || worker.chat && worker.chat !== body.chat)
+        const sending = worker && writing.get(worker.chat); // its parent writes to it again: the Stop is kept until that arrived
+        if (!worker || worker.archived || worker.stopping === 1 && !sending || worker.parent !== body.parent || worker.chat && worker.chat !== body.chat)
           return { error: 'link-not-yours' };
         const parent = await chat.actionParent(worker.parent);
-        const drop = worker.stopping ? worker.stopping - 2 : 4; // a mode drop still on its way there already limits it
+        const drop = worker.stopping === 1 ? sending.limit : worker.stopping ? worker.stopping - 2 : 4; // a mode drop still on its way there already limits it
         const tier = Math.min(drop, chat.providerCeiling(worker.parent, parent)), approved = approvedFolders.get(body.req);
         return { tier, toolTier: Math.min(drop, chat.providerCeiling(worker.parent, parent, true)), ...(approved && approved.current() && approved.tier <= chat.actionTier(worker.parent, parent) && { folder: approved.folder }) };
       }
@@ -505,12 +510,18 @@ export function createLinkChats({ db, chat, links, d }) {
       const worker = workerOf(args.chat), mine = worker?.parent === caller && args.when !== 'note';
       const place = mine && worker.state === 'stopped' ? d.take(caller) : null; // started again, it takes a place as a new one does
       if (place?.error) return place;
+      const own = mine && workerOf(args.chat).stopping === 1 && !writing.has(args.chat) ? { limit: ceiling } : null;
       try {
-        if (mine) run('UPDATE link_workers SET stopping = 0 WHERE chat = ? AND stopping = 1', args.chat);
+        if (own) writing.set(args.chat, own);
         const sent = await change(machine, { ...base, text: args.text, when: args.when, ceiling }, signal);
+        // It arrived: the workers below it are still held to the parent's limit, as after a mode drop.
+        if (own && !sent.error && writing.get(args.chat) === own) run('UPDATE link_workers SET stopping = ? WHERE chat = ? AND stopping = 1', own.limit < 4 ? own.limit + 2 : 0, args.chat);
         if (mine && !sent.error) { run("UPDATE link_workers SET state = 'working' WHERE chat = ?", args.chat); soon(); }
         return sent;
-      } finally { place?.release(); }
+      } finally {
+        place?.release();
+        if (own) { if (writing.get(args.chat) === own) writing.delete(args.chat); void halt(machine).catch(() => {}); }
+      }
     }
     if (op === 'stop') return change(machine, { ...base, close: args.close === true }, signal);
     if (op === 'archive') {
@@ -655,12 +666,16 @@ export function createLinkChats({ db, chat, links, d }) {
   // when that machine answers again. A parent whose mode dropped stops only the workers in a wider mode: that machine compares
   // each (an older P9 there stops them all). link_workers.stopping: 0 none, 1 a stop, 2 + tier a mode drop to that tier, so
   // the lowest of two marks is the stricter one and a stop beats every drop.
+  // writing: a parent's message on its way to a worker whose Stop still waits (chat -> { limit }, the parent's own then). The
+  // Stop is held meanwhile and goes only once the message arrived, so one that did not arrive loses no Stop.
+  const writing = new Map();
   const halting = new Set(), again = new Set(), stops = new Map(); // stops: chat -> how often it was stopped
   async function halt(machine) {
     if (halting.has(machine)) return void again.add(machine); // marks set meanwhile are sent right after
     halting.add(machine);
     try {
       for (const { req, chat: id, parent, stopping: mark } of all('SELECT * FROM link_workers WHERE machine = ? AND stopping != 0 AND chat IS NOT NULL', machine)) {
+        if (mark === 1 && writing.has(id)) continue;
         if (!one('SELECT 1 AS yes FROM link_workers WHERE machine = ? AND req = ? AND stopping = ?', machine, req, mark)) continue; // written to meanwhile
         const done = await change(machine, { op: 'stop', chat: id, close: true, keep: true, ...(mark > 1 && { above: mark - 2 }), ...asking(parent) });
         if (['machine-unreachable', 'machine-no-address'].includes(done.error)) return;
@@ -677,7 +692,9 @@ export function createLinkChats({ db, chat, links, d }) {
   function stopped(ids, tier) {
     const there = new Set(), mark = tier === undefined ? 1 : tier + 2;
     if (mark === 1) for (const id of ids) stops.set(id, (stops.get(id) ?? 0) + 1);
-    for (const id of ids) for (const w of all("SELECT machine, req FROM link_workers WHERE parent = ? AND archived = 0 AND state != 'stopped'", id)) {
+    for (const id of ids) for (const w of all('SELECT machine, req, chat FROM link_workers WHERE parent = ? AND archived = 0', id)) { // a stopped one too: those below it may still work
+      const sending = writing.get(w.chat);
+      if (sending && mark === 1) writing.delete(w.chat); else if (sending) sending.limit = Math.min(sending.limit, tier);
       run('UPDATE link_workers SET stopping = CASE stopping WHEN 0 THEN ? ELSE min(stopping, ?) END WHERE machine = ? AND req = ?', mark, mark, w.machine, w.req);
       there.add(w.machine);
     }
