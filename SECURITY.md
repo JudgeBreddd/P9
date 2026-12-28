@@ -1983,8 +1983,10 @@ before P9 (§ Earlier chats, "Learning from them"). It needs the notes
   it. P9 keeps, for each idea, the chat's id, its title (up to 200 characters) and the day, for at most 200 chats, and shows them under the idea.
   A chat not found here may be another machine's, so P9 keeps it under the title the window gave and cannot check that it exists.
 - **An idea moved to a project.** The daemon refuses a project that does not exist on this machine. The idea takes its list of chats along and
-  loses the link to the chat it came from. The notes it was read from stay as they are; P9 marks the idea as moved, so they do not bring it back.
-- **How long it lives.** Deleting an idea, or its project, deletes its list of chats. A deleted chat stays on that list under its last known title, without a link.
+  loses the link to the chat it came from. The notes it was read from stay as they are; P9 marks the idea as moved, so
+  neither they nor a fork's notes bring it back. What you say of it after the move is a new idea in that chat's own project.
+- **How long it lives.** Deleting an idea, or its project, deletes its list of chats. A deleted chat stays on that list, shown as "A deleted chat" without a link; P9 keeps the title
+  it had when the idea was last sent to it.
   A deleted chat's lines stay on the page, without a link. Deleting a project deletes its decisions, ideas, page and
   rules. What it showed of how you work is kept, as that is about you; delete it in Settings, and it is not learned again.
 - **Failures.** Logged by error code (`P9_PAGES_FAILED`); the message goes on without this text.

@@ -324,6 +324,56 @@ test('A moved idea stays out of its old project however its notes word it, and a
   memory.dropProject(Q); memory.take(A, Q, ideas('Frost: and again')); assert.deepEqual(both(), [[], []]);
 });
 
+// An idea from A's notes in P, moved to Q a day later; the clock is a day on again.
+const moved = () => {
+  const s = setup(); s.say(A, 'a frost alarm'); s.memory.take(A, P, ideas('Frost (2026-01-05): "a frost alarm"'));
+  s.clock.at += DAY; s.memory.setLine(s.memory.list(P, 'idea')[0].id, 'a frost alarm', Q); s.clock.at += DAY;
+  return { ...s, both: () => [held(s.memory, P), held(s.memory, Q)] };
+};
+
+test('What the user says of a moved idea later shows in the chat’s own project, once, and the old words stay out', () => {
+  const said = 'a siren that also texts Sara', newer = `Frost (2026-01-07): "${said}"`;
+  for (const deleted of [false, true]) {
+    const { memory, clock, say, both } = moved(), there = deleted ? [] : ['a frost alarm|'];
+    if (deleted) memory.setLine(memory.list(Q, 'idea')[0].id, null);
+    memory.take(A, P, ideas('Frost: an alarm for frost')); assert.deepEqual(both(), [[], there], 'an agent’s rewording');
+    memory.take(A, P, ideas('Frost (2026-01-05): "a frost alarm"')); assert.deepEqual(both(), [[], there], 'the old quote');
+    say(A, said); memory.take(A, P, ideas(newer)); assert.deepEqual(both(), [[said + '|'], there]); assert.equal(memory.list(P, 'idea')[0].checked, true);
+    for (const lines of [[newer], [newer, 'Cold nights (2026-01-05): "a frost alarm"'], ['Frost (2026-01-05): "a frost alarm"'], ['Frost: an alarm']]) { clock.at += DAY; memory.take(A, P, ideas(...lines)); assert.deepEqual(both(), [[said + '|'], there], lines.join()); }
+  }
+  // Under a topic the notes gave the old words after the move, what the user said since the move counts too.
+  const { memory, clock, say, both } = moved();
+  say(A, said); clock.at += DAY; memory.take(A, P, ideas('Cold nights (2026-01-05): "a frost alarm"')); assert.deepEqual(both(), [[], ['a frost alarm|']]);
+  memory.take(A, P, ideas(`Cold nights (2026-01-07): "${said}"`)); assert.deepEqual(both(), [[said + '|'], ['a frost alarm|']]);
+});
+
+test('A fork, and a fork of it, do not put a moved idea back; what the user says there later shows', () => {
+  const { memory, clock, add, both, db } = moved(), there = ['a frost alarm|'], typed = { text: 'a frost alarm', typed: [[0, 13]], _meta: { 'p9/fork': true } };
+  for (const [fork, from] of [[B, A], [C, B]]) { db.prepare('INSERT INTO events (conversation, type, data, at) VALUES (?, ?, ?, ?)').run(fork, 'user', JSON.stringify(typed), T0); add(fork, 'forked', { from }); }
+  for (const chat of [C, B]) for (const line of ['Frost (2026-01-05): "a frost alarm"', 'Frost: an alarm', 'Cold nights (2026-01-05): "a frost alarm"']) { memory.take(chat, P, ideas(line)); assert.deepEqual(both(), [[], there], line); }
+  add(C, 'user', { text: 'a siren', typed: [[0, 7]] }); memory.take(C, P, ideas('Frost (2026-01-07): "a siren"', 'Compost: turn it')); assert.deepEqual(both(), [['a siren|', 'turn it|'], there]);
+  // A chat that is no fork of it has an idea of its own.
+  memory.take(chatNo(7), P, ideas('Cold: a frost alarm')); assert.deepEqual(both()[0], ['a frost alarm|', 'a siren|', 'turn it|']);
+});
+
+test('The hidden lines of a moved idea have a limit', () => {
+  const { memory, db, both } = moved();
+  for (let n = 0; n < 1100; n += 1) memory.take(A, P, ideas(`T${n}: a frost alarm`));
+  assert.equal(db.prepare('SELECT COUNT(*) AS n FROM project_memory WHERE chat = ?').get(A).n, 1000); assert.deepEqual(both(), [[], ['a frost alarm|']]);
+});
+
+test('Two lists of chats made one: a chat in both keeps its newer day, and the 200 newest stay', () => {
+  const { memory, clock, say } = setup(), other = (n) => `f0000000-0000-4000-8000-${String(n).padStart(12, '0')}`, one = (project) => memory.list(project, 'idea')[0];
+  const send = (project, chat, title) => { clock.at += 1000; assert.deepEqual(memory.sendIdea(one(project).id, chat, title), {}); };
+  say(A, 'a frost alarm'); memory.take(A, P, ideas('Frost (2026-01-05): "a frost alarm"')); say(B, 'wrap the pipes'); memory.take(B, Q, ideas('Frost (2026-01-05): "wrap the pipes"'));
+  send(Q, other(900), 'Older there'); send(P, C, 'Older'); send(P, other(900), 'Newer here'); send(Q, C, 'Newer');
+  memory.move(A, Q); assert.deepEqual(one(Q).sent.map((c) => c.title), ['Newer', 'Newer here']);
+  const many = setup(), idea = (project) => many.memory.list(project, 'idea')[0];
+  many.memory.take(A, P, ideas('Frost: an alarm')); many.memory.take(B, Q, ideas('Frost: pipes'));
+  for (let n = 0; n < 300; n += 1) { many.clock.at += 1000; many.memory.sendIdea(idea(n % 2 ? P : Q).id, other(n), 'x'); }
+  many.memory.move(A, Q); assert.deepEqual([idea(Q).sent.length, idea(Q).sent[0].id, idea(Q).sent.at(-1).id], [200, other(299), other(100)]);
+});
+
 test('An idea moved to a project with one of the same topic: both stay, each with its own chats, also once the notes are read again', () => {
   const { memory, clock, say } = setup();
   say(A, 'a frost alarm'); memory.take(A, P, ideas('Frost (2026-01-05): "a frost alarm"')); say(B, 'wrap the pipes'); memory.take(B, Q, ideas('Frost (2026-01-05): "wrap the pipes"'));
