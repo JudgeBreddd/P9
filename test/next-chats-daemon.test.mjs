@@ -452,7 +452,7 @@ test('/next desktop: words typed in a chat never sent to, then stopped, are stil
   const instance = await daemon(t, undefined, false, async () => ({ args: ['--acp-override', fake] }));
   const make = async () => (await call(instance, '/chat', 'POST', { provider: 'claude' })).conversation;
   const typed = await make();
-  const { page } = await open(t, instance);
+  const { page, shot } = await open(t, instance);
   const box = page.locator('[data-slot="chat-dock"] textarea').first(), rows = page.locator('[data-slot="sidebar-thread"]');
   await box.waitFor(); await box.fill('half a thought');
   await sleep(1000); // kept a moment after typing
@@ -464,7 +464,13 @@ test('/next desktop: words typed in a chat never sent to, then stopped, are stil
   await sleep(1500);
   const seen = [];
   for (let i = 0; i < await rows.count(); i += 1) { await rows.nth(i).click(); await sleep(300); seen.push(await box.inputValue()); }
+  await rows.nth(seen.indexOf('half a thought')).click();
   assert.deepEqual(seen.sort(), ['', 'half a thought'], 'the used chat and the one with words, not the empty one');
+  await shot('stopped-with-words-dark');
+  // The left bar's picture is a dark one, so the light shot goes without it, as when it can't be loaded.
+  await page.evaluate(() => { document.querySelector('[data-slot="space-art"] img')?.dispatchEvent(new Event('error')); document.documentElement.classList.remove('dark'); });
+  await sleep(500);
+  await shot('stopped-with-words-light');
 });
 
 test('/next desktop: Settings > Chats: Archive unused chats after is read from P9 and saved; each check is one bell line, no toast, none twice; a skipped page, a failed read or an older P9 counts each chat once', { timeout: 180000 }, async (t) => {
