@@ -683,7 +683,7 @@ test('a dismissed Ask reaches an agent that takes no steering in a turn of its o
   const a = await agent(t, instance);
   const at = (await call(instance, '/chat/events?after=0&wait=0')).body.cursor;
   await call(instance, `/chat/${a.conversation}/prompt`, 'POST', { text: 'slow 1\n' + 'x'.repeat(50) });
-  await until(instance, (e) => e.conversation === a.conversation && e.data?.content?.text === 'x', at);
+  await until(instance, (e) => e.conversation === a.conversation && /^x+$/.test(e.data?.content?.text ?? ''), at);
   await dismiss(await wait(a, 'Which size?'));
   await said(instance, a.conversation, 'echo:' + dismissal('Which size?'));
   assert.deepEqual((await how(a.conversation, 'Which size?')).filter(([type]) => type !== 'held'), [['user', false]]);
