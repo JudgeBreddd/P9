@@ -6,7 +6,7 @@ import { ChevronRightIcon, PlusIcon } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog"
 import { Input } from "@/components/ui/input"
-import { LIVE, plan, seen, upper, waits, wentHow, when, wentBad, runsSay } from "../schedule-rules.mjs"
+import { LIVE, plan, repeat, seen, upper, waits, wentHow, when, wentBad, runsSay } from "../schedule-rules.mjs"
 import { ArchivedMark } from "./archived-mark"
 import { JobRuns } from "./job-runs"
 import JobForm, { type Job, type JobStore } from "./jobs"
@@ -59,7 +59,7 @@ export type Tab = "projects" | "schedules" | "macros" | "skills" | "ideas" | "ru
 type PageTab = "decisions" | "pageIdeas" // on a project's page only
 type Kind = { kind: "project"; raw: Project } | { kind: "job"; raw: Job } | { kind: "prompt"; raw: Prompt }
   | { kind: "macro"; raw: Macro & { trusted?: boolean }; of: MacroProject; last: boolean } | { kind: "skill"; raw: Skill; of: string | null; scope: string } | { kind: "memo"; raw: Memo }
-export type Item = Kind & { key: string; name: string; where: string; project: string | null; machine: Machine; line: string; on?: boolean; bad?: string; at?: number; archived?: boolean; hay: string }
+export type Item = Kind & { key: string; name: string; where: string; project: string | null; machine: Machine; line: string; on?: boolean; bad?: string; at?: number; archived?: boolean; away?: string; hay: string }
 type Got = { items?: Item[]; bad?: string }
 type Source = { key: string; what: string; machine: Machine; read: () => Promise<Got> }
 
@@ -81,15 +81,16 @@ const scheduleItems = (lib: Lib, m: Machine, jobs: Job[], prompts: Prompt[]) => 
   return [
     ...jobs.map((x) => { const of = x.script ? x.script.project : x.start.project; return item({ ...shared(x), kind: "job", raw: x, project: of ?? null, where: place(of) ?? "A project no longer here", bad: x.script ? x.fail && upper(one(x.fail.words)) : failed(x.last),
       line: (x.script ? [plan(x), "runs a macro", x.last && (LIVE.includes(x.last.state) ? "running now" : `${x.fail && wentBad(x.last) ? "last run" : `last: ${wentHow(x.last)},`} ${when(new Date(x.last.started).toISOString())}`), by(x)] : [plan(x), "a new chat each time", went(x)]).filter(Boolean).join(" · ") }, x.text + (x.script ? "\n" + (x.script.byTitle ?? "") : "")) }),
-    ...prompts.map((x) => item({ ...shared(x), bad: failed(x.last), kind: "prompt", raw: x, project: x.project, where: place(x.project) ?? "No project",
-      line: [plan(x), x.by === "agent" && "set by its agent", (x.start ? "a new chat each time, from " : "to ") + (x.chat && x.chat !== x.home && !x.start ? lib.chats.find((c) => c.id === x.chat)?.title ?? "another chat" : x.title), went(x)].filter(Boolean).join(" · ") }, x.text + "\n" + x.title)),
+    ...prompts.map((x) => { const bad = failed(x.last), line = (...how: unknown[]) => [...how, x.by === "agent" && "set by its agent", (x.start ? "a new chat each time, from " : "to ") + (x.chat && x.chat !== x.home && !x.start ? lib.chats.find((c) => c.id === x.chat)?.title ?? "another chat" : x.title), went(x)].filter(Boolean).join(" · ")
+      return item({ ...shared(x), bad, kind: "prompt", raw: x, project: x.project, where: place(x.project) ?? "No project",
+        line: line(plan(x)), away: line("Won't run while archived", !bad?.startsWith("not sent: chat-archived") && bad, repeat(x) || "once") }, x.text + "\n" + x.title) }),
   ].sort((a, b) => a.at! - b.at!)
 }
 
-// P9 sends nothing to an archived chat, so its prompts are marked and go last; one still switched on says so first.
+// P9 sends nothing to an archived chat, so its prompts are marked and go last; one still switched on says so (away) in place of its next time.
 const archivedLast = (items: Item[], ids: Set<string>) => {
   const [open, shut] = [false, true].map((is) => items.filter((x) => (x.kind === "prompt" && ids.has(x.raw.chat)) === is))
-  return [...open, ...shut.map((x): Item => ({ ...x, archived: true, ...(x.on && { bad: undefined, line: ["Won't run while archived", x.bad, x.line].filter(Boolean).join(" · ") }) }))]
+  return [...open, ...shut.map((x): Item => ({ ...x, archived: true, ...(x.on && { bad: undefined, line: x.away! }) }))]
 }
 
 // Where a tab's rows come from, this machine's first: one read per machine (schedules, the skills for every chat) or per
@@ -298,7 +299,7 @@ const Row = React.memo(function Row({ x, at, many, down }: { x: Item; at: React.
           <ChevronRightIcon className={"size-3.5 text-muted-foreground transition-transform motion-reduce:transition-none " + (open ? "rotate-90" : "")} />
           <span className="flex min-w-0 flex-1 flex-col">
             <span className="flex min-w-0 items-baseline gap-2">
-              <span className={"truncate text-sm text-foreground" + (x.on ? " dark:text-ring" : "")}>{x.name}</span>
+              <span className={"truncate text-sm text-foreground" + (x.on && !x.archived ? " dark:text-ring" : "")}>{x.name}</span>
               {place && <span className="max-w-[45%] shrink-0 truncate text-xs text-muted-foreground">{place}</span>}
             </span>
             <span className="flex min-w-0 items-center gap-x-1.5 text-xs text-muted-foreground @max-xl:flex-wrap">

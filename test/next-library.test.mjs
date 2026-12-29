@@ -332,7 +332,7 @@ for (const phone of [false, true]) test(`/next Library: an archived chat's sched
   const OLD = uid(12), of = (n, text, more) => ({ id: uid(n), text, by: 'agent', home: OLD, chat: OLD, title: 'Last year', project: GARDEN, paused: false, nextRun: soon(0.5), everyMinutes: 60, ...more });
   const w = world(); w.chats.push({ ...w.chats[0], id: OLD, title: 'Last year', archived: true });
   // One goes to the archived chat from an open one, one the other way round: what counts is the chat it is sent to.
-  w.prompts.push(of(61, 'Count the seedlings', { last: '2026-12-03T15:00:00.000Z not sent: chat-archived' }), of(62, 'Weigh the harvest', { paused: true }), of(63, 'Ask about the shed', { home: CHAT, title: 'Plant the beds', nextRun: soon(0.6) }), of(64, 'Tell the open chat', { chat: CHAT, nextRun: soon(0.7) }));
+  w.prompts.push(of(61, 'Count the seedlings', { last: '2026-12-03T15:00:00.000Z not sent: chat-archived' }), of(62, 'Weigh the harvest', { paused: true }), of(63, 'Ask about the shed', { home: CHAT, title: 'Plant the beds', nextRun: soon(0.6), last: '2026-12-03T15:00:00.000Z not sent: agent-not-installed' }), of(64, 'Tell the open chat', { chat: CHAT, nextRun: soon(0.7) }));
   const { lib, press, opener, tab, row, names, errors, fits, shot } = await open(t, { w, phone });
   const mark = (r) => r.getByText('Archived chat', { exact: true }), stops = (r) => r.getByText("Won't run while archived", { exact: false });
   await press(opener); await press(tab('schedules')); await mark(row('Count the seedlings')).waitFor();
@@ -342,13 +342,19 @@ for (const phone of [false, true]) test(`/next Library: an archived chat's sched
   assert.equal(await stops(row('Weigh the harvest')).count(), 0, 'a paused one says it will not run');
   // The words are read whole on a phone too, not cut to "Won't run while…".
   assert.ok(await stops(row('Count the seedlings')).evaluate((el) => { const r = document.createRange(), at = el.firstChild.data.indexOf('archived') + 8; r.setStart(el.firstChild, 0); r.setEnd(el.firstChild, at); return r.getBoundingClientRect().right <= el.getBoundingClientRect().right - 12; }), 'why it will not run is cut off');
+  // No next time and no "chat-archived" beside those words; another reason it was not sent stays.
+  assert.match(await stops(row('Count the seedlings')).textContent(), /^Won't run while archived · every hour · set by its agent · to /);
+  assert.match(await stops(row('Ask about the shed')).textContent(), /^Won't run while archived · not sent: agent-not-installed · every hour · set by its agent · to /);
+  // Its name has the paused rows' colour, not that of one that will run.
+  const colour = (text) => row(text).locator('span.text-sm').first().evaluate((el) => getComputedStyle(el).color);
+  assert.equal(await colour('Count the seedlings'), await colour('Weigh the harvest')); assert.notEqual(await colour('Count the seedlings'), await colour('Tell the open chat'));
   await fits(); await shot('archived');
   await press(row('Count the seedlings').getByRole('button').first());
-  await lib.locator('[data-slot="library-open"]').getByText("Won't run while archived · not sent: chat-archived · every hour", { exact: false }).waitFor();
+  await lib.locator('[data-slot="library-open"]').getByText("Won't run while archived · every hour", { exact: false }).waitFor();
   w.tell({ id: 9, conversation: OLD, type: 'archived', data: { archived: false } });
   await mark(lib).first().waitFor({ state: 'detached' });
   assert.deepEqual(await names(), ['Count the seedlings', 'Ask about the shed', ...live, 'Weigh the harvest'], 'its rows are not back in their places');
-  assert.equal(await stops(lib).count(), 0);
+  assert.equal(await stops(lib).count(), 0); assert.match(await row('Count the seedlings').first().textContent(), /not sent: chat-archived · every hour · next /);
   assert.deepEqual(errors, []);
 });
 

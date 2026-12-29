@@ -9,7 +9,7 @@ export const often = m => m % 1440 === 0 ? (m === 1440 ? 'every day' : `every ${
 // Days (0 to 6, Sunday 0) and a clock time, on the clock of the computer P9 runs on.
 export const DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 export const onDays = ({ time, days }) => ({ '0,1,2,3,4,5,6': 'every day', '1,2,3,4,5': 'weekdays', '0,6': 'weekends' }[[...days].sort().join()] ?? [...days].sort().map((d) => DAYS[d]).join(', ')) + ' at ' + hour(new Date(2000, 0, 1, ...time.split(':').map(Number)));
-const repeat = (x) => x.everyMinutes ? often(x.everyMinutes) : x.clock && onDays(x.clock);
+export const repeat = (x) => x.everyMinutes ? often(x.everyMinutes) : x.clock && onDays(x.clock);
 // A datetime-local value for a time: the person's own clock, to the minute.
 export const local = t => { const d = new Date(t); d.setMinutes(d.getMinutes() - d.getTimezoneOffset()); return d.toISOString().slice(0, 16); };
 // A row's second line: its plan (or Paused), who set it, and whether it goes to another chat. chatId: the chat shown.
