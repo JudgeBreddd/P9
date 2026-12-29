@@ -104,7 +104,6 @@ function Markdown({ text, chat, github, local }: { text: string; chat?: string; 
     </div>
   )
 }
-// How many wait for the turn's end and how long the oldest has (a stuck queue shows), ticking on its own.
 // A queued message edited where it waits (the old screen's pencil): Enter saves, Shift+Enter is a new line, Esc cancels;
 // a touch screen has Save and Cancel instead, and its Enter is a new line. Read-only while its save is out. Drawn again from the store's words when another window's save moves them along.
 type HeldEdits = {
@@ -154,6 +153,7 @@ function HeldEdit({ store, chat, held, edit }: { store: HeldEdits; chat: string;
   )
 }
 
+// How many wait for the turn's end and how long the oldest has (a stuck queue shows), ticking on its own.
 function QueuedLine({ held }: { held: { at?: number }[] }) {
   const now = useNow(true), at = Math.min(...held.map((h) => h.at || Infinity))
   return <div data-slot="queued-status" role="status" className="text-center text-xs text-muted-foreground">{held.length} queued{at < Infinity ? `, oldest waiting ${ageOf(at, now)}` : ""}</div>

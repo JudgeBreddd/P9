@@ -368,7 +368,7 @@ function GithubReferenceDialog({ number, chat, review, manage, carryOn, issue, s
   work: (anyway: boolean) => Promise<string | { note: string } | null>
   close: () => void
   openLink: (url: string) => void
-  /** The chat's own Markdown (NextApp), so a body and its comments look as a reply does. */
+  /** The chat's own Markdown (message-text.tsx), so a body and its comments look as a reply does. */
   Markdown: MarkdownView
 }) {
   const readRef = React.useRef(read)
