@@ -470,6 +470,21 @@ test('An idea typed by hand that is already listed under another topic stays whe
   clock.at += 1000; memory.addIdea(P, 'two'); assert.deepEqual(held(memory, P), ['two|']);
 });
 
+test('An idea typed by hand that was listed under another topic leaves that topic to other ideas, as a move does', () => {
+  const reading = 'warn before the pipes freeze';
+  for (const own of [false, true]) for (const away of [true, false]) {
+    const { memory, clock, say } = setup(), other = own ? 'a red siren' : reading;
+    say(A, 'a frost alarm'); memory.take(A, P, ideas('Frost (2026-01-05): "a frost alarm"')); clock.at += 1000;
+    if (own) { say(B, other); memory.take(B, Q, ideas(`Frost: "${other}"`)); clock.at += 1000; }
+    memory.setLine(memory.list(P, 'idea')[0].id, 'a loud siren'); clock.at += 1000; memory.addIdea(P, 'a loud siren'); clock.at += 1000;
+    if (away) memory.setLine(memory.list(P, 'idea')[0].id, 'a loud siren', Q); clock.at += 1000;
+    if (own) memory.move(B, P); else memory.take(B, P, ideas('Frost: ' + reading));
+    assert.deepEqual([held(memory, P), held(memory, Q)], away ? [[other + '|'], ['a loud siren|']] : [['a loud siren|', other + '|'].sort(), []], `${own} ${away}`);
+    // The old wording stays out, also when its chat goes.
+    clock.at += 1000; memory.take(A, P, ideas('Frost: "a frost alarm"', 'Cold nights: "a frost alarm"')); memory.move(A, Q); assert.ok(![...held(memory, P), ...held(memory, Q)].includes('a frost alarm|'), `${own} ${away}`);
+  }
+});
+
 test('A clock set back between typing an idea and editing it lists no idea without words', () => {
   const { memory, clock } = setup();
   memory.addIdea(P, 'a frost alarm'); clock.at -= 5000; memory.setLine(memory.list(P, 'idea')[0].id, 'a loud alarm'); clock.at += 1000;

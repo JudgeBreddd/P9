@@ -174,7 +174,7 @@ export function createProjectMemory({ db, now = Date.now }) {
   // chat: whose notes a line came from (null: the user's own). said: when the user said it, or when P9 read an agent's
   // reading. state: live; replaced (a newer line has its topic); dropped (the user let it go); removed (by the user, in P9);
   // gone (its project was deleted: its words went, and it is not read again from the notes that still hold it; or, with
-  // mark moved, the user put the idea in another project at at, and only what they said after the words they moved, said, shows
+  // mark moved, the user put the idea in another project at at, or typed it here under a topic of its own, and only what they said after the words they moved, said, shows
   // here again; its words are the first and the latest ones, a line each). at, on a line of the user's own: how far they had
   // seen the topic when they changed it. raw: a hash of the line as it was read, or of the words of an idea of the user's that they changed. seeded: read from a chat from before P9
   // (seed-memory.mjs): its words were sent in that chat, but nobody knows whether they were typed or pasted.
@@ -247,6 +247,15 @@ export function createProjectMemory({ db, now = Date.now }) {
   };
   // When the newest words the user could see in a line were said, or read from the notes: what they change it to says nothing of later ones.
   const seen = (r) => (r.chat && r.checked ? r.said : r.at);
+  // The user's idea r leaves its topic, for another project or a topic of its own. What it said before stays behind under a key of
+  // its own, hidden, as another chat may quote it only later; the chats' lines on the topic are marked as moved. Gives that key.
+  const leave = (r, at) => {
+    const past = randomUUID(), on = `${same(r.project)} AND kind = 'idea' AND key = ?`;
+    if (r.chat === null) db.prepare('DELETE FROM project_memory WHERE id = ?').run(r.id);
+    db.prepare(`UPDATE project_memory SET key = ?, topic = '' WHERE ${on} AND chat IS NULL`).run(past, ...args(r.project, r.key));
+    db.prepare(`UPDATE project_memory SET state = 'gone', mark = 'moved', at = ?, said = ? WHERE ${on} AND state != 'gone'`).run(at, seen(r), ...args(r.project, r.key));
+    return past;
+  };
   const hasIdea = (project, key, state = '') => db.prepare(`SELECT 1 FROM project_memory WHERE ${same(project)} AND kind = 'idea' AND key = ? ${state}`).get(...args(project, key));
 
   // The mark of an idea the user moved to another project, for a line of a chat's notes on its topic or with its words: the
@@ -394,12 +403,8 @@ export function createProjectMemory({ db, now = Date.now }) {
         // A line there with this topic is another idea, so this one gets a key of its own.
         const taken = db.prepare(`SELECT 1 FROM project_memory WHERE ${same(to)} AND kind IN ('decision', 'idea') AND key = ? AND state != 'gone'`).get(...args(to, old.key));
         const key = taken ? old.key + ' ' + randomUUID() : old.key, mine = randomUUID(), edited = text !== old.words;
-        // What it said before stays behind under a key of its own, hidden: another chat may quote it only later.
-        const past = randomUUID();
-        if (old.chat === null) db.prepare('DELETE FROM project_memory WHERE id = ?').run(id);
-        db.prepare(`UPDATE project_memory SET key = ?, topic = '' WHERE ${same(old.project)} AND kind = 'idea' AND key = ? AND chat IS NULL`).run(past, ...args(old.project, old.key));
+        const past = leave(old, at);
         if (edited) put.run(randomUUID(), 'idea', old.project, null, '', past, '', old.checked, old.picked, null, old.date, old.said, 'replaced', saidOnce(old), at);
-        db.prepare(`UPDATE project_memory SET state = 'gone', mark = 'moved', at = ?, said = ? WHERE ${same(old.project)} AND kind = 'idea' AND key = ? AND state != 'gone'`).run(at, seen(old), ...args(old.project, old.key));
         // Only moved, its words stay whose they were, and keep their day.
         put.run(mine, 'idea', to, null, old.topic, key, text, edited ? 1 : old.checked, edited ? 0 : old.picked, null, edited ? null : old.date, edited ? at : old.said, 'live', null, seen(old));
         db.prepare('UPDATE project_memory SET edited = ?, seeded = ? WHERE id = ?').run(edited ? 1 : old.edited, edited ? 0 : old.seeded, mine);
@@ -425,10 +430,10 @@ export function createProjectMemory({ db, now = Date.now }) {
       let key = keyOf(text);
       if (!key || text.length > MEMORY.words) return { error: 'request-refused' };
       return whole('memory_idea', () => {
-        const was = db.prepare(`SELECT id, key, words, state FROM project_memory WHERE ${same(project)} AND kind = 'idea' AND chat IS NULL`).all(...args(project));
-        // Already listed under another topic, as an idea they edited or moved here: that one turns into a removal with its own days, so its topic holds down what it did before, no more.
+        const was = db.prepare(`SELECT * FROM project_memory WHERE ${same(project)} AND kind = 'idea' AND chat IS NULL`).all(...args(project));
+        // Already listed under another topic, as an idea they edited or moved here: it moves to a topic of its own.
         const listed = was.filter((r) => r.state === 'live' && r.key !== key && keyOf(r.words) === key);
-        for (const r of listed) db.prepare("UPDATE project_memory SET state = 'removed', mark = 'removed', words = '', raw = ? WHERE id = ?").run(saidOnce(r), r.id);
+        for (const r of listed) leave(r, at);
         if (was.some((r) => r.state === 'live' && r.key === key && keyOf(r.words) !== key)) key += ' ' + randomUUID(); // that one was edited since: it is another idea now
         else for (const r of was) if (r.key === key) db.prepare('DELETE FROM project_memory WHERE id = ?').run(r.id);
         put.run(randomUUID(), 'idea', project, null, topic, key, text, 1, 0, null, null, at, 'live', null, at);
