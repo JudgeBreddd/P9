@@ -1565,13 +1565,14 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
     },
     // Open Asks across every chat on this daemon, oldest first, for multi-machine Ask views.
     allOpenAsks: () => [...asks.values()].filter(a => a.state === 'open' || a.state === 'delivering').sort((a, b) => a.at < b.at ? -1 : 1).map(a => ({ ...askOf(a), chatTitle: chats.get(a.chat)?.title || 'New chat' })),
-    // An Ask's answer (the block's buttons, its box, None of these). via: 'chat' from its block, 'list' from the Asks list.
+    // An Ask's answer (the block's buttons, its box, None of these); text null: dismissed, with no answer. via: 'chat' from its block, 'list' from the Asks list.
     // One at a time per Ask; the daemon's reply shows at once, its event says the same to every window. False when one is
     // already on its way, and before the first list: an Ask on the phone's saved screen may be answered already.
     answerAsk(id, text, via) {
       if (!ready || askSending.has(id) || !asks.has(id) && !findAsk(id)) return false;
       askSending.add(id); askError.delete(id); emit();
-      call('answerAsk', { id, text, via }).then(r => {
+      const no = text === null;
+      call(no ? 'withdrawAsk' : 'answerAsk', no ? { id } : { id, text, via }).then(r => {
         askSending.delete(id);
         const was = asks.get(id) ?? findAsk(id);
         if (r?.status === 200 && r.body?.ask) { asks.set(id, r.body.ask); askTouched.add(id); }
@@ -1580,9 +1581,9 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
         else if (r?.status === 409 && r.body?.error === 'ask-closed' && r.body.state) asks.set(id, { ...was, state: r.body.state });
         else if (r?.status === 409 && r.body?.error === 'ask-delivering') { asks.set(id, { ...was, state: 'delivering' }); askError.set(id, OTHER_SENDING); }
         // Still on its way at the call's deadline (a stopped chat slow to resume): its 'ask' event says how it ends.
-        else if (r?.body?.error === 'outcome-unknown') askError.set(id, ON_ITS_WAY);
+        else if (!no && r?.body?.error === 'outcome-unknown') askError.set(id, ON_ITS_WAY);
         else if (r?.status === 404 && r.body?.error === 'ask-not-found') { asks.set(id, { ...was, state: 'withdrawn' }); askError.set(id, 'This Ask is no longer there: the agent or P9 removed it.'); }
-        else askError.set(id, `${NOT_SENT} (${r?.body?.error || 'no answer from P9'}). Try again.`);
+        else askError.set(id, `${no ? 'This Ask was not dismissed' : NOT_SENT} (${r?.body?.error || 'no answer from P9'}). Try again.`);
         if (!stopped) emit();
       });
       return true;

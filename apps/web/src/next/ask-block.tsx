@@ -35,6 +35,10 @@ export type UserAsk = {
   error?: string
   // The worker chat whose Ask this is, in a front chat's Asks list.
   from?: string
+  // The machine it is on, in the list with machines linked.
+  machineId?: string
+  // P9's own question about the chat (asks.mjs raise), not the agent's.
+  p9?: boolean
 }
 
 // The daemon takes an answer of up to this many characters (asks.mjs ANSWER_MAX).
@@ -46,7 +50,7 @@ const prOf = (ask: UserAsk) => `PR #${ask.merges?.split("/").pop()}`
 // One line once it is settled: the answer given (or being delivered), or that it was withdrawn; the question on hover.
 function AskLine({ ask }: { ask: UserAsk }) {
   const text =
-    ask.state === "withdrawn" ? `${ask.withdrawnBy === "merged" ? `${prOf(ask)} merged` : "Withdrawn"}: ${ask.question}`
+    ask.state === "withdrawn" ? `${ask.withdrawnBy === "merged" ? `${prOf(ask)} merged` : ask.withdrawnBy === "user" ? "Dismissed" : "Withdrawn"}: ${ask.question}`
     : ask.state === "delivering" ? (ask.answer ? `Sending your answer: ${ask.answer}` : "An answer is being sent")
     : ask.chose && ask.answer === ask.chose.choice ? `You kept: ${ask.answer}`
     : ask.answer ? `You answered: ${ask.answer}` : "Answered"
@@ -68,8 +72,9 @@ const keep = (id: string, more: { text?: string; picked?: string[] }) => unsent.
 // with Keep it as the main button instead (sent as the choice itself, which asks.mjs reads as kept).
 // pick some: the options are tick boxes and one Send. Answered, being delivered or withdrawn: one line.
 // early: it is on the phone's saved screen, so it can be filled in but not sent until the fresh list is in.
-// prose: draws the Ask's texts (not its answer buttons) with their #N as links to the PR view (NextApp.tsx's askProse).
-export function AskBlock({ ask, early, onAnswer, onJump, prose = (s) => s }: { ask: UserAsk; early?: boolean; onAnswer: (text: string) => void; onJump?: () => void; prose?: (text: string) => ReactNode }) {
+// prose: draws the Ask's texts (not its answer buttons) with a message's links (NextApp.tsx's askProse).
+// onAnswer(null): dismissed, which is no answer. Not on P9's own question: dismissing that means its no, and it has a button for no.
+export function AskBlock({ ask, early, onAnswer, onJump, prose = (s) => s }: { ask: UserAsk; early?: boolean; onAnswer: (text: string | null) => void; onJump?: () => void; prose?: (text: string) => ReactNode }) {
   const [text, setText] = useState(unsent.get(ask.id)?.text ?? "")
   const [picked, setPicked] = useState<string[]>(unsent.get(ask.id)?.picked ?? ask.ticked ?? [])
   const [, tick] = useState(0)
@@ -91,15 +96,21 @@ export function AskBlock({ ask, early, onAnswer, onJump, prose = (s) => s }: { a
     <Panel
       title="Ask"
       data-ask-open=""
-      className="min-w-0"
+      // In the list the jump takes the title's place: both do not fit beside the age and Dismiss.
+      className={"min-w-0 pointer-coarse:[&>header]:h-11" + (onJump ? " [&_h2]:sr-only" : "")}
       actions={
-        <span className="flex shrink-0 items-center gap-1 text-xs text-muted-foreground">
+        <span className="flex flex-1 items-center justify-end gap-1 text-xs whitespace-nowrap text-muted-foreground">
           {onJump && (
-            <Button type="button" variant="link" size="xs" onClick={onJump}>
+            <Button type="button" variant="link" size="xs" className="mr-auto px-0" onClick={onJump}>
               Show in chat
             </Button>
           )}
           <span title={new Date(ask.at).toLocaleString()}>{age === "now" ? "asked just now" : `asked ${age} ago`}</span>
+          {!ask.p9 && (
+            <Button type="button" variant="ghost" size="sm" disabled={busy} title="Closes this Ask without an answer. The agent is told it is not a yes or a no." className="px-1.5 text-xs pointer-coarse:h-11" onClick={() => onAnswer(null)}>
+              Dismiss
+            </Button>
+          )}
         </span>
       }
     >

@@ -149,7 +149,13 @@ export function createAsks({ chat, now = () => Date.now(), told = () => {}, asle
     push(id);
     told('changed', get(id));
     if (r.act !== null) { const act = JSON.parse(r.act); acts[act.kind]?.(act, null, r); }
-    else if (by === 'user' && chat.info(r.chat)) chat.note(r.chat, 'The user dismissed your Ask without answering it: ' + r.question, 'p9').catch(() => {});
+    else if (by === 'user' && chat.info(r.chat)) {
+      const line = 'The user dismissed your Ask without answering it: ' + r.question + '\n\nThat is not an answer: not a yes and not a no, and none will come. Do nothing that needed a yes; go on with the rest.';
+      // It may have ended its turn to wait, so it is told now, in a turn of its own. One that went on with its choice waits for
+      // nothing: no turn is spent on it. A chat that cannot take it now reads it with its next message.
+      const later = () => chat.remark?.(r.chat, line);
+      Promise.resolve(r.chosen === null ? chat.note(r.chat, line, 'p9').then((sent) => (sent?.status >= 300 ? later() : null), later) : later()).catch(() => {});
+    }
     // Starts no turn: the chat above it may archive or stop it next.
     else if (by === 'agent' && r.chat !== caller) chat.remark?.(r.chat, 'A chat above yours withdrew your Ask, so no answer comes: ' + r.question).catch(() => {});
     return { ask: shown(get(id)) };

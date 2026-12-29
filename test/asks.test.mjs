@@ -414,6 +414,35 @@ test('asks store: P9\'s timer message steers a running turn and never waits in a
   assert.deepEqual([w.sent.length, w.one(id).state, w.one(id).chose], [quiet, 'open', undefined]);
 });
 
+test('asks store: a dismissed Ask is no answer: its timer never fires, a permissions list stays as it was, and its agent is told once, in no turn when it already went on', async (t) => {
+  const told = [], w = choosing({ note: async (id, text) => { told.push(['note', text]); return w.refuse ?? { status: 202 }; }, remark: async (id, text) => { told.push(['remark', text]); return { status: 202 }; } });
+  t.after(() => w.asks.stop());
+  const settled = () => new Promise((r) => setTimeout(r, 20));
+  const make = (args) => w.asks.ask('c1', { question: 'Merge it?', recommended: 'Yes', ifNoAnswer: { minutes: 10 }, ...args }).askId;
+  const waits = make(), went = make(), later = make({ question: 'Later?' });
+  w.asks.chose('c1', { askId: went, choice: 'Yes' });
+  const line = (q) => `The user dismissed your Ask without answering it: ${q}\n\nThat is not an answer: not a yes and not a no, and none will come. Do nothing that needed a yes; go on with the rest.`;
+  assert.equal(w.asks.withdraw(waits, 'user').ask.answer, undefined, 'dismissing stores no answer');
+  await settled();
+  assert.deepEqual(told, [['note', line('Merge it?')]], 'an agent that may have stopped to wait is told in a turn');
+  told.length = 0; w.asks.withdraw(went, 'user'); await settled();
+  assert.deepEqual(told, [['remark', line('Merge it?')]], 'one that went on waits for nothing: no turn');
+  // A chat that takes nothing now (archived, or its agent does not start) reads it with its next message.
+  told.length = 0; w.refuse = { status: 409, error: 'chat-archived' }; w.asks.withdraw(later, 'user'); await settled();
+  assert.deepEqual(told.map(([how]) => how), ['note', 'remark']);
+  assert.equal(w.asks.withdraw(waits, 'user').error, 'ask-closed', 'a second press');
+  assert.equal((await w.asks.answer(waits, { text: 'Yes', via: 'list' })).error, 'ask-closed');
+
+  const list = (options) => w.asks.ask('c1', { question: 'Which?', options, ifNoAnswer: 'wait' }, 'p1').askId;
+  await w.asks.answer(list(['Push', 'Install']), { text: 'Push', via: 'list' });
+  w.asks.withdraw(list(['Push', 'Install']), 'user');
+  assert.deepEqual(w.asks.perms('p1'), ['Push'], 'nothing allowed, nothing taken away');
+
+  w.sent.length = 0; w.clock += 60 * 60_000; w.restart();
+  await new Promise((r) => setTimeout(r, 50));
+  assert.deepEqual(w.sent, [], 'no timer goes on with a choice for a dismissed Ask');
+});
+
 test('asks store: a timer armed by a phone\'s request still runs once that phone is signed out', async (t) => {
   const got = [], w = choosing({ prompt: async (id, body) => { stillAuthorized(); got.push(body.text); return { status: 202 }; } }); t.after(() => w.asks.stop());
   const id = w.asks.ask('c1', { question: 'Q', recommended: 'Blue', ifNoAnswer: { minutes: 1 } }).askId;

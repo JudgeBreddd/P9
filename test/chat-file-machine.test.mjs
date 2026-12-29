@@ -5,6 +5,7 @@ import assert from 'node:assert/strict';
 import { mkdir, mkdtemp, readFile, rename, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import { _electron, chromium } from '@playwright/test';
 import { chatRoutes, NEXT_ACTIONS } from '../apps/desktop/chat-routes.mjs';
 import { createPeerChat } from '../apps/desktop/peer-chat.mjs';
@@ -120,6 +121,48 @@ test('a chat\'s file link opens and saves the file on the machine the chat runs 
   await shot(page, 'window-unlinked');
   await fileTextIs(page, 'typed after the unlink\n');
   assert.deepEqual([await on(here, 'docs/same.txt'), await on(far, 'docs/same.txt')], ['desk edit\n', 'a draft for the shelf\n']);
+});
+
+// An Ask listed from another chat: its links are that chat's, on its machine, whichever chat is open. Archived, it keeps them.
+test('a link in an Ask opens on the machine of the chat that asked, and its localhost is not taken for this window\'s', { timeout: 240000 }, async (t) => {
+  const { here, far, chats } = await twoMachines(t, 'ready');
+  await put(here, 'docs/same.txt', 'the desk copy\n'); await put(far, 'docs/same.txt', 'the shelf copy\n');
+  const db = (peer) => { const d = new DatabaseSync(path.join(peer.directory, '.local', 'state', 'p9-foundation', 'p9.db'), { timeout: 5000 }); t.after(() => d.close()); return d; };
+  const [desk, shelf] = [db(here), db(far)];
+  const ask = (d, id, chat, question) => d.prepare("INSERT INTO asks (id, chat, folder, provider, question, at, state) VALUES (?, ?, '', 'claude', ?, ?, 'open')").run(id, chat, question, Date.now());
+  const [SHELF, DESK, OLD] = [1, 2, 3].map((n) => `aaaaaaaa-0000-4000-8000-00000000000${n}`);
+  const old = (await here.desk('/chat', 'POST', { provider: 'claude' })).body.conversation;
+  ask(shelf, SHELF, chats.far, 'Shelf: read docs/same.txt and http://localhost:5173/ first?');
+  ask(desk, DESK, chats.here, 'Desk: read http://localhost:5173/ first?');
+  ask(desk, OLD, old, 'Old: read docs/same.txt first?');
+  assert.equal((await here.desk(`/chat/${old}/archive`, 'POST', { archived: true })).status, 200);
+  const { app, page, open } = await openWindow(t, here);
+  await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(1600, 900));
+  await open('Chat on the desk');
+  const list = async () => { const at = page.locator('[data-slot="asks-panel"]'); if (!await at.isVisible()) await page.getByRole('button', { name: 'Asks (3)' }).click({ timeout: 30000 }); await at.waitFor(); };
+  await list().finally(() => shot(page, 'ask-two-machines'));
+  const of = (words) => page.locator('[data-slot="asks-panel"] [data-ask-open]').filter({ hasText: words });
+  const linkAsk = page.locator('[data-slot="link-ask"]'), beside = linkAsk.getByRole('button', { name: 'Open beside the chat' });
+  for (const [words, n] of [['Desk:', 1], ['Shelf:', 0], ['Desk:', 1]]) {
+    await of(words).locator('a').click();
+    await linkAsk.getByText('http://localhost:5173/').waitFor();
+    assert.equal(await beside.count(), n, words);
+    await linkAsk.getByRole('button', { name: 'Cancel' }).click();
+    await linkAsk.waitFor({ state: 'hidden' });
+  }
+  await of('Shelf:').locator('[data-path-link]').click({ timeout: 30000 });
+  await fileTextIs(page, 'the shelf copy\n', { timeout: 15000 });
+  await page.locator('[data-slot="file-editor"] [data-slot="file-machine"]').getByText('on Shelf').waitFor();
+  await putAway(page);
+  await list();
+  await of('Old:').locator('[data-path-link]').click({ timeout: 30000 });
+  await fileTextIs(page, 'the desk copy\n', { timeout: 15000 });
+  await putAway(page);
+  await list();
+  // Dismissed here, closed there: on the machine that holds it.
+  await of('Shelf:').getByRole('button', { name: 'Dismiss' }).click();
+  await until(() => shelf.prepare('SELECT withdrawnBy AS by FROM asks WHERE id = ?').get(SHELF).by === 'user', 'the shelf\'s Ask dismissed');
+  await of('Shelf:').waitFor({ state: 'detached' });
 });
 
 test('the chat\'s machine stops answering while its file is open: the window names it, keeps the text and saves nothing', { timeout: 180000 }, async (t) => {

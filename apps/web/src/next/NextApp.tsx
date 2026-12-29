@@ -51,7 +51,7 @@ import { AskCard } from "@/components/ui/ask-card"
 import type { Artifact } from "./artifact-view"
 import type { SideTab, SideTabs } from "./side-panel"
 import type { Att, Back, Change, ChatMessage, ChatThread, Draft, FileNode, Kept, Quote } from "./chat-types"
-import { composerIn, copyOf, GitHubText, HeldEdit, keepBoxFocus, markBox, Markdown, named, NearView, NO_NAMES, QueuedLine, QuoteBox, replyNodes, sawPaths, sentBody, type HeldEdits } from "./message-text"
+import { composerIn, copyOf, HeldEdit, keepBoxFocus, markBox, Markdown, named, NearView, NO_NAMES, QueuedLine, QuoteBox, ReplyLine, replyNodes, sawPaths, sentBody, type HeldEdits } from "./message-text"
 const QuestionForm = lazy(() => import("./question-form"), "QuestionForm")
 const QUEUED_HINT = "A message sent now waits on this phone and goes once you answer this."
 import { Button } from "@/components/ui/button"
@@ -812,7 +812,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
   }
   // This chat's open Asks, oldest first (a live store only), and an answer to one: from its block ('chat') or the list ('list').
   const openAsks = ((snap as { openAsks?: UserAsk[] }).openAsks ?? [])
-  const answerAsk = (id: string, text: string, via: "chat" | "list") => (store as { answerAsk?: (id: string, text: string, via: string) => boolean }).answerAsk?.(id, text, via)
+  const answerAsk = (id: string, text: string | null, via: "chat" | "list") => (store as { answerAsk?: (id: string, text: string | null, via: string) => boolean }).answerAsk?.(id, text, via)
   const [cardHidden, setCardHidden] = React.useState<CardSection[]>(readCardHidden)
   // The Git rows; a row opens the side cards and the Git card runs it.
   const [gitAsk, setGitAsk] = React.useState<string | null>(null)
@@ -1182,19 +1182,21 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
     setRowGo(null)
   })
   const rowPr = rowGo?.id === activeId && Date.now() - rowGo.at <= 5000 ? rowGo.pr : undefined
-  // An Ask's #N is the PR of the asking chat's repository. The open chat's view reads that same repository: it opens here.
+  // An Ask's texts carry the links a message of the asking chat would: its folders, its access. On the phone's saved screen
+  // a path waits for the fresh list. #N is the PR of the asking chat's repository. The open chat's view reads that same repository: it opens here.
   // Another one (a worker's, listed in a front chat): that chat opens, then its view, as a sidebar row's PR number does.
   const askProse = (ask: UserAsk) => {
     const t = chats.find((c) => c.id === ask.chat), repo = t && githubOf(t)?.repo
-    if (!t || !repo) return undefined
+    const line = (text: string) => <ReplyLine text={text} chat={liveSaved ? undefined : ask.chat} github={!!repo} />
+    if (!t || !repo || (repo === githubRepo && t.machineId === activeChat?.machineId)) return line
     // Another machine's chat reads through its own machine.
-    return (text: string) => repo === githubRepo && t.machineId === activeChat?.machineId ? <GitHubText text={text} /> : <span onClick={(e) => {
+    return (text: string) => <span onClick={(e) => {
       const number = (e.target as Element).closest<HTMLElement>("[data-github-reference]")?.dataset.githubReference
       if (!number) return
       e.stopPropagation() // the open chat's view would read its own repository
       if (!floatStack) closeCards()
       goRow(t, Number(number))
-    }}><GitHubText text={text} /></span>
+    }}>{line(text)}</span>
   }
   // Why a file was not attached (the old screen's words), under the box until the next send or another chat. A send clears
   // it, so one shown is newer than the chat's sendError and is said first.
@@ -1207,10 +1209,13 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
   // no preload follows it. A code block's Copy copies the block and says so on the button.
   const [linkAsk, setLinkAsk] = React.useState<string | null>(null)
   const linkFromGithub = React.useRef(false)
+  // The machine of the Ask the link is in, for one listed from another chat: its localhost is that machine's.
+  const linkMachine = React.useRef<string | undefined>(undefined)
   const openLink = (href: string) => Promise.resolve().then(() => ((window as any).p9?.openLink ?? openTab)(href)).catch(() => setAttachSay("Link not opened."))
   // What the side panel's web tab takes (pageUrl, web-page.tsx): https, no user or password in it; or a page on localhost.
   // The preview reaches the localhost of this window's own P9, so not one named in a chat on another linked machine.
-  const far = farMachine(activeChat, (snap as { machines?: { id: string; local: boolean }[] }).machines), farRef = React.useRef(far)
+  const machinesNow = (snap as { machines?: { id: string; local: boolean }[] }).machines
+  const far = farMachine(activeChat, machinesNow), farRef = React.useRef(far)
   farRef.current = far
   const elsewhere = (href: string) => LOCAL.test(href) && !!farRef.current
   const localAt = { host: loadedFrom.current && machineName(machine, loadedFrom.current), far }
@@ -1256,6 +1261,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
       if (localStorage.getItem("p9-link-ok")) openLink(a.href)
       else {
         linkFromGithub.current = !!a.closest("[data-pr-text]")
+        linkMachine.current = a.closest<HTMLElement>("[data-machine]")?.dataset.machine
         setLinkAsk(a.href)
       }
     }
@@ -3000,7 +3006,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
                     <div key={ask.id} className="flex flex-col gap-1">
                     {ask.from && <p data-slot="ask-from" className="truncate text-xs text-muted-foreground">From {ask.from}</p>}
                     <React.Suspense fallback={null}>
-                    <div ref={i ? undefined : asksIn} data-asks-first={i ? undefined : ""}>
+                    <div ref={i ? undefined : asksIn} data-asks-first={i ? undefined : ""} data-machine={ask.machineId}>
                     <AskBlock ask={ask} prose={askProse(ask)} early={liveSaved} onAnswer={(text) => answerAsk(ask.id, text, "list")}
                       onJump={inChat ? () => {
                         if (!floatStack) closeCards()
@@ -4295,7 +4301,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
             <DialogFooter className="flex-wrap">
               <Button variant="outline" autoFocus onClick={() => answerLink("no")}>Cancel</Button>
               <Button variant="outline" onClick={() => answerLink("never")}>Open, don't ask again</Button>
-              {linkAsk && besideOk(linkAsk) && panelRoom.current && <Button variant="outline" onClick={() => { openSide(webTab(linkAsk) as SideTab); setLinkAsk(null) }}>Open beside the chat</Button>}
+              {linkAsk && besideOk(linkAsk) && !(LOCAL.test(linkAsk) && farMachine({ machineId: linkMachine.current }, machinesNow)) && panelRoom.current && <Button variant="outline" onClick={() => { openSide(webTab(linkAsk) as SideTab); setLinkAsk(null) }}>Open beside the chat</Button>}
               <Button onClick={() => answerLink("yes")}>Open</Button>
             </DialogFooter>
           </DialogContent>
