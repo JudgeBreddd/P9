@@ -2,7 +2,7 @@
 // the shared applyEvent, live events on top, and the page drawing them when the window's bridge is there.
 import { MERGE_TITLE } from '../apps/web/src/sprint-view-rules.mjs';
 import { startTitle } from '../apps/web/src/sprint-scripts-rules.mjs';
-import test from 'node:test';
+import test, { describe } from 'node:test';
 import assert from 'node:assert/strict';
 import { readdir } from 'node:fs/promises';
 import path from 'node:path';
@@ -16,7 +16,7 @@ import { startMode, LOOSEST } from '../apps/web/src/security.mjs';
 import { TAIL_MAX } from '../packages/protocol/index.mjs';
 import { MAX_TEXT, quoted } from '../apps/web/src/helpers.mjs';
 import { storeContract } from './next-store-contract.mjs';
-import { A, B, C, HISTORY, LIST, LONG, N0, N1, T0, bridge, chunk, ev, fadesWhole, mine, openDist, opened, root, sends, sticksOut, swapBridge, until, updateAskInit, updateNames, waitFor } from './next-live-shared.mjs';
+import { A, B, C, HISTORY, LIST, LONG, N0, N1, T0, bridge, chunk, ev, fadesWhole, jump, mine, openDist, opened, root, sends, sticksOut, swapBridge, until, updateAskInit, updateNames, waitFor } from './next-live-shared.mjs';
 import { fileReadOnly, fileText } from './file-text.mjs';
 
 test('live store: the list comes in newest first, the newest open chat loads, its events become /next messages', async (t) => {
@@ -1690,6 +1690,8 @@ test('toMessages: a diff names its file and marks as hunk lines, and rows with n
   assert.equal(toMessages({ id: 'x', agent: 'claude', events: [{ t: 'tool', id: 't', title: 'Read', status: 'completed', diff: null }] })[0].steps[0].patch, undefined, 'no diff, no patch');
 });
 
+// Each test has its own server and browser, so two run side by side. (Not indented: the suite is every page test up to its end.)
+describe('pages', { concurrency: 2 }, () => {
 test('/next opens an edit to its diff and its output, a removed "-- " line kept, a cut diff counted as partial, and a long plan step reads whole', { timeout: 60000 }, async (t) => {
   const { server, browser } = await openDist(t);
   const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
@@ -1995,6 +1997,7 @@ test('/next: long code blocks above are folded as they are drawn, so Show earlie
   assert.ok(moved.every(d => Math.abs(d) < 3), `the message being read stays put after Show earlier and after Usage (moved ${moved} px)`);
   assert.deepEqual(errors, []);
 });
+});
 
 // A dark page on a chat whose newest page is too short to scroll, a short older page above it and a long one above that.
 async function shortChat(t) {
@@ -2115,6 +2118,8 @@ test('/next: Show earlier keeps the place when the chat grows, or Usage opens, b
   assert.deepEqual(errors, []);
 });
 
+// Each test has its own server and browser, so two run side by side. (Not indented: the suite is every page test up to its end.)
+describe('pages, continued', { concurrency: 2 }, () => {
 test('/next: the top bar leaves the window buttons their room and drags the window, its buttons still pressable', { timeout: 60000 }, async (t) => {
   const { server, browser } = await openDist(t);
   const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
@@ -2479,6 +2484,7 @@ test('/next: a chat with a question open reads Needs you on its row, and its hel
 test('/next: a waiting message can be taken back into the box, dropped or sent now; the queued line counts them; Up recalls a prompt and Esc stops the turn', { timeout: 60000 }, async (t) => {
   const { server, browser } = await openDist(t);
   const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+  await page.clock.install(); // moved on below, instead of waiting out the page's own delays
   const errors = []; page.on('pageerror', e => errors.push(e.message));
   const HISTORY = [ev(1, A, 'user', { text: 'Ship it' }), ev(2, A, 'update', { sessionUpdate: 'tool_call', toolCallId: 't', title: 'Run the build', kind: 'execute', status: 'in_progress' }),
     ev(3, A, 'held', { id: 'h1', text: 'then fix the docs', when: 'queue' }), ev(4, A, 'held', { id: 'h2', text: 'and the tests', when: 'queue' }), ev(5, A, 'held', { id: 'h9', text: 'from a worker', when: 'queue', from: B })];
@@ -2570,7 +2576,7 @@ test('/next: a waiting message can be taken back into the box, dropped or sent n
   await page.getByText('one more thing', { exact: true }).waitFor({ timeout: 5000 });
   await dropped('h3');
   await page.getByText('one more thing', { exact: true }).waitFor({ state: 'detached' });
-  await page.waitForTimeout(1600);
+  await jump(page, 1600);
   assert.equal(await box.inputValue(), 'then fix the docs now', 'a saved edit is not put back in the box');
   assert.equal(await page.getByText('Your edit of a queued message', { exact: false }).count(), 0, 'and no note');
   // An open edit whose message leaves before it is saved: the typed words go in the box, and the note says so.
@@ -2606,7 +2612,7 @@ test('/next: a waiting message can be taken back into the box, dropped or sent n
   // A new turn: Esc with nobody acting for a while asks for a second press, and the hint goes when the turn ends.
   await page.evaluate(([A]) => window.push({ conversation: A, type: 'update', at: Date.now(), data: { sessionUpdate: 'tool_call', toolCallId: 't2', title: 'Run the tests', kind: 'execute', status: 'in_progress' } }), [A]);
   await stop.waitFor();
-  await page.waitForTimeout(4200);
+  await jump(page, 4200);
   await box.press('Escape');
   await again.waitFor();
   assert.equal((await page.evaluate(() => window.unholds)).filter(u => u === 'cancel').length, 1, 'one Esc from nowhere does not stop');
@@ -3784,6 +3790,7 @@ test('/next: the project page lists its sprints with each one\'s state, and one 
 test('/next: a started sprint opens its Sprint page here: rings, chats, plan by phase, your item and Close; a closed one its record and the folder yes', { timeout: 60000 }, async (t) => {
   const { server, browser } = await openDist(t);
   const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+  await page.clock.install(); // moved on below, instead of waiting out the page's 5 s reads
   const errors = []; page.on('pageerror', e => errors.push(e.message));
   const at = Date.UTC(2026, 11, 3, 12);
   const project = { id: 'p1', name: 'P9 · Event Horizon', about: 'The app itself', archived: false, work: { kind: 'folder', folder: '/work/app' }, found: true, agentFiles: [], instructions: 'one', files: [],
@@ -3863,6 +3870,7 @@ test('/next: a started sprint opens its Sprint page here: rings, chats, plan by 
   if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT sprint-page ' + (await page.screenshot({ fullPage: true })).toString('base64'));
   // The plan changes in P9: the page follows on its next read, with no click.
   await page.evaluate(() => { const r = window.sprintStatus['s-run']; window.sprintStatus['s-run'] = { ...r, done: { ...r.done, merged: 2 } } });
+  await jump(page, 5000); // the page's next read
   await sp.locator('[data-slot="sprint-done"]').filter({ hasText: '2 of 3 items merged' }).waitFor({ timeout: 8000 });
   // Your item: Close sends ownerDone and the page reads it closed.
   await sp.locator('[data-slot="owner-item"]').getByRole('button', { name: 'Close' }).click();
@@ -3976,6 +3984,7 @@ test('/next: a started sprint opens its Sprint page here: rings, chats, plan by 
 test('/next: on the Sprint page each chat has its Details, its Do presses and Model or effort, and Clean up worker folders works, all here', { timeout: 60000 }, async (t) => {
   const { server, browser } = await openDist(t);
   const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+  await page.clock.install(); // moved on below, instead of waiting out the page's 5 s reads
   const errors = []; page.on('pageerror', e => errors.push(e.message));
   const at = Date.UTC(2026, 11, 3, 12);
   const project = { id: 'p1', name: 'P9 · Event Horizon', about: 'The app itself', archived: false, work: { kind: 'folder', folder: '/work/app' }, found: true, agentFiles: [], instructions: 'one', files: [],
@@ -4142,6 +4151,7 @@ test('/next: on the Sprint page each chat has its Details, its Do presses and Mo
   // What is open and typed stays across the 5 s re-read.
   await box.fill('half typed');
   const reads = await page.evaluate(() => window.calls.filter(([x]) => x === 'sprintStatus').length);
+  await jump(page, 5000); // the page's next read
   await page.waitForFunction((n) => window.calls.filter(([x]) => x === 'sprintStatus').length > n, reads, { timeout: 8000 });
   assert.equal(await box.inputValue(), 'half typed');
   assert.equal(await box.evaluate(b => b === document.activeElement), true, 'and keeps its focus');
@@ -4256,6 +4266,7 @@ test('/next: the project page lists the folder sprints; a review shows the chang
 test('/next: Sprint Setup opens here for a sprint not started: a role set, its files edited and marked seen, a torn roles.json read again, the merge switch, Start; then Pause and Resume on its page', { timeout: 90000 }, async (t) => {
   const { server, browser } = await openDist(t);
   const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+  await page.clock.install(); // moved on below, instead of waiting out the page's 5 s reads
   const errors = []; page.on('pageerror', e => errors.push(e.message));
   const roles = { roles: [{ key: 'lead', provider: 'claude', model: '', effort: '' }, { key: 'review', provider: 'codex', model: '', effort: '' }, { key: 'builder', provider: '', model: '', effort: '', owns: 'the window' }], kept: 'other fields stay' };
   const hooks = 'a'.repeat(64);
@@ -4324,6 +4335,7 @@ test('/next: Sprint Setup opens here for a sprint not started: a role set, its f
   assert.deepEqual(await page.getByRole('menuitemradio').allInnerTexts(), ['Not set', 'Claude', 'Codex', 'GPT five'], 'the agents, then the saved profiles');
   await page.getByRole('menuitemradio', { name: 'Codex', exact: true }).click();
   await page.waitForFunction(() => window.calls.filter(([a]) => a === 'sprintFile').length === 1);
+  await page.getByRole('menu').waitFor({ state: 'detached' });
   await su.getByRole('button', { name: 'builder mode', exact: true }).click();
   await page.getByRole('menuitemradio').first().waitFor();
   assert.deepEqual(await page.getByRole('menuitemradio').allInnerTexts(), ['Not set', 'read-only', 'auto'], "Codex's modes");
@@ -4444,6 +4456,7 @@ test('/next: Sprint Setup opens here for a sprint not started: a role set, its f
   await ed.waitFor({ state: 'hidden' });
   // A file deleted in P9 while its text is open: nothing is lost; the save is the changed-in-P9 choice and makes it again.
   await page.evaluate(() => window.agentWrites('notes.md', 'Mine.\n'));
+  await jump(page, 5000); // the page's next read
   await fileRow('notes.md').waitFor({ timeout: 8000 });
   await fileRow('notes.md').click();
   await box.waitFor();
@@ -4473,8 +4486,10 @@ test('/next: Sprint Setup opens here for a sprint not started: a role set, its f
   assert.deepEqual(await sent('sprintSeen'), [{ sprint: 's-prep', name: 'roles/builder.work.md', hash: 'w1' }, { sprint: 's-prep', name: 'roles/builder.work.md', hash: 'a20' }]);
   // A file written from outside P9's Setup tools is marked so, and stays marked through the reads until Seen.
   await page.evaluate(() => window.agentWrites('roles/docs.rules.md', 'Be brief.\n', "someone outside P9's Setup tools"));
+  await jump(page, 5000); // the page's next read
   await mark.filter({ hasText: "Written by someone outside P9's Setup tools" }).waitFor({ timeout: 8000 });
   const r0 = await page.evaluate(() => window.reads.length);
+  await jump(page, 5000); // the page's next read
   await page.waitForFunction((n) => window.reads.length > n, r0, { timeout: 8000 });
   assert.deepEqual(await text(mark), ["roles/docs.rules.md Written by someone outside P9's Setup tools · not seen Seen"]);
   await mark.getByRole('button', { name: 'Seen' }).click();
@@ -4482,6 +4497,7 @@ test('/next: Sprint Setup opens here for a sprint not started: a role set, its f
   // A roles.json read mid-write keeps the rows as they were and is read again every half second, not at the next 5 s read.
   await page.evaluate(() => { window.sawBad = false; new MutationObserver(() => { if (document.querySelector('[data-slot="roles-bad"]')) window.sawBad = true }).observe(document.body, { childList: true, subtree: true }) });
   const before = await page.evaluate(() => { window.addRole('qa'); window.torn = 2; return window.reads.length });
+  await jump(page, 5000); // the page's next read
   await su.locator('[data-slot="sprint-role"][data-role="qa"]').waitFor({ timeout: 8000 });
   const reads = await page.evaluate((n) => window.reads.slice(n), before);
   assert.ok(reads.length >= 3 && reads[2] - reads[0] < 2500, 'two torn reads, then the whole one, half a second apart: ' + reads.map(x => x - reads[0]));
@@ -4514,6 +4530,7 @@ test('/next: Sprint Setup opens here for a sprint not started: a role set, its f
   const planBefore = await fileText(page);
   await box.press('Control+End'); await box.type('kept');
   let m = await page.evaluate(() => { window.closedThere = true; return window.reads.length });
+  await jump(page, 5000); // the page's next read
   await page.waitForFunction((n) => window.reads.length > n, m, { timeout: 8000 });
   await page.locator('[data-slot="file-text"][contenteditable="false"]').waitFor();
   assert.equal(await fileText(page), planBefore + 'kept', 'the typed text stays');
@@ -4521,6 +4538,7 @@ test('/next: Sprint Setup opens here for a sprint not started: a role set, its f
   assert.equal(await fileText(page), planBefore + 'kept', 'nothing more can be typed');
   assert.deepEqual([await su.locator('[data-slot="sprint-start"]').count(), await su.locator('[data-slot="sprint-role"]').count()], [0, 0], 'no Start and no roles on a closed sprint');
   m = await page.evaluate(() => { window.closedThere = false; return window.reads.length });
+  await jump(page, 5000); // the page's next read
   await page.waitForFunction((n) => window.reads.length > n, m, { timeout: 8000 });
   await page.locator('[data-slot="file-text"][contenteditable="true"]').waitFor();
   await box.fill(planBefore);
@@ -4532,6 +4550,7 @@ test('/next: Sprint Setup opens here for a sprint not started: a role set, its f
   const planWas = await fileText(page);
   await box.press('Control+End'); await box.type('typed');
   let n = await page.evaluate(() => { window.elsewhere = true; return window.reads.length });
+  await jump(page, 5000); // the page's next read
   await page.waitForFunction((n) => window.reads.length > n, n, { timeout: 8000 });
   await page.waitForTimeout(300);
   assert.equal(await fileText(page), planWas + 'typed', 'the editor and its typed text stay');
@@ -4541,6 +4560,7 @@ test('/next: Sprint Setup opens here for a sprint not started: a role set, its f
   await ed.getByText('saved', { exact: true }).waitFor();
   assert.equal((await sent('sprintFile')).at(-1).text, planWas + 'typed');
   n = await page.evaluate(() => { window.elsewhere = false; return window.reads.length });
+  await jump(page, 5000); // the page's next read
   await page.waitForFunction((n) => window.reads.length > n, n, { timeout: 8000 });
   await page.keyboard.press('Escape');
   await ed.waitFor({ state: 'hidden' });
@@ -4589,6 +4609,7 @@ test('/next: Sprint Setup opens here for a sprint not started: a role set, its f
 test('/next: Sprint scripts opens from a sprint row: approve a waiting script, Allow asks first, save one to the sprint, run an approved one, show one an agent adds', { timeout: 90000 }, async (t) => {
   const { server, browser } = await openDist(t);
   const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+  await page.clock.install(); // moved on below, instead of waiting out the page's 5 s reads
   const errors = []; page.on('pageerror', e => errors.push(e.message));
   const at = Date.UTC(2026, 11, 3, 12), lint = { name: 'lint', command: 'pnpm lint', point: 'before-merge', blocking: true }, fmt = { name: 'fmt', command: 'pnpm fmt', point: 'before-ready' };
   const hooks = (rows) => [{ name: 'hooks.json', text: JSON.stringify({ scripts: rows }) }];
@@ -4677,6 +4698,7 @@ test('/next: Sprint scripts opens from a sprint row: approve a waiting script, A
   assert.deepEqual(await sent('runSprintScript'), [{ sprint: 's-run', name: 'lint' }]);
   // An agent adds a script while the window is open: it shows with no press, waiting, and Approve sends the new hash.
   await page.evaluate(() => window.agentSaves({ name: 'docs', command: 'pnpm docs', point: 'before-close' }));
+  await jump(page, 5000); // the page's next read
   await dlg.locator('[data-where="waiting"]', { hasText: 'docs (before-close): pnpm docs' }).waitFor({ timeout: 10000 });
   await dlg.locator('[data-where="sprint"]', { hasText: 'docs (before-close): pnpm docs' }).waitFor({ timeout: 10000 });
   assert.match(await said.innerText(), /^Ran lint/, 'a read on its own leaves what the last press said');
@@ -4688,11 +4710,14 @@ test('/next: Sprint scripts opens from a sprint row: approve a waiting script, A
   // A timed read of the project that fails keeps what is drawn.
   const reads = () => page.evaluate(() => window.calls.filter(([x]) => x === 'project').length);
   const before = await reads(); await page.evaluate(() => { window.down = true; });
+  await jump(page, 5000); // two reads, both failing
+  await jump(page, 5000);
   await page.waitForFunction((n) => window.calls.filter(([x]) => x === 'project').length > n + 1, before, { timeout: 15000 });
   assert.deepEqual(await rows('sprint'), ['lint (before-merge, blocking): pnpm lint', 'fmt (before-ready): pnpm fmt', 'smoke (repeats every 30 minutes): pnpm smoke', 'docs (before-close): pnpm docs']);
   await page.evaluate(() => { window.down = false; });
   // Approve on a list that changed since the read: refused, said, and the list as it is now is drawn; Approve all takes both.
   await page.evaluate(() => { window.raceOnce = true; window.agentSaves({ name: 'r1', command: 'pnpm r1', point: 'before-close' }); });
+  await jump(page, 5000); // the page's next read
   await dlg.locator('[data-where="waiting"]', { hasText: 'r1' }).waitFor({ timeout: 10000 });
   await dlg.locator('[data-where="waiting"]', { hasText: 'r1' }).getByRole('button', { name: 'Approve' }).click();
   await said.filter({ hasText: 'Not done: The list changed since you read it' }).waitFor();
@@ -4706,6 +4731,7 @@ test('/next: Sprint scripts opens from a sprint row: approve a waiting script, A
   await dlg.getByRole('button', { name: 'Turn on' }).click();
   await said.filter({ hasText: 'Allow additional scripts is on, for every sprint.' }).waitFor();
   await page.evaluate(() => window.agentSaves({ name: '<b>x</b>', command: 'echo <i>', point: 'before-close' }));
+  await jump(page, 5000); // the page's next read
   await dlg.locator('[data-where="additional"]', { hasText: '<b>x</b> (before-close): echo <i>' }).waitFor({ timeout: 10000 });
   assert.equal(await dlg.locator('[data-where="waiting"]', { hasText: '<b>x</b>' }).count(), 0, 'on: it runs, nothing to approve');
   assert.equal(await dlg.locator('[data-slot="script-row"] b, [data-slot="script-row"] i').count(), 0);
@@ -4715,6 +4741,7 @@ test('/next: Sprint scripts opens from a sprint row: approve a waiting script, A
   assert.equal(await dlg.locator('[data-slot="scripts-warn"]').count(), 0);
   assert.deepEqual(await sent('allowScripts'), [{ on: true }, { on: false }]);
   await page.evaluate(() => window.agentSaves({ name: 'w2', command: 'pnpm w2', point: 'before-close' }));
+  await jump(page, 5000); // the page's next read
   await dlg.locator('[data-where="waiting"]', { hasText: 'w2' }).waitFor({ timeout: 10000 });
   // The library: a sprint row saved to it; Edit fills the form, minutes too; an Every outside 10 to 120 is P9's refusal, saved nowhere.
   const footer = said.locator('..');
@@ -4745,6 +4772,7 @@ test('/next: Sprint scripts opens from a sprint row: approve a waiting script, A
   assert.deepEqual(await rows('library'), ['backup (after-close): /usr/bin/backup now', 'fmt (before-ready): pnpm fmt']);
   // The sprint leaves the project while the window is open: the window says so instead of going blank.
   await page.evaluate(() => { window.dropSprint(); });
+  await jump(page, 5000); // the page's next read
   await page.locator('[data-slot="scripts-said"]', { hasText: "This sprint's scripts did not load: the sprint is gone." }).waitFor({ timeout: 10000 });
   // A sprint not started yet: nothing approved, so no Run now and no Added after Start.
   await page.keyboard.press('Escape');
@@ -4830,6 +4858,7 @@ test('/next draws a question as its form, and Submit answer sends what was picke
   const want = { id: A, request: 'q1', answer: { action: 'accept', content: { env: 'dev', tags: ['b'], note: 'after lunch', count: 3, mark: '😀' } } };
   assert.deepEqual(sent, [want, want], 'the same answer, sent again after it failed');
   assert.deepEqual(errors, []);
+});
 });
 
 test('live store: a suffix never takes a label already in use', async (t) => {

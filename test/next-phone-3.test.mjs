@@ -52,8 +52,9 @@ test('a phone\'s /next shows the black hole until it mounts, says Offline and ho
   assert.equal(await page.locator('#boot').count(), 0, 'the loading mark is gone once the app is up');
   // P9 near its memory cap: the banner stays while the feed carries the notice, and goes when it stops.
   let memory = { txt: 'P9 is near its memory cap: close a chat or two.' };
+  // A quiet poll is answered after 200 ms, so the notice is read from answers with no chat events, without a long wait.
   await page.route('**/chat/events*', async (route) => {
-    const r = await route.fetch({ url: route.request().url().replace('app.p9.localhost', '127.0.0.1'), headers: { ...route.request().headers(), host: server.host } });
+    const r = await route.fetch({ url: route.request().url().replace('app.p9.localhost', '127.0.0.1').replace(/(?<=[?&]wait=)\d+/, '200'), headers: { ...route.request().headers(), host: server.host } });
     const body = await r.json(); if (memory) body.memory = memory; else delete body.memory;
     await route.fulfill({ response: r, json: body });
   });
