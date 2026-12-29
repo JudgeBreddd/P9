@@ -4751,8 +4751,8 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
         (result) => shellEdits().then(() => result), (error) => shellEdits().then(() => { throw error; }),
       ).then(
         done,
-        // A prompt that failed may not have been read: its notes wait again, once (said twice is better than never;
-        // a second failure drops them, so a note no prompt can carry does not fail every prompt after it).
+        // A prompt that failed may not have been read: what it carried waits again (said twice is better than never; see putBack).
+        // Another chat's note does so once: a second failure drops it, so a note no prompt can carry does not fail every prompt after it.
         (error) => {
           // phone-1: after "No, keep planning" on the plan approval, Claude's adapter can fail the prompt with
           // this diagnostic instead of ending it as cancelled (seen twice on adapter 0.106.0, not reproduced outside P9).
