@@ -41,7 +41,7 @@ export const last = new Map();
 // What a read found, by chat, until its boxes are on screen (landed): in `last` before that, a write of the boxes on screen
 // would take each one for a box emptied since, and delete it. emptied: the boxes this page itself deleted from storage.
 export const found = new Map();
-const emptied = new Set();
+export const emptied = new Set();
 // The boxes readKept gave are on screen. One typed in while the read ran was written already: only the files storage may
 // still hold from before are unknown. One typed in and sent meanwhile left storage empty, so its kept box is written again.
 export function landed() {
@@ -59,7 +59,8 @@ const marks = () => { try { return JSON.parse(localStorage.getItem(CLEARED)) || 
 const mark = (id, sig) => { try { const m = marks(); if (sig) m[id] = sig; else delete m[id]; localStorage.setItem(CLEARED, JSON.stringify(m)); } catch { /* no storage: as before */ } };
 const markOf = (words, files) => words + JSON.stringify((files || []).map((f) => f.name));
 export async function readKept() {
-  // The marks as they were before this page wrote any; one it makes while the read runs is not this read's to clear.
+  // The marks from before this page wrote any (one it makes while the read runs is not this read's to clear), and below
+  // those from after the read: a box sent meanwhile, here or in another tab, was still read.
   const all = {}, cleared = marks(), spent = (id) => { if (last.has(id) || !emptied.has(id)) mark(id, null); };
   await store([STORE, FILES], 'readonly', (s, f) => {
     const req = s.openCursor();
@@ -67,13 +68,13 @@ export async function readKept() {
     const fr = f.openCursor();
     fr.onsuccess = () => { const c = fr.result; if (!c) return; if (Array.isArray(c.value)) (all[`\0${c.key}`] = c.value); c.continue(); };
   });
-  const out = {}, sent = [];
+  const out = {}, sent = [], now = marks();
   for (const [id, { files: _, ...d }] of Object.entries(all)) {
     if (id.startsWith('\0')) continue;
     const own = all[`\0${id}`];
     if (own) d.files = own;
     const sig = sigOf(d);
-    if (sig && cleared[id] === markOf(sig.words, sig.files)) { sent.push(id); continue; }
+    if (sig && [cleared[id], now[id]].includes(markOf(sig.words, sig.files))) { sent.push(id); continue; }
     if (cleared[id]) spent(id);
     out[id] = d;
     if (sig) found.set(id, { words: sig.words, files: sig.files });
