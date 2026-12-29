@@ -2365,9 +2365,8 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
   // Whether the agent answered a message with anything: a reply, a thought or a tool call of its own.
   // None means it may not have read it. Some agents say that they took a prompt; that does not count, as a repeat costs less
   // than a loss. `through`: the last event as the prompt left. Late words of the turn before that come after it count as an answer: nothing tells them apart.
-  // `failure`: what the prompt failed with. Claude's adapter says that text as a reply first (a used-up limit, an API error): no answer.
-  const heardBack = (id, through, failure = '') => { flushChunks(id); return !!db.prepare(`SELECT 1 FROM events WHERE conversation = ? AND cursor > ? AND type = 'update' AND (data ->> '$.sessionUpdate' = 'agent_thought_chunk'
-    OR (data ->> '$.sessionUpdate' = 'agent_message_chunk' AND data ->> '$.content.text' NOT LIKE '${WARN}%' AND instr(?, trim(data ->> '$.content.text')) = 0) OR (data ->> '$.sessionUpdate' = 'tool_call' AND data ->> '$.toolCallId' NOT LIKE 'p9-shell-%')) LIMIT 1`).get(id, through ?? 0, failure); };
+  const heardBack = (id, through) => { flushChunks(id); return !!db.prepare(`SELECT 1 FROM events WHERE conversation = ? AND cursor > ? AND type = 'update' AND (data ->> '$.sessionUpdate' = 'agent_thought_chunk'
+    OR (data ->> '$.sessionUpdate' = 'agent_message_chunk' AND data ->> '$.content.text' NOT LIKE '${WARN}%') OR (data ->> '$.sessionUpdate' = 'tool_call' AND data ->> '$.toolCallId' NOT LIKE 'p9-shell-%')) LIMIT 1`).get(id, through ?? 0); };
   // Where a chat can be forked at the reply holding event `at` (any piece of it; a long reply is stored in several): the
   // agent's fork point that follows it with no tool call and no message between, and the last event that still belongs
   // to that reply (through). A reply with no point is cut by the agent only when it is the newest and no turn runs: at the
@@ -4692,11 +4691,10 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
       let leftAt = null; // the chat's last event as the prompt left P9
       let tmpNoteSent = null; // #633: the temp-folder note this prompt carried, put back if it fails
       // What P9 put in front of a message the agent may not have read (it failed, or was stopped before any answer): the next
-      // prompt carries it, at every such end. Two differ: another chat's note goes back after one failure only (a stop does not
-      // count), and a move's note not at all when the agent had answered before the failure.
-      const putBack = (stopped, failure) => {
+      // prompt carries it, at every such end. Another chat's note goes back after one failure only (a stop does not count).
+      const putBack = (stopped) => {
         if (cutLine && !keptPref('cut-by:' + id)) cutBy(id, stopped || cutLine.earlier ? { by: cutLine.by, earlier: true } : cutLine.by);
-        if (note && !keptPref('move-notes:' + id) && !(leftAt !== null && heardBack(id, leftAt, failure))) setPref('move-notes:' + id, moveNotes);
+        if (note && !keptPref('move-notes:' + id)) setPref('move-notes:' + id, moveNotes);
         if (handedOver && !handoverDue(id) && agentKey(row(id)?.provider, profileOf(id)) === handedTo) oweHandover(id); // unless the chat was switched again
         if (pageSent || projectText) pages.lost(id); // the message's event says the instructions went, even when it never left
         if (tmpNoteSent && !session.tmpNote) session.tmpNote = tmpNoteSent;
@@ -4770,7 +4768,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
           // Its hooks are a stopped turn's too, not a failed one's: a worker's starter is not told it failed. With files to
           // attach again the error line has already ended the turn on screen, so only the hooks run.
           if ((error?.ends || error?.stopped) && session.turn === turn) { ended = { stopReason: 'cancelled' }; if (error.ends) emit(id, 'turn-end', { stopReason: 'cancelled', ...(session.cutWhy && { reason: session.cutWhy }) }); for (const hook of turnEndedHooks) { try { hook(id, turn, Boolean(solo), undefined, 'cancelled'); } catch {} } }
-          putBack(Boolean(error?.stopped), String(error?.message ?? ''));
+          putBack(Boolean(error?.stopped));
           if (session.turn === turn && !ended) for (const hook of turnFailedHooks) { try { hook(id, turn, Boolean(solo)); } catch {} }
           recordLimitHit(session, error); if (session.turn === turn && !session.stopping && !error?.told) { cancelAsks(session, id); emit(id, 'error', { message: profileError(error, session), ends: true }); if (isRateLimitError(error)) sayLimited(id, session, error.message, error); } }, // the error line ends every open ask on every screen, so the agent's waits end too
       ).finally(() => {

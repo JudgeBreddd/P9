@@ -1007,7 +1007,7 @@ const connection = acp.connectAgent(stream, {
     if (text === 'rate-limit') throw new acp.RequestError(-32603, 'Turn failed', { errorKind: 'rate_limit' });
     if (text === 'rate-limit-codex') throw new acp.RequestError(-32603, 'Turn failed', { codexErrorInfo: 'usageLimitExceeded' });
     if (text === 'rate-limit-nested') throw new acp.RequestError(-32603, 'Request failed', { code: 'rate_limit_exceeded' });
-    // "fails after <words>": says the words, then fails with an API error (the real adapter says the error itself first).
+    // "fails after <words>": says the words, then fails with an API error (the real adapters say the error itself as a reply first).
     const failing = /fails after ([^\n]+)$/.exec(text);
     if (failing) { await say(failing[1]); throw new acp.RequestError(-32603, 'Internal error: API Error: 529 Overloaded'); }
     if (text.endsWith('context-429')) throw new acp.RequestError(-32603, 'context limit reached (429 tokens)');

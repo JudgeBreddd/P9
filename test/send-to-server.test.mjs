@@ -204,7 +204,7 @@ test('Send to server: a note about a move goes again when its message was stoppe
     return prompts.map((blocks) => blocks.join('\n').split(mark).length - 1).join(' ') + (first === '/compact' && prompts[0].length > 1 ? ', not alone' : '');
   };
   const got = {}, wanted = {};
-  for (const [first, want] of [['long quiet', '1 1 0'], ['long step', '1 0 0'], ['context-429', '1 1 0'], ['fails after API Error: 529 Overloaded', '1 1 0'], ['fails after Working on it.', '1 0 0'], ['/compact', '0 1 0']]) {
+  for (const [first, want] of [['long quiet', '1 1 0'], ['long step', '1 0 0'], ['context-429', '1 1 0'], ['fails after Working on it.', '1 1 0'], ['/compact', '0 1 0']]) {
     const { id } = await chat(laptop, 'hello'); assert.equal((await move(id)).status, 200);
     got['moved, ' + first] = await carried(server, id, 'this chat moved here from another computer', first);
     const stays = (await call(laptop, '/chat', 'POST', { provider: 'claude', folder: 'only-here' })).conversation;
