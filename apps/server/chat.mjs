@@ -386,7 +386,7 @@ const EDITS = new Set(['edit', 'delete', 'move']);
 const isEdit = ({ toolCall: call, _meta }) => EDITS.has(call?.kind) || (Array.isArray(call?.content) && call.content.some(isDiff)) || call?.rawInput?.notebook_path !== undefined
   || (call?.rawInput?.file_path !== undefined && _meta?.claudeCode?.toolName !== 'Read');
 // Claude's tools whose input its adapter does not pass on whole: a sandbox's network request holds only a host, the others
-// lose their text.
+// lose their text. The list belongs to the pinned adapter: check it at each update of it.
 const NOT_WHOLE = new Set(['SandboxNetworkAccess', 'ExitPlanMode', 'Edit', 'Write']);
 // Whether the request itself brings all of what a yes would let run: the change to every file it names (a notebook's: its new
 // cell), a command, or the input of a tool that Claude's adapter names. Not known: any other request, of any agent.
