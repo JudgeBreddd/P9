@@ -33,10 +33,10 @@ test('a phone lands on /next: a bare / opens it, it installs as the app, and a C
   await page.goto(server.origin + '/next/#chat=' + linked);
   await until(async () => (await shown()) === linked, 'the linked chat is shown');
   await shot(page, 'phone-next-linked-chat');
-  // Used once: the link leaves the address, so a reload opens the chat picked for you, not the link's again.
+  // Used once: the link leaves the address, so a reload opens the chat that was open, not the link's again.
   assert.equal(new URL(page.url()).hash, '');
   await page.reload();
-  await until(async () => ![null, linked].includes(await shown()), 'a reload shows the default chat');
+  await until(async () => (await shown()) === linked, 'a reload shows the chat that was open, not the newest'); // the link itself is gone from the address
 
   // A cold link: the first list lacks the chat; it opens once a later list has it (Reload chats reads the list again).
   let hide = true;
@@ -431,9 +431,9 @@ test('a touch phone\'s /next Chats drawer at 390 shows each row\'s ⋯ button be
   assert.deepEqual(errors, []);
 });
 
-// A phone opened again shows its saved list first. A chat written in elsewhere since then is the one it opens, but not over
-// a message box already in use: that chat stays open, with its words.
-test('a phone\'s /next stays on the chat being typed in when the fresh list has a newer one, and else opens the newer one', { timeout: 120000 }, async (t) => {
+// A phone opened again shows its saved list first, on the chat that was open, and stays there, with the words in its box, when
+// another chat was written in since. Once that chat is archived it opens the one last written in.
+test('a phone\'s /next reopens on the chat that was open, in use or only read, when the fresh list has a newer one, and opens the newer one once it was archived', { timeout: 120000 }, async (t) => {
   const { server, page, errors, chat } = await phoneWithChat(t, 'next-saved-list');
   // Its question has a field in the thread, saved with the list once the page has read it.
   assert.equal((await server.desk('/chat/' + chat + '/prompt', 'POST', { text: 'ask-text' })).status, 202);
@@ -442,7 +442,7 @@ test('a phone\'s /next stays on the chat being typed in when the fresh list has 
   await page.waitForFunction((id) => JSON.stringify(JSON.parse(localStorage.getItem('p9-phone-cache-v1') ?? '{}').tails?.[id] ?? '').includes('Name it'), chat, { timeout: 20000 });
   const newer = (await server.desk('/chat', 'POST', { provider: 'claude' })).body.conversation;
   assert.equal((await server.desk('/chat/' + newer + '/prompt', 'POST', { text: 'written at the desk since' })).status, 202);
-  const saved = await page.evaluate((chat) => { const c = JSON.parse(localStorage.getItem('p9-phone-cache-v1')); c.conversations = c.conversations.filter((x) => x.id === chat); return JSON.stringify(c); }, chat);
+  const saved = await page.evaluate((chat) => { const c = JSON.parse(localStorage.getItem('p9-phone-cache-v1')); c.active = chat; c.conversations = c.conversations.filter((x) => x.id === chat); return JSON.stringify(c); }, chat);
   await page.addInitScript((saved) => { if (location.pathname.startsWith('/next')) localStorage.setItem('p9-phone-cache-v1', saved); }, saved);
   const box = page.locator('[data-slot="chat-dock"] textarea[aria-label="Message composer"]');
   const open = (id) => page.locator(`[data-thread-chat="${id}"]`), field = open(chat).locator('input:visible, textarea:visible').first();
@@ -460,15 +460,18 @@ test('a phone\'s /next stays on the chat being typed in when the fresh list has 
     if (use.startsWith('typed')) await box.fill('half a thought');
     if (use.endsWith('away')) await box.evaluate((b) => b.blur());
     release();
-    // The words kept from last time are in its box too, and hold nothing back.
-    if (use === 'only read') { await open(newer).getByText('echo:written at the desk since', { exact: true }).waitFor({ timeout: 30000 }); continue; }
     await page.waitForFunction((id) => JSON.parse(localStorage.getItem('p9-phone-cache-v1')).conversations.some((c) => c.id === id), newer, { timeout: 30000 });
     await page.waitForTimeout(500);
-    assert.equal(await open(chat).count(), 1, `the chat whose box is in use stays open: ${use}`);
-    assert.equal(await box.inputValue(), use.startsWith('typed') ? 'half a thought' : '', `its words stay in its box: ${use}`);
+    assert.equal(await open(chat).count(), 1, `the chat that was open stays open: ${use}`);
+    // The words kept from last time are in its box too.
+    if (use !== 'only read') assert.equal(await box.inputValue(), use.startsWith('typed') ? 'half a thought' : '', `its words stay in its box: ${use}`);
     if (use === 'an answer typed') assert.equal(await field.inputValue(), 'half a name', 'the answer stays in its field');
     await shot(page, 'phone-next-saved-list-' + use.replace(/\W+/g, '-'));
   }
+  await page.unrouteAll({ behavior: 'ignoreErrors' });
+  assert.equal((await server.desk(`/chat/${chat}/archive`, 'POST', { archived: true })).status, 200);
+  await page.goto('about:blank'); await page.goto(server.origin + '/next/');
+  await open(newer).getByText('echo:written at the desk since', { exact: true }).waitFor({ timeout: 30000 });
   assert.deepEqual(errors, []);
 });
 

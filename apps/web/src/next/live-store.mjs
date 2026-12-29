@@ -521,6 +521,10 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
   // One way a chat is opened, by a click, at startup or when the open one is deleted: shown, then its events read.
   // Picked for you: the chat last written in that is not archived, else any; a pin does not open it first.
   const pick = () => { const o = order().sort((a, b) => saidAt(b) - saidAt(a)); return o.find(s => !s.archived)?.id ?? o[0]?.id ?? null; };
+  // A phone's page opened anew goes back to the chat the saved list names as open, unless it was archived or
+  // deleted since. The page cannot tell a phone that dropped it from a user who closed it.
+  let reopened = null;
+  const stillOpen = () => order().find(s => s.id === reopened && !s.archived)?.id ?? null;
   // emit may open a linked chat instead (want); then that one's history is read, not this one's.
   // An earlier chat the user opened: listed from now on, also after the next read of the list, once the daemon has it.
   const openedHere = async c => { if (!c?.past) return; c.past = false; for (let i = 0; i < 5 && !stopped; i++) { const r = await call('importChats', { opened: c.id }); if (r?.status === 200 || r?.status === 404) return; await pause(2000); } };
@@ -1290,8 +1294,7 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
         }
         cachedConvs = cached.conversations; savedList = true;
         for (const on of ['focusin', 'pointerdown']) globalThis.document?.addEventListener(on, inBox);
-        const pick0 = pick();
-        if (pick0) active = pick0;
+        reopened = cached.active ?? null; active = stillOpen() ?? pick();
         emit();
         load(chats.get(active), null, [], true); // beside the list, so its newest messages do not wait for it
       }
@@ -1304,7 +1307,7 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
     if (!isRemotePhone()) { loadProjects(); loadAgents(); loadProfiles(); }
     readArchived();
     // A New chat already asked for, with words typed: no other chat is shown first, the words stay in view until it opens.
-    show(userPicked && chats.has(active) ? active : newWait && shownChat.typed ? null : pick()); flushNew();
+    show(userPicked && chats.has(active) ? active : newWait && shownChat.typed ? null : stillOpen() ?? pick()); flushNew();
     setTimeout(() => { if (!stopped) clicks().catch(() => {}); }, 2000); // after the first paint and the first reads
     let first = true, woke = false;
     // The live poll: failed for GRACE, it says so above the chat (what is drawn stays) until one goes through.
