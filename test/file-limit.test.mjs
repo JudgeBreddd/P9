@@ -9,15 +9,18 @@ import { fileURLToPath } from 'node:url';
 const root = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 
 // The hang row: a file whose test blocks the event loop (a synchronous 60 s child run) or that hangs outside any test
-// must name itself in the log and let the files after it report, using the node --test flags exactly as the Linux CI
+// must name itself in the log and let the files after it report, using the runner and the flags exactly as the Linux CI
 // Tests line has them. On main's line both were silent (only '✔ ok a' after 30 s).
+const RUNNER = 'scripts/test-in-order.mjs'; // node --test, but the files start in the order given (O844)
 const ciFlags = async () => {
   const yaml = await readFile(path.join(root, '.github', 'workflows', 'test.yaml'), 'utf8');
   const line = yaml.split('\n').find((text) => text.trim().startsWith('run() {') && text.includes('--test-reporter=./test/file-limit.mjs')); // the shards' run(), not quick's line (#574 r1 gave quick the same reporters)
   assert.ok(line, 'the Linux Tests line in test.yaml');
   // C1 (O286): the flags now sit in the step's run() function, which takes its files as "$@".
   const end = line.includes('"$@"') ? line.indexOf('"$@"') : line.indexOf('$FILES');
-  return line.slice(line.indexOf('node --test') + 'node --test'.length, end).trim().split(/\s+/);
+  const at = line.indexOf(`node ${RUNNER} --test`);
+  assert.ok(at > 0, 'the Tests line runs scripts/test-in-order.mjs, which these tests run too');
+  return line.slice(at + `node ${RUNNER} --test`.length, end).trim().split(/\s+/);
 };
 
 test('a hung test file names itself in the log and the files after it still report (per-file limit)', { timeout: 60000, skip: process.platform !== 'linux' && 'the per-file limit is on the Linux CI Tests line' }, async (t) => {
@@ -31,7 +34,7 @@ test('a hung test file names itself in the log and the files after it still repo
   await writeFile(path.join(dir, 'z-ok.test.mjs'), "import test from 'node:test';\ntest('ok z', () => {});\n");
   const env = { ...process.env, P9_FILE_LIMIT_S: '3' };
   delete env.NODE_TEST_CONTEXT; // set inside a test file; the child would skip running files
-  const child = spawn(process.execPath, ['--test', ...flags, ...['a-ok', 'b-hung', 'c-top', 'z-ok'].map((name) => path.join(dir, `${name}.test.mjs`))], { cwd: root, env });
+  const child = spawn(process.execPath, [RUNNER, '--test', ...flags, ...['a-ok', 'b-hung', 'c-top', 'z-ok'].map((name) => path.join(dir, `${name}.test.mjs`))], { cwd: root, env });
   let out = '';
   child.stdout.on('data', (chunk) => { out += chunk; });
   child.stderr.on('data', (chunk) => { out += chunk; });
@@ -57,7 +60,7 @@ test('a failed test prints its assertion when it fails, even if the runner then 
     + "test('then the runner dies', () => new Promise(() => setTimeout(() => process.kill(process.ppid, 'SIGKILL'), 1500)));\n");
   const env = { ...process.env };
   delete env.NODE_TEST_CONTEXT;
-  const child = spawn(process.execPath, ['--test', ...flags, path.join(dir, 'a-fail.test.mjs')], { cwd: root, env });
+  const child = spawn(process.execPath, [RUNNER, '--test', ...flags, path.join(dir, 'a-fail.test.mjs')], { cwd: root, env });
   let out = '';
   child.stdout.on('data', (chunk) => { out += chunk; });
   child.stderr.on('data', (chunk) => { out += chunk; });
@@ -85,7 +88,7 @@ test('a runner that ends early names each file that never reported and how it en
   const env = { ...process.env };
   delete env.NODE_TEST_CONTEXT;
   // One file at a time, so d is still waiting when c ends the runner.
-  const child = spawn(process.execPath, ['--test', ...flags, '--test-concurrency=1', ...['a-ok', 'b-exit', 'c-hang', 'd-later'].map((name) => path.join(dir, `${name}.test.mjs`))], { cwd: root, env });
+  const child = spawn(process.execPath, [RUNNER, '--test', ...flags, '--test-concurrency=1', ...['a-ok', 'b-exit', 'c-hang', 'd-later'].map((name) => path.join(dir, `${name}.test.mjs`))], { cwd: root, env });
   let out = '';
   child.stdout.on('data', (chunk) => { out += chunk; });
   child.stderr.on('data', (chunk) => { out += chunk; });
@@ -110,7 +113,7 @@ test('the reporter names each passed test with its file, and no skipped or todo 
   await writeFile(path.join(dir, 'a.test.mjs'), "import test from 'node:test';\n// alpha works\ntest('alpha works', { skip: true }, () => {});\ntest('kept a', () => {});\ntest('later a', { todo: true }, () => {});\n");
   await writeFile(path.join(dir, 'b.test.mjs'), "import test from 'node:test';\ntest('alpha works', async () => { await new Promise((r) => setTimeout(r, 300)); });\n");
   const env = { ...process.env }; delete env.NODE_TEST_CONTEXT;
-  const child = spawn(process.execPath, ['--test', ...flags, path.join(dir, 'a.test.mjs'), path.join(dir, 'b.test.mjs')], { cwd: root, env });
+  const child = spawn(process.execPath, [RUNNER, '--test', ...flags, path.join(dir, 'a.test.mjs'), path.join(dir, 'b.test.mjs')], { cwd: root, env });
   let out = '';
   child.stdout.on('data', (chunk) => { out += chunk; });
   child.stderr.on('data', (chunk) => { out += chunk; });
