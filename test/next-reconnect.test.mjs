@@ -656,6 +656,28 @@ test('reopened: the open chat\'s page still on its way when the list comes is wa
   });
 });
 
+test('reopened: a page that ends before the list is added to, not read again, unless what came between fails, ends too early or holds a chat moved in', async (t) => {
+  const page0 = answerWith([...HISTORY, word(890, A, 'first')], 890), next = word(900, A, 'while closed');
+  const moved = [word(898, A, 'first'), ev(899, A, 'moved-in', { from: 'elsewhere', to: '/w' }), next];
+  for (const [name, between, whole, reads] of [
+    ['added', answerWith([next], 900), null, 1],
+    ['failed', DOWN, [...HISTORY, word(890, A, 'first'), next], 2],
+    ['too early', answerWith([], 895), [...HISTORY, word(890, A, 'first'), next], 2],
+    ['moved in', answerWith(moved, 900), moved, 2],
+  ]) await t.test(name, async (t) => {
+    const pages = [], small = [];
+    const p = await page(t, { saved: SAVED_A, act: (a, b) => {
+      if (pageRead(a, b)) return pages.push(b) > 1 ? after(100, answerWith(whole, 900)) : after(3000, page0);
+      if (own(a, b)) { small.push(b); return after(100, between); }
+      if (a === 'list') return after(1000, listAt(900));
+    } });
+    await p.pass(3700);
+    assert.deepEqual([pages.length, small.map((b) => [b.after, b.until, b.far]), times(text(p), 'first'), times(text(p), 'while closed')], [reads, [[890, 900, undefined]], 1, 1]);
+    p.queued.push(word(901, A, 'after it')); await p.cut(); await p.pass(300);
+    assert.equal(times(text(p), 'after it'), 1, 'the live poll goes on from there');
+  });
+});
+
 test('return: an open chat too far behind is read once, also when the catch-up\'s list comes before its page', async (t) => {
   let away = false, asked = 0;
   const p = await page(t, { saved: NONE, act: (a, b) => {

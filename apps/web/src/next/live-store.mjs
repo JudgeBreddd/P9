@@ -1045,7 +1045,14 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
       r = await orWoke(read, READ_CAP, true);
       if (r?.status !== 200 && early?.read === read) early = null;
       if (chats.get(s.id) !== s || stopped) return;
-      // A read taken over that failed, or ends before the list does, is asked for again as any other.
+      // One taken over that ends before the list does gets only this chat's events in between. A chat moved in there has its
+      // whole history in them once more, so then the page is read again.
+      if (over && r?.status === 200 && r.body?.cursor < until) {
+        const more = await orWoke(call('events', { after: r.body.cursor, only: [s.id], until }), READ_CAP, true);
+        if (chats.get(s.id) !== s || stopped) return;
+        if (more?.status === 200 && more.body?.cursor >= until && more.body.events?.every(e => e.type !== 'moved-in')) r = { status: 200, body: { ...r.body, events: [...r.body.events, ...more.body.events], cursor: more.body.cursor } };
+      }
+      // A read taken over that failed, or still ends before the list does, is asked for again as any other.
       if (r === WOKE || over && !(r?.body?.cursor >= until)) { r = null; continue; }
       if (r?.status === 200 && Array.isArray(r.body?.events)) break;
       if (r?.status === 400) { r = null; break; } // the old screen's rule: a refused ID leaves the chat empty, not stuck
