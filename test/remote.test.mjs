@@ -910,9 +910,15 @@ test('Remote mode on a Mac: with no P9 running there the window says to open it 
     await page.waitForTimeout(500);
     await evidence(page, 'o765-mac-none-' + (dark ? 'dark' : 'light'));
   }
+  // The window also connects by itself once P9 is there, and then Try again is gone. So it is pressed first; only a press,
+  // never that timer, asks the Mac to start P9 again.
+  const starts = async () => (await s.calls()).filter((c) => c.argv.some((a) => a.includes('P9_START'))).length;
+  assert.equal(await starts(), 1, 'no second start without Try again');
   await rm(left, { recursive: true });
-  await symlink(remote.state, path.join(home, '.p9', 'p9-foundation'));
   await retry.click();
+  for (const end = Date.now() + 20000; Date.now() < end && await starts() < 2; await page.waitForTimeout(250));
+  assert.equal(await starts(), 2, 'Try again asks the Mac again');
+  await symlink(remote.state, path.join(home, '.p9', 'p9-foundation'));
   await page.locator('[data-slot="daemon-status"]', { hasText: 'Connected to darwin-mini' }).waitFor({ timeout: 45000 });
   await page.locator('[data-slot="connecting"]').waitFor({ state: 'detached', timeout: 45000 });
   await evidence(page, 'o765-mac-connected');
