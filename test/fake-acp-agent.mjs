@@ -385,6 +385,7 @@ const connection = acp.connectAgent(stream, {
     // Every prompt's text blocks, only for a test that put log-prompts in the folder (a chat folder's listing stays its own).
     if (existsSync('log-prompts')) appendFileSync('prompts.log', JSON.stringify(params.prompt.filter((block) => block.type === 'text').map((block) => block.text)) + '\n');
     if (existsSync('log-prompts')) appendFileSync('prompt-kinds.log', JSON.stringify(params.prompt.map((block) => block.type)) + '\n'); // every block's kind, files too
+    if (existsSync('fail-prompts')) throw new acp.RequestError(-32603, 'every prompt refused'); // as at a used-up plan limit, while the file is there
     const text = textOf(params.prompt);
     const say = (reply) => connection.sessionUpdate({ sessionId, update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: reply } } });
     // Read out before the answer, but not in front of "long quiet", which says nothing.
@@ -1006,6 +1007,9 @@ const connection = acp.connectAgent(stream, {
     if (text === 'rate-limit') throw new acp.RequestError(-32603, 'Turn failed', { errorKind: 'rate_limit' });
     if (text === 'rate-limit-codex') throw new acp.RequestError(-32603, 'Turn failed', { codexErrorInfo: 'usageLimitExceeded' });
     if (text === 'rate-limit-nested') throw new acp.RequestError(-32603, 'Request failed', { code: 'rate_limit_exceeded' });
+    // "fails after <words>": says the words, then fails with an API error (the real adapter says the error itself first).
+    const failing = /fails after ([^\n]+)$/.exec(text);
+    if (failing) { await say(failing[1]); throw new acp.RequestError(-32603, 'Internal error: API Error: 529 Overloaded'); }
     if (text.endsWith('context-429')) throw new acp.RequestError(-32603, 'context limit reached (429 tokens)');
     if (text === 'slow fail') { await say('working'); await new Promise((resolve) => setTimeout(resolve, 4000)); throw new Error('slow fail'); }
     // slow-context: P9's context turn before a typed /goal runs until it is stopped (a Stop during it).

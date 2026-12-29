@@ -1054,8 +1054,8 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
   const relayed = new WeakSet(); // an Ask's answer the front chat gave: sent as the user's answer is, but not the user's word (links.word)
   const steerOnly = new WeakSet(); // P9's line for the running turn or nothing: refused, never kept, when the agent takes none
   const linkNotes = new WeakSet(); // a parked note about a link (aside): a steer of the user's takes it along
-  // A typed /goal whose context already went as a P9 turn of its own (prompt()), and what makes one due.
-  const contexted = new WeakSet();
+  // A typed /goal whose context was sent ahead as a P9 turn of its own (prompt()): whether that turn started. And what makes one due.
+  const contexted = new WeakMap();
   const goalContextDue = async (id, conversation) => waitingFor(id).length > 0 || moveNotesDue(id).some(Boolean)
     || keptPref('cut-by:' + id) !== null || handoverDue(id) || await projects.note(conversation).then((p) => Boolean(p?.text && (p.hash !== lastNoteOf(id) || pages.again(id))), () => false) || Boolean((await pages.due(id)).text);
   // A sprint script's note or prompt (script, below): P9 as its sender and the script's first line. Both ride in every copy
@@ -1749,8 +1749,8 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
   // O231: what cut a chat's last turn, if not the user (CUT above); taken by its next prompt.
   const cutBy = (id, by) => db.prepare('INSERT INTO prefs (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value').run('cut-by:' + id, JSON.stringify(by));
   // What the agent is still to be told of a move: [moved here, a move that failed]. Both notes end with the next message's
-  // event, so the pref keeps them until a prompt took them. A newer move makes both old.
-  const moveNotesDue = (id) => { const moved = movedNote(db, id), kept = (!moved && keptPref('move-notes:' + id)) || []; return [moved ?? kept[0] ?? null, failedMoveNote(db, id) ?? kept[1] ?? null]; };
+  // event, so the pref keeps them until a prompt took them.
+  const moveNotesDue = (id) => { const moved = movedNote(db, id), kept = keptPref('move-notes:' + id) ?? []; return [moved ?? kept[0] ?? null, failedMoveNote(db, id) ?? kept[1] ?? null]; };
   // A switched chat's handover (api.switch), owed to its new agent: the first message that can carry it takes it, and
   // puts it back if it fails, as the cut line is. The text is the switch's own event's, so what the agent got is on record.
   const handoverDue = (id) => keptPref('handover:' + id) !== null;
@@ -2365,8 +2365,9 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
   // Whether the agent answered a message with anything: a reply, a thought or a tool call of its own.
   // None means it may not have read it. Some agents say that they took a prompt; that does not count, as a repeat costs less
   // than a loss. `through`: the last event as the prompt left. Late words of the turn before that come after it count as an answer: nothing tells them apart.
-  const heardBack = (id, through) => { flushChunks(id); return !!db.prepare(`SELECT 1 FROM events WHERE conversation = ? AND cursor > ? AND type = 'update' AND (data ->> '$.sessionUpdate' = 'agent_thought_chunk'
-    OR (data ->> '$.sessionUpdate' = 'agent_message_chunk' AND data ->> '$.content.text' NOT LIKE '${WARN}%') OR (data ->> '$.sessionUpdate' = 'tool_call' AND data ->> '$.toolCallId' NOT LIKE 'p9-shell-%')) LIMIT 1`).get(id, through ?? 0); };
+  // `failure`: what the prompt failed with. Claude's adapter says that text as a reply first (a used-up limit, an API error): no answer.
+  const heardBack = (id, through, failure = '') => { flushChunks(id); return !!db.prepare(`SELECT 1 FROM events WHERE conversation = ? AND cursor > ? AND type = 'update' AND (data ->> '$.sessionUpdate' = 'agent_thought_chunk'
+    OR (data ->> '$.sessionUpdate' = 'agent_message_chunk' AND data ->> '$.content.text' NOT LIKE '${WARN}%' AND instr(?, trim(data ->> '$.content.text')) = 0) OR (data ->> '$.sessionUpdate' = 'tool_call' AND data ->> '$.toolCallId' NOT LIKE 'p9-shell-%')) LIMIT 1`).get(id, through ?? 0, failure); };
   // Where a chat can be forked at the reply holding event `at` (any piece of it; a long reply is stored in several): the
   // agent's fork point that follows it with no tool call and no message between, and the last event that still belongs
   // to that reply (through). A reply with no point is cut by the agent only when it is the newest and no turn runs: at the
@@ -3706,6 +3707,8 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
     if (from.length > 1 || mixed.has(send[0].body)) mixed.set(body, from.length > 1 ? from : mixed.get(send[0].body));
     else if (from[0]) titles.set(body, titles.get(send[0].body) ?? null); // O73 FIX1: one sender's queued messages keep its send-time title
     if (repeats.has(send[0].body)) repeats.add(body);
+    // A /goal is never joined (O310, above). Its context turn started once: were that one to fail and be due again, it would repeat without end.
+    if (contexted.get(send[0].body)) contexted.set(body, true);
     const result = await authority.run(allowed, () => api.prompt(id, body, send.flatMap((item) => [item.id, ...(item.was ?? [])]), from.length > 1 ? undefined : from[0], solos.get(send[0].body), from.length > 1 ? send : undefined)).catch(() => refused(403, 'session-ended'));
     // O246 round 3: a full held list refuses only this batch (another chat's or P9's); the owner's message behind it may run.
     // So does an archived chat refusing a script's prompt (archivedFor).
@@ -4415,8 +4418,8 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
       // ponytail: in a paused sprint that leaves the context in front of the /goal, so the goal line misses that goal.
       if (goalLine && !contexted.has(body) && await goalContextDue(id, conversation)) {
         release();
-        contexted.add(body);
         const first = await api.prompt(id, { text: GOAL_CONTEXT, when: 'idle' }, undefined, 'p9');
+        contexted.set(body, first.status < 300);
         if (first.status >= 300 && first.error !== 'turn-running' && first.error !== 'sprint-paused') return first;
         return api.prompt(id, body, held, from, solo, parts);
       }
@@ -4689,10 +4692,11 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
       let leftAt = null; // the chat's last event as the prompt left P9
       let tmpNoteSent = null; // #633: the temp-folder note this prompt carried, put back if it fails
       // What P9 put in front of a message the agent may not have read (it failed, or was stopped before any answer): the next
-      // prompt carries it. A failure puts a note back once; a stop is the user's and does not count.
-      const putBack = (stopped) => {
+      // prompt carries it, at every such end. Two differ: another chat's note goes back after one failure only (a stop does not
+      // count), and a move's note not at all when the agent had answered before the failure.
+      const putBack = (stopped, failure) => {
         if (cutLine && !keptPref('cut-by:' + id)) cutBy(id, stopped || cutLine.earlier ? { by: cutLine.by, earlier: true } : cutLine.by);
-        if (note && !keptPref('move-notes:' + id)) setPref('move-notes:' + id, moveNotes);
+        if (note && !keptPref('move-notes:' + id) && !(leftAt !== null && heardBack(id, leftAt, failure))) setPref('move-notes:' + id, moveNotes);
         if (handedOver && !handoverDue(id) && agentKey(row(id)?.provider, profileOf(id)) === handedTo) oweHandover(id); // unless the chat was switched again
         if (pageSent || projectText) pages.lost(id); // the message's event says the instructions went, even when it never left
         if (tmpNoteSent && !session.tmpNote) session.tmpNote = tmpNoteSent;
@@ -4766,7 +4770,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
           // Its hooks are a stopped turn's too, not a failed one's: a worker's starter is not told it failed. With files to
           // attach again the error line has already ended the turn on screen, so only the hooks run.
           if ((error?.ends || error?.stopped) && session.turn === turn) { ended = { stopReason: 'cancelled' }; if (error.ends) emit(id, 'turn-end', { stopReason: 'cancelled', ...(session.cutWhy && { reason: session.cutWhy }) }); for (const hook of turnEndedHooks) { try { hook(id, turn, Boolean(solo), undefined, 'cancelled'); } catch {} } }
-          putBack(Boolean(error?.stopped));
+          putBack(Boolean(error?.stopped), String(error?.message ?? ''));
           if (session.turn === turn && !ended) for (const hook of turnFailedHooks) { try { hook(id, turn, Boolean(solo)); } catch {} }
           recordLimitHit(session, error); if (session.turn === turn && !session.stopping && !error?.told) { cancelAsks(session, id); emit(id, 'error', { message: profileError(error, session), ends: true }); if (isRateLimitError(error)) sayLimited(id, session, error.message, error); } }, // the error line ends every open ask on every screen, so the agent's waits end too
       ).finally(() => {

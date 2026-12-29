@@ -195,7 +195,7 @@ test('Send to server: a note about a move goes again when its message was stoppe
       if (first === 'long step') await until(() => came((e) => e.data?.sessionUpdate === 'tool_call'), 'its first step');
       assert.equal((await call(instance, `/chat/${id}/cancel`, 'POST')).status, 200);
       await until(() => came((e) => e.type === 'turn-end'), 'stopped');
-    } else if (first === 'context-429') {
+    } else if (first === 'context-429' || first.startsWith('fails after ')) {
       assert.equal((await call(instance, `/chat/${id}/prompt`, 'POST', { text: first })).status, 202);
       await until(() => came((e) => e.type === 'error'), 'failed');
     } else await turn(instance, id, first);
@@ -204,7 +204,7 @@ test('Send to server: a note about a move goes again when its message was stoppe
     return prompts.map((blocks) => blocks.join('\n').split(mark).length - 1).join(' ') + (first === '/compact' && prompts[0].length > 1 ? ', not alone' : '');
   };
   const got = {}, wanted = {};
-  for (const [first, want] of [['long quiet', '1 1 0'], ['long step', '1 0 0'], ['context-429', '1 1 0'], ['/compact', '0 1 0']]) {
+  for (const [first, want] of [['long quiet', '1 1 0'], ['long step', '1 0 0'], ['context-429', '1 1 0'], ['fails after API Error: 529 Overloaded', '1 1 0'], ['fails after Working on it.', '1 0 0'], ['/compact', '0 1 0']]) {
     const { id } = await chat(laptop, 'hello'); assert.equal((await move(id)).status, 200);
     got['moved, ' + first] = await carried(server, id, 'this chat moved here from another computer', first);
     const stays = (await call(laptop, '/chat', 'POST', { provider: 'claude', folder: 'only-here' })).conversation;
@@ -226,6 +226,26 @@ test('O310: the first message after a move may be a typed /goal: the move note g
   const noted = users.find((e) => /moved here from another computer/.test(e.data.note ?? ''));
   assert.ok(noted && noted.cursor < goal.cursor, 'the move note did not go before the /goal: ' + JSON.stringify(users.map((e) => e.data)));
   assert.ok(!/moved here/.test(goal.data.note ?? ''), 'the move note went in again with the /goal');
+});
+
+test('Send to server: a typed /goal whose context turn fails still goes, once, with no second context turn: after a move, after a failed one, with changed instructions', { skip, timeout: 120000 }, async (t) => {
+  const { laptop, server, move } = await pair(t);
+  await mkdir(path.join(laptop.workspace, 'only-here'));
+  const moved = await chat(laptop, 'hello'); assert.equal((await move(moved.id)).status, 200);
+  const stays = (await call(laptop, '/chat', 'POST', { provider: 'claude', folder: 'only-here' })).conversation;
+  await turn(laptop, stays, 'hello'); assert.equal((await move(stays)).body.error, 'move-failed');
+  const changed = await chat(laptop, 'hello');
+  const got = {}, want = ['context', 'failed', '/goal ship C', 'failed'];
+  for (const [name, instance, id] of [['moved', server, moved.id], ['move failed', laptop, stays], ['changed instructions', laptop, changed.id]]) {
+    if (id === changed.id) assert.equal((await call(laptop, '/work-memory', 'POST', { text: 'Write shortly.' })).status, 200);
+    await writeFile(path.join(instance.workspace, 'fail-prompts'), '');
+    const since = (await events(instance, id)).at(-1).cursor, now = async () => (await events(instance, id)).filter((e) => e.cursor > since && ['user', 'error'].includes(e.type));
+    assert.equal((await call(instance, `/chat/${id}/prompt`, 'POST', { text: '/goal ship C' })).status, 202);
+    await until(async () => (await now()).length >= 4, name + ': two turns failed');
+    await new Promise((resolve) => setTimeout(resolve, 500)); // a repeat is there in a few ms
+    got[name] = (await now()).slice(0, 6).map((e) => e.type === 'error' ? 'failed' : e.data.text.startsWith('/goal') ? e.data.text : 'context');
+  }
+  assert.deepEqual(got, { moved: want, 'move failed': want, 'changed instructions': want });
 });
 
 test('Send to server: the laptop copy is stopped and marked moved, and a lost answer never makes two', { skip, timeout: 60000 }, async (t) => {
