@@ -274,14 +274,16 @@ export const PR_EVERY_MS = process.env.P9_TEST_HOME && Number(process.env.P9_PR_
 // Runs the work of one key in the order it came, each piece after the one before was accepted or refused. One that has not
 // answered in limit ms no longer holds up those behind it, so they may then go first. The limit is past a chat's start limit
 // (45 s) and past the lane's tries (50 s), each on its own, not both together.
-// An error with behind: true also refuses, with it, what was already waiting when it came: a lane that cannot start, or refused every try.
+// An error with behind: true also refuses, with it, what was already waiting when it came (a lane that cannot start, or refused
+// every try), unless the lane has accepted a later piece: then it works.
 export function oneByOne(limit = 60_000) {
-  const last = new Map(), failed = new Map();
+  const last = new Map(), failed = new Map(), took = new Map(); // took: the newest piece accepted
   let count = 0;
+  const failedFor = (key, came) => { const f = failed.get(key); return f?.at >= came && !(took.get(key) > f.came) && f; };
   return (key, run) => {
     const came = ++count, before = last.get(key) ?? Promise.resolve();
-    const work = before.then(() => { if (failed.get(key)?.at >= came) throw failed.get(key).error; return run(); });
-    work.catch((error) => { if (error?.behind && !(failed.get(key)?.at >= came)) failed.set(key, { at: count, error }); });
+    const work = before.then(() => { const f = failedFor(key, came); if (f) throw f.error; return run(); });
+    work.then(() => took.set(key, Math.max(came, took.get(key) ?? 0)), (error) => { if (error?.behind && !failedFor(key, came)) failed.set(key, { at: count, came, error }); });
     let timer;
     const done = before.then(() => Promise.race([work.catch(() => {}), new Promise((resolve) => { timer = setTimeout(resolve, limit); timer.unref(); })]))
       .then(() => { clearTimeout(timer); if (last.get(key) === done) { last.delete(key); failed.delete(key); } });
@@ -2436,7 +2438,8 @@ export function createDelegate({ chat, allowed, tier = () => 1, usage, macros = 
       await new Promise((resolve) => setTimeout(resolve, 200));
       sent = await send('queue');
     }
-    if (!(sent.status < 300)) throw Object.assign(new Error(sent.error ?? 'lane-refused'), { behind: sent.status !== 409 || sent.error === 'turn-running' });
+    // 400 and 413 are about this event (too long, say), not about the lane.
+    if (!(sent.status < 300)) throw Object.assign(new Error(sent.error ?? 'lane-refused'), { behind: ![400, 413].includes(sent.status) && (sent.status !== 409 || sent.error === 'turn-running') });
     if (prompt && chat.db) chat.db.prepare('INSERT INTO prefs (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value').run('laneprompt:' + lane, seen);
   }
   // A front chat worker's /goal check that found it not met 3 more times since the lane last heard: the lane may clear or

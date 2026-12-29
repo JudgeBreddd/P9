@@ -473,13 +473,58 @@ test('Capcom lanes: a lane\'s events go in order, each after the one before was 
   void three;
 });
 
-// Stops the lane and starts it with a message of its own; its agent then waits in its start until release().
-async function heldStart(instance, l) {
-  const file = (name) => path.join(instance.workspace, name);
-  await call(instance, `/chat/${l.lane}/stop`, 'POST', {});
-  fs.writeFileSync(file('hold-init'), '');
-  return { release: () => fs.rmSync(file('hold-init')), begun: async () => { for (let i = 0; !fs.existsSync(file('in-init')); i += 1) { assert.ok(i < 400, 'the lane did not start'); await pause(25); } } };
+test('Capcom lanes: a try that fails late does not refuse what waits behind a later event the lane took', async (t) => {
+  const alive = setInterval(() => {}, 1000); t.after(() => clearInterval(alive));
+  const turn = oneByOne(50), slow = Promise.withResolvers(), busy = Promise.withResolvers(), failed = Object.assign(new Error('no start'), { behind: true });
+  const one = turn('lane', () => slow.promise);
+  const two = turn('lane', async () => 'taken'), three = turn('lane', () => busy.promise), four = turn('lane', async () => 'taken');
+  assert.equal(await two, 'taken'); // the first had no answer within the limit
+  slow.reject(failed);
+  await assert.rejects(one, /no start/);
+  busy.reject(new Error('refused'));
+  await assert.rejects(three, /refused/);
+  assert.equal(await four, 'taken');
+  // The other way round: it fails while a later event is on its way, and the lane then takes that one.
+  const late = Promise.withResolvers(), going = Promise.withResolvers(), begun = Promise.withResolvers();
+  const five = turn('lane', () => late.promise), six = turn('lane', () => { begun.resolve(); return going.promise; }), seven = turn('lane', async () => 'taken');
+  await begun.promise;
+  late.reject(failed);
+  await assert.rejects(five, /no start/);
+  going.resolve('taken');
+  assert.equal(await six, 'taken');
+  assert.equal(await seven, 'taken');
+});
+
+// The next agent to start in one of these folders waits in its start until release().
+function holdStarts(dirs) {
+  for (const dir of dirs) fs.writeFileSync(path.join(dir, 'hold-init'), '');
+  return { release: () => { for (const dir of dirs) fs.rmSync(path.join(dir, 'hold-init')); },
+    begun: async () => { for (let i = 0; !dirs.some((dir) => fs.existsSync(path.join(dir, 'in-init'))); i += 1) { assert.ok(i < 400, 'the lane did not start'); await pause(25); } } };
 }
+// Stops the lane, so that its next message starts it, held.
+async function heldStart(instance, l) {
+  await call(instance, `/chat/${l.lane}/stop`, 'POST', {});
+  return holdStarts([instance.workspace]);
+}
+
+test('Capcom lanes: a Capcom set to Plan while its lane starts in the new project gets no lane turn in the wider mode it had', { timeout: 180000 }, async (t) => {
+  const instance = await start(t), a = await newProject(instance, 'A', { kind: 'p9' }), b = await newProject(instance, 'B', { kind: 'p9' });
+  const l = await laned(t, instance, a, 'Bypass permissions'), id = l.front.conversation;
+  await l.move(b);
+  let at = (await call(instance, '/chat/events?after=0')).body.cursor;
+  await call(instance, `/chat/${id}/prompt`, 'POST', { text: 'mode' }); // Capcom's own agent is in B before starts are held
+  await said(instance, id, 'mode:bypassPermissions', at);
+  const held = holdStarts([instance.workspace, ...[a, b].map((x) => path.join(path.dirname(instance.workspace), '.local/state/p9-foundation/projects', x, 'files'))]);
+  at = (await call(instance, '/chat/events?after=0')).body.cursor;
+  await call(instance, `/chat/${l.w1}/prompt`, 'POST', { text: 'hello' });
+  await held.begun();
+  await call(instance, `/chat/${id}/prompt`, 'POST', { text: 'hello', mode: 'Plan' });
+  await until(instance, (e) => e.conversation === id && e.type === 'mode' && e.data.mode === 'plan', at);
+  held.release();
+  const { hit } = await until(instance, (e) => e.conversation === id && e.type === 'lane' && e.data.events.some((x) => x.includes('[p9] W1 ended')), at);
+  assert.equal(l.record().project, b);
+  assert.equal((await events(instance, l.lane)).findLast((e) => e.type === 'mode' && e.cursor < hit.cursor).data.mode, 'plan', 'the lane\'s turn ran in the wider mode');
+});
 
 test('Capcom lanes: an event tried again while the lane starts goes in the mode Capcom has then, not the wider one it had before', { timeout: 180000 }, async (t) => {
   const instance = await start(t), l = await laned(t, instance, undefined, 'Bypass permissions'), id = l.front.conversation;
@@ -487,9 +532,10 @@ test('Capcom lanes: an event tried again while the lane starts goes in the mode 
   const at = (await call(instance, '/chat/events?after=0')).body.cursor;
   const own = call(instance, `/chat/${l.lane}/prompt`, 'POST', { text: 'hello' });
   await held.begun();
+  const told = async () => (await l.front.tool('ledger')).workers[l.w1].at, before = await told();
   await call(instance, `/chat/${l.w1}/prompt`, 'POST', { text: 'hello' });
-  await until(instance, (e) => e.conversation === l.w1 && e.type === 'turn-end', at);
-  await pause(5000); // past the 3 s an end is held: refused by now, and tried again
+  // The ledger has the worker's new end right before the lane is sent it: refused, as the lane is starting, and tried again.
+  for (let i = 0; await told() === before; i += 1) { assert.ok(i < 600, 'the end was not sent to the lane'); await pause(50); }
   await call(instance, `/chat/${id}/prompt`, 'POST', { text: 'mode', mode: 'Plan' });
   await said(instance, id, 'mode:plan', at);
   held.release();
@@ -531,4 +577,18 @@ test('Capcom lanes: when the lane cannot start, the events that waited behind th
   held.release();
   for (const x of await Promise.all(sent)) assert.notEqual(x.sent, 'to its back lane', JSON.stringify(x));
   assert.equal((await events(instance, l.lane)).filter((e) => e.cursor > at && e.type === 'stopped' && e.data.failed).length, 1, 'the lane was started for each of them');
+});
+
+test('Capcom lanes: a message too long for the lane is refused alone, not with the ones that wait behind it', { timeout: 180000 }, async (t) => {
+  const instance = await start(t), l = await laned(t, instance, undefined, 'Auto'), send = await l.talker(), held = await heldStart(instance, l);
+  const sent = [send('one')];
+  await held.begun();
+  sent.push(send('x'.repeat(99_990))); // under the limit until P9 adds its own lines
+  await pause(500); // each has to be waiting in this order
+  sent.push(send('three'), send('four'));
+  await pause(500);
+  held.release();
+  const [one, long, three, four] = await Promise.all(sent);
+  assert.equal(long.error, 'request-refused', JSON.stringify(long));
+  for (const x of [one, three, four]) assert.equal(x.sent, 'to its back lane', JSON.stringify(x));
 });
