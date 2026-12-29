@@ -225,7 +225,8 @@ export function createProjectMemory({ db, now = Date.now }) {
   const whole = (name, fn) => { db.exec(`SAVEPOINT ${name}`); try { const out = fn(); db.exec(`RELEASE ${name}`); return out; } catch (error) { db.exec(`ROLLBACK TO ${name}`); db.exec(`RELEASE ${name}`); throw error; } };
   // One topic of one project again, from all its lines: after a chat brought its lines in, or took them away.
   const settle = (project, key) => {
-    const all = db.prepare(`SELECT * FROM project_memory WHERE ${same(project)} AND kind IN ('decision', 'idea') AND key = ? AND state != 'gone' ORDER BY said, at`).all(...args(project, key));
+    // A line with neither words nor a mark is only a hash: never the one listed, whatever the clock said.
+    const all = db.prepare(`SELECT * FROM project_memory WHERE ${same(project)} AND kind IN ('decision', 'idea') AND key = ? AND state != 'gone' AND (words != '' OR mark IS NOT NULL) ORDER BY said, at`).all(...args(project, key));
     const best = (kind) => all.filter((r) => r.kind === kind).reduce((a, b) => (!a || beats(b, a) ? b : a), null);
     const decision = best('decision'), idea = best('idea');
     for (const r of all) {

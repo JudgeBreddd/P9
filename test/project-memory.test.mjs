@@ -470,6 +470,13 @@ test('An idea typed by hand that is already listed under another topic stays whe
   clock.at += 1000; memory.addIdea(P, 'two'); assert.deepEqual(held(memory, P), ['two|']);
 });
 
+test('A clock set back between typing an idea and editing it lists no idea without words', () => {
+  const { memory, clock } = setup();
+  memory.addIdea(P, 'a frost alarm'); clock.at -= 5000; memory.setLine(memory.list(P, 'idea')[0].id, 'a loud alarm'); clock.at += 1000;
+  memory.take(A, P, ideas('a frost alarm: tell me when it freezes')); for (const to of [Q, P]) { clock.at += 1000; memory.move(A, to); }
+  assert.deepEqual(held(memory, P), ['a loud alarm|']);
+});
+
 test('The earlier words of an idea are kept only as a hash; a line an earlier version stored with its words still keeps them out', () => {
   for (const typed of [false, true]) for (const [label, ...steps] of [['edited', ['a loud alarm']], ['deleted', [null]], ['moved', ['a loud alarm', Q]], ['edited, then moved', ['a siren'], ['a loud alarm', Q]], ['typed again', ['a loud alarm'], 'a loud alarm']]) for (const stored of [false, true]) {
     const { db, memory, clock, say } = setup(), topic = typed ? 'a frost alarm' : 'Frost', left = label === 'deleted' ? [[], []] : label.includes('moved') ? [[], ['a loud alarm|']] : [['a loud alarm|'], []];
