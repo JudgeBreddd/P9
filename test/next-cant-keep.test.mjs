@@ -18,9 +18,8 @@ const SAFE = {
   'sprint-setup.tsx': [1, 'saves on leaving the box'],
   'agent-sign-in.tsx': [1, 'a code from the browser, asked for again'],
 };
-// file: boxes, all named by that file. NextApp names ask-block's; its own are the quote's comment and a queued message's edit (from the store).
+// file: boxes, all named by that file. NextApp names ask-block's; message-text's are the quote's comment and a queued message's edit (from the store).
 const NAMED = {
-  'NextApp.tsx': 2,
   'anymouse.tsx': 1,
   'artifact-view.tsx': 1,
   'ask-block.tsx': 1,
@@ -32,6 +31,7 @@ const NAMED = {
   'goal-line.tsx': 1,
   'jobs.tsx': 1,
   'macro-form.tsx': 3,
+  'message-text.tsx': 2,
   'new-project.tsx': 1,
   'project-page.tsx': 3,
   'schedule.tsx': 1,

@@ -44,7 +44,7 @@ async function answer(w, method, url, body) {
   if (at === '/start-defaults') return ok({});
   if (at === '/chat' && method === 'GET') return ok({ conversations: w.chats, lists: {} });
   // A live poll is held open; with health to tell, the first one a page makes is answered (cursor 9), as the daemon does.
-  if (at === '/chat/events') return q.has('only') || Number(q.get('wait')) < 2 || (w.health && q.get('after') !== '9') ? ok({ events: [], cursor: w.health && Number(q.get('wait')) ? 9 : 8, ...(w.health && { health: w.health }) }) : new Promise(() => {});
+  if (at === '/chat/events') return q.has('only') || Number(q.get('wait')) < 2 || (w.health && q.get('after') !== '9') ? ok({ events: [], cursor: w.health && Number(q.get('wait')) ? 9 : 8, ...(w.health && { health: w.health }) }) : new Promise((done) => { w.tell = (...events) => done(ok({ events, cursor: 9 })); });
   if (at === '/agents') return ok({ agents: [{ id: 'claude', name: 'Claude', modes: [{ name: 'Ask', tier: 1 }, { name: 'Free', tier: 4 }] }, ...(w.agents ?? [])] });
   if (at === '/projects') return ok({ projects: w.projects });
   if (at === '/work-memory') {
@@ -324,6 +324,48 @@ for (const phone of [false, true]) test(`/next Library: a schedule that was not 
   const worn = [];
   for (const id of ['projects', 'schedules', 'macros', 'skills', 'ideas', 'rules']) { await press(tab(id)); await page.mouse.move(1, 1); await page.waitForTimeout(400); await settled(); worn.push(await tab(id).evaluate((el) => { const s = getComputedStyle(el); return s.color + ' ' + s.backgroundColor; })); } // 400 ms: the fade's own time, and more
   assert.equal(new Set(worn).size, 1, 'the open tab differs: ' + worn.join(' | '));
+  assert.deepEqual(errors, []);
+});
+
+// Prompts of an archived chat: marked, last, and told apart by whether they are still on. Bringing the chat back undoes it at once.
+for (const phone of [false, true]) test(`/next Library: an archived chat's schedules are marked and last until it is brought back, by ${phone ? 'touch' : 'mouse'}`, { timeout: 90000 }, async (t) => {
+  const OLD = uid(12), of = (n, text, more) => ({ id: uid(n), text, by: 'agent', home: OLD, chat: OLD, title: 'Last year', project: GARDEN, paused: false, nextRun: soon(0.5), everyMinutes: 60, ...more });
+  const w = world(); w.chats.push({ ...w.chats[0], id: OLD, title: 'Last year', archived: true });
+  // One goes to the archived chat from an open one, one the other way round: what counts is the chat it is sent to.
+  w.prompts.push(of(61, 'Count the seedlings', { last: '2026-12-03T15:00:00.000Z not sent: chat-archived' }), of(62, 'Weigh the harvest', { paused: true }), of(63, 'Ask about the shed', { home: CHAT, title: 'Plant the beds', nextRun: soon(0.6), last: '2026-12-03T15:00:00.000Z not sent: agent-not-installed' }), of(64, 'Tell the open chat', { chat: CHAT, nextRun: soon(0.7) }));
+  const { lib, press, opener, tab, row, names, errors, fits, shot } = await open(t, { w, phone });
+  const mark = (r) => r.getByText('Archived chat', { exact: true }), stops = (r) => r.getByText("Won't run while archived", { exact: false });
+  await press(opener); await press(tab('schedules')); await mark(row('Count the seedlings')).waitFor();
+  const live = ['Tell the open chat', 'Check the frost warning', 'Morning digest', 'Look at the build'], shut = ['Count the seedlings', 'Ask about the shed', 'Weigh the harvest'];
+  assert.deepEqual(await names(), [...live, ...shut], 'the archived chat\'s are not last, each part in its own order');
+  assert.deepEqual([await mark(lib).count(), await stops(lib).count()], [3, 2], 'marked: every one of the archived chat; will not run: only those still on');
+  assert.equal(await stops(row('Weigh the harvest')).count(), 0, 'a paused one says it will not run');
+  // The words are read whole on a phone too, not cut to "Won't run while…".
+  assert.ok(await stops(row('Count the seedlings')).evaluate((el) => { const r = document.createRange(), at = el.firstChild.data.indexOf('archived') + 8; r.setStart(el.firstChild, 0); r.setEnd(el.firstChild, at); return r.getBoundingClientRect().right <= el.getBoundingClientRect().right - 12; }), 'why it will not run is cut off');
+  // No next time and no "chat-archived" beside those words; another reason it was not sent stays.
+  assert.match(await stops(row('Count the seedlings')).textContent(), /^Won't run while archived · every hour · set by its agent · to /);
+  assert.match(await stops(row('Ask about the shed')).textContent(), /^Won't run while archived · not sent: agent-not-installed · every hour · set by its agent · to /);
+  // Its name has the paused rows' colour, not that of one that will run.
+  const colour = (text) => row(text).locator('span.text-sm').first().evaluate((el) => getComputedStyle(el).color);
+  assert.equal(await colour('Count the seedlings'), await colour('Weigh the harvest')); assert.notEqual(await colour('Count the seedlings'), await colour('Tell the open chat'));
+  await fits(); await shot('archived');
+  await press(row('Count the seedlings').getByRole('button').first());
+  await lib.locator('[data-slot="library-open"]').getByText("Won't run while archived · every hour", { exact: false }).waitFor();
+  w.tell({ id: 9, conversation: OLD, type: 'archived', data: { archived: false } });
+  await mark(lib).first().waitFor({ state: 'detached' });
+  assert.deepEqual(await names(), ['Count the seedlings', 'Ask about the shed', ...live, 'Weigh the harvest'], 'its rows are not back in their places');
+  assert.equal(await stops(lib).count(), 0); assert.match(await row('Count the seedlings').first().textContent(), /not sent: chat-archived · every hour · next /);
+  assert.deepEqual(errors, []);
+});
+
+test("/next Library: a linked machine's archived chat marks its schedules, and one whose P9 does not say so marks none", { timeout: 90000 }, async (t) => {
+  const [SHUT, OLDER] = [uid(71), uid(72)], chat = (id, more) => ({ id, provider: 'claude', title: 'Old hens', folder: '/w/barn', project: null, created: T0, used: T0, state: 'idle', ...more });
+  const at = (n, id, text) => ({ id: uid(n), text, by: 'you', home: id, chat: id, title: 'Old hens', project: null, paused: false, nextRun: soon(0.2), everyMinutes: 60 });
+  const peer = { ...world(), id: 'rig', name: 'Rig', projects: [], jobs: [], macros: {}, skills: {}, chats: [chat(SHUT, { archived: true }), chat(OLDER)], prompts: [at(73, SHUT, 'Close the coop'), at(74, OLDER, 'Open the coop')] };
+  const { lib, opener, tab, row, names, errors } = await open(t, { peer });
+  await opener.click(); await tab('schedules').click(); await row('Close the coop').getByText('Archived chat', { exact: true }).waitFor(); await row('Morning digest').waitFor();
+  assert.equal((await names()).at(-1), 'Close the coop', 'it is not below every machine\'s other rows');
+  assert.equal(await lib.getByText('Archived chat', { exact: true }).count(), 1, 'a chat nothing is said of is marked archived');
   assert.deepEqual(errors, []);
 });
 
