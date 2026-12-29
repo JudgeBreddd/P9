@@ -250,8 +250,9 @@ export function createUpdate({ ownership, state, chat, lifecycle, version, root,
       const keeps = chat.holders?.enabled === true;
       job.phase = 'waiting-turns';
       if (!await turnsEnd((n) => { job.turns = n; }, keeps)) return fail('turn-never-ended');
-      job.phase = 'restarting';
+      // The last update's result goes before the phase says restarting: from then on a result there is this update's.
       await rm(path.join(folder, 'result.json'), { force: true });
+      job.phase = 'restarting';
       // The one-time pass: until the swap ends (it removes the pass) the agents outlive this daemon. Written last, so no
       // failure above leaves one behind.
       if (keeps) chat.holders.grant();

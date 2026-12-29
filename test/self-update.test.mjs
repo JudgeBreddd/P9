@@ -370,6 +370,17 @@ test('update: a failed build removes the new tree, the old checkout runs on, and
   assert.equal((await lines(instance.log.pnpm)).length, 1);
 });
 
+test('update: a last result that cannot be removed fails the update before the swap, and starts are not held', { skip, timeout: 60000 }, async (t) => {
+  const instance = await server(t);
+  await mkdir(path.join(updateFolder(instance), 'result.json'), { recursive: true }); // a folder there: the removal is refused
+  assert.equal((await push(instance, await archive(NEXT), NEXT)).status, 202);
+  const failed = await until(async () => { const j = await job(instance); return j?.phase === 'failed' && j; }, 'the update failed');
+  assert.equal(failed.error, 'update-failed');
+  assert.deepEqual([await lines(instance.log.run), await leftovers(instance)], [[], []]);
+  const id = (await call(instance, '/chat', 'POST', { provider: 'claude' })).conversation;
+  assert.equal((await call(instance, '/chat/' + id + '/prompt', 'POST', { text: 'hello' })).status, 202);
+});
+
 test('update: a packaged app has the server download its version; a missing release fails cleanly', { skip, timeout: 60000 }, async (t) => {
   const pushed = await archive(NEXT);
   const asked = [];
@@ -434,16 +445,20 @@ test('update, laptop: a checkout one version ahead pushes its HEAD and follows t
   assert.ok((await swapCall(instance)).includes(' --version ' + NEXT + ' '));
 });
 
+// The daemon's NODE_OPTIONS: removing the last update's result.json takes a second, as on a busy disk.
+const slowRemoval = '--import=data:text/javascript,' + encodeURIComponent(`import fs from 'node:fs/promises'; import { syncBuiltinESMExports } from 'node:module';
+  const rm = fs.rm; fs.rm = async (file, options) => { if (String(file).endsWith('/update/result.json')) await new Promise((done) => setTimeout(done, 1000)); return rm(file, options); }; syncBuiltinESMExports();`);
+
 // O301: the laptop's last event says what the remote still lacks, read from the report beside the result, so a poll that
 // never saw a phase after the dependency check loses nothing; and a long command arrives whole (it was cut at 500).
 test('update, laptop: the done event carries the whole setup list from the report beside the result', { skip, timeout: 60000 }, async (t) => {
-  const instance = await server(t);
+  const instance = await server(t, { env: { NODE_OPTIONS: slowRemoval } }); // so a result written once the phase says restarting is not the one removed
   const checkout = await mkdtemp(path.join(os.tmpdir(), 'p9-upd-checkout-'));
   const command = 'sudo tee /etc/apparmor.d/p9 <<EOF\n' + 'x'.repeat(900) + '\nEOF';
   await tree(checkout, NEXT, { 'scripts/deps.mjs': 'export async function ensureDependencies() { return { placed: [], missing: [{ id: "sandbox", why: "window", command: ' + JSON.stringify(command) + ' }] }; }\n' });
   const git = (...args) => execFileSync('git', ['-C', checkout, '-c', 'user.name=t', '-c', 'user.email=t@t', ...args]);
   git('init', '-q'); git('add', '-A'); git('commit', '-qm', 'next');
-  const { events, run } = laptop(instance, { version: NEXT, checkout, live: () => true });
+  const { events, run } = laptop(instance, { version: NEXT, checkout, deadline: 40000 }); // a lost result ends as timed-out, not as a hang
   const following = run();
   const restarting = await until(async () => { const j = await job(instance); return j?.phase === 'restarting' && j; }, 'the swap started', 30000);
   await writeFile(path.join(updateFolder(instance), 'result.json'), JSON.stringify({ id: restarting.id, version: NEXT, from: VERSION, ok: true, steps: [] }));
