@@ -229,6 +229,21 @@ test('a linked machine that stops answering is down at once, keeps its store unt
   assert.deepEqual([on(), !!made[1].stopped], [['offline', false, false, true, true], true]);
 });
 
+test('a chat left out of a linked machine\'s list is asked of that machine when its box holds something', async (t) => {
+  const asked = [], store = (name, own) => { const st = { start: () => st, stop() {}, subscribe: () => () => {}, allOpenAsks: () => [], selectChat: () => true, setOthers() {}, heardAt: () => Date.now(),
+    keepListed: (id) => { asked.push(name); return id === own; }, getState: () => ({ chats: [], activeChatId: null, projects: [], archivedProjects: [], openAsks: [], live: { ready: true, offline: false } }) }; return st; };
+  const address = 'https://peer.tailnet.ts.net';
+  const catalog = createMachineCatalog({ primaryChat: async () => ({ status: 200, body: { id: 'desk', name: 'Desk', protocol: 1 } }), storage: memStorage(),
+    transportFor: () => async () => ({ status: 200, body: { id: 'peer', name: 'Peer', protocol: 1 } }) });
+  catalog.addMachine({ address });
+  const multi = createMultiStore(store('desk'), catalog, { createStore: () => store('peer', 'far') });
+  t.after(() => multi.stop());
+  catalog.start();
+  for (let i = 0; i < 100 && !asked.includes('peer'); i += 1) { multi.keepListed('gone'); await new Promise((r) => setTimeout(r, 20)); }
+  assert.equal(multi.keepListed('far'), true);
+  assert.equal(multi.keepListed('gone'), false);
+});
+
 test('linked machines with no answer yet are each counted on their own: none is lost before its 30 s, one that answers is not lost, one that begins to wait later is', async (t) => {
   t.mock.timers.enable({ apis: ['setTimeout', 'setInterval', 'Date'], now: Date.now() });
   const advance = async (s) => { for (let i = 0; i < s * 2; i++) { t.mock.timers.tick(500); await new Promise((resolve) => setImmediate(resolve)); } };

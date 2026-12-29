@@ -45,6 +45,16 @@ test('live store: a stopped chat never sent to is left out of the list, unless i
   assert.equal(store.getState().chats.find(c => c.id === 'empty')?.archived, true, 'archived while the window is open: not in Archived');
 });
 
+test('live store: a stopped chat never sent to is listed once the page says its box holds something; a chat P9 no longer has is not', async (t) => {
+  const chat = (id, o) => ({ id, provider: 'codex', title: id, folder: '/w', created: T0, used: T0, said: T0, sent: false, state: 'stopped', archived: false, ...o });
+  const b = swapBridge({ list: [chat('used', { sent: true, state: 'idle', said: T0 + 1 }), chat('worded'), chat('empty')] });
+  const store = createLiveStore(createSeededFakeStore(), b.bridge, 5000).start();
+  t.after(() => { store.stop(); b.push(); });
+  await until(store, s => s.activeChatId === 'used');
+  assert.deepEqual([store.keepListed('worded'), store.keepListed('gone')], [true, false]);
+  assert.deepEqual(store.getState().chats.map(c => c.id).sort(), ['used', 'worded']);
+});
+
 test('live store: deleting a chat ends its open queued-message edits, so an update no longer names them', async (t) => {
   const E = 'chat-s8', F = 'chat-s9', chat = id => ({ id, provider: 'codex', title: id, folder: '/w', created: T0, used: T0, state: 'idle' });
   const b = swapBridge({ list: [chat(E), chat(F)] });
