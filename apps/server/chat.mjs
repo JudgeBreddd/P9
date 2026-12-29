@@ -5742,7 +5742,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
       const session = live.get(id);
       if (closing || coming.has(id) || !session?.sessionId || row(id)?.state !== 'running' || !this.idleLive().includes(id)) return null;
       const warm = session.warm = { tool: false, compact }, from = this.contextUsed(id);
-      if (compact) session.typedCompact = true; // nothing goes on after it: what it lost waits for the next message
+      if (compact) { session.typedCompact = true; emit(id, 'idle-compacting'); } // nothing goes on after it: what it lost waits for the next message
       let timer;
       const late = new Promise((resolve, reject) => { timer = setTimeout(() => { session.agent.cancel({ sessionId: session.sessionId }).catch(() => {}); reject(new Error('timeout')); }, compact ? SQUEEZE_MS : PING_MS); });
       timer.unref?.();

@@ -487,14 +487,15 @@ test('a message sent now during a compaction goes first, with one row; a Stop th
   await a.send('first');
   const second = await a.send('second');
   assert.equal((await call(instance, `/chat/${a.id}/unhold`, 'POST', { held: second, now: true })).status, 200);
-  const window = async () => { const s = { id: a.id, agent: 'claude', state: 'running', events: [], held: [] }; for (const e of await events(instance, a.id)) applyEvent(s, e); return s.held; };
-  assert.deepEqual((await window()).map((h) => [h.text, h.compacting]), [['first', true], ['second', true]], 'one row each, waiting for the compaction');
+  const window = async (id = a.id) => { const s = { id, agent: 'claude', state: 'running', events: [], held: [] }; for (const e of await events(instance, id)) applyEvent(s, e); return s; };
+  assert.equal((await window()).compacting, true, 'the header says Compacting');
+  assert.deepEqual((await window()).held.map((h) => [h.text, h.compacting]), [['first', true], ['second', true]], 'one row each, waiting for the compaction');
   assert.equal(await one.count(a.id, 'idle-compact'), 0, 'it goes on');
   a.go();
   await one.settle(async () => (await saidIn(instance, a.id)).length === 2);
   assert.deepEqual(await saidIn(instance, a.id), ['second', 'first']);
   assert.ok((await events(instance, a.id)).find((e) => e.type === 'idle-compact').data.to);
-  assert.deepEqual(await window(), []);
+  assert.deepEqual([(await window()).held, (await window()).compacting], [[], false]);
 
   const b = await chat();
   await b.send('first');
@@ -503,6 +504,7 @@ test('a message sent now during a compaction goes first, with one row; a Stop th
   assert.deepEqual((await events(instance, b.id)).filter((e) => e.type === 'unheld').map((e) => e.data.text), ['first']);
   await pause(500);
   assert.deepEqual(await saidIn(instance, b.id), [], 'handed back, not sent');
+  assert.equal((await window(b.id)).compacting, false, 'a Stop ends it in the header too');
 });
 
 test('a P9 restart during a compaction sends the message that waited, once', { timeout: 180000 }, async (t) => {

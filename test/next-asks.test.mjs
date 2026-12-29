@@ -485,8 +485,9 @@ test('/next Asks: the keep-warm switch under the Asks switch, greyed when Asks a
     { cursor: 13, conversation: IDLE, type: 'idle-compact', at: at(48), data: { from: 412345, to: 12400 } },
     { cursor: 14, conversation: BUSY, type: 'user', at: at(54), data: { text: 'Sort the photos' } },
     { cursor: 15, conversation: BUSY, type: 'turn-end', at: at(53), data: { stopReason: 'end_turn' } },
-    { cursor: 16, conversation: BUSY, type: 'held', at: at(0), data: { id: 'h1', text: 'Then name the albums', when: 'queue', compacting: true } }];
-  await page.addInitScript(({ LIST, HISTORY, q }) => {
+    { cursor: 16, conversation: BUSY, type: 'idle-compacting', at: at(1), data: {} },
+    { cursor: 17, conversation: BUSY, type: 'held', at: at(0), data: { id: 'h1', text: 'Then name the albums', when: 'queue', compacting: true } }];
+  const fake = ({ LIST, HISTORY, q }) => {
     window.__asks = { on: true }; window.__compact = false;
     window.p9 = { chat: async (action, body) => {
       if (action === 'list') return { status: 200, body: { conversations: LIST, lists: {} } };
@@ -494,10 +495,11 @@ test('/next Asks: the keep-warm switch under the Asks switch, greyed when Asks a
       if (action === 'asks') return { status: 200, body: { ...window.__asks, asks: [q] } };
       if (action === 'asksSetting') { Object.assign(window.__asks, body); if (window.__asks.warm === true) delete window.__asks.warm; return { status: 200, body: body }; }
       if (action === 'idleCompact') { if (body?.on !== undefined) window.__compact = body.on; return { status: 200, body: { on: window.__compact } }; }
-      if (action === 'events' && body.only) return { status: 200, body: { events: HISTORY.filter(e => body.only.includes(e.conversation)), cursor: 16 } };
+      if (action === 'events' && body.only) return { status: 200, body: { events: HISTORY.filter(e => body.only.includes(e.conversation)), cursor: 17 } };
       return new Promise(() => {});
     } };
-  }, { LIST, HISTORY, q });
+  };
+  await page.addInitScript(fake, { LIST, HISTORY, q });
   await page.goto(`http://127.0.0.1:${server.address().port}/next/`);
   const line = page.getByText('Kept warm 2 times while waiting');
   await line.waitFor({ timeout: 15000 });
@@ -507,14 +509,35 @@ test('/next Asks: the keep-warm switch under the Asks switch, greyed when Asks a
   await page.getByText('Tidy the docs').first().click();
   await page.getByText(/^Compacted while idle, 412k to 12k · \d/).waitFor({ timeout: 15000 });
   assert.equal(await page.getByText(/Kept warm/).count(), 0, 'one line, not two');
-  await shot('idle-compact-line');
+  assert.equal(await page.locator('[data-slot="chat-state"]').innerText(), 'Idle');
   // A message sent while P9 is compacting the chat.
   await page.getByText('Sort the photos').first().click();
-  await page.getByText('Waiting for the compaction to end').waitFor({ timeout: 15000 });
-  await shot('idle-compact-waiting');
+  const waiting = p => p.getByText('Sends after compacting', { exact: true }), state = p => p.locator('[data-slot="chat-state"]').innerText();
+  await waiting(page).waitFor({ timeout: 15000 });
+  assert.equal(await state(page), 'Compacting');
   await page.setViewportSize({ width: 390, height: 844 });
-  await page.getByText('Waiting for the compaction to end').waitFor();
-  await shot('idle-compact-waiting-phone');
+  await waiting(page).waitFor();
+  assert.equal(await page.locator('[data-slot="chat-state"]').count(), 0, 'a phone keeps that room for the title, as for Idle');
+  assert.ok((await waiting(page).boundingBox()).height < 24, 'one line on a phone');
+  // The pictures: each look on a page opened in it.
+  if (!process.env.GITHUB_ACTIONS) for (const look of ['light', 'dark']) {
+    const p = await browser.newPage({ viewport: { width: 1440, height: 900 }, colorScheme: look });
+    await p.addInitScript(fake, { LIST, HISTORY, q });
+    if (look === 'light') await p.route('**/next/', async r => { const res = await r.fetch(); await r.fulfill({ response: res, body: (await res.text()).replace(/(<html[^>]*?) class="?dark"?/, '$1') }); });
+    await p.goto(page.url().split('#')[0]);
+    const take = async name => { await p.waitForTimeout(400); console.log(`P9_SHOT ${name}-${look} ` + (await p.screenshot({ animations: 'disabled' })).toString('base64')); };
+    await p.getByText('Tidy the docs').first().click();
+    await p.getByText(/^Compacted while idle/).waitFor({ timeout: 15000 });
+    assert.equal(await p.evaluate(() => document.documentElement.classList.contains('dark')), look === 'dark');
+    await take('idle-compact-line');
+    await p.getByText('Sort the photos').first().click();
+    await waiting(p).waitFor({ timeout: 15000 });
+    await take('idle-compact-waiting');
+    await p.setViewportSize({ width: 390, height: 844 });
+    await waiting(p).waitFor();
+    await take('idle-compact-waiting-phone');
+    await p.close();
+  }
   await page.setViewportSize({ width: 1440, height: 900 });
 
   await page.getByRole('button', { name: 'Settings', exact: true }).first().click();
