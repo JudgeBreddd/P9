@@ -45,7 +45,7 @@ export const CATALOG = Object.freeze([
     signIn: { kind: 'browser', dir: 'claudeDir', file: '.credentials.json' },
     modes: { Auto: { value: 'auto', tier: 3 }, Manual: { value: 'default', tier: 1 }, Plan: { value: 'plan', tier: 0 },
       'Accept edits': { value: 'acceptEdits', tier: 2 }, 'Bypass permissions': { value: 'bypassPermissions', tier: 4 } },
-    acp: 1, tellStart: false, handOff: true, resultCopy: true, bypassAsks: true, taskMarks: true, goals: true, subagentFiles: true, recordsPrompt: true, hourCache: true, env: { CLAUDE_CODE_ENABLE_TODO_TOOLS: '1' }, ladder: ['haiku', 'sonnet', 'opus', 'fable'], noTools: { options: NO_CLAUDE_TOOLS },
+    acp: 1, tellStart: false, handOff: true, resultCopy: true, bypassAsks: true, taskMarks: true, goals: true, subagentFiles: true, recordsPrompt: true, hourCache: true, env: { CLAUDE_CODE_ENABLE_TODO_TOOLS: '1', CLAUDE_AGENT_ACP_IDLE_COMPACT_DELAY_MS: '2147483647' }, ladder: ['haiku', 'sonnet', 'opus', 'fable'], noTools: { options: NO_CLAUDE_TOOLS },
     // fallback: on a model that cannot run Auto, claude-agent-acp runs Accept edits instead, and says so.
     fallback: Object.freeze({ auto: 'acceptEdits' }),
     // refused: Auto can be turned off in Claude's own settings, and is then refused; a chat saved in it resumes in Manual.

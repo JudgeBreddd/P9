@@ -3175,10 +3175,10 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
                 <span>{activeChat?.title ?? "New chat"}</span>
                 </>}
               </div>
-              {/* A phone's narrow header keeps its room for the title: Idle is said only on a wider screen. A moved chat says where instead (away-label). */}
+              {/* A phone's narrow header keeps its room for the title: Idle and Compacting are said only on a wider screen. A moved chat says where instead (away-label). */}
               {isLive && activeChat && !pageOnly && !activeChat.loading && !awayLine && (isDesktop || activeChat.state !== "idle") && (
                 <span data-slot="chat-state" data-state={activeChat.state} className={cn("shrink-0 text-xs", activeChat.state === "needs-review" ? "text-(--status-amber)" : activeChat.state === "running" ? "text-ring" : "text-muted-foreground")}>
-                  {activeChat.state === "needs-review" ? "Waiting on you" : activeChat.state === "running" ? "Running" : activeChat.state === "stopped" ? "Stopped" : "Idle"}
+                  {activeChat.state === "needs-review" ? "Waiting on you" : activeChat.state === "running" ? "Running" : activeChat.state === "stopped" ? "Stopped" : activeChat.compacting ? "Compacting" : "Idle"}
                 </span>
               )}
               {awayLine && !pageOnly && <span data-slot="away-label" className="shrink-0 text-xs text-muted-foreground">{awayLine}</span>}

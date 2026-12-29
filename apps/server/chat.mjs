@@ -140,7 +140,7 @@ export async function keepOldPhotos(state, ownership) {
 }
 // A start holds the Stop All barrier, so an adapter that never answers the handshake must not hold it forever.
 const START_MS = 45_000;
-const PING_MS = 60_000; // how long a keep-warm message may take before it is cancelled
+const PING_MS = 60_000, SQUEEZE_MS = 10 * 60_000; // how long a keep-warm message, or an idle chat's compaction, may take before it is cancelled
 // What the agent says back to it: not kept in the chat. Its settings, mode, commands and a compaction still arrive.
 const WARM_SAID = new Set(['user_message_chunk', 'agent_message_chunk', 'agent_thought_chunk', 'tool_call', 'tool_call_update', 'plan', 'usage_update', 'session_info_update', 'cursor_update']);
 const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -497,6 +497,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
   let quickNotesSeen = 0; // The same for a saved quick note, so an open note updates on every device
   const stops = new Map(); // conversation -> the Stop in progress
   const switching = new Set(); // conversations whose switch to another agent is between its stop and its write (api.switch)
+  const coming = new Map(); // conversation -> its messages on their way in (prompt)
   const claims = new Map(); // conversation -> the token of the start that set it to 'turn' (prompt, after the note read)
   const failed = new Map(); // conversation -> the adapter whose cleanup could not be confirmed; the next Stop retries it
   // A shared agent (SHARED) runs one adapter process for all its chats. provider -> { proc, agent, users: Set(session),
@@ -1646,7 +1647,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
     const seen = session.compactions ??= new Set();
     if (seen.has(key)) return;
     seen.add(key);
-    if (session.turn) session.turnCompacted = true; else compacting(session, id);
+    if (session.turn) session.turnCompacted = true; else if (!session.warm) compacting(session, id); // P9's own (ping) opens no run
     const line = chatNotes.tells(id) ? null : lineOf(id); // told by chatNotes, unless its switch is off
     if (!line) return;
     // O215: the block still on its way was read before this compaction: the line follows once it is confirmed.
@@ -3030,6 +3031,26 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
     session.handlers = {
       sessionUpdate: async ({ update: raw }) => {
         noteLimit(session, raw?._meta?.['_claude/rateLimit']);
+        // P9's compaction of an idle chat (ping): the agent's later messages carry again what it lost, as after any other, but no
+        // row shows and no run opens. Its new context size goes to the meter as P9's own (p9/ledger).
+        const squeeze = session.warm?.compact && session.warm;
+        if (squeeze && (raw?.sessionUpdate === 'compaction_update' || raw?.sessionUpdate === 'tool_call' && raw.title === 'Compact conversation' || raw?.sessionUpdate === 'tool_call_update' && raw.toolCallId === squeeze.call)) {
+          if (raw.sessionUpdate === 'tool_call') squeeze.call = raw.toolCallId;
+          if (raw.status === 'completed') squeeze.compacted = true;
+          compacted(session, conversation.id, raw);
+          notesUpdate(session, conversation.id, raw);
+          return;
+        }
+        if (squeeze?.compacted && raw?.sessionUpdate === 'usage_update') {
+          squeeze.to = raw.used;
+          emit(conversation.id, 'update', trim({ ...raw, size: session.window ? Math.min(raw.size, session.window) : raw.size, _meta: { ...raw._meta, 'p9/ledger': true } }));
+          return;
+        }
+        // An earlier call the adapter sends again after it. A new one is as any the agent makes here: recorded and cancelled, below.
+        if (squeeze?.compacted && raw?.toolCallId && WARM_SAID.has(raw.sessionUpdate)) {
+          squeeze.calls ??= new Set(db.prepare(`SELECT DISTINCT json_extract(data, '$.toolCallId') AS call FROM events WHERE conversation = ? AND type = 'update' AND instr(data, '"toolCallId"') > 0`).all(conversation.id).map((e) => e.call));
+          if (squeeze.calls.has(raw.toolCallId)) return;
+        }
         // the reply to P9's keep-warm message (ping) is not part of the chat, and it may use no tool.
         if (session.warm && WARM_SAID.has(raw?.sessionUpdate)) {
           if (raw.sessionUpdate === 'tool_call') { session.warm.tool = true; session.agent.cancel({ sessionId: session.sessionId }).catch(() => {}); }
@@ -3614,7 +3635,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
       } catch (error) { db.exec('ROLLBACK'); throw error; }
     }
     if (old) unheld(id, [old], 'replaced');
-    emit(id, 'held', { id: item.id, text: body.text, ...shown(images), when: mode, ...sender(body), ...(was.length && { again: true }), ...(commands.has(body) && { command: true }), ...(old && { replaces: old.id }), ...(notes.has(body) && { info: true }), ...(!editable(body) && { fixed: true }) }); // info: a note, which has no send-now; fixed: no pencil (editable)
+    emit(id, 'held', { id: item.id, text: body.text, ...shown(images), when: mode, ...sender(body), ...(was.length && { again: true }), ...(commands.has(body) && { command: true }), ...(old && { replaces: old.id }), ...(notes.has(body) && { info: true }), ...(!editable(body) && { fixed: true }), ...(session.warm?.compact && { compacting: true }) }); // info: a note, which has no send-now; fixed: no pencil (editable)
     if (kept) crashAt('held-event');
     crashHook(body);
     if (kept) crashAt('hold-write');
@@ -3680,7 +3701,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
     if (!list || (session.turn && session.halt === session.turn) || notes.has(list.find((x) => x.id === at).body)) return refused(409, 'not-held');
     const [item] = list.splice(list.findIndex((x) => x.id === at), 1);
     nows.add(item.body); session.queued.unshift(item); markKept(id, item.id, { now: true }); // a restart sends it first (resumeLeft)
-    if (!session.turn) { if (row(id)?.state !== 'turn') drain(id, session); return { status: 200, ok: true }; } // starting: first at its end
+    if (!session.turn) { if (row(id)?.state !== 'turn' && !session.warm?.compact) drain(id, session); return { status: 200, ok: true }; } // starting, or P9 is compacting it (ping): first at its end
     try { await api.cancel(id, undefined, true, 'send-now'); } catch { nows.delete(item.body); markKept(id, item.id, { now: undefined }); return refused(502, 'cancel-failed'); }
     return { status: 200, ok: true };
   }
@@ -4248,7 +4269,12 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
     // solo.end gets the reply. session.back is the mode the chat returns to: the next ordinary prompt sets it before
     // anything is sent, so no restore step exists that a prompt could race.
     // parts: a batch joined from several senders (drain), so a hand-back returns each message to its own sender.
-    async prompt(id, body, held, from, solo, parts) {
+    // coming: a message on its way in, so the idle chat's own upkeep (ping) starts nothing beside it.
+    async prompt(id, ...message) {
+      coming.set(id, (coming.get(id) ?? 0) + 1);
+      try { return await api.promptNow(id, ...message); } finally { const n = coming.get(id) - 1; if (n) coming.set(id, n); else coming.delete(id); }
+    },
+    async promptNow(id, body, held, from, solo, parts) {
       // O246 round 2: another chat's agent's text is quoted as it comes in, so a "[P9:" in it cannot pass as P9's own line,
       // whether it goes alone or told with others. notice: P9's own lines for it (send_chat's new role key), put in front
       // unquoted. Once only: not on its way back in from a turn's queue (held) or from Resume (origins).
@@ -4258,7 +4284,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
       if (from && body && typeof body === 'object') { senders.set(body, from); if (!titles.has(body)) titles.set(body, titleOf(from)); }
       if (solo && body && typeof body === 'object') solos.set(body, solo);
       await recovered;
-      await live.get(id)?.warm?.done; // a message sent during the keep-warm one goes right after it
+      if (!live.get(id)?.warm?.compact) await live.get(id)?.warm?.done; // a message sent during the keep-warm one goes right after it
       // #646: a prompt that meets the idle stop waits for it, then resumes the chat, instead of being refused as stopping.
       // An idle stop that could not confirm its cleanup is tried once more on the chat's next prompt, whenever it comes, not
       // left for a Stop the user never pressed.
@@ -4394,9 +4420,15 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
         const stoppingNow = conversation.state === 'turn' && live.get(id)?.turn && live.get(id).halt === live.get(id).turn;
         if (found.length && !stoppingNow) aside(id, formatGithubRefs(refRepo, found));
       }
-      if (conversation.state === 'turn') {
+      if (conversation.state === 'turn' || live.get(id)?.warm?.compact) {
         const session = live.get(id);
         try {
+          // P9 is compacting the idle chat (ping), which can take minutes: a message waits as behind a turn and goes at its end.
+          if (session?.warm?.compact) {
+            if (notes.has(body)) return park(id, body);
+            if (solo || commands.has(body) || steerOnly.has(body) || body.when === 'idle') return refused(409, 'turn-running');
+            return hold(id, session, body, images, 'queue', false, held ?? []);
+          }
           // Only a chat's lead and its own workers reach into its turn, decided here where the turn is known to run: any
           // other chat's note is kept for the next message, and its message waits for the turn's end.
           if (!solo && beside(id, from)) { if (notes.has(body)) return park(id, body); body.when = 'queue'; }
@@ -5014,6 +5046,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
     async switch(id, body, { limits = null, by = 'user', ceiling = 4 } = {}) {
       await recovered;
       await restarted(id);
+      if (live.get(id)?.warm?.compact) return refused(409, 'turn-running');
       await live.get(id)?.warm?.done;
       if (!ID.test(id) || !row(id)) return refused(404, 'unknown-conversation');
       const to = body?.provider, chosen = body?.profile === undefined ? null : profiles.get(body.profile);
@@ -5773,15 +5806,18 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
       return ids; },
     // #646: a delegate call starting a worker the idle stop is stopping waits for that stop, so it takes a place like any stopped worker.
     idleDone: (id) => restarted(id) ?? (idling.has(id) ? stops.get(id)?.catch(() => {}) : undefined),
-    idleLive: () => [...live].filter(([, s]) => !s.turn && !s.stopping && !s.compacting && !s.quiet && !s.ghost && !s.tasks?.size && !s.held.length && !s.queued.length && !s.pending.size && !s.warm).map(([id]) => id),
+    // compacting: with those P9 is compacting now (ping), which only the memory guard may stop.
+    idleLive: (compacting = false) => [...live].filter(([, s]) => !s.turn && !s.stopping && !s.compacting && !s.quiet && !s.ghost && !s.tasks?.size && !s.held.length && !s.queued.length && !s.pending.size && (!s.warm || (compacting && s.warm.compact))).map(([id]) => id),
     // one small message to a live idle chat, outside the turn path, so nothing of it shows and the
-    // chat stays as it was; only its tokens are counted. null: not sent. Else, once it ended, { tool, usage, error }.
-    ping(id, text) {
+    // chat stays as it was; only its tokens are counted. null: not sent. Else, once it ended, { tool, usage, error, compacted }.
+    // compact: text is the agent's own compact command. compacted: it did, and the chat has its one line.
+    ping(id, text, compact = false) {
       const session = live.get(id);
-      if (closing || !session?.sessionId || row(id)?.state !== 'running' || !this.idleLive().includes(id)) return null;
-      const warm = session.warm = { tool: false };
+      if (closing || coming.has(id) || !session?.sessionId || row(id)?.state !== 'running' || !this.idleLive().includes(id)) return null;
+      const warm = session.warm = { tool: false, compact }, from = this.contextUsed(id);
+      if (compact) { session.typedCompact = true; emit(id, 'idle-compacting'); } // nothing goes on after it: what it lost waits for the next message
       let timer;
-      const late = new Promise((resolve, reject) => { timer = setTimeout(() => { session.agent.cancel({ sessionId: session.sessionId }).catch(() => {}); reject(new Error('timeout')); }, PING_MS); });
+      const late = new Promise((resolve, reject) => { timer = setTimeout(() => { session.agent.cancel({ sessionId: session.sessionId }).catch(() => {}); reject(new Error('timeout')); }, compact ? SQUEEZE_MS : PING_MS); });
       timer.unref?.();
       warm.done = (async () => {
         let sent;
@@ -5790,12 +5826,18 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
           const result = await Promise.race([sent, late, session.exited.then(() => { throw new Error('adapter-exited'); })]);
           await wait(100); // a last piece after the reply is still its own
           const usage = counted(result) ?? result?.usage;
-          if (usage && live.get(id) === session) emit(id, 'usage', { usage, origin: 'keep-warm', _meta: { 'p9/ledger': true } });
-          return { tool: warm.tool, usage };
+          if (usage && live.get(id) === session) emit(id, 'usage', { usage, origin: compact ? 'idle-compact' : 'keep-warm', _meta: { 'p9/ledger': true } });
+          return { tool: warm.tool, usage, compacted: warm.compacted };
         } catch (error) {
           await Promise.race([sent?.catch(() => {}), wait(5000)]); // what a cancelled message still says is not the chat's either
-          return { tool: warm.tool, error: String(error?.message).slice(0, 200) };
-        } finally { clearTimeout(timer); session.warm = null; }
+          return { tool: warm.tool, error: String(error?.message).slice(0, 200), compacted: warm.compacted };
+        } finally {
+          clearTimeout(timer);
+          // Written before what waited goes, so it belongs to this idle spell.
+          if (compact && row(id)) emit(id, 'idle-compact', warm.compacted ? { from, ...(warm.to > 0 && { to: warm.to }) } : { off: 'failed' });
+          session.warm = null;
+          if (compact) drain(id, session);
+        }
       })();
       return warm.done.then((r) => (closing ? null : r)); // one a shutdown cut says nothing about the cache
     },
@@ -5806,13 +5848,19 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
     contextUsed: (id) => gauge(id).context?.used ?? 0,
     // When the chat last asked its model: a turn's or a run's end, or a count of its tokens (not one P9 marked its own).
     lastRequest: (id) => db.prepare(`SELECT at FROM events WHERE conversation = ? AND (type IN ('turn-end', 'usage') OR (type = 'update' AND instr(data, '"usage_update"') > 0 AND instr(data, '"p9/ledger"') = 0)) ORDER BY cursor DESC LIMIT 1`).get(id)?.at ?? 0,
-    // The chat's one line, "Kept warm 3 times while waiting": counted since the chat's last message.
-    warmed(id) {
+    // What P9 did for a chat since its last message or turn: how often it kept it warm, and whether that is over (it
+    // compacted the chat, or one of the two did not work).
+    idleSpell: (id) => { const r = db.prepare(`SELECT COUNT(CASE WHEN type = 'warm' THEN 1 END) AS warmed, COUNT(CASE WHEN type = 'idle-compact' THEN 1 END) AS over FROM events
+      WHERE conversation = ?1 AND type IN ('warm', 'idle-compact') AND cursor > COALESCE((SELECT MAX(cursor) FROM events WHERE conversation = ?1 AND type IN ('user', 'turn-end')), 0)`).get(id); return { warmed: r.warmed, over: r.over > 0 }; },
+    idleOver: (id, off) => { emit(id, 'idle-compact', { off }); },
+    // The chat's one line, "Kept warm 3 times while waiting" (idle: while idle): counted since the chat's last message.
+    warmed(id, idle = false) {
       const { n } = db.prepare(`SELECT COUNT(*) AS n FROM events WHERE conversation = ?1 AND type = 'warm' AND cursor > COALESCE((SELECT MAX(cursor) FROM events WHERE conversation = ?1 AND type = 'user'), 0)`).get(id);
-      emit(id, 'warm', { n: n + 1 });
+      emit(id, 'warm', { n: n + 1, ...(idle && { idle }) });
     },
     // Not use of the chat, but the idle stop counts its minutes from here: a keep-warm message, or its agent started or taken back.
-    warmedAt: (id) => db.prepare("SELECT at FROM events WHERE conversation = ? AND type IN ('warm', 'config', 'mode', 'resumed', 'connected') ORDER BY cursor DESC LIMIT 1").get(id)?.at,
+    // None after P9 compacted it: that is the end of keeping it, so its last real use counts again.
+    warmedAt: (id) => { const e = db.prepare("SELECT type, at FROM events WHERE conversation = ? AND type IN ('warm', 'idle-compact', 'config', 'mode', 'resumed', 'connected') ORDER BY cursor DESC LIMIT 1").get(id); return e?.type === 'idle-compact' ? undefined : e?.at; },
     // What a chat never sent to still holds that P9 knows of: a Quick note, a file uploaded for a message not sent, or a message waiting.
     holdsUnsent: (id) => { const dir = ownFolder(attachDir, id); return !!ledger.quickNote(id).text.trim() || !!dir && readdirSync(dir).length > 0 || !!stillHeld.get(id); },
     // Only a running chat still idle by row state too (a prompt sets 'turn' before its first await).

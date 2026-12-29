@@ -153,7 +153,7 @@ export function applyEvent(s, ev, into, on = {}) {
   if (!NOT_USE.includes(ev.type) && !d?._meta?.['p9/ledger']) s.used = Math.max(s.used || 0, ev.at); // The front chat's bar is not use
   if (raises(ev.type, d)) s.raised = Math.max(s.raised || 0, ev.at);
   const last = s.events[s.events.length - 1], notice = text => s.events.push({ t: 'notice', text });
-  const settle = () => { s.working = s.prompted = false; s.turnAt = s.pending = null; if (s.events.some(e => e.t === 'approval' || e.t === 'question')) s.events = s.events.filter(e => e.t !== 'approval' && e.t !== 'question'); };
+  const settle = () => { s.working = s.prompted = s.compacting = false; s.turnAt = s.pending = null; if (s.events.some(e => e.t === 'approval' || e.t === 'question')) s.events = s.events.filter(e => e.t !== 'approval' && e.t !== 'question'); };
   // The guess at the user's next message (session_info_update below) is spent once anything newer is said here.
   if (s.guess && (['user', 'note', 'uncapped'].includes(ev.type) || (ev.type === 'update' && ['agent_message_chunk', 'agent_thought_chunk', 'tool_call'].includes(d.sessionUpdate)))) s.guess = null;
   // A message takes the handover an agent switched to is owed (case 'switched'), and gives it back when it failed or never
@@ -164,13 +164,19 @@ export function applyEvent(s, ev, into, on = {}) {
       if (Array.isArray(d.held)) s.held = s.held?.filter(h => !d.held.includes(h.id)); if (typeof d.macro === 'string') on.macroList?.(s, d.macroProject); break; // a macro's message recorded marks the last run
     // A message the daemon holds for this turn (composer.mjs), and its going back: taken back with its x or by a
     // cancel (loadChat puts the text back in the box), or not sent at all.
-    case 'held': if (mine(d) && !d.again) s.said = Math.max(s.said || 0, ev.at); (s.held ||= []).push({ id: d.id, text: d.text, when: d.when, at: ev.at, ...(d.info && { info: true }), ...(d.fixed && { fixed: true }), ...(d.from && { from: d.from, fromTitle: d.fromTitle }) }); break;
+    case 'held': if (mine(d) && !d.again) s.said = Math.max(s.said || 0, ev.at); (s.held ||= []).push({ id: d.id, text: d.text, when: d.when, at: ev.at, ...(d.info && { info: true }), ...(d.fixed && { fixed: true }), ...(d.compacting && { compacting: true }), ...(d.from && { from: d.from, fromTitle: d.fromTitle }) }); break;
     case 'macro': if (d?.run?.id) { mergeRun(s, d.run); if (d.run.state === 'running') on.macroList?.(s); } break; // a macro run's start and its end (the card's rows); running marks the last run
     case 'held-text': for (const h of s.held || []) if (h.id === d.id) { h.text = d.text; if (d.when) h.when = d.when; } break;
-    // P9's keep-warm message restarted the cache's hour; one line, updated in place.
-    case 'warm': {
+    // P9 kept an idle chat's cache warm (its hour starts again), or compacted the chat: one line, updated in place.
+    case 'idle-compacting': s.compacting = true; break; // P9 started it; idle-compact is its end, and a stop ends it too
+    case 'warm': case 'idle-compact': {
+      s.compacting = false;
+      if (ev.type === 'idle-compact') for (const h of s.held || []) delete h.compacting; // over: what waits goes now
+      if (d.off) break; // it did not work: nothing to show
       s.lastEnd = ev.at;
-      const line = { t: 'notice', warm: true, text: 'Kept warm ' + (d.n === 1 ? 'once' : d.n + ' times') + ' while waiting' };
+      const k = n => Math.round(n / 1000) + 'k';
+      const line = ev.type === 'warm' ? { t: 'notice', warm: true, text: 'Kept warm ' + (d.n === 1 ? 'once' : d.n + ' times') + ' while ' + (d.idle ? 'idle' : 'waiting') }
+        : { t: 'notice', text: 'Compacted while idle, ' + k(d.from) + (d.to ? ' to ' + k(d.to) : '') + ' · ' + new Date(ev.at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) };
       if (last?.warm) s.events[s.events.length - 1] = line; else s.events.push(line);
       break;
     }
