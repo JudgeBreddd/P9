@@ -1284,8 +1284,8 @@ test('agents see only allowlisted environment names, in a new session and a resu
 
 });
 
-// These run one after another: they stop agents in the machine's own user service manager, look at every P9 unit there
-// and time how long a stop takes.
+// These run one after another: some of them stop agents in the machine's own user service manager, look at every P9 unit
+// there or time a stop. The others are quick and stay here to keep the file's order.
 test('Stop ends everything the session started, setsid children included, inside 5 s', { skip: !userBus && 'no systemd user bus' }, async (t) => {
   const instance = await start(t, { XDG_RUNTIME_DIR: process.env.XDG_RUNTIME_DIR, DBUS_SESSION_BUS_ADDRESS: process.env.DBUS_SESSION_BUS_ADDRESS });
   const units = () => execFileSync('systemctl', ['--user', 'list-units', '--plain', '--no-legend', 'p9-chat-*'], { encoding: 'utf8' });
