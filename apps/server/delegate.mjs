@@ -2059,8 +2059,8 @@ export function createDelegate({ chat, allowed, tier = () => 1, usage, macros = 
   const usersOwn = (text) => {
     let at = 0, value = false;
     for (const word of text.split(/[^\w./:@=+-]+/)) {
-      const name = word.split(/[/=:@]/).at(-1), flag = word.startsWith('-');
-      if (['sudo', 'doas', 'pkexec'].includes(name) || (at === 2 && word === 'merge')) return true;
+      const name = word.split(/[/=:@]/).at(-1).replace(/\.exe$/i, ''), flag = word.startsWith('-');
+      if (['sudo', 'sudo-rs', 'doas', 'pkexec'].includes(name) || (at === 2 && word === 'merge')) return true;
       if (name === 'gh') at = 1; else if (at === 1 && word === 'pr') at = 2; else if (!flag && !value) at = 0;
       value = flag && !word.includes('=');
     }

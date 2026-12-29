@@ -385,8 +385,11 @@ const isDiff = (c) => c?.type === 'diff';
 const EDITS = new Set(['edit', 'delete', 'move']);
 const isEdit = ({ toolCall: call, _meta }) => EDITS.has(call?.kind) || (Array.isArray(call?.content) && call.content.some(isDiff)) || call?.rawInput?.notebook_path !== undefined
   || (call?.rawInput?.file_path !== undefined && _meta?.claudeCode?.toolName !== 'Read');
+// Claude's tools whose input its adapter does not pass on whole: a sandbox's network request holds only a host, the others
+// lose their text.
+const NOT_WHOLE = new Set(['SandboxNetworkAccess', 'ExitPlanMode', 'Edit', 'Write']);
 // Whether the request itself brings all of what a yes would let run: the change to every file it names (a notebook's: its new
-// cell), a command, or a tool's input. Not known: one that only names a call told of before, and any new kind.
+// cell), a command, or the input of a tool that Claude's adapter names. Not known: any other request, of any agent.
 export function askKnown(request) {
   const { content, locations, rawInput: raw } = request.toolCall ?? {};
   if (isEdit(request)) {
@@ -394,8 +397,8 @@ export function askKnown(request) {
     const shown = ({ _meta: m, newText, oldText }) => Array.isArray(m?.hunks) ? !m.binary && Boolean(m.hunks.length || m.added || m.deleted || m.from || m.mode) : Boolean(newText || oldText);
     return diffs.length ? diffs.every(shown) && [...(locations ?? []).map((l) => l?.path), raw?.file_path, raw?.notebook_path].every((p) => !p || files.has(p)) : typeof raw?.new_source === 'string';
   }
-  // serverName: Codex's question about a tool call, without its arguments. The other fields say where or why, not what.
-  return commandOf(raw) !== null || (typeof raw === 'string' ? raw.trim() !== '' : isObject(raw) && raw.serverName === undefined && Object.keys(raw).some((key) => !['cwd', 'url', 'additionalPermissions', 'description'].includes(key)));
+  const tool = request._meta?.claudeCode?.toolName;
+  return commandOf(raw) !== null || (typeof tool === 'string' && tool !== '' && !NOT_WHOLE.has(tool) && isObject(raw));
 }
 // The command a request would run, or null (Codex may send it as a list).
 const commandOf = (raw) => (typeof raw?.command === 'string' && raw.command.trim() ? raw.command

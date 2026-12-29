@@ -56,7 +56,7 @@ test('Lead approvals: always allow, leaving Plan, sudo and a merge written plain
   assert.deepEqual(await l.say(request, { answer: { optionId: 'reject' }, why: 'not in the task' }), { chat: l.kid, action: 'answered' });
   await l.p.done(l.kid);
   assert.equal((await l.last('answered')).yes, false);
-  for (const command of ['sudo ls', 'cd /x && doas ls', 'pkexec ls', 'gh  pr merge 5', 'gh pr -R o/r merge 5', 'gh --repo o/r pr merge 5', 'cd /x\nsudo ls']) {
+  for (const command of ['sudo ls', 'cd /x && doas ls', 'pkexec ls', 'gh  pr merge 5', 'gh pr -R o/r merge 5', 'gh --repo o/r pr merge 5', 'cd /x\nsudo ls', 'sudo.exe ls', 'sudo-rs ls', 'gh.exe pr merge 5']) {
     request = await l.asks('Run it', { rawInput: { command } });
     await l.read();
     const no = await l.yes(request);
@@ -73,7 +73,7 @@ test('Lead approvals: always allow, leaving Plan, sudo and a merge written plain
   }
   // A tool's input is read whole, fields beside its command too.
   for (const rawInput of [{ command: 'bash', args: ['-c', 'gh pr merge 5'] }, { script: 'ls\nsudo ls' }]) {
-    request = await l.asks('ops: run', { kind: 'other', rawInput });
+    request = await l.asks('ops: run', { kind: 'other', rawInput, requestMeta: { claudeCode: { toolName: 'mcp__ops__run' } } });
     await l.read();
     assert.match((await l.yes(request)).detail, /the user's/, JSON.stringify(rawInput));
     await l.clear(request);
@@ -239,6 +239,22 @@ test('Lead approvals: a command at the length limit is checked at once', { timeo
   const from = Date.now();
   assert.equal((await l.yes(request)).action, 'answered');
   assert.ok(Date.now() - from < 2000, `the check held P9 for ${Date.now() - from} ms`);
+});
+
+test('Lead approvals: with no command and no edit, a lead\'s yes counts only for a tool Claude names and passes on whole', { timeout: 120000 }, async (t) => {
+  const l = await lead(t), ask = (title, toolName, rawInput) => l.asks(title, { kind: 'other', rawInput, ...(toolName && { requestMeta: { claudeCode: { toolName } } }) });
+  for (const [title, tool, input] of [['example.com', 'SandboxNetworkAccess', { host: 'example.com' }], ['Write', 'Write', { path: '/w/a.txt' }], ['Edit', 'Edit', { path: '/w/a.txt' }], ['send', '', { target: 'x' }], ['send', '', 'x'], ['send', '', {}]]) {
+    const request = await ask(title, tool, input), what = `${title} ${JSON.stringify(input)}`;
+    assert.match((await l.read()).notAll ?? '', /not given all/, what);
+    assert.equal((await l.yes(request)).error, 'user-only', what);
+    await l.clear(request);
+  }
+  for (const input of [{}, { url: 'https://example.com' }]) {
+    const request = await ask('web: open', 'mcp__web__open', input);
+    assert.equal((await l.read()).notAll, undefined, JSON.stringify(input));
+    assert.equal((await l.yes(request)).action, 'answered', JSON.stringify(input));
+    await l.p.done(l.kid);
+  }
 });
 
 // Codex's requests, in codex-acp 2.18.0's shapes (FileChangeReporter, ElicitationReporter, permissionProfileOptions), on the
