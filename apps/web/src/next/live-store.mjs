@@ -18,6 +18,7 @@ import { fillAgents, sentMode, startMode, NO_MOVE } from '../security.mjs';
 import { lastModels, lastPickers, listState, listsAt, listDef, listMark, takeLists, newLists, pickerKind } from '../model-lists.mjs';
 import { readPhoneCache, writePhoneCache } from './phone-cache.mjs';
 import { shownChat } from './phone-chat.mjs';
+import { phoneReturn } from './phone-return.mjs';
 const PHONE_TAIL = 30;
 const isRemotePhone = () => !globalThis.window?.p9?.chat && !!globalThis.document?.querySelector?.('meta[name="p9-remote"]');
 
@@ -496,10 +497,15 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
   // The page shown again or back online asks again at once: it ends every wait, and every read out (orWoke), which a sleep may have cut.
   let era = 0;
   const wakes = new Set(), WOKE = {}, wake = () => { for (const w of [...wakes]) w(WOKE); }, onWake = () => { if (!globalThis.document?.hidden) wake(); };
-  const onShown = () => { if ([...clocks].filter(c => c.again()).length) emit(); onWake(); };
-  const orWoke = async (p, ms) => {
+  // Each return to P9 on this phone, timed for its log. ponytail: this page's own P9 only; with a linked machine's chat drawn there is no line.
+  const timed = !peer && isRemotePhone() ? phoneReturn() : null;
+  const allDrawn = () => { if (!isDrawn()) timed?.skip(); const s = chats.get(active); if (!s || s.loaded && !s.stale && !s.reading) timed?.drawn(); };
+  const onShown = () => { if (!document.hidden) timed?.show(cursor); if (!isDrawn()) timed?.skip(); if (document.hidden) timed?.hide(cursor); if ([...clocks].filter(c => c.again()).length) emit(); onWake(); };
+  // side: a chat's own read, asked beside the live poll, so it is no further try.
+  const orWoke = async (p, ms, side) => {
+    if (!side) timed?.asked();
     let w, late; const woke = new Promise(res => { wakes.add(w = res); if (ms) late = setTimeout(res, ms, {}); });
-    try { return await Promise.race([p, woke]); } finally { wakes.delete(w); clearTimeout(late); }
+    try { const r = await Promise.race([p, woke]); if (r?.status === 200) timed?.answered(); return r; } finally { wakes.delete(w); clearTimeout(late); }
   };
   globalThis.document?.addEventListener?.('visibilitychange', onShown); globalThis.addEventListener?.('online', onWake);
   // Settings' New chats save says what it kept, so the menus' "(Default)" marks follow at once, as on the old screen.
@@ -518,7 +524,7 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
   // emit may open a linked chat instead (want); then that one's history is read, not this one's.
   // An earlier chat the user opened: listed from now on, also after the next read of the list, once the daemon has it.
   const openedHere = async c => { if (!c?.past) return; c.past = false; for (let i = 0; i < 5 && !stopped; i++) { const r = await call('importChats', { opened: c.id }); if (r?.status === 200 || r?.status === 404) return; await pause(2000); } };
-  const show = id => { const was = active; active = id; newSay = null; const c = chats.get(id); if (c) { c.quiet = false; openedHere(c); } if (was !== id) { drop(was); saveCache(); } emit(); if (id && active === id) load(chats.get(id)); };
+  const show = id => { const was = active; active = id; newSay = null; const c = chats.get(id); if (c) { c.quiet = false; openedHere(c); } if (was !== id) { drop(was); saveCache(); } emit(); if (id && active === id) load(chats.get(id)); allDrawn(); };
   // A chat left on no pane, grown past one page (Show earlier, or a long run while open), keeps only what an unopened one
   // would: its newest TAIL boxes and its open asks; it is read again when opened. One page or less stays loaded, so
   // switching between two chats does not read each again.
@@ -1010,7 +1016,7 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
     const pageTail = isRemotePhone() ? PHONE_TAIL : TAIL;
     let r;
     for (;;) {
-      r = await orWoke(call('events', { after: 0, only: [s.id], until, tail: pageTail }), READ_CAP);
+      r = await orWoke(call('events', { after: 0, only: [s.id], until, tail: pageTail }), READ_CAP, true);
       if (chats.get(s.id) !== s || stopped) return;
       if (r === WOKE) continue;
       if (r?.status === 200 && Array.isArray(r.body?.events)) break;
@@ -1046,6 +1052,7 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
     editsBack(s.id, f.held);
     for (const e of [...edits.values()]) if (e.chat === s.id) { const h = f.held.find(h => h.id === e.held); if (h) editSeen(e, { id: h.id, text: h.text }); else if (e.saving == null) editGone(e, false); }
     emit();
+    allDrawn();
     if (!bg && s.id === active && isRemotePhone()) setTimeout(prefetchRecent, 50);
   };
   // Show earlier (the old screen's, chat-events.mjs): the TAIL events before the oldest one loaded go in front of what is
@@ -1206,7 +1213,7 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
     const [head, l] = got;
     if (head?.status !== 200 || l?.status !== 200) { userName ??= ''; failed(head?.status === 200 ? l : head); return false; }
     userName = l.body.name ?? '';
-    era++; cursor = head.body.cursor; memory = head.body.memory?.txt ?? null;
+    era++; cursor = head.body.cursor; timed?.caughtUp(cursor); memory = head.body.memory?.txt ?? null;
     // The picks made for the next message are the user's, not the daemon's: a rebuilt chat keeps them.
     const was = new Map(chats); chats.clear();
     for (const c of l.body.conversations ?? []) {
@@ -1322,8 +1329,9 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
       // P9's health readings (server memory-guard.mjs health(): memory, total memory, a slow P9): each notice is said once,
       // and a back to normal only in a window that heard that reading go wrong.
       for (const [k, n] of Object.entries(r.body.health ?? {})) { const was = heard[k]; heard[k] = n.at; if (n.at === was) continue; const a = { ...n, key: 'health:' + k }; if (n.level !== 'ok' || was !== undefined) tell(a); else noted(a); }
-      cursor = r.body.cursor;
+      cursor = r.body.cursor; timed?.caughtUp(cursor);
       if (r.body.events.length || was) emit();
+      allDrawn();
     }
   };
 

@@ -652,6 +652,10 @@ enrollment mutation; a missing or different Origin is 403.
   and writes each report as one JSON line. A send that gets no answer is tried again by the phone with the same stored
   report: after 2 s, doubling to once a minute, one at a time, while the phone is online. No answer leaves delivery
   unknown, so when only the answer was lost the same line can appear twice in the journal.
+  Each return to P9 on a phone goes the same way as one `P9_PHONE_RETURN` line: how long it took, in five numbers and a yes or no
+  (docs/guide.md, When coming back on a phone is slow), with no chat, device or text in it. To time it, the phone
+  stores when it left P9 and the number of the last event it had read. The daemon writes whole numbers
+  and one yes or no, drops the rest, and keeps 10 of these a minute per device.
 - **Alerts (threat model row O593).** A paired device can ask for alerts (Web Push) while P9 is closed there: it hands
   P9 the address its browser's push company gave it, and P9 sends each alert to that address.
   - **Off until you turn them on**, on each device, in its own Settings > Alerts. `GET /push`, `POST /push/save`,
