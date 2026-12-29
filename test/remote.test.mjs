@@ -1000,6 +1000,7 @@ test('O8 Disconnect while P9 there is still starting: the stop comes after the s
   assert.equal(await readFile(asked, 'utf8').catch(() => ''), '', 'the stop ran while the start was still running');
   await writeFile(go, '');
   for (const end = Date.now() + 20000; Date.now() < end && !(await readFile(asked, 'utf8').catch(() => '')).includes('stop'); await new Promise((r) => setTimeout(r, 100)));
+  await new Promise((r) => setTimeout(r, 1500)); // and a start after the stop would have come by now
   assert.equal(await readFile(asked, 'utf8'), 'up\nstop\n');
   assert.equal(JSON.parse(await readFile(path.join(profile, 'p9-server.json'), 'utf8')).host, null, 'back on this computer');
   assert.deepEqual(await app.evaluate(() => globalThis.told), ['P9 is still on test-host | P9 could not turn itself off on test-host.']);

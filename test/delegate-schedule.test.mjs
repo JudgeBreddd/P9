@@ -147,7 +147,7 @@ test('O141: closing a sprint pauses its chats\' scheduled prompts, so a closed l
   assert.equal(closed.status, 200, JSON.stringify(closed));
   assert.ok(Date.now() - began > 3500, 'Close did not span the early schedules\' time');
   // The closed chats' own times come. The timer takes the earliest due first, so once the open chat's prompt went, theirs had their turn.
-  move(instance, [[watch.id, Date.now()], [wake.id, Date.now()], [nudge.id, Date.now()]]); // nudge was put off by the Close: its next try
+  move(instance, [[watch.id, Date.now()], [wake.id, Date.now()], [early.id, Date.now()], [nudge.id, Date.now()]]); // early and nudge were put off by the Close: their next try
   assert.equal((await o.tool('schedule_prompt', { text: 'after', at: soon(1) })).action, 'scheduled');
   await until(instance, (e) => e.conversation === o.conversation && e.type === 'user' && e.data.text?.endsWith('\n\nafter'));
   await pause(1000);
