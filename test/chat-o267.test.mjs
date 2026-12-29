@@ -1,7 +1,7 @@
 // #540 review 12: a prompt's start that ends without a turn (a device revoked during its settings, a setting that timed
 // out) leaves through one exit, which sends an Interrupt held meanwhile; and a setting that timed out cannot land after
 // the next prompt's own. In process, as auth-races.test.mjs, so the revoke is exact.
-import test from 'node:test';
+import test, { describe } from 'node:test';
 import assert from 'node:assert/strict';
 import os from 'node:os';
 import path from 'node:path';
@@ -43,6 +43,8 @@ async function setup(t, name, warm = true, env = {}, provider = 'claude') {
 }
 const echoed = (text) => (e) => e.type === 'update' && typeof e.data?.content?.text === 'string' && e.data.content.text.startsWith('echo:') && e.data.content.text.includes(text);
 
+// Each test has its own chat service and mostly waits on it, so they run side by side. (Not indented: the suite is the whole file.)
+describe('held messages and late settings', { concurrency: 4 }, () => {
 test('O267 review 12: a desktop Interrupt held while a phone\'s start is revoked goes; the phone\'s prompt does not', async (t) => {
   const { chat, dir, id, seen, until, started } = await setup(t, 'o267-revoke');
   await writeFile(path.join(dir, 'slow-config'), '');
@@ -844,3 +846,4 @@ for (const [provider, label, mode] of [['claude', 'Plan', 'plan'], ['codex', 'Re
     assert.equal(seen.filter((event) => event.type === 'mode').at(-1)?.data.mode, mode);
   });
 }
+});

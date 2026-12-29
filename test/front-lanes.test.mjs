@@ -1,7 +1,7 @@
 // Capcom's two lanes (CAPCOM-PLAN.md phase 4): a Capcom chat's worker events go to its back lane, a hidden chat whose tools
 // act as that Capcom, and never into the chat the user talks in; the lane's turns are rows on Capcom; the ledger keeps
 // each worker's line and the choices made for the user. A plain parent keeps today's note.
-import test from 'node:test';
+import test, { describe } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -20,6 +20,8 @@ const laneRow = (instance, front, after) => until(instance, (e) => e.conversatio
 const leaked = async (instance, front, after) => (await events(instance, front)).filter((e) => e.cursor > after
   && ((['user', 'note', 'held'].includes(e.type) && /\[p9\]/.test(e.data?.text ?? '')) || /^note:/.test(e.data?.content?.text ?? '')));
 
+// Each test has its own daemon and mostly waits on it, so they run side by side. (Not indented: the suite is the whole file.)
+describe('Capcom lanes', { concurrency: 4 }, () => {
 test('Capcom lanes: a worker that ends during Capcom\'s turn reaches only the back lane, which runs once; the ledger has its line', { timeout: 180000 }, async (t) => {
   const instance = await start(t);
   const p = await agent(t, instance, { front: true });
@@ -844,4 +846,5 @@ test('Capcom lanes: a worker\'s end that waits behind a lane turn is not lost wh
   free();
   await until(o.instance, (e) => e.conversation === lane && e.type === 'unheld' && e.data.why === 'session-ended', next);
   assert.ok(!(await events(o.instance, lane)).some((e) => e.type === 'user' && e.data.text.includes('my own words')));
+});
 });

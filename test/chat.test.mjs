@@ -1,4 +1,4 @@
-import test from 'node:test';
+import test, { describe } from 'node:test';
 import assert from 'node:assert/strict';
 import { writeFile, readFile, readdir, mkdir, chmod, unlink, symlink, rename, truncate, utimes, rm, stat, mkdtemp, realpath } from 'node:fs/promises';
 import { pathToFileURL } from 'node:url';
@@ -54,6 +54,8 @@ const said = (conversation, prefix) => (event) => event.conversation === convers
   && event.data.sessionUpdate === 'agent_message_chunk' && event.data.content.text?.startsWith(prefix); // a piece that is not text has none
 const alive = (pid) => { try { process.kill(pid, 0); return true; } catch { return false; } };
 
+// Each test has its own daemon and mostly waits on it, so they run side by side. (Not indented: the suite is most of the file.)
+describe('chat', { concurrency: 4 }, () => {
 test('a turn streams through the event log; reconnecting from any cursor gives the rest once, across a restart', async (t) => {
   const instance = await start(t);
   const id = await create(instance);
@@ -1280,6 +1282,10 @@ test('agents see only allowlisted environment names, in a new session and a resu
   console.log(`PASS child env: agent saw ${fresh.length} names (no sentinel, no API key), same after resume`);
 });
 
+});
+
+// These run one after another: they stop agents in the machine's own user service manager, look at every P9 unit there
+// and time how long a stop takes.
 test('Stop ends everything the session started, setsid children included, inside 5 s', { skip: !userBus && 'no systemd user bus' }, async (t) => {
   const instance = await start(t, { XDG_RUNTIME_DIR: process.env.XDG_RUNTIME_DIR, DBUS_SESSION_BUS_ADDRESS: process.env.DBUS_SESSION_BUS_ADDRESS });
   const units = () => execFileSync('systemctl', ['--user', 'list-units', '--plain', '--no-legend', 'p9-chat-*'], { encoding: 'utf8' });
@@ -1659,6 +1665,7 @@ test('daemon shutdown during a slow Stop waits for that Stop, so its setsid chil
   console.log(`PASS shutdown during Stop: exit 0 after the Stop's cleanup; setsid child ${pid} gone`);
 });
 
+describe('chat, continued', { concurrency: 4 }, () => {
 test('an adapter that never answers the handshake fails its start and cannot hold Stop All', async (t) => {
   const instance = await start(t);
   const id = await create(instance, 'claude');
@@ -2421,4 +2428,5 @@ test('#633 an archived chat\'s temp folder is removed once its agent stops (#646
   for (let i = 0; i < 50 && (await readdir(root)).some((n) => n.startsWith('.gone-')); i += 1) await new Promise((r) => setTimeout(r, 100));
   assert.deepEqual((await readdir(root)).filter((n) => n.startsWith('.gone-')), [], 'the renamed folder is removed');
   console.log('PASS #633 archived: the folder kept while the agent worked, removed when it stopped at its turn end, and a message after got a fresh one');
+});
 });
