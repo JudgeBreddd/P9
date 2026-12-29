@@ -6,7 +6,7 @@
 // object P9 cannot render, "slow" waits for cancel, "crash" exits, "auth-required" fails the turn signed out, "detach" starts a setsid sleeper and replies with its
 // pid, "leave-job" leaves a nohup sleeper whose shell exited, "env" replies with its environment's names (never values), "mcp" with the MCP servers P9 handed it, "config" with its model and settings, "probe <port> <host> <script>" runs the phase 10 credential probe, anything else is echoed. A file named slow-init in
 // the working directory stalls initialize for 10 s, hang-init never answers it; slow-close stalls session/close for 2 s.
-// "tools <n>" runs n tool calls of 3 s each (10 s with a slow-tools file, 40 s with slower-tools too, and on for as long as a hold-tools file is there; a cancel ends them), "tool-open" one that never completes before the turn ends, "tool-last" one
+// "tools <n>" runs n tool calls of 3 s each (10 s with a slow-tools file, and on for as long as a hold-tools file is there; a cancel ends them), "tool-open" one that never completes before the turn ends, "tool-last" one
 // that completes as the turn ends, "mem-runaway <cap>" one that grows past a memory cap of <cap> bytes. Each steer is appended to steers.log; as Codex, one past the turn starts a turn of its
 // own (startedNewTurn) that answers "got:<text>" and reports no end. "limits <n>" ends the turn, then reports context and plan use at n% a second later.
 import { Readable, Writable } from 'node:stream';
@@ -1115,15 +1115,15 @@ const connection = acp.connectAgent(stream, {
       await say(text + ' reply');
       return { stopReason: 'end_turn' };
     }
-    // O194 FIX1: "bg-lost-mark" is "bg-marked" whose end mark never comes; "bg-late-mark" sends it 12 s after its last line.
-    if (text === 'bg-lost-mark' || text === 'bg-late-mark') {
+    // O194 FIX1: "bg-late-mark" is "bg-marked" whose end mark comes 12 s after its last line.
+    if (text === 'bg-late-mark') {
       const task = (update) => asyncTasks && connection.sessionUpdate({ sessionId, update });
       setTimeout(async () => {
         await task({ sessionUpdate: 'async_task_spawned', asyncTaskId: 'autonomous-turn-1', name: 'Claude is working', taskType: 'turn', description: 'A background task finished.', showInTranscript: false, canStop: true });
         await connection.sessionUpdate({ sessionId, update: { sessionUpdate: 'tool_call', toolCallId: 'resume-1', title: 'Resumed tool', kind: 'execute', status: 'in_progress' } });
         await connection.sessionUpdate({ sessionId, update: { sessionUpdate: 'tool_call_update', toolCallId: 'resume-1', status: 'completed' } });
         await say(text + ' done');
-        if (text === 'bg-late-mark') setTimeout(() => task({ sessionUpdate: 'async_task_state_update', asyncTaskId: 'autonomous-turn-1', state: 'completed' }), 12000);
+        setTimeout(() => task({ sessionUpdate: 'async_task_state_update', asyncTaskId: 'autonomous-turn-1', state: 'completed' }), 12000);
       }, 4000);
       await say(text + ' reply');
       return { stopReason: 'end_turn' };
@@ -1447,7 +1447,7 @@ const connection = acp.connectAgent(stream, {
       return { stopReason: 'end_turn' };
     }
     if (text.startsWith('tools ') || text === 'tool-open' || text === 'tool-last') {
-      const n = text.startsWith('tools ') ? Number(text.slice(6)) : 1, ms = existsSync('slow-tools') ? (existsSync('slower-tools') ? 40000 : 10000) : 3000;
+      const n = text.startsWith('tools ') ? Number(text.slice(6)) : 1, ms = existsSync('slow-tools') ? 10000 : 3000;
       cancelled.delete(sessionId);
       for (let i = 1; i <= n; i++) {
         await connection.sessionUpdate({ sessionId, update: { sessionUpdate: 'tool_call', toolCallId: 'tool-' + i, title: 'Run tool ' + i, kind: 'execute', status: 'in_progress' } });

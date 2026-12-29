@@ -10,7 +10,7 @@ import { createSeededFakeStore } from '../apps/web/src/next/demo-store.mjs';
 import { CATALOG } from '../apps/server/agents.mjs';
 import { canonKey } from '../packages/protocol/index.mjs';
 import { modes } from '../apps/web/src/helpers.mjs';
-import { A, B, C, HISTORY, LIST, LONG, T0, bridge, chunk, ev, fadesWhole, mine, openDist, opened, putAway, root, sends, until, updateAskInit, updateNames, waitFor } from './next-live-shared.mjs';
+import { A, B, C, HISTORY, LIST, LONG, T0, bridge, chunk, ev, fadesWhole, jump, mine, openDist, opened, putAway, root, sends, until, updateAskInit, updateNames, waitFor } from './next-live-shared.mjs';
 import { fileReadOnly, fileText, fileTextIs } from './file-text.mjs';
 // An idle chat whose PR checks are running: the 30 s re-read of the PR changes nothing on screen while GitHub answers
 // the same thing. The row stays, the cards under it do not move, and the thread is not touched and keeps its place.
@@ -731,7 +731,7 @@ test('/next: a page left open across an update still archives a chat, its click 
 // Why a restart failed is in wiz-err.mjs, which loads in the background once the page is up, or at a click before that. The
 // restart itself never waits for it; without it the toast has the error's own code. onWords: what a request for it meets.
 const WORDS = /\/wiz-err[-.][^/]*\.js(\?.*)?$/, WHY = 'P9\'s background service is not installed. Run P9\'s installer again (P9\'s guide, under Install), then Retry.';
-async function restartPage(t, onWords, bridge = true) {
+async function restartPage(t, onWords, { bridge = true, clock = false } = {}) {
   const { server, browser } = await openDist(t);
   const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
   const errors = []; page.on('pageerror', e => errors.push(e.message));
@@ -746,6 +746,7 @@ async function restartPage(t, onWords, bridge = true) {
     } };
   }, { LIST, HISTORY: [...HISTORY, ev(9, A, 'restart-request', { reason: 'a new MCP tool' })], bridge });
   await page.route(WORDS, (route) => { asked++; return onWords(route); });
+  if (clock) await page.clock.install();
   await page.goto(`http://127.0.0.1:${server.address().port}/next/`);
   const notice = page.locator('[data-slot="chat-notice"]', { hasText: 'The agent asks you to restart P9' });
   await notice.waitFor({ timeout: 15000 });
@@ -784,13 +785,14 @@ test('/next: Restart P9 pressed before its words load restarts at once and says 
 
 test('/next: a failed restart says its error\'s code when its words hang or do not load, and the words at the next try', { timeout: 60000 }, async (t) => {
   let hang = true; const stuck = [];
-  const { page, errors, until, press, toast, restarts, asked } = await restartPage(t, (route) => hang ? void stuck.push(route) : route.abort());
+  const { page, errors, until, press, toast, restarts, asked } = await restartPage(t, (route) => hang ? void stuck.push(route) : route.abort(), { clock: true });
   await press();
   await toast('Could not restart P9 (service-missing)').waitFor({ timeout: 8000 });
   assert.equal(await restarts(), 1);
   await until(() => asked() > 0, 'it was asked for');
   hang = false;
   await Promise.all(stuck.map((route) => route.abort()));
+  await jump(page, 20000);
   await toast('Could not restart P9 (service-missing)').waitFor({ state: 'detached', timeout: 20000 });
   await press();
   await toast('Could not restart P9 (service-missing)').waitFor({ timeout: 5000 });
@@ -803,8 +805,8 @@ test('/next: a failed restart says its error\'s code when its words hang or do n
 });
 
 test('/next: a page that cannot restart P9, such as a phone\'s, never asks for the restart\'s words', { timeout: 60000 }, async (t) => {
-  const { page, errors, asked } = await restartPage(t, (route) => route.continue(), false);
-  await page.waitForTimeout(3500);
+  const { page, errors, asked } = await restartPage(t, (route) => route.continue(), { bridge: false, clock: true });
+  await jump(page, 3500);
   assert.equal(asked(), 0);
   assert.deepEqual(errors, []);
 });
@@ -2227,6 +2229,7 @@ test('/next: P9\'s own events are notices kept in the bell: a chat it stopped fo
       return new Promise(() => {});
     } };
   }, { LIST, HISTORY });
+  await page.clock.install();
   await page.goto(`http://127.0.0.1:${server.address().port}/next/`);
   await page.getByText('Live commit is 4b33af2a.').waitFor({ timeout: 15000 });
   const toast = text => page.locator('[data-slot="toast"]', { hasText: text }).first().waitFor();
@@ -2252,6 +2255,10 @@ test('/next: P9\'s own events are notices kept in the bell: a chat it stopped fo
   await toast('P9 restarted and is back up.');
   // Not answering with no word first (a crash): said after 30 s of it, then back on the same daemon.
   await page.evaluate(() => window.fail(1000));
+  await page.waitForTimeout(300); // the first failed poll starts the 30 s, counted second by second: runFor, not one jump
+  await page.clock.runFor(20000);
+  assert.equal(await page.locator('[data-slot="toast"]', { hasText: "P9 isn't answering" }).count(), 0, 'not before 30 s');
+  await page.clock.runFor(11000);
   await page.locator('[data-slot="toast"]', { hasText: "P9 isn't answering" }).first().waitFor({ timeout: 45000 });
   await page.evaluate(() => { window.fail(0); window.push([]); });
   await toast('P9 is answering again.');
@@ -5393,6 +5400,7 @@ test('/next in the desktop app says what is new after an update, once', { timeou
   assert.equal((await readFile(opened, 'utf8')).trim(), 'https://github.com/JudgeBreddd/p9/releases/tag/v' + version);
   await dlg.getByRole('button', { name: 'Close' }).click();
   await dlg.waitFor({ state: 'detached' });
+  assert.equal(await readFile(path.join(profile, 'p9-version.txt'), 'utf8'), version, 'this version is kept as seen');
   await page.reload();
   await page.locator('[data-slot="daemon-status"]').waitFor({ timeout: 30000 });
   assert.equal(await page.evaluate(() => window.p9.whatsNew()), null, 'asked once per start');
@@ -5598,19 +5606,21 @@ test('/next: the first start waits for a setup that answers late, then opens the
           return new Promise(() => {});
         } };
     }, o);
+    await page.clock.install();
     await page.goto(url);
-    return { page, wiz: page.locator('[data-slot="setup-wizard"]'), up: () => page.evaluate(() => sessionStorage.setItem('up', '1')), mark: () => page.evaluate(() => localStorage.getItem('p9-walked')) };
+    return { page, wiz: page.locator('[data-slot="setup-wizard"]'), up: async () => { await page.evaluate(() => sessionStorage.setItem('up', '1')); await jump(page, 5000); /* the longest pause between two asks */ }, mark: () => page.evaluate(() => localStorage.getItem('p9-walked')) };
   };
   const again = async ({ page, wiz }) => { // the next start: the read answered, and nothing opened
     await page.evaluate(() => sessionStorage.setItem('reads', '0'));
     await page.reload();
     await page.waitForFunction(() => window.reads() > 0, null, { timeout: 15000 });
-    await page.waitForTimeout(1000);
+    await jump(page, 1000);
     assert.equal(await wiz.count(), 0, 'not on the next start');
   };
   await Promise.all([
     (async () => { // a check fails: the full wizard, on that step
       const w = await start({ missing: true });
+      await jump(w.page, 1000);
       await w.page.waitForFunction(() => window.reads() > 1, null, { timeout: 15000 });
       assert.deepEqual([await w.mark(), await w.wiz.count()], [null, 0], 'no answer: no mark, no wizard');
       await w.up();
@@ -5653,22 +5663,23 @@ test('/next: the first start waits for a setup that answers late, then opens the
     })(),
     (async () => { // opened by hand and closed while the read waits to ask again: it does not open again by itself
       const w = await start({ missing: true });
+      for (const ms of [1000, 2000, 4000]) await jump(w.page, ms);
       await w.page.waitForFunction(() => window.reads() > 3, null, { timeout: 20000 });
       await w.page.getByRole('button', { name: 'Settings', exact: true }).first().click();
       await w.page.getByRole('button', { name: 'Setup', exact: true }).click();
       await w.wiz.waitFor();
-      await w.up();
       await w.page.keyboard.press('Escape');
       await w.wiz.waitFor({ state: 'hidden' });
+      await w.up();
       await w.page.waitForFunction(() => localStorage.getItem('p9-walked') === '1', null, { timeout: 15000 });
-      await w.page.waitForTimeout(1000);
+      await jump(w.page, 1000);
       assert.equal(await w.wiz.count(), 0, 'closed by hand: it stays closed');
     })(),
     ...[{ phone: true }, { mode: 'server' }].map(async (o) => { // a phone, or a window on a remote: this computer's folder is not the one in use
       const w = await start(o);
       await w.up();
       await w.page.waitForFunction(() => localStorage.getItem('p9-walked') === '1', null, { timeout: 20000 });
-      await w.page.waitForTimeout(1000);
+      await jump(w.page, 1000);
       assert.equal(await w.wiz.count(), 0, JSON.stringify(o));
     }),
   ]);

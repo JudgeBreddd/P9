@@ -37,6 +37,14 @@ async function switchServer(page, host) {
 // The preview's proxy checks the connecting socket's owner in /proc/net/tcp, so remote preview runs on Linux only.
 const linuxOnly = process.platform === 'linux' ? false : 'remote preview is Linux only (its proxy reads /proc/net/tcp)';
 const mode = async file => (await stat(file)).mode & 0o777;
+// Once the window's forward is up, main's clock moves on by ms: P9's own wait for an answer there (15 s a try, 30 s a start) is over.
+const waitedOut = async (app, s, ms) => {
+  for (const end = Date.now() + 20000; Date.now() < end && !(await s.calls()).some((c) => c.argv.includes('-L')); await new Promise((resolve) => setTimeout(resolve, 100)));
+  await app.evaluate((_, ms) => { const now = Date.now; Date.now = () => now() + ms; }, ms);
+};
+// A line for a stand-in script: wait there until the test writes this file, a minute at most, so a failed test leaves no
+// script running that the test file then waits on.
+const holdFor = file => 'held=0; while [ ! -e ' + JSON.stringify(file) + ' ] && [ $held -lt 600 ]; do sleep 0.1; held=$((held+1)); done';
 const gone = async (folder, ms = 3000) => {
   for (const end = Date.now() + ms; Date.now() < end; await new Promise(resolve => setTimeout(resolve, 50))) if (!await stat(folder).catch(() => null)) return true;
   return false;
@@ -307,8 +315,7 @@ test('Server mode macro preview in the window: the saved address through the pro
   await writeFile(path.join(profile, 'p9-server.json'), JSON.stringify({ host: 'test-host' }));
   const env = { ...process.env, P9_SSH: s.ssh, XDG_RUNTIME_DIR: s.local }; delete env.ELECTRON_RUN_AS_NODE;
   const app = await _electron.launch({ args: [path.join(root, 'apps/desktop/start.cjs'), '--state', local.state, '--user-data-dir=' + profile], env, chromiumSandbox: true, timeout: 20000 });
-  const proc = app.process();
-  t.after(async () => { await Promise.race([app.close(), new Promise(resolve => setTimeout(resolve, 15000))]); proc.kill(); });
+  local.beforeStop(() => closeApp(app));
   const page = await app.firstWindow();
   await page.locator('[data-slot="daemon-status"]', { hasText: 'Connected to test-host' }).waitFor({ timeout: 30000 });
   await page.addStyleTag({ content: '[data-slot="toast"]{display:none!important}' }); // the setup toast would cover the line in the shot
@@ -436,8 +443,7 @@ test('Server mode preview in the window: a typed address opens; its page reaches
   await writeFile(path.join(profile, 'p9-server.json'), JSON.stringify({ host: 'test-host' }));
   const env = { ...process.env, P9_SSH: s.ssh, XDG_RUNTIME_DIR: s.local }; delete env.ELECTRON_RUN_AS_NODE;
   const app = await _electron.launch({ args: [path.join(root, 'apps/desktop/start.cjs'), '--state', local.state, '--user-data-dir=' + profile], env, chromiumSandbox: true, timeout: 20000 });
-  const proc = app.process();
-  t.after(async () => { await Promise.race([app.close(), new Promise(resolve => setTimeout(resolve, 15000))]); proc.kill(); });
+  local.beforeStop(() => closeApp(app));
   const page = await app.firstWindow();
   await page.locator('[data-slot="daemon-status"]', { hasText: 'Connected to test-host' }).waitFor({ timeout: 30000 });
   await page.addStyleTag({ content: '[data-slot="toast"]{display:none!important}' });
@@ -567,8 +573,7 @@ test('Server mode in the window: badge, status, local-only actions, switch back'
   await writeFile(path.join(profile, 'p9-server.json'), JSON.stringify({ host: 'test-host' }));
   const env = { ...process.env, P9_SSH: s.ssh, XDG_RUNTIME_DIR: s.local }; delete env.ELECTRON_RUN_AS_NODE;
   const app = await _electron.launch({ args: [path.join(root, 'apps/desktop/start.cjs'), '--state', local.state, '--user-data-dir=' + profile], env, chromiumSandbox: true, timeout: 20000 });
-  const proc = app.process();
-  t.after(async () => { await Promise.race([app.close(), new Promise((resolve) => setTimeout(resolve, 15000))]); proc.kill(); });
+  local.beforeStop(() => closeApp(app));
   const page = await app.firstWindow();
   await page.locator('[data-slot="daemon-status"]').waitFor();
   const status = async want => {
@@ -683,8 +688,7 @@ test('Temporary or Always on in the window: the question, the status line, the a
   await writeFile(path.join(profile, 'p9-server.json'), JSON.stringify({ host: 'test-host', remotes: ['test-host', 'small-board'], keep: { 'small-board': false } }));
   const env = { ...process.env, P9_SSH: s.ssh, XDG_RUNTIME_DIR: s.local }; delete env.ELECTRON_RUN_AS_NODE;
   const app = await _electron.launch({ args: [path.join(root, 'apps/desktop/start.cjs'), '--state', local.state, '--user-data-dir=' + profile], env, chromiumSandbox: true, timeout: 20000 });
-  const proc = app.process();
-  t.after(async () => { await Promise.race([app.close(), new Promise((resolve) => setTimeout(resolve, 15000))]); proc.kill(); });
+  local.beforeStop(() => closeApp(app));
   const page = await app.firstWindow();
   await page.locator('[data-slot="daemon-status"]').waitFor({ timeout: 20000 });
   await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setContentSize(1400, 900));
@@ -770,8 +774,7 @@ test('F10 B on a remote: Open in Dev opens a file of the remote workspace; a mis
   await writeFile(path.join(profile, 'p9-server.json'), JSON.stringify({ host: 'test-host' }));
   const env = { ...process.env, P9_SSH: s.ssh, XDG_RUNTIME_DIR: s.local }; delete env.ELECTRON_RUN_AS_NODE;
   const app = await _electron.launch({ args: [path.join(root, 'apps/desktop/start.cjs'), '--state', local.state, '--user-data-dir=' + profile], env, chromiumSandbox: true, timeout: 20000 });
-  const proc = app.process();
-  t.after(async () => { await Promise.race([app.close(), new Promise((resolve) => setTimeout(resolve, 15000))]); proc.kill(); });
+  local.beforeStop(() => closeApp(app));
   const page = await app.firstWindow();
   await page.locator('[data-slot="daemon-status"]', { hasText: 'Connected to test-host' }).waitFor({ timeout: 30000 });
   const open = (p, line) => page.evaluate(([p, line]) => window.p9.openInDev(p, line), [p, line]);
@@ -802,8 +805,7 @@ test('Remote mode: a long chat loads its newest blocks over the ssh link; Show e
   await writeFile(path.join(profile, 'p9-server.json'), JSON.stringify({ host: 'test-host' }));
   const env = { ...process.env, P9_SSH: s.ssh, XDG_RUNTIME_DIR: s.local }; delete env.ELECTRON_RUN_AS_NODE;
   const app = await _electron.launch({ args: [path.join(root, 'apps/desktop/start.cjs'), '--state', local.state, '--user-data-dir=' + profile], env, chromiumSandbox: true, timeout: 20000 });
-  const proc = app.process();
-  t.after(async () => { await Promise.race([app.close(), new Promise((resolve) => setTimeout(resolve, 15000))]); proc.kill(); });
+  local.beforeStop(() => closeApp(app));
   const page = await app.firstWindow();
   // A status poll that answered not-ok arms one reload for the first ok poll (a window that loaded before the forward
   // answered loads once more, so its content comes from the remote). The history itself can already be up before that
@@ -837,15 +839,14 @@ test('Remote mode connecting: a turning black hole and one line while P9 is set 
   const profile = path.join(s.directory, 'profile');
   await mkdir(profile); await mkdir(home);
   await writeFile(path.join(profile, 'p9-server.json'), JSON.stringify({ host: 'test-host' }));
-  // D15a: the stand-in install reads the source sent, prints two steps, waits, then fails the first time and finishes the next.
+  // D15a: the stand-in install reads the source sent, prints two steps, waits for the test's go, then fails the first time and finishes the next.
   // FAKE_HOME: the remote's home has nothing to start, so the set-up goes straight to the install.
-  const fakeInstall = path.join(s.directory, 'install.sh'), tries = path.join(s.directory, 'tries');
+  const fakeInstall = path.join(s.directory, 'install.sh'), tries = path.join(s.directory, 'tries'), go = path.join(s.directory, 'go');
   await writeFile(fakeInstall, 'cat > ' + JSON.stringify(path.join(s.directory, 'sent.tgz')) + '\nn=$(cat ' + JSON.stringify(tries) + ' 2>/dev/null || echo 0); echo $((n+1)) > ' + JSON.stringify(tries)
-    + '\necho "P9_INSTALL unpacked"; echo "Installing the web app\'s packages"; sleep 9\nif [ "$n" = 0 ]; then echo "npm ERR! code ENOSPC"; echo "npm ERR! no space left on device"; exit 1; fi\necho "Building P9"; sleep 3; echo "P9_INSTALL done"\n');
+    + '\necho "P9_INSTALL unpacked"; echo "Installing the web app\'s packages"; ' + holdFor(go) + '\nif [ "$n" = 0 ]; then echo "npm ERR! code ENOSPC"; echo "npm ERR! no space left on device"; exit 1; fi\necho "Building P9"; echo "P9_INSTALL done"\n');
   const env = { ...process.env, P9_SSH: s.ssh, XDG_RUNTIME_DIR: s.local, FAKE_INSTALL: fakeInstall, FAKE_HOME: home }; delete env.ELECTRON_RUN_AS_NODE;
   const app = await _electron.launch({ args: [path.join(root, 'apps/desktop/start.cjs'), '--state', local.state, '--user-data-dir=' + profile], env, chromiumSandbox: true, timeout: 20000 });
-  const proc = app.process();
-  t.after(async () => { await Promise.race([app.close(), new Promise((resolve) => setTimeout(resolve, 15000))]); proc.kill(); });
+  local.beforeStop(() => closeApp(app));
   const page = await app.firstWindow();
   const layer = page.locator('[data-slot="connecting"]'), progress = page.locator('[data-slot="conn-progress"]'), retry = page.locator('[data-slot="connecting"] button', { hasText: 'Try again' });
   await layer.waitFor({ timeout: 20000 });
@@ -859,6 +860,7 @@ test('Remote mode connecting: a turning black hole and one line while P9 is set 
   await evidence(page, 'u6-connecting');
   await page.reload();
   await progress.waitFor({ timeout: 10000 });
+  await writeFile(go, '');
   // A failed set-up shows its last lines and Try again, and waits: it is not retried on a timer.
   await page.locator('[data-slot="conn-log"]', { hasText: 'no space left on device' }).waitFor({ timeout: 20000 });
   assert.equal(await retry.textContent(), 'Try again'); assert.equal(await retry.isVisible(), true); assert.equal(await retry.isDisabled(), false);
@@ -897,9 +899,9 @@ test('Remote mode on a Mac: with no P9 running there the window says to open it 
   await writeFile(path.join(profile, 'p9-server.json'), JSON.stringify({ host: 'darwin-mini' }));
   const env = { ...process.env, P9_SSH: s.ssh, XDG_RUNTIME_DIR: s.local, FAKE_HOME: home }; delete env.ELECTRON_RUN_AS_NODE;
   const app = await _electron.launch({ args: [path.join(root, 'apps/desktop/start.cjs'), '--state', local.state, '--user-data-dir=' + profile], env, chromiumSandbox: true, timeout: 20000 });
-  const proc = app.process();
-  t.after(async () => { await Promise.race([app.close(), new Promise((resolve) => setTimeout(resolve, 15000))]); proc.kill(); });
+  local.beforeStop(() => closeApp(app));
   const page = await app.firstWindow(), retry = page.locator('[data-slot="connecting"] button', { hasText: 'Try again' });
+  await waitedOut(app, s, 15000);
   await retry.waitFor({ timeout: 60000 });
   assert.equal(await page.locator('[data-slot="connecting"] [data-slot="dialog-description"]').textContent(),
     'P9 isn\'t running on darwin-mini. On that Mac, log in as tester and open P9, then press Try again.');
@@ -937,8 +939,7 @@ test('U6: a fresh remote goes Connect, install, the Temporary or Always on quest
     + '; printf "exit 0\\n" > ' + JSON.stringify(path.join(run, 'start')) + '; ln -s ' + JSON.stringify(remote.state) + ' ' + JSON.stringify(path.join(run, 'p9-foundation')) + '\necho "P9_INSTALL done"\n');
   const env = { ...process.env, P9_SSH: s.ssh, XDG_RUNTIME_DIR: s.local, FAKE_INSTALL: fakeInstall, FAKE_HOME: home }; delete env.ELECTRON_RUN_AS_NODE;
   const app = await _electron.launch({ args: [path.join(root, 'apps/desktop/start.cjs'), '--state', local.state, '--user-data-dir=' + profile], env, chromiumSandbox: true, timeout: 20000 });
-  const proc = app.process();
-  t.after(async () => { await Promise.race([app.close(), new Promise((resolve) => setTimeout(resolve, 15000))]); proc.kill(); });
+  local.beforeStop(() => closeApp(app));
   const page = await app.firstWindow();
   await page.locator('[data-slot="daemon-status"]').waitFor({ timeout: 20000 });
   await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setContentSize(1400, 900));
@@ -981,67 +982,73 @@ test('U6: a fresh remote goes Connect, install, the Temporary or Always on quest
 // start, so the start cannot land after it and leave P9 on there.
 test('O8 Disconnect while P9 there is still starting: the stop comes after the start, not before it', { skip, timeout: 90000 }, async (t) => {
   const local = await daemon(t), s = await stage(null), home = path.join(s.directory, 'home');
-  const profile = path.join(s.directory, 'profile'), run = path.join(home, '.local/share/p9/run'), asked = path.join(s.directory, 'asked');
+  const profile = path.join(s.directory, 'profile'), run = path.join(home, '.local/share/p9/run'), asked = path.join(s.directory, 'asked'), go = path.join(s.directory, 'go');
   await mkdir(profile); await mkdir(run, { recursive: true });
   await writeFile(path.join(profile, 'p9-server.json'), JSON.stringify({ host: 'test-host' }));
-  // The start takes 3 s and writes what it was asked when it ends; a stop writes at once.
+  // The start waits for the test's go and writes what it was asked when it ends; a stop writes at once.
   // This stop does not work, so the window says so (a dialog: the window has reloaded on this computer by then).
-  await writeFile(path.join(run, 'start'), '[ "$1" = up ] && sleep 3\necho "$1" >> ' + JSON.stringify(asked) + '\n[ "$1" = stop ] && exit 1\nexit 0\n');
+  await writeFile(path.join(run, 'start'), '[ "$1" = up ] && ' + holdFor(go) + '\necho "$1" >> ' + JSON.stringify(asked) + '\n[ "$1" = stop ] && exit 1\nexit 0\n');
   const env = { ...process.env, P9_SSH: s.ssh, XDG_RUNTIME_DIR: s.local, FAKE_HOME: home }; delete env.ELECTRON_RUN_AS_NODE;
   const app = await _electron.launch({ args: [path.join(root, 'apps/desktop/start.cjs'), '--state', local.state, '--user-data-dir=' + profile], env, chromiumSandbox: true, timeout: 20000 });
-  const proc = app.process();
-  t.after(async () => { await Promise.race([app.close(), new Promise((resolve) => setTimeout(resolve, 15000))]); proc.kill(); });
+  local.beforeStop(() => closeApp(app));
   const page = await app.firstWindow();
   await app.evaluate(({ dialog }) => { globalThis.told = []; dialog.showMessageBox = async (w, o) => { globalThis.told.push(o.title + ' | ' + o.message); return { response: 0 }; }; });
   await page.locator('[data-slot="conn-progress"]', { hasText: 'Starting P9' }).waitFor({ timeout: 20000 });
   assert.equal(await readFile(asked, 'utf8').catch(() => ''), '', 'the start is still running');
   await page.evaluate(() => { void window.p9.serverOff(); }); // Disconnect's own call
+  await new Promise((r) => setTimeout(r, 1500));
+  assert.equal(await readFile(asked, 'utf8').catch(() => ''), '', 'the stop ran while the start was still running');
+  await writeFile(go, '');
   for (const end = Date.now() + 20000; Date.now() < end && !(await readFile(asked, 'utf8').catch(() => '')).includes('stop'); await new Promise((r) => setTimeout(r, 100)));
-  await new Promise((r) => setTimeout(r, 3500)); // a start still running after a stop would write after it
   assert.equal(await readFile(asked, 'utf8'), 'up\nstop\n');
   assert.equal(JSON.parse(await readFile(path.join(profile, 'p9-server.json'), 'utf8')).host, null, 'back on this computer');
   assert.deepEqual(await app.evaluate(() => globalThis.told), ['P9 is still on test-host | P9 could not turn itself off on test-host.']);
 });
 
 // O8 FIX1: a window on a remote with no running P9 (so U6 starts it there), whose start script is start(asked, dir): it
-// writes each action it was asked to the file asked when it ends. Main's dialogs are recorded, not shown.
+// writes each action it was asked to the file asked when it ends; one that waits goes on at go(). Main's dialogs are recorded, not shown.
 async function offApp(t, start, saved = { host: 'test-host' }) {
-  const local = await daemon(t), s = await stage(null), home = path.join(s.directory, 'home');
+  const local = await daemon(t), s = await stage(null), home = path.join(s.directory, 'home'), gate = path.join(s.directory, 'go');
   const profile = path.join(s.directory, 'profile'), run = path.join(home, '.local/share/p9/run'), asked = path.join(s.directory, 'asked');
   await mkdir(profile); await mkdir(run, { recursive: true });
   await writeFile(path.join(profile, 'p9-server.json'), JSON.stringify(saved));
-  await writeFile(path.join(run, 'start'), start(JSON.stringify(asked), JSON.stringify(s.directory)));
+  await writeFile(path.join(run, 'start'), start(JSON.stringify(asked), holdFor(gate), JSON.stringify(path.join(s.directory, 'held'))));
   const env = { ...process.env, P9_SSH: s.ssh, XDG_RUNTIME_DIR: s.local, FAKE_HOME: home }; delete env.ELECTRON_RUN_AS_NODE;
   const app = await _electron.launch({ args: [path.join(root, 'apps/desktop/start.cjs'), '--state', local.state, '--user-data-dir=' + profile], env, chromiumSandbox: true, timeout: 20000 });
-  const proc = app.process();
-  t.after(async () => { await Promise.race([app.close(), new Promise((resolve) => setTimeout(resolve, 15000))]); proc.kill(); });
+  local.beforeStop(() => closeApp(app));
   const page = await app.firstWindow();
   await app.evaluate(({ dialog }) => { globalThis.told = []; dialog.showMessageBox = async (w, o) => { globalThis.told.push(o.title); return { response: 0 }; }; });
   const read = () => readFile(asked, 'utf8').catch(() => '');
   // A window call, retried while the window reloads after a switch.
   const call = async (fn, arg) => { for (const end = Date.now() + 20000; ; await page.waitForTimeout(200)) { try { return await page.evaluate(fn, arg); } catch (error) { if (Date.now() > end) throw error; } } };
   const until = async (check, ms = 20000) => { for (const end = Date.now() + ms; Date.now() < end && !(await check()); await page.waitForTimeout(100)); };
-  return { app, page, read, call, until, profile };
+  // held: whether a script is waiting for go() (the scripts below make this folder as they start to wait).
+  return { app, page, read, call, until, profile, go: () => writeFile(gate, ''), held: () => existsSync(path.join(s.directory, 'held')) };
 }
 
 test('O8 FIX1 Connect again while Disconnect waits for a start: the newer Connect wins, and P9 there is not stopped', { skip, timeout: 90000 }, async (t) => {
-  const { page, read, call, profile } = await offApp(t, (asked) => '[ "$1" = up ] && sleep 3\necho "$1" >> ' + asked + '\nexit 0\n');
+  const { page, read, call, until, profile, go } = await offApp(t, (asked, wait) => '[ "$1" = up ] && ' + wait + '\necho "$1" >> ' + asked + '\nexit 0\n');
   await page.locator('[data-slot="conn-progress"]', { hasText: 'Starting P9' }).waitFor({ timeout: 20000 });
   // Disconnect, then Connect to the same machine, before the start in flight has ended.
   await call(() => { void window.p9.serverOff(); void window.p9.server('test-host'); });
-  await page.waitForTimeout(9000); // both starts (3 s each) end, and a stop would have come after them
-  assert.doesNotMatch(await read(), /stop/, 'stopped by the older Disconnect');
+  await page.waitForTimeout(1000);
+  await go();
+  await until(async () => (await read()) === 'up\nup\n'); // both starts end
+  await page.waitForTimeout(1500); // and a stop would have come after them
+  assert.equal(await read(), 'up\nup\n', 'stopped by the older Disconnect, or not started again');
   assert.equal(JSON.parse(await readFile(path.join(profile, 'p9-server.json'), 'utf8')).host, 'test-host', 'on the remote, as last asked');
 });
 
 test('O8 FIX1 Connect while that remote\'s stop is still running: the Connect waits for it, then P9 starts there again', { skip, timeout: 90000 }, async (t) => {
-  const { page, read, call, until } = await offApp(t, (asked) => '[ "$1" = stop ] && sleep 5\necho "$1" >> ' + asked + '\nexit 0\n');
+  const { page, read, call, until, go, held } = await offApp(t, (asked, wait, held) => 'if [ "$1" = stop ]; then mkdir ' + held + '; ' + wait + '; fi\necho "$1" >> ' + asked + '\nexit 0\n');
   await page.locator('[data-slot="conn-progress"]', { hasText: 'Starting P9' }).waitFor({ timeout: 20000 });
   await until(async () => (await read()) === 'up\n');
   await call(() => { void window.p9.serverOff(); });
-  await page.waitForTimeout(1500); // the stop is running there (5 s)
-  assert.equal(await read(), 'up\n', 'the stop has not ended yet');
+  await until(held); // the stop is running there
   await call(() => { void window.p9.server('test-host'); });
+  await page.waitForTimeout(1500);
+  assert.equal(await read(), 'up\n', 'started again while the stop still ran');
+  await go();
   await until(async () => (await read()).split('\n').length > 3);
   await page.waitForTimeout(1000);
   assert.equal(await read(), 'up\nstop\nup\n', 'started again after the stop, not before it');
@@ -1050,16 +1057,19 @@ test('O8 FIX1 Connect while that remote\'s stop is still running: the Connect wa
 test('O8 FIX2 a Connect held by that remote\'s stop gives way to a newer ask: Switch to another machine, or This computer', { skip, timeout: 150000 }, async (t) => {
   for (const [to, want, saved] of [['other-host', 'up\nup\nstop\n', 'other-host'], [null, 'up\nstop\n', null]]) {
     await t.test(String(to), async (t) => {
-      const { page, read, call, until, profile } = await offApp(t, (asked) => '[ "$1" = stop ] && sleep 5\necho "$1" >> ' + asked + '\nexit 0\n',
+      const { page, read, call, until, profile, go, held } = await offApp(t, (asked, wait, held) => 'if [ "$1" = stop ]; then mkdir ' + held + '; ' + wait + '; fi\necho "$1" >> ' + asked + '\nexit 0\n',
         { host: 'test-host', remotes: ['test-host', 'other-host'] });
       await page.locator('[data-slot="conn-progress"]', { hasText: 'Starting P9' }).waitFor({ timeout: 20000 });
       await until(async () => (await read()) === 'up\n');
       await call(() => { void window.p9.serverOff(); });
-      await page.waitForTimeout(1500); // the stop is running there (5 s)
+      await until(held); // the stop is running there
       // Connect to it (held by the stop), then a newer ask while the stop still runs.
       await call((to) => { void window.p9.server('test-host'); void window.p9.server(to); }, to);
+      if (to) await until(async () => (await read()) === 'up\nup\n'); // the other machine's start does not wait for this stop
+      else await page.waitForTimeout(1000);
+      await go();
       await until(async () => /stop/.test(await read()));
-      await page.waitForTimeout(4000); // a held Connect would start P9 there again by now
+      await page.waitForTimeout(2000); // a held Connect would start P9 there again by now
       assert.equal(await read(), want, 'P9 not started again on test-host after its stop');
       assert.equal(JSON.parse(await readFile(path.join(profile, 'p9-server.json'), 'utf8')).host ?? null, saved, 'the window is where the newer ask put it');
     });
@@ -1067,8 +1077,8 @@ test('O8 FIX2 a Connect held by that remote\'s stop gives way to a newer ask: Sw
 });
 
 test('O8 FIX1 Disconnect waits for every start there still running, also one begun before a switch to another machine', { skip, timeout: 120000 }, async (t) => {
-  // The first start takes 8 s; the others (other-host's, then test-host's again) end at once.
-  const { page, read, call, until } = await offApp(t, (asked, dir) => 'if [ "$1" = up ] && mkdir ' + JSON.stringify(JSON.parse(dir) + '/slow') + ' 2>/dev/null; then sleep 8; fi\necho "$1" >> ' + asked + '\nexit 0\n',
+  // The first start waits for go(); the others (other-host's, then test-host's again) end at once.
+  const { page, read, call, until, go } = await offApp(t, (asked, wait, held) => 'if [ "$1" = up ] && mkdir ' + held + ' 2>/dev/null; then ' + wait + '; fi\necho "$1" >> ' + asked + '\nexit 0\n',
     { host: 'test-host', remotes: ['test-host', 'other-host'] });
   await page.locator('[data-slot="conn-progress"]', { hasText: 'Starting P9' }).waitFor({ timeout: 20000 });
   await call(() => { void window.p9.server('other-host'); });
@@ -1076,6 +1086,9 @@ test('O8 FIX1 Disconnect waits for every start there still running, also one beg
   await call(() => { void window.p9.server('test-host'); });
   await until(async () => (await read()) === 'up\nup\n');
   await call(() => { void window.p9.serverOff(); });
+  await page.waitForTimeout(1500);
+  assert.equal(await read(), 'up\nup\n', 'the stop came while the first start still ran');
+  await go();
   await until(async () => /stop/.test(await read()), 20000);
   await page.waitForTimeout(1000);
   assert.equal(await read(), 'up\nup\nup\nstop\n', 'the stop came after the first start, which ended last');
@@ -1090,12 +1103,12 @@ test('U6: a remote P9 that starts but never answers stops with a plain line and 
   await writeFile(path.join(run, 'start'), 'mkdir -p ' + JSON.stringify(dead) + '; printf %s ' + JSON.stringify(JSON.stringify({ cookie: 'c', csrf: 'x' })) + ' > ' + JSON.stringify(path.join(dead, 'desktop.json')) + '\nexit 0\n');
   const env = { ...process.env, P9_SSH: s.ssh, XDG_RUNTIME_DIR: s.local, FAKE_HOME: home }; delete env.ELECTRON_RUN_AS_NODE;
   const app = await _electron.launch({ args: [path.join(root, 'apps/desktop/start.cjs'), '--state', local.state, '--user-data-dir=' + profile], env, chromiumSandbox: true, timeout: 20000 });
-  const proc = app.process();
-  t.after(async () => { await Promise.race([app.close(), new Promise((resolve) => setTimeout(resolve, 15000))]); proc.kill(); });
+  local.beforeStop(() => closeApp(app));
   const page = await app.firstWindow();
   const retry = page.locator('[data-slot="connecting"] button', { hasText: 'Try again' });
   await page.locator('[data-slot="connecting"]').waitFor({ timeout: 20000 });
   await page.locator('[data-slot="conn-progress"]', { hasText: 'Starting P9' }).waitFor({ timeout: 20000 });
+  await waitedOut(app, s, 30000);
   const why = 'Setting up P9 on test-host stopped: P9 started there but did not answer. Press Try again.';
   await page.locator('[data-slot="connecting"] [data-slot="dialog-description"]', { hasText: why }).waitFor({ timeout: 100000 });
   assert.equal(await retry.isVisible(), true); assert.equal(await retry.isDisabled(), false);
@@ -1135,8 +1148,7 @@ test('U9 Disconnect on the remote label goes back to this computer and O8 turns 
   await writeFile(path.join(run, 'start'), 'echo "$1" >> \'' + asked + '\'\n');
   const env = { ...process.env, P9_SSH: s.ssh, XDG_RUNTIME_DIR: s.local, FAKE_HOME: home }; delete env.ELECTRON_RUN_AS_NODE;
   const app = await _electron.launch({ args: [path.join(root, 'apps/desktop/start.cjs'), '--state', local.state, '--user-data-dir=' + profile], env, chromiumSandbox: true, timeout: 20000 });
-  const proc = app.process();
-  t.after(async () => { await Promise.race([app.close(), new Promise((resolve) => setTimeout(resolve, 15000))]); proc.kill(); });
+  local.beforeStop(() => closeApp(app));
   const page = await app.firstWindow();
   await page.locator('[data-slot="daemon-status"]').waitFor({ timeout: 20000 });
   await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setContentSize(1400, 900));
@@ -1209,8 +1221,7 @@ test('Remote list in Settings: nothing built in, Add remote refuses an option, a
   await writeFile(path.join(home, '.ssh', 'config'), 'Host from-config\n  HostName 192.0.2.1\n');
   const env = { ...process.env, HOME: home, P9_SSH: s.ssh, XDG_RUNTIME_DIR: s.local }; delete env.ELECTRON_RUN_AS_NODE;
   const app = await _electron.launch({ args: [path.join(root, 'apps/desktop/start.cjs'), '--state', local.state, '--user-data-dir=' + profile], env, chromiumSandbox: true, timeout: 20000 });
-  const proc = app.process();
-  t.after(async () => { await Promise.race([app.close(), new Promise((resolve) => setTimeout(resolve, 15000))]); proc.kill(); });
+  local.beforeStop(() => closeApp(app));
   const page = await app.firstWindow();
   await page.locator('[data-slot="daemon-status"]').waitFor({ timeout: 20000 });
   await page.locator('[data-slot="sidebar-footer-settings"]').click();
@@ -1281,8 +1292,7 @@ test('Send to server in the window: the button, then Moved to the server', { ski
   await writeFile(path.join(profile, 'p9-server.json'), JSON.stringify({ host: null, last: 'test-host' }));
   const env = { ...process.env, P9_SSH: s.ssh, XDG_RUNTIME_DIR: s.local }; delete env.ELECTRON_RUN_AS_NODE;
   const app = await _electron.launch({ args: [path.join(root, 'apps/desktop/start.cjs'), '--state', local.state, '--user-data-dir=' + profile], env, chromiumSandbox: true, timeout: 20000 });
-  const proc = app.process();
-  t.after(async () => { await Promise.race([app.close(), new Promise(resolve => setTimeout(resolve, 15000))]); proc.kill(); });
+  local.beforeStop(() => closeApp(app));
   const page = await app.firstWindow();
   await page.setViewportSize({ width: 1280, height: 800 });
   const shot = async name => { if (process.env.CI !== 'true') console.log('P9_SHOT ' + name + ' ' + (await page.screenshot()).toString('base64')); };
@@ -1335,8 +1345,7 @@ test('xfer window: the first-send and conflict prompts ask in words, and a limit
   await writeFile(path.join(profile, 'p9-server.json'), JSON.stringify({ host: null, last: 'test-host' }));
   const env = { ...process.env, P9_SSH: s.ssh, XDG_RUNTIME_DIR: s.local, TZ: 'UTC' }; delete env.ELECTRON_RUN_AS_NODE;
   const app = await _electron.launch({ args: [path.join(root, 'apps/desktop/start.cjs'), '--state', laptop.state, '--user-data-dir=' + profile], env, chromiumSandbox: true, timeout: 20000 });
-  const proc = app.process();
-  t.after(async () => { await Promise.race([app.close(), new Promise((resolve) => setTimeout(resolve, 15000))]); proc.kill(); });
+  laptop.beforeStop(() => closeApp(app));
   const page = await app.firstWindow();
   await page.setViewportSize({ width: 1280, height: 800 });
   const shot = async (name) => { if (process.env.CI !== 'true') console.log('P9_SHOT ' + name + ' ' + (await page.screenshot()).toString('base64')); };
@@ -1441,8 +1450,7 @@ test('xfer window move: the prompt comes before the freeze, the folder goes firs
   await writeFile(path.join(profile, 'p9-server.json'), JSON.stringify({ host: null, last: 'test-host' }));
   const env = { ...process.env, P9_SSH: s.ssh, XDG_RUNTIME_DIR: s.local, TZ: 'UTC' }; delete env.ELECTRON_RUN_AS_NODE;
   const app = await _electron.launch({ args: [path.join(root, 'apps/desktop/start.cjs'), '--state', laptop.state, '--user-data-dir=' + profile], env, chromiumSandbox: true, timeout: 20000 });
-  const proc = app.process();
-  t.after(async () => { await Promise.race([app.close(), new Promise((resolve) => setTimeout(resolve, 15000))]); proc.kill(); });
+  laptop.beforeStop(() => closeApp(app));
   const page = await app.firstWindow();
   await page.setViewportSize({ width: 1280, height: 800 });
   const shot = async (name) => { if (process.env.CI !== 'true') console.log('P9_SHOT ' + name + ' ' + (await page.screenshot()).toString('base64')); };
@@ -1538,8 +1546,7 @@ test('Send to remote from outside the workspace in the window: Bypass uses the s
   await writeFile(path.join(profile, 'p9-server.json'), JSON.stringify({ host: null, last: 'test-host' }));
   const env = { ...process.env, P9_SSH: s.ssh, XDG_RUNTIME_DIR: s.local, TZ: 'UTC', GTK_THEME: 'Adwaita:dark' }; delete env.ELECTRON_RUN_AS_NODE;
   const app = await _electron.launch({ args: [path.join(root, 'apps/desktop/start.cjs'), '--state', laptop.state, '--user-data-dir=' + profile], env, chromiumSandbox: true, timeout: 20000 });
-  const proc = app.process();
-  t.after(async () => { await Promise.race([app.close(), new Promise((resolve) => setTimeout(resolve, 15000))]); proc.kill(); });
+  laptop.beforeStop(() => closeApp(app));
   const page = await app.firstWindow();
   await app.evaluate(({ dialog, desktopCapturer }) => {
     globalThis.folderApprovals = [];
@@ -1990,39 +1997,6 @@ test('Dev Focus\'s page when the editor server cannot start: no systemd user ses
   console.log('PASS unavailable page: no user session named, with what to do, and no Install button');
 });
 
-// D13: the first start after an update says so: the version, one line per change, and the full list's link (the release
-// commit). Close closes it and a reload does not bring it back.
-test('What is new: after an update the window lists the changes and links the full list', { skip, timeout: 90000 }, async (t) => {
-  const local = await daemon(t), directory = await mkdtemp(path.join(os.tmpdir(), 'p9-news-'));
-  t.after(() => rm(directory, { recursive: true, force: true }));
-  const profile = path.join(directory, 'profile'), opened = path.join(directory, 'opened');
-  const { version } = JSON.parse(await readFile(path.join(root, 'package.json'), 'utf8'));
-  await mkdir(profile);
-  await writeFile(path.join(profile, 'p9-version.txt'), '0.1.5');
-  await writeFile(path.join(directory, 'open'), '#!/bin/sh\necho "$1" > ' + JSON.stringify(opened) + '\n', { mode: 0o755 });
-  const env = { ...process.env, P9_OPEN_URL: path.join(directory, 'open') }; delete env.ELECTRON_RUN_AS_NODE;
-  const app = await _electron.launch({ args: [path.join(root, 'apps/desktop/start.cjs'), '--state', local.state, '--user-data-dir=' + profile], env, chromiumSandbox: true, timeout: 20000 });
-  local.beforeStop(() => closeApp(app)); // before the folder goes: hooks run in registration order
-  const page = await app.firstWindow();
-  const news = page.locator('[data-slot="whats-new"]');
-  await news.waitFor({ timeout: 20000 });
-  assert.equal(await news.locator('[data-slot="dialog-title"]').innerText(), 'Updated to ' + version);
-  assert.match(await news.innerText(), new RegExp('P9 went from 0\\.1\\.5 to ' + reEsc(version) + '\\. What changed:'));
-  const { WHATS_NEW } = await import('../apps/web/src/whats-new.mjs');
-  assert.deepEqual(await news.locator('li').allTextContents(), WHATS_NEW.changes);
-  await page.evaluate(() => Promise.allSettled(document.getAnimations().filter((a) => a.effect?.getTiming().iterations !== Infinity).map((a) => a.finished)));
-  await evidence(page, 'd13-whats-new');
-  await news.getByRole('button', { name: 'Full list of changes', exact: true }).click();
-  for (const end = Date.now() + 10000; Date.now() < end && !existsSync(opened); await new Promise((resolve) => setTimeout(resolve, 100)));
-  assert.equal((await readFile(opened, 'utf8')).trim(), 'https://github.com/JudgeBreddd/p9/releases/tag/v' + version);
-  await news.getByRole('button', { name: 'Close', exact: true }).click();
-  await news.waitFor({ state: 'detached', timeout: 5000 });
-  assert.equal(await readFile(path.join(profile, 'p9-version.txt'), 'utf8'), version);
-  await page.reload();
-  await page.locator('[data-slot="daemon-status"]').waitFor();
-  assert.equal(await page.evaluate(() => window.p9.whatsNew()), null);
-});
-
 // The machine menu's live state (threat model row 50, c23 adds): remotes saved here and the last one used are probed over ssh
 // as the menu opens, at most once per 30 s each; a ~/.ssh/config host never saved or used is not, and the IPC refuses it.
 test('Machine menu probes: saved remotes read P9 running, P9 not running or Unreachable; config-only hosts are not asked', { skip, timeout: 90000 }, async (t) => {
@@ -2033,8 +2007,7 @@ test('Machine menu probes: saved remotes read P9 running, P9 not running or Unre
   await writeFile(path.join(profile, 'p9-server.json'), JSON.stringify({ host: null, last: 'no-p9-box', remotes: ['test-host', 'unreachable-box'] }));
   const env = { ...process.env, HOME: home, P9_SSH: s.ssh, XDG_RUNTIME_DIR: s.local }; delete env.ELECTRON_RUN_AS_NODE;
   const app = await _electron.launch({ args: [path.join(root, 'apps/desktop/start.cjs'), '--state', local.state, '--user-data-dir=' + profile], env, chromiumSandbox: true, timeout: 20000 });
-  const proc = app.process();
-  t.after(async () => { await Promise.race([app.close(), new Promise((resolve) => setTimeout(resolve, 15000))]); proc.kill(); });
+  local.beforeStop(() => closeApp(app));
   const page = await app.firstWindow();
   await page.locator('[data-slot="daemon-status"]').waitFor({ timeout: 20000 });
   await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setContentSize(1400, 900));
@@ -2093,16 +2066,15 @@ test('ssh-missing, and a dropped connection is a notification', { timeout: 10000
 
 // The same in the real app. No ssh program is not tried again on a timer: an ssh that appears later runs only on Try again.
 // A tunnel that drops and comes back at once says nothing (D20); one still down 30 s later is an alert, kept in the
-// Notification Center. The test shortens main's 30 s timer to 8 s (the delay main asks for is checked).
+// Notification Center. The test shortens main's 30 s timer to 4 s (the delay main asks for is checked).
 test('Server mode in the window: ssh-missing waits for Try again; a blip is quiet, a drop still down is an alert', { skip, timeout: 180000 }, async (t) => {
   const local = await daemon(t), remote = await daemon(t), s = await stage(remote);
   const profile = path.join(s.directory, 'profile'), ssh = path.join(s.directory, 'ssh-later'), down = path.join(s.directory, 'down'), q = (v) => "'" + v + "'";
   await mkdir(profile);
   await writeFile(path.join(profile, 'p9-server.json'), JSON.stringify({ host: 'test-host' }));
   const env = { ...process.env, P9_SSH: ssh, XDG_RUNTIME_DIR: s.local }; delete env.ELECTRON_RUN_AS_NODE;
-  const app = await _electron.launch({ args: [path.join(root, 'apps/desktop/start.cjs'), '--state', local.state, '--user-data-dir=' + profile], env, chromiumSandbox: true, timeout: 20000 });
-  const proc = app.process();
-  t.after(async () => { await Promise.race([app.close(), new Promise((resolve) => setTimeout(resolve, 15000))]); proc.kill(); });
+  const began = Date.now(), app = await _electron.launch({ args: [path.join(root, 'apps/desktop/start.cjs'), '--state', local.state, '--user-data-dir=' + profile], env, chromiumSandbox: true, timeout: 20000 });
+  local.beforeStop(() => closeApp(app));
   const page = await app.firstWindow();
   await page.locator('[data-slot="daemon-status"]').waitFor();
   const until = async (what, ok, ms = 20000) => {
@@ -2114,7 +2086,8 @@ test('Server mode in the window: ssh-missing waits for Try again; a blip is quie
   await until(status, (u) => u?.error === 'ssh-missing');
   await writeFile(ssh, '#!/bin/sh\n[ -e ' + q(down) + ' ] && exit 255\nexec ' + q(s.ssh) + ' "$@"\n');
   await chmod(ssh, 0o755);
-  await new Promise((resolve) => setTimeout(resolve, 31000)); // timed retries double up to 30 s apart, so one would run in any 31 s
+  // Timed retries start 1 s apart and double, so the next would come within the time already gone since the first try, plus 1 s.
+  await new Promise((resolve) => setTimeout(resolve, Math.min(Date.now() - began, 30000) + 2000));
   assert.deepEqual(await s.calls(), [], 'no timed retry');
   await switchServer(page, 'test-host'); // Try again (the window reloads onto the remote)
   await page.locator('[data-slot="bell"]').waitFor({ timeout: 20000 });
@@ -2134,14 +2107,14 @@ test('Server mode in the window: ssh-missing waits for Try again; a blip is quie
     const wc = BrowserWindow.getAllWindows()[0].webContents, send = wc.send.bind(wc);
     globalThis.__dropped = 0; wc.send = (channel, u, ...rest) => { if (channel === 'p9:server-update' && u?.phase === 'dropped') globalThis.__dropped++; return send(channel, u, ...rest); };
   });
-  await app.evaluate(() => { const set = globalThis.setTimeout; globalThis.__asked = 0; globalThis.setTimeout = (f, ms, ...a) => { if (ms === 30000) { globalThis.__asked++; ms = 8000; } return set(f, ms, ...a); }; });
+  await app.evaluate(() => { const set = globalThis.setTimeout; globalThis.__asked = 0; globalThis.setTimeout = (f, ms, ...a) => { if (ms === 30000) { globalThis.__asked++; ms = 4000; } return set(f, ms, ...a); }; });
   const tunnel = async () => (await s.calls()).findLast((c) => c.argv.includes('-L')).pid;
   // A blip: the tunnel ends and the next one connects at once. Nothing is said, also after the 30 s.
   const first = await tunnel();
   process.kill(first, 'SIGTERM');
   await until(async () => [await tunnel(), (await status()).status], ([pid, up]) => pid !== first && up === 'ok');
   assert.equal(await app.evaluate(() => globalThis.__asked), 1, 'a drop waits 30 s before it says anything');
-  await new Promise((resolve) => setTimeout(resolve, 9000));
+  await new Promise((resolve) => setTimeout(resolve, 5000));
   assert.deepEqual(await drops(), [], 'a blip says nothing');
   // Down for good: ssh cannot reach it any more. After the 30 s it is an alert.
   await writeFile(down, '');
@@ -2155,7 +2128,7 @@ test('Server mode in the window: ssh-missing waits for Try again; a blip is quie
   process.kill(await tunnel(), 'SIGTERM');
   await until(status, (u) => u?.status !== 'ok');
   await switchServer(page, null);
-  await new Promise((resolve) => setTimeout(resolve, 9000));
+  await new Promise((resolve) => setTimeout(resolve, 5000));
   assert.equal(await app.evaluate(() => globalThis.__dropped), 1, 'one dropped event for the drop, none later, none after the switch');
   console.log('PASS drop in the window: ssh-missing waits for Try again; a blip is quiet, a drop still down is an alert');
 });

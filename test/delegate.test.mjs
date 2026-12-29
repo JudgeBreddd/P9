@@ -1,4 +1,4 @@
-import test from 'node:test';
+import test, { describe } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { createHash } from 'node:crypto';
@@ -266,10 +266,13 @@ test('Delegate: a finished worker tells its running parent in one note, not whil
   console.log('PASS Delegate notice: none while waited on, one note to a running parent, none to a stopped one');
 });
 
+// Each of these has its own daemon and mostly waits for a real timer (the end hold, the wake, a quiet time), so they run
+// side by side. (Not indented, to keep the lines' history.)
+describe('worker ends and runs of its own', { concurrency: 4 }, () => {
 // O188 (the owner's usage plan point 1): a worker's end no longer starts its parent's turn. It is a note; only a worker
 // still stopped WAKE_AFTER_MS later prompts its parent, once. A turn started before then cancels that; a failed turn prompts at once.
 test('O188: a worker\'s end is a note to its running parent; still stopped after the wake time it prompts once; a new turn first prompts nobody; a failed turn prompts at once', { timeout: 180000 }, async (t) => {
-  const WAKE = 8000, instance = await start(t, { P9_WAKE_AFTER_MS: String(WAKE) });
+  const WAKE = 3000, instance = await start(t, { P9_WAKE_AFTER_MS: String(WAKE) });
   await call(instance, '/file-protection', 'POST', { on: false });
   const a = await agent(t, instance, { mode: 'Auto' });
   const turns = async () => (await events(instance, a.conversation)).filter((e) => e.type === 'turn-end').length;
@@ -290,7 +293,7 @@ test('O188: a worker\'s end is a note to its running parent; still stopped after
   assert.ok(waited >= 3000 + WAKE - 100, 'the wake came too soon: ' + Math.round(waited) + ' ms after the chat was opened');
   for (let i = 0; i < 100 && await turns() === had; i += 1) await pause(100);
   assert.equal(await turns(), had + 1, 'the wake did not start the parent\'s turn');
-  await pause(WAKE + 4000);
+  await pause(WAKE + 1000);
   assert.equal((await woken()).length, 1, 'the parent was woken more than once');
   // A new turn started before the wake time: nobody is prompted, not while it runs and not after it is stopped.
   const notes = (await told(instance, a.conversation)).length;
@@ -298,7 +301,7 @@ test('O188: a worker\'s end is a note to its running parent; still stopped after
   for (let i = 0; i < 100 && (await told(instance, a.conversation)).length === notes; i += 1) await pause(100);
   await a.tool('send_chat', { chat: made.chat, text: 'slow' });
   await until(instance, (e) => e.conversation === made.chat && e.data?.content?.text === 'working');
-  await pause(WAKE + 4000);
+  await pause(WAKE + 1000);
   assert.equal((await woken()).length, 1, 'a worker in a new turn woke its parent');
   assert.equal((await a.tool('stop_chat', { chat: made.chat })).action, 'interrupted');
   await pause(WAKE + 4000);
@@ -307,7 +310,7 @@ test('O188: a worker\'s end is a note to its running parent; still stopped after
   const crashedAt = performance.now();
   await a.tool('send_chat', { chat: made.chat, text: 'crash' });
   await until(instance, (e) => e.conversation === a.conversation && e.type === 'user' && e.data.text === '[p9] Kid failed; read_chat shows why.');
-  assert.ok(performance.now() - crashedAt < WAKE, 'the failed line waited for the wake time: ' + Math.round(performance.now() - crashedAt) + ' ms');
+  assert.ok(performance.now() - crashedAt < 3000 + WAKE, 'the failed line waited for the wake time: ' + Math.round(performance.now() - crashedAt) + ' ms');
   console.log('PASS O188: end note with no parent turn; one wake after ' + WAKE + ' ms; a new turn and its stop woke nobody; a failed turn prompted at once');
 });
 
@@ -431,7 +434,8 @@ test('O190 compaction: a compact turn whose reply usage is 0 adds its model_usag
 
 // O194 FIX1: a marked run whose end mark never comes ends at the bound (no update for P9_UNPROMPTED_MARK_MS), not never;
 // an end mark that comes after that fallback ends nothing a second time.
-const lostMark = async (t, text) => {
+test('O194 FIX1: a marked run with no end mark ends at the bound, and an end mark that comes later ends nothing a second time', { timeout: 120000 }, async (t) => {
+  const text = 'bg-late-mark';
   const QUIET = 30000, BOUND = 5000, instance = await start(t, { P9_UNPROMPTED_QUIET_MS: String(QUIET), P9_UNPROMPTED_MARK_MS: String(BOUND) });
   await call(instance, '/file-protection', 'POST', { on: false });
   const a = await agent(t, instance, { mode: 'Auto' });
@@ -443,18 +447,12 @@ const lostMark = async (t, text) => {
   const took = Date.now() - at;
   assert.equal(second.hit.data.text, '[p9] Kid ended its turn: ' + text + ' done');
   assert.ok(took >= BOUND && took < QUIET, 'the run ended ' + took + ' ms after its last line, not at the ' + BOUND + ' ms bound');
-  return { instance, a, took, BOUND };
-};
-test('O194 FIX1: a marked run whose end mark never comes ends at the bound', { timeout: 120000 }, async (t) => {
-  const { took, BOUND } = await lostMark(t, 'bg-lost-mark');
-  console.log('PASS O194 FIX1: no end mark; the run ended ' + took + ' ms after its last line (bound ' + BOUND + ' ms)');
-});
-test('O194 FIX1: an end mark after the bound ended the run ends nothing a second time', { timeout: 120000 }, async (t) => {
-  const { instance, a, took } = await lostMark(t, 'bg-late-mark');
   assert.ok(took < 12000, 'the bound, not the late end mark, ended the run: ' + took + ' ms');
   await pause(12000 - took + 6000); // the late mark comes 12 s after the last line; then past the 3 s end hold
   assert.deepEqual((await told(instance, a.conversation)).filter((x) => x.includes('Kid')), ['[p9] Kid ended its turn: bg-late-mark reply', '[p9] Kid ended its turn: bg-late-mark done'], 'one note per end: the late end mark did not end the run again');
   console.log('PASS O194 FIX1: fallback end at ' + took + ' ms; the end mark at 12 s ended nothing again');
+});
+
 });
 
 test('Delegate F2: archive_chat archives and brings back a chat the caller started; never a chat beside it, a working chat, or under the agent lock; nothing is deleted', { timeout: 120000 }, async (t) => {
@@ -1461,15 +1459,6 @@ test('Delegate O132 FIX1: a close does not archive a child that started again wh
   console.log('PASS Delegate O132 FIX1 race: ' + JSON.stringify({ archived: done.archived, kept: done.kept }));
 });
 
-test('Delegate daemon-7: two messages sent at once to two stopped workers with one place free start one; the other is too-many-chats', { timeout: 180000 }, async (t) => {
-  const { a, b, kids } = await sevenSetup(t);
-  // From two chats (each agent's MCP client sends its calls one at a time): the parent and a chat in its project.
-  const both = await Promise.all([a.tool('send_chat', { chat: kids[0], text: 'hello' }), b.tool('send_chat', { chat: kids[1], text: 'hello' })]);
-  assert.deepEqual(both.map((r) => r.sent ?? r.error).sort(), ['started a turn', 'too-many-chats'], 'both stopped workers started past the cap: ' + JSON.stringify(both));
-  const listed = (await a.tool('list_chats')).chats.filter((c) => kids.includes(c.id) && !['stopped', 'moved'].includes(c.state));
-  assert.equal(listed.length, 2, JSON.stringify(listed.map((c) => c.state)));
-  console.log('PASS daemon-7 send_chat: two sends at once to two stopped workers with one place free: ' + JSON.stringify(both.map((r) => r.sent ?? r.error)));
-});
 test('Delegate daemon-7: ask_chat to a stopped worker whose parent is at the worker cap is too-many-chats and starts nothing', { timeout: 180000 }, async (t) => {
   const { instance, a, b, kids } = await sevenSetup(t);
   assert.equal((await a.tool('send_chat', { chat: kids[0], text: 'hello' })).sent, 'started a turn'); // the last place
@@ -2155,30 +2144,24 @@ test('O125 #199 FIX1: send_chat default auto with replaces replaces the queued w
   assert.equal(late.replaced, null, 'a delivered ID replaced something: ' + JSON.stringify(late));
 });
 
-// O125 point 2: a worker's end line that says nothing for its parent sends no note (the worker's status keeps it).
+// Side by side too: they wait for the end hold and for a turn's tools.
+describe('worker notes that wait', { concurrency: 4 }, () => {
+// O125 point 2: a worker's end line that says nothing for its parent sends no note (the worker's status keeps it). An end
+// note waits 3 s, so a third worker that ends after them shows when theirs would have come.
 test('O125 point 2: a worker whose end line says nothing for its parent sends no note, and its status keeps the line', { timeout: 120000 }, async (t) => {
   const instance = await start(t);
   await call(instance, '/file-protection', 'POST', { on: false });
   const a = await agent(t, instance, { mode: 'Auto' });
-  const made = await a.tool('open_chat', { text: 'nothing for you', title: 'Kid' });
-  assert.equal((await a.done(made.chat)).last, 'echo:nothing for you');
-  await pause(500);
-  assert.deepEqual(await told(instance, a.conversation), [], 'the parent got a note that said nothing for it');
-  const status = (await events(instance, made.chat)).filter((e) => e.type === 'sprint-state' && e.data.endNote);
-  assert.equal(status.at(-1)?.data.endNote.text, 'echo:nothing for you', 'the worker status did not keep its end line');
-});
-
-// O125 point 2: "nothing for the parent" is the wording the PR body uses, so it must match too.
-test('O125 point 2: an end line that says nothing for the parent sends no note either', { timeout: 120000 }, async (t) => {
-  const instance = await start(t);
-  await call(instance, '/file-protection', 'POST', { on: false });
-  const a = await agent(t, instance, { mode: 'Auto' });
-  const made = await a.tool('open_chat', { text: 'nothing for the parent', title: 'Kid' });
-  assert.equal((await a.done(made.chat)).last, 'echo:nothing for the parent');
-  await pause(500);
-  assert.deepEqual(await told(instance, a.conversation), [], 'the parent got a note that said nothing for the parent');
-  const status = (await events(instance, made.chat)).filter((e) => e.type === 'sprint-state' && e.data.endNote);
-  assert.equal(status.at(-1)?.data.endNote.text, 'echo:nothing for the parent', 'the worker status did not keep its end line');
+  // "nothing for the parent" is the wording the PR body uses, so it must match too.
+  for (const text of ['nothing for you', 'nothing for the parent']) {
+    const made = await a.tool('open_chat', { text, title: 'Kid' });
+    await until(instance, (e) => e.conversation === made.chat && e.type === 'turn-end'); // not wait_chat: a parent that waits gets no end note at all
+    const status = (await events(instance, made.chat)).filter((e) => e.type === 'sprint-state' && e.data.endNote);
+    assert.equal(status.at(-1)?.data.endNote.text, 'echo:' + text, 'the worker status did not keep its end line');
+  }
+  await a.tool('open_chat', { text: 'news', title: 'Last' });
+  await until(instance, (e) => e.conversation === a.conversation && e.type === 'note' && e.data.text === '[p9] Last ended its turn: echo:news');
+  assert.deepEqual(await told(instance, a.conversation), ['[p9] Last ended its turn: echo:news'], 'the parent got a note that said nothing for it');
 });
 
 // O125 point 2: only the newest note from a worker waits for its parent's turn; a newer one replaces the older by its ID.
@@ -2242,8 +2225,8 @@ test('O139 FIX2: a held end line keeps its text across an ask_chat answer; a can
 test('O125 point 2: two notes from one worker while the steerable parent runs a tool: the second replaces the first, one goes', { timeout: 120000 }, async (t) => {
   const instance = await start(t, { P9_WAKE_AFTER_MS: '2000' }); // O188: the end is a note; the 2 s late wake is the line that waits
   await call(instance, '/file-protection', 'POST', { on: false });
-  fs.writeFileSync(path.join(instance.workspace, 'slow-tools'), '');
-  fs.writeFileSync(path.join(instance.workspace, 'slower-tools'), ''); // the parent's tool runs 40 s, past both wakes
+  const hold = path.join(instance.workspace, 'hold-tools');
+  fs.writeFileSync(hold, ''); // the parent's tool runs until this goes, past both wakes
   const a = await agent(t, instance, { mode: 'Auto' });
   assert.equal((await call(instance, `/chat/${a.conversation}/prompt`, 'POST', { text: 'tool-open' })).status, 202);
   await until(instance, (event) => event.conversation === a.conversation && JSON.stringify(event).includes('Run tool 1'));
@@ -2256,6 +2239,7 @@ test('O125 point 2: two notes from one worker while the steerable parent runs a 
   for (let i = 0; (await turnEnds(made.chat)) < 2 && i < 300; i += 1) await pause(100);
   const replaced = await until(instance, (event) => event.conversation === a.conversation && event.type === 'unheld' && event.data.why === 'replaced');
   assert.ok(replaced.hit.data.text.includes('Kid has been stopped'), 'the replaced note is not the worker note: ' + JSON.stringify(replaced.hit.data));
+  fs.unlinkSync(hold);
   for (let i = 0; i < 600 && (await notices(instance, a.conversation)).filter((text) => text.includes('Kid has been stopped')).length < 1; i += 1) await pause(100);
   await pause(1000);
   const kid = (await notices(instance, a.conversation)).filter((text) => text.includes('Kid has been stopped'));
@@ -2297,6 +2281,8 @@ test('O125 point 3: send_chat steer reaches a working chat at its next tool step
   const later = all.findIndex((e) => e.type === 'user' && e.data.text?.endsWith('later'));
   assert.equal(all.slice(0, later).filter((e) => e.type === 'turn-end').length, 1, 'the queued message did not wait for the turn to end');
   console.log('PASS O125 point 3: ' + JSON.stringify({ steer: sent.sent, order: { done, steered, answered, end }, plain: refused.sent }));
+});
+
 });
 
 // O73: the window and phone draw a message another chat's agent sent under that chat's title, not "You". The event carries

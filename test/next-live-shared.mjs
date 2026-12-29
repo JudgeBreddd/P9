@@ -200,3 +200,13 @@ export async function updateNames(page) {
   if (names.length) { await ask.getByRole('button', { name: 'Later' }).click(); await ask.waitFor({ state: 'detached' }); }
   return names;
 }
+
+// Runs each item through run, two at a time: for cases that each have their own page and share nothing. More
+// than two made pages miss their waits on a busy runner.
+export const atOnce = (items, run, lanes = 2) => {
+  const left = [...items];
+  return Promise.all(Array.from({ length: lanes }, async () => { while (left.length) await run(left.shift()); }));
+};
+// Moves the page's own clock on by ms (page.clock.install() before its goto), so a wait of the page's costs the test
+// nothing, then gives what fell due a moment to be answered and drawn.
+export const jump = async (page, ms) => { await page.clock.fastForward(ms); await page.waitForTimeout(150); };
