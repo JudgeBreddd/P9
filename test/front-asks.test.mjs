@@ -84,6 +84,8 @@ test('Capcom Asks: a worker\'s Ask waits for the back lane; passed on, the user 
   hold(instance, false);
   assert.equal((await call(instance, `/asks/${next.askId}/withdraw`, 'POST', {})).status, 200);
   await laneSaid(instance, p.conversation, '[p9] The user dismissed W1\'s Ask "Pick a font?" without answering it: neither a yes nor a no.', before);
+  assert.equal((await p.tool('ledger')).workers[worker].status, 'its Ask was dismissed');
+  assert.match((await bar(instance, p.conversation)).find((x) => x.content.startsWith('W1')).content, /its Ask was dismissed/);
   console.log('PASS Capcom Asks: held, passed on, answered or dismissed by the user, the lane told');
 });
 

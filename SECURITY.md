@@ -1306,10 +1306,10 @@ sprint. A worker is an ordinary chat: you can open it, type in it and stop it.
   agent names the choice and P9 cannot judge it, so "wait for what cannot be undone" is an instruction, not a control; a
   permissions list (`hands_off`) never times out and no agent can choose on it. A chat the user stopped is not
   started by it. A stopped worker it starts takes a worker place, as a scheduled prompt's does; with the agent lock on, the
-  sprint paused or an approval open, it waits and the Ask shows no choice. Dismiss (`POST /asks/:id/withdraw`, the user's
+  sprint paused, the chat at its usage limit or an approval open, it waits and the Ask shows no choice. Dismiss (`POST /asks/:id/withdraw`, the user's
   routes only) closes an Ask with no answer: it stops the timer, changes no permissions list, and tells the agent it is neither
   a yes nor a no, as P9's own message. For an agent that may wait on it, that message joins the running turn or starts one, under
-  the timer's holds: a chat the user stopped, or one held by the agent lock, a paused sprint, the worker limit or an open
+  the timer's holds: a chat the user stopped, or one held by the agent lock, a paused sprint, its usage limit, the worker limit or an open
   approval, is not started and its approval not declined; it reads the line with its next message (or in the turn it is in).
   P9's own questions show no Dismiss. An Ask's texts carry the links a message of the asking chat would, by the same rules,
   whatever chat or machine lists it. The answer comes from the user

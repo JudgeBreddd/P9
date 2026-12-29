@@ -23,7 +23,7 @@ const words = (value, max) => typeof value === 'string' && value.trim().length >
 // when the user closed an agent's Ask with no answer; 'changed' when an Ask is otherwise withdrawn, open again after a
 // failed delivery, or shows what its agent went with.
 // asleep(chat): why nothing may wake that chat now (a closed sprint; again: true, ask again in a minute), else null.
-// wake(chat): { error } while P9 itself may not start a turn there (agent lock, paused sprint, no worker place free), else a
+// wake(chat): { error } while P9 itself may not start a turn there (agent lock, paused sprint, usage limit, no worker place free), else a
 // place held for it, with release().
 // acts: what an answer to P9's own question does (raise), by its act's kind: (act, text or null when dismissed, row) =>
 // { error, status } (open again), { chat } (done), or the text its chat gets as the user's message.
@@ -74,14 +74,15 @@ export function createAsks({ chat, now = () => Date.now(), told = () => {}, asle
   const gate = (id, forWake) => { const place = wake(id); if (asleep(id) || chat.halted?.(id, forWake) || place?.error) { place?.release?.(); return null; } return { release: () => place?.release?.() }; };
   const warm = createKeepWarm({ chat, now, asksOn: on, held: (id) => { const place = gate(id); place?.release(); return !place; } });
   // P9's own message to an Ask's chat, never the user's: may it go now? never: nobody there, or the chat was stopped on
-  // purpose, which P9 must not undo. {}: not now (a paused sprint, the agent lock, no worker place, an approval open). Else
-  // tell(line), called at once, as it holds a worker's place: into the running turn, or refused there; with none, it starts one.
+  // purpose, which P9 must not undo. {}: not now (a paused sprint, the agent lock, a usage limit, no worker place, an approval open).
+  // Else tell(line), called at once, as it holds a worker's place: into the running turn, or refused there (late: then it
+  // waits for the turn's end); with none, it starts one.
   const room = (id) => {
     const at = chat.info(id), stop = asleep(id);
     if (!at || at.archived || at.state === 'moved' || (stop && !stop.again) || chat.halted?.(id)) return { never: true };
     if (at.state === 'moving' || stop || at.asks?.length) return {};
     const place = wake(id);
-    return place?.error ? {} : { tell: (line) => (at.state === 'turn' && chat.steerIn ? chat.steerIn(id, line) : chat.prompt(id, { text: line, ...(at.state === 'turn' && { when: 'steer' }) }, undefined, 'p9')).catch(() => ({ status: 500 })).finally(() => place?.release?.()) };
+    return place?.error ? {} : { tell: (line, late) => (at.state === 'turn' && !late && chat.steerIn ? chat.steerIn(id, line) : chat.prompt(id, { text: line, ...(at.state === 'turn' && { when: 'steer' }) }, undefined, 'p9')).catch(() => ({ status: 500 })).finally(() => place?.release?.()) };
   };
   const answered = []; // told the chat once its answer is delivered (server.mjs: pr-wake.mjs's held news goes along)
 
@@ -161,16 +162,13 @@ export function createAsks({ chat, now = () => Date.now(), told = () => {}, asle
     told(by === 'user' && r.act === null ? 'dismissed' : 'changed', get(id));
     if (r.act !== null) { const act = JSON.parse(r.act); acts[act.kind]?.(act, null, r); }
     else if (by === 'user' && chat.info(r.chat)) {
-      const line = 'The user dismissed your Ask without answering it: ' + r.question + '\n\nThat is not an answer: not a yes and not a no, and none will come. Do nothing that needed a yes; go on with the rest.';
+      const line = '[p9] The user dismissed your Ask without answering it: ' + r.question + '\n\nThat is not an answer: not a yes and not a no, and none will come. Do nothing that needed a yes; go on with the rest.';
       // It may have ended its turn to wait, or be about to, so it is told in its running turn, else in one P9 starts (after
       // this turn, for an agent that takes nothing in the middle of one). Where P9 may start none (room), or the agent went on
       // with its choice and waits for nothing, it is a remark: in the running turn, else with the chat's next message.
-      const { tell } = r.chosen === null ? room(r.chat) : {}, running = chat.info(r.chat).state === 'turn';
-      void (async () => {
-        let sent = await tell?.(line);
-        if (running && sent?.status === 409) sent = await chat.prompt(r.chat, { text: line, when: 'queue' }, undefined, 'p9').catch(() => null);
-        if (!(sent?.status < 300)) await chat.remark?.(r.chat, line);
-      })().catch(() => {});
+      const { tell } = r.chosen === null ? room(r.chat) : {};
+      // P9's own line, not the request's that dismissed it: a phone signed out before it goes must not stop it.
+      authority.exit(async () => { if (!((await tell?.(line, true))?.status < 300)) await chat.remark?.(r.chat, line); }).catch(() => {});
     }
     // Starts no turn: the chat above it may archive or stop it next.
     else if (by === 'agent' && r.chat !== caller) chat.remark?.(r.chat, 'A chat above yours withdrew your Ask, so no answer comes: ' + r.question).catch(() => {});
