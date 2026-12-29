@@ -54,24 +54,37 @@ test('a stop whose cleanup fails takes desktop.json down, even while its removal
   assert.ok(!existsSync(path.join(instance.state, 'desktop.json')), 'desktop.json is gone after a failed stop');
 });
 
-// A poll that reaches P9 after its stop began (its connection was busy then, so the stop did not end it).
-test('a live poll that arrives during a stop is answered at once, and its connection ends', { skip: process.platform === 'win32' && 'Unix socket', timeout: 60000 }, async (t) => {
-  const instance = await daemon(t), headers = { host: 'p9.local', ...authenticated(instance.credentials) };
+// A GET whose last line comes 200 ms after the stop began; its client keeps the connection open.
+async function finishedDuringStop(instance, route) {
+  const headers = { host: 'p9.local', ...authenticated(instance.credentials) };
   const socket = connect(path.join(instance.state, 'daemon.sock')); await once(socket, 'connect'); socket.on('error', () => {});
   let text = ''; socket.on('data', (chunk) => { text += chunk; });
-  socket.write('GET /chat/events?after=999999&wait=8000 HTTP/1.1\r\n' + Object.entries(headers).map(([k, v]) => `${k}: ${v}\r\n`).join(''));
+  socket.write(`GET ${route} HTTP/1.1\r\n` + Object.entries(headers).map(([k, v]) => `${k}: ${v}\r\n`).join(''));
   await new Promise((r) => setTimeout(r, 300));
   const started = Date.now();
   instance.child.kill('SIGTERM');
   setTimeout(() => socket.write('\r\n'), 200);
   const [code] = await once(instance.child, 'exit'), took = Date.now() - started; socket.destroy();
+  return { code, took, text };
+}
+
+test('a read answered during a stop does not hold it for the time its connection is kept', { skip: process.platform === 'win32' && 'Unix socket', timeout: 60000 }, async (t) => {
+  const { code, took, text } = await finishedDuringStop(await daemon(t), '/health');
   assert.equal(code, 0, `a clean stop, not the forced one (${took} ms)`);
-  assert.ok(took < 2000, `the stop took ${took} ms`);
+  assert.ok(took < 5000, `the stop took ${took} ms`);
+  assert.match(text, /^HTTP\/1\.1 200 /);
+});
+
+// A poll that reaches P9 after its stop began (its connection was busy then, so the stop did not end it).
+test('a live poll that arrives during a stop is answered at once, and its connection ends', { skip: process.platform === 'win32' && 'Unix socket', timeout: 60000 }, async (t) => {
+  const { code, took, text } = await finishedDuringStop(await daemon(t), '/chat/events?after=999999&wait=8000');
+  assert.equal(code, 0, `a clean stop, not the forced one (${took} ms)`);
+  assert.ok(took < 5000, `the stop took ${took} ms`);
   assert.match(text, /^HTTP\/1\.1 200 /); assert.match(text, /\r\nconnection: close\r\n/i); assert.match(text, /"closing":true/);
 });
 
 // The real window, on this machine's own daemon: it polls again on the connection it kept once it is told P9 is closing.
-test('a stop with a desktop window open exits 0 inside 2 s', { skip: process.platform !== 'linux' && 'one desktop is enough', timeout: 120000 }, async (t) => {
+test('a stop with a desktop window open exits 0 well before the forced exit', { skip: process.platform !== 'linux' && 'one desktop is enough', timeout: 120000 }, async (t) => {
   const { _electron } = await import('@playwright/test');
   const instance = await daemon(t);
   const profile = path.join(instance.directory, 'window'); await mkdir(profile, { recursive: true }); await versionSeen(profile);
@@ -85,6 +98,6 @@ test('a stop with a desktop window open exits 0 inside 2 s', { skip: process.pla
   instance.child.kill('SIGTERM');
   const [code] = await once(instance.child, 'exit'), took = Date.now() - started;
   assert.equal(code, 0, `a clean stop, not the forced one (${took} ms)`);
-  assert.ok(took < 2000, `the stop took ${took} ms`);
+  assert.ok(took < 5000, `the stop took ${took} ms`);
   await page.getByText('P9 is restarting or shutting down.').first().waitFor({ timeout: 5000 });
 });

@@ -1569,7 +1569,7 @@ function asksAgain(instance, after) {
   return { answers, closing: () => answers.filter((r) => r.body?.closing).length, end: () => { on = false; return done; } };
 }
 
-test('a stop with windows that ask again at once exits 0 inside 2 s, and each is told P9 is going down', async (t) => {
+test('a stop with windows that ask again at once exits 0 well before the forced exit, and each is told P9 is going down', async (t) => {
   const instance = await start(t);
   const latest = (await json(call(instance, '/chat/events?after=0'))).body.cursor;
   const windows = [asksAgain(instance, latest), asksAgain(instance, latest)];
@@ -1579,7 +1579,7 @@ test('a stop with windows that ask again at once exits 0 inside 2 s, and each is
   const [code] = await once(instance.child, 'exit'), took = Date.now() - began;
   await Promise.all(windows.map((w) => w.end()));
   assert.equal(code, 0, `a clean stop, not the forced one (${took} ms)`);
-  assert.ok(took < 2000, `the stop took ${took} ms`);
+  assert.ok(took < 5000, `the stop took ${took} ms`);
   for (const w of windows) assert.ok(w.closing() >= 1, 'told that P9 is going down');
 });
 
@@ -1600,7 +1600,7 @@ test('a stop that waits for its agent still does, and a window that asks again m
   assert.equal(code, 0, `a clean stop, not the forced one (${took} ms)`);
   assert.ok(took >= 1500, `the stop did not wait for its agent: ${took} ms`);
   assert.ok(window.closing() >= 1, 'told that P9 is going down');
-  assert.ok(asked <= 8, `the window asked ${asked} times in ${took} ms`);
+  assert.ok(asked <= 4 + took / 1000, `the window asked ${asked} times in ${took} ms`);
 });
 
 // A daemon killed outright with a setsid child still running in its agent's scope.

@@ -271,6 +271,8 @@ function stop(signal) {
   const gone = unlink(path.join(values.state, 'desktop.json')); gone.catch(() => {});
   // A stuck request or filesystem must not keep systemctl stop waiting indefinitely.
   setTimeout(() => { server.closeAllConnections(); process.exit(1); }, 10000).unref();
+  // A read answered during the stop ends its connection then: kept for Node's usual 6 s, it would hold server.close.
+  server.keepAliveTimeout = 1; server.keepAliveTimeoutBuffer = 0;
   server.closeRemote();
   if (server.mcp.listening) server.mcp.close(); // its connections end with the others below, inside the guarded cleanup
   server.closeTerminals();
