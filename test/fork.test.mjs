@@ -9,7 +9,7 @@ import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { openLedger } from '../apps/server/ledger.mjs';
 import { NOT_COPIED } from '../apps/server/checkpoint.mjs';
-import { boot, call, events, until } from './delegate-helpers.mjs';
+import { agent, boot, call, events, pause, start, until } from './delegate-helpers.mjs';
 import { ledgerPath } from './helpers.mjs';
 
 const text = (event) => event.data?.content?.text;
@@ -107,6 +107,49 @@ test('a fork keeps the outside repository identity and refuses a replacement fol
     assert.equal(approval(fork.body.conversation), undefined);
     assert.equal(approval(id), original);
   } finally { db.close(); }
+});
+
+// Three chats are made from a chat: its fork, the hidden copy that answers for it while it works, and a front chat's back lane.
+test('a chat in a project whose files P9 keeps: its fork, its hidden copy and a front chat\'s back lane start in that project\'s files', { timeout: 180000 }, async (t) => {
+  const instance = await start(t);
+  const project = (await call(instance, '/projects', 'POST', { name: 'Notes', work: { kind: 'p9' } })).body.project.id;
+  const files = path.join(path.dirname(instance.workspace), '.local/state/p9-foundation/projects', project, 'files');
+  const both = [instance.workspace, files]; // the stand-in's process may run in either
+  for (const dir of both) fs.mkdirSync(path.join(dir, 'forks')); // it can fork a session
+  const front = await agent(t, instance, { project, front: true, title: 'Front' });
+  const id = (await call(instance, '/chat', 'POST', { provider: 'claude', project, title: 'Plans' })).body.conversation;
+  const reply = await turn(instance, id, 'cwd');
+  assert.equal(text(reply), 'cwd:new:' + files);
+
+  const made = await call(instance, `/chat/${id}/fork`, 'POST', { at: reply.cursor });
+  assert.equal(made.status, 201, JSON.stringify(made.body));
+  const fork = made.body.conversation, row = (await call(instance, '/chat')).body.conversations.find((c) => c.id === fork);
+  assert.deepEqual([row.project, row.folder], [project, ':project-files']);
+  assert.equal(text(await turn(instance, fork, 'cwd')).replace(/^cwd:\w+:/, ''), files, 'the fork starts in the same files');
+  assert.equal(text(await turn(instance, fork, 'recall')), 'recall:cwd,cwd', 'and its agent has the original\'s session');
+
+  // Only P9 itself hands that folder on: not a window, also when it names the chat it goes on from.
+  assert.equal((await call(instance, '/chat', 'POST', { provider: 'claude', project, folder: ':project-files', replaces: id })).status, 400);
+
+  // The front chat asks the chat while it works: only a copy can answer before the turn ends.
+  assert.equal((await call(instance, `/chat/${id}/askable`, 'POST', { on: true })).body.on, true);
+  const after = reply.cursor;
+  assert.equal((await call(instance, `/chat/${id}/prompt`, 'POST', { text: 'gate' })).status, 202);
+  await until(instance, (e) => e.conversation === id && text(e) === 'gating', after);
+  const asked = front.tool('ask_chat', { chat: id, text: 'cwd' });
+  const got = await Promise.race([asked, pause(20000).then(() => 'no answer while the chat works')]);
+  for (const dir of both) fs.writeFileSync(path.join(dir, 'go'), '');
+  await asked;
+  assert.match(got.reply ?? JSON.stringify(got), /^cwd:/);
+  assert.equal(got.reply.replace(/^cwd:\w+:/, ''), files, 'the copy works in the same files');
+
+  // A worker's end goes to the front chat's back lane.
+  const worker = await front.tool('open_chat', { text: 'hello', title: 'W1' });
+  assert.ok(worker.chat, JSON.stringify(worker));
+  const told = (await until(instance, (e) => e.conversation === front.conversation && ['lane', 'note'].includes(e.type), front.cursor)).hit;
+  assert.equal(told.type, 'lane', 'the back lane could not be made: ' + JSON.stringify(told.data));
+  const db = new DatabaseSync(ledgerPath(instance), { readOnly: true });
+  try { assert.deepEqual({ ...db.prepare('SELECT folder, project FROM conversations WHERE id = ?').get(told.data.lane) }, { folder: ':project-files', project }); } finally { db.close(); }
 });
 
 test('fork at the newest reply, and a fork of a fork', { timeout: 180000 }, async (t) => {
