@@ -1528,8 +1528,8 @@ sprint. A worker is an ordinary chat: you can open it, type in it and stop it.
   are refused at once (nobody sees its window). The lines P9 writes itself about a worker (its end, a failure, what it waits
   on) go to the lane whether or not the turn that started the worker is still running; what a worker sends itself keeps the
   check of its own call. A new worker's goal goes when its brief's turn ends, also after the turn that opened it ended, but
-  not with the agent lock on, once Prime is archived, its mode is narrower than at the start or it was stopped since: Prime
-  is told why instead. A tool of the lane's that asks you first (`run_script` and
+  not with the agent lock on, once Prime is archived, its mode is narrower than at the start or it was stopped, just before or since: Prime
+  is told why instead. One exception: a goal held over a usage limit goes when the worker resumes, without this check. A tool of the lane's that asks you first (`run_script` and
   the like) asks in Prime's chat; with Prime stopped it is refused (`prime-stopped`), never
   run unasked. Bypass skips chat-mode approvals. Separate owner approvals still apply.
 - **The worker cap.** One chat may have at most 20 workers running at
