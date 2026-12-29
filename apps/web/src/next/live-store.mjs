@@ -521,8 +521,8 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
   // One way a chat is opened, by a click, at startup or when the open one is deleted: shown, then its events read.
   // Picked for you: the chat last written in that is not archived, else any; a pin does not open it first.
   const pick = () => { const o = order().sort((a, b) => saidAt(b) - saidAt(a)); return o.find(s => !s.archived)?.id ?? o[0]?.id ?? null; };
-  // A phone's page opened anew goes back to the chat the saved list names as open, unless it was archived or
-  // deleted since. The page cannot tell a phone that dropped it from a user who closed it.
+  // A phone's page opened anew goes back to the chat the saved list names as open, else stays on the one it showed first from
+  // that list, unless it was archived or deleted since. The page cannot tell a phone that dropped it from a user who closed it.
   let reopened = null;
   const stillOpen = () => order().find(s => s.id === reopened && !s.archived)?.id ?? null;
   // emit may open a linked chat instead (want); then that one's history is read, not this one's.
@@ -1283,9 +1283,6 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
   const catchUp = () => catching ||= (async () => {
     if (await readNow() && !stopped) { reached(); waiting(8); card.refresh(); loadProjects(); readArchived(); show(chats.has(active) ? active : shownChat.typed ? null : pick()); }
   })().finally(() => { catching = null; });
-  // The saved list's chat with its message box, or a field in its thread (a question's), in use is a chat you chose: the fresh
-  // list opens no other. A tap counts too: on an iPhone a button takes no focus.
-  const inBox = e => { if (e.target?.closest?.('[data-slot="chat-dock"], [data-thread-chat] :is(input, textarea)')) userPicked = true; };
   const run = async () => {
     // Hydrate phone cache immediately so reopening on a slow cellular link paints in milliseconds while fresh data syncs.
     if (isRemotePhone()) {
@@ -1301,15 +1298,13 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
           chats.set(c.id, s);
         }
         cachedConvs = cached.conversations; savedList = true;
-        for (const on of ['focusin', 'pointerdown']) globalThis.document?.addEventListener(on, inBox);
-        reopened = cached.active ?? null; active = stillOpen() ?? pick();
+        reopened = cached.active ?? null; reopened = active = stillOpen() ?? pick();
         emit();
         load(chats.get(active), null, [], true); // beside the list, so its newest messages do not wait for it
       }
       loadProjects(); loadAgents(); loadProfiles();
     }
     while (!(await readNow())) await retry();
-    for (const on of ['focusin', 'pointerdown']) globalThis.document?.removeEventListener(on, inBox);
     if (stopped) return;
     reached(); if (!ready) setTimeout(drainAll); ready = true;
     if (!isRemotePhone()) { loadProjects(); loadAgents(); loadProfiles(); }

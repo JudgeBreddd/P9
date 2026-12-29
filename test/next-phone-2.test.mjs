@@ -431,8 +431,8 @@ test('a touch phone\'s /next Chats drawer at 390 shows each row\'s ⋯ button be
   assert.deepEqual(errors, []);
 });
 
-// A phone opened again shows its saved list first, on the chat that was open, and stays there, with the words in its box, when
-// another chat was written in since. Once that chat is archived it opens the one last written in.
+// A phone opened again shows its saved list first and stays on the chat shown, with the words in its box, when another chat was
+// written in since (here the list names no open chat). Once that chat is archived it opens the one last written in.
 test('a phone\'s /next reopens on the chat that was open, in use or only read, when the fresh list has a newer one, and opens the newer one once it was archived', { timeout: 120000 }, async (t) => {
   const { server, page, errors, chat } = await phoneWithChat(t, 'next-saved-list');
   // Its question has a field in the thread, saved with the list once the page has read it.
@@ -442,7 +442,7 @@ test('a phone\'s /next reopens on the chat that was open, in use or only read, w
   await page.waitForFunction((id) => JSON.stringify(JSON.parse(localStorage.getItem('p9-phone-cache-v1') ?? '{}').tails?.[id] ?? '').includes('Name it'), chat, { timeout: 20000 });
   const newer = (await server.desk('/chat', 'POST', { provider: 'claude' })).body.conversation;
   assert.equal((await server.desk('/chat/' + newer + '/prompt', 'POST', { text: 'written at the desk since' })).status, 202);
-  const saved = await page.evaluate((chat) => { const c = JSON.parse(localStorage.getItem('p9-phone-cache-v1')); c.active = chat; c.conversations = c.conversations.filter((x) => x.id === chat); return JSON.stringify(c); }, chat);
+  const saved = await page.evaluate((chat) => { const c = JSON.parse(localStorage.getItem('p9-phone-cache-v1')); c.active = null; c.conversations = c.conversations.filter((x) => x.id === chat); return JSON.stringify(c); }, chat);
   await page.addInitScript((saved) => { if (location.pathname.startsWith('/next')) localStorage.setItem('p9-phone-cache-v1', saved); }, saved);
   const box = page.locator('[data-slot="chat-dock"] textarea[aria-label="Message composer"]');
   const open = (id) => page.locator(`[data-thread-chat="${id}"]`), field = open(chat).locator('input:visible, textarea:visible').first();
