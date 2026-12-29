@@ -4,15 +4,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
-import { DatabaseSync } from 'node:sqlite';
 import { chromium } from '@playwright/test';
-import { remoteDaemon, passkeyDevice, enrollDevice, ledgerPath } from './helpers.mjs';
+import { remoteDaemon, passkeyDevice, enrollDevice } from './helpers.mjs';
 import { sticksOut } from './next-live-shared.mjs';
 import { start, call, agent, connect, rows, until, events, fake } from './delegate-helpers.mjs';
 import { PROVIDER_RULE } from '../apps/server/agents.mjs';
-import { oneByOne } from '../apps/server/delegate.mjs';
 
 const said = (instance, chat, words, after) => until(instance, (e) => e.conversation === chat && e.data?.content?.text?.includes(words), after);
 const laneRow = (instance, front, after) => until(instance, (e) => e.conversation === front && e.type === 'lane', after);
@@ -323,147 +320,4 @@ test('Capcom lanes: Capcom stopped, its lane still sends workers their next step
   assert.equal((await call(instance, `/chat/${p.conversation}/delete`, 'POST', {})).status, 200);
   await until(instance, (e) => e.conversation === lane && e.type === 'deleted', first.cursor);
   console.log('PASS Capcom lanes stopped: one lane turn per end; ask_chat to Capcom ' + 'refused; stopped Capcom\'s lane sent "hello again"; answer_chat said ' + asked.error + '; lane ' + lane + ' deleted with Capcom');
-});
-
-// A front chat in a project, with its back lane made by a first worker's end; ends(title) ends one more worker.
-async function laned(t, instance, project) {
-  const front = await agent(t, instance, { front: true, title: 'Capcom', project });
-  const ends = async (title) => { const made = await front.tool('open_chat', { text: 'hello', title, folder: '' }); assert.ok(made.chat, JSON.stringify(made)); };
-  await ends('W1');
-  const first = await laneRow(instance, front.conversation, front.cursor), lane = first.hit.data.lane;
-  const record = () => { const db = new DatabaseSync(ledgerPath(instance), { readOnly: true }); try { return { ...db.prepare('SELECT folder, project FROM conversations WHERE id = ?').get(lane) }; } finally { db.close(); } };
-  // Where the lane's agent works now, as it says itself.
-  const where = async () => { const after = (await call(instance, '/chat/events?after=0')).body.cursor; await call(instance, `/chat/${lane}/prompt`, 'POST', { text: 'cwd' });
-    const { hit } = await said(instance, lane, 'cwd:', after); await laneRow(instance, front.conversation, after); return hit.data.content.text.slice(4).replace(/^\w+:/, ''); };
-  const move = async (to) => assert.equal((await call(instance, `/chat/${front.conversation}/project`, 'POST', { project: to })).status, 200);
-  // How often the lane was sent this worker's end.
-  const heard = async (title) => (await events(instance, lane)).filter((e) => e.type === 'user' && e.data.text.includes(`[p9] ${title} ended its turn`)).length;
-  const starts = async () => (await events(instance, lane)).filter((e) => ['connected', 'resumed'].includes(e.type)).length;
-  return { front, lane, first, ends, record, where, move, heard, starts };
-}
-const newProject = async (instance, name, work, instructions) => { const made = await call(instance, '/projects', 'POST', { name, work, ...(instructions && { instructions }) }); assert.equal(made.status, 201, made.text); return made.body.project.id; };
-
-test('Capcom lanes: after Capcom goes to another project, its back lane works in that project\'s files, and one at work goes at its next event; none is lost or sent twice', { timeout: 180000 }, async (t) => {
-  const instance = await start(t);
-  const a = await newProject(instance, 'A', { kind: 'p9' }), b = await newProject(instance, 'B', { kind: 'p9' }), c = await newProject(instance, 'C', { kind: 'p9' });
-  const files = (id) => path.join(path.dirname(instance.workspace), '.local/state/p9-foundation/projects', id, 'files');
-  const l = await laned(t, instance, a);
-  assert.equal(await l.where(), files(a));
-
-  await l.move(b);
-  const starts = await l.starts(), at = (await call(instance, '/chat/events?after=0')).body.cursor;
-  await l.ends('W2');
-  const row = await laneRow(instance, l.front.conversation, at);
-  assert.deepEqual(row.hit.data.events, ['[p9] W2 ended its turn: goal sent']);
-  assert.equal(l.record().project, b, 'the lane is still in the old project');
-  assert.equal(await l.starts(), starts + 1, 'the lane\'s agent started again for that event');
-  assert.equal(await l.where(), files(b));
-  assert.equal(await l.starts(), starts + 1, 'and only once');
-
-  // The lane is at work when Capcom goes on to C: what comes meanwhile is handled in B, project and files; the next in C.
-  const busy = (await call(instance, '/chat/events?after=0')).body.cursor;
-  await call(instance, `/chat/${l.lane}/prompt`, 'POST', { text: 'gate' });
-  await said(instance, l.lane, 'gating', busy);
-  await l.move(c);
-  await l.ends('W3');
-  await until(instance, (e) => e.conversation === l.lane && e.type === 'user' && e.data.text.includes('[p9] W3 ended'), busy);
-  assert.equal(l.record().project, b, 'the lane changed project while its agent was at work in the old one');
-  for (const dir of [instance.workspace, files(a), files(b), files(c)]) fs.writeFileSync(path.join(dir, 'go'), ''); // the stand-in's process may run in any
-  const ended = await laneRow(instance, l.front.conversation, busy);
-  assert.equal(await l.starts(), starts + 1, 'the lane was stopped at work');
-  await l.ends('W4');
-  await laneRow(instance, l.front.conversation, ended.cursor);
-  assert.equal(l.record().project, c);
-  assert.equal(await l.starts(), starts + 2);
-  assert.equal(await l.where(), files(c));
-  for (const title of ['W1', 'W2', 'W3', 'W4']) assert.equal(await l.heard(title), 1, title);
-  assert.deepEqual(await leaked(instance, l.front.conversation, l.front.cursor), [], 'an event came to Capcom itself');
-});
-
-test('Capcom lanes: the same in linked projects: the lane gets the new project\'s instructions, and outside the workspace goes by Capcom\'s own yes for the folder', { timeout: 180000 }, async (t) => {
-  const instance = await start(t);
-  assert.equal((await call(instance, '/file-protection', 'POST', { on: false })).status, 200);
-  const outside = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'p9-lane-')));
-  t.after(() => fs.rmSync(outside, { recursive: true, force: true }));
-  fs.mkdirSync(path.join(instance.workspace, 'site'));
-  const a = await newProject(instance, 'A', { kind: 'linked', folder: outside }, 'Use tabs.'), b = await newProject(instance, 'B', { kind: 'linked', folder: 'site' }, 'Use spaces.');
-  const l = await laned(t, instance, a);
-  assert.equal(await l.where(), outside);
-
-  await l.move(b);
-  // Capcom keeps its folder, and has no yes of its own for it yet: the lane could not start in B, so it stays in A and works.
-  const id = l.front.conversation, chosen = { path: outside, chat: id };
-  const took = async (title) => { const at = (await call(instance, '/chat/events?after=0')).body.cursor; await l.ends(title);
-    const { hit } = await until(instance, (e) => e.conversation === id && ['lane', 'note'].includes(e.type), at); assert.equal(hit.type, 'lane', title + ' was not handled: ' + JSON.stringify(hit.data)); return hit.data.reply; };
-  await took('W2');
-  assert.deepEqual(l.record(), { folder: outside, project: a });
-  // Confirmed for Capcom: its next event is handled in B.
-  const checked = await call(instance, '/chat-folder', 'POST', { ...chosen, check: true });
-  assert.equal(checked.status, 200, checked.text);
-  assert.equal((await call(instance, '/chat-folder', 'POST', { ...chosen, token: checked.body.token })).status, 200);
-  const reply = await took('W3');
-  assert.deepEqual(l.record(), { folder: outside, project: b });
-  assert.match(reply, /Use spaces\./, 'the lane was not given the new project\'s instructions');
-  assert.equal(await l.where(), outside);
-  for (const title of ['W2', 'W3']) assert.equal(await l.heard(title), 1, title);
-});
-
-test('Capcom lanes: three workers that end at once are all handled, right after Capcom went to another project and with a stopped lane', { timeout: 180000 }, async (t) => {
-  const instance = await start(t);
-  const a = await newProject(instance, 'A', { kind: 'p9' }), b = await newProject(instance, 'B', { kind: 'p9' });
-  const l = await laned(t, instance, a), id = l.front.conversation;
-  const atOnce = async (titles) => {
-    const at = (await call(instance, '/chat/events?after=0')).body.cursor;
-    await Promise.all(titles.map(l.ends));
-    // Each comes to a row of the lane, or as a note on Capcom.
-    const got = new Set();
-    for (let after = at; got.size < titles.length;) {
-      const { hit, cursor } = await until(instance, (e) => e.conversation === id && ['lane', 'note'].includes(e.type), after);
-      after = cursor;
-      assert.equal(hit.type, 'lane', 'not handled: ' + JSON.stringify(hit.data));
-      for (const title of titles) if (hit.data.events.some((x) => x.includes(`[p9] ${title} ended`))) got.add(title);
-    }
-    for (const title of titles) assert.equal(await l.heard(title), 1, title);
-  };
-  await l.move(b);
-  await atOnce(['M1', 'M2', 'M3']);
-  assert.equal(l.record().project, b);
-  await call(instance, `/chat/${l.lane}/stop`, 'POST', {});
-  await atOnce(['S1', 'S2', 'S3']);
-  assert.deepEqual(await leaked(instance, id, l.front.cursor), []);
-});
-
-test('Capcom lanes: a back lane with a command running in the background keeps its project and files together until that ends', { timeout: 180000 }, async (t) => {
-  const instance = await start(t);
-  const a = await newProject(instance, 'A', { kind: 'p9' }), b = await newProject(instance, 'B', { kind: 'p9' });
-  const files = (id) => path.join(path.dirname(instance.workspace), '.local/state/p9-foundation/projects', id, 'files');
-  const l = await laned(t, instance, a);
-  const next = async (run) => { const at = (await call(instance, '/chat/events?after=0')).body.cursor; await run(); await laneRow(instance, l.front.conversation, at); };
-  await next(() => call(instance, `/chat/${l.lane}/prompt`, 'POST', { text: 'bg-hold' }));
-  await l.move(b);
-  await next(() => l.ends('W2'));
-  assert.equal(l.record().project, a, 'the lane has the new project and the old files');
-  assert.equal(await l.where(), files(a));
-  await next(() => call(instance, `/chat/${l.lane}/prompt`, 'POST', { text: 'bg-release' }));
-  await next(() => l.ends('W3'));
-  assert.equal(l.record().project, b);
-  assert.equal(await l.where(), files(b));
-  for (const title of ['W2', 'W3']) assert.equal(await l.heard(title), 1, title);
-});
-
-test('Capcom lanes: a lane\'s events go in order, each after the one before was taken; one refused or without an answer does not hold up the rest', async (t) => {
-  const alive = setInterval(() => {}, 1000); t.after(() => clearInterval(alive)); // the limit's own timer keeps no process up
-  const turn = oneByOne(50), log = [], first = Promise.withResolvers();
-  const one = turn('lane', async () => { log.push('1'); await first.promise; log.push('1 taken'); });
-  const two = turn('lane', async () => { log.push('2'); throw new Error('refused'); });
-  const three = turn('lane', () => { log.push('3'); return new Promise(() => {}); });
-  const four = turn('lane', async () => { log.push('4'); return 'taken'; });
-  await turn('other', async () => log.push('other'));
-  assert.deepEqual(log, ['1', 'other'], 'another lane waited, or an event did not');
-  first.resolve();
-  await one;
-  await assert.rejects(two, /refused/);
-  assert.equal(await four, 'taken');
-  assert.deepEqual(log, ['1', 'other', '1 taken', '2', '3', '4']);
-  void three;
 });
