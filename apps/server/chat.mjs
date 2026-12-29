@@ -6042,7 +6042,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
         }
       };
       let events = await news();
-      if (!events.length && waitMs) {
+      if (!events.length && waitMs && !closing) { // closing: nothing wakes a wait begun after shutdown() woke them all
         await new Promise((resolve) => {
           const done = () => { listeners.delete(done); clearTimeout(timer); resolve(); };
           const timer = setTimeout(done, Math.min(waitMs, 8000));

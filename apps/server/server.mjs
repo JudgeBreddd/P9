@@ -968,6 +968,8 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
     // so a screen whose feed now names another knows P9 restarted. health: every reading that went wrong or came back,
     // by name, for /next to say each once (memory-guard.mjs health()).
     const health = { ...memory.health(), ...mcp.jobs.notices() };
+    // Its connection ends with a closing answer: kept, the screen would ask again on it, round and round, and hold the stop.
+    if (read.closing) c.header('connection', 'close');
     return reply(c, read.status === 200 ? { ...read, boot: boot.started, fleet: fleetTurn, github: github.changes(), ...(memory.state() && { memory: memory.state() }), ...(Object.keys(health).length && { health }) } : read); });
   // The slice's memory now and its last 24 h, a reading a minute (memory-guard.mjs), for p9 doctor and a report.
   api.get('/memory', (c) => c.json({ state: memory.state(), history: memory.history() }));
