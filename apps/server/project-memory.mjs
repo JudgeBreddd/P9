@@ -260,9 +260,9 @@ export function createProjectMemory({ db, now = Date.now }) {
     return marks.find((r) => r.chat === chat) ?? marks.find((r) => before.includes(r.chat)) ?? null;
   };
 
-  // Whether a chat's line that the user's change replaced stays so with these words: not once the user said them after it,
-  // nor when they are other words the user said.
-  const stays = (old, words, from) => { const heard = bare(words) ? null : sourceOf(words, null, from); return !heard || (heard.at <= old.at && old.words.split('\n').some((w) => keyOf(w) === keyOf(words))); };
+  // Whether a chat's line that the user's change replaced stays so with these words: only the same ones, and not once the user
+  // said them after it.
+  const stays = (old, words, from) => old.words.split('\n').some((w) => keyOf(w) === keyOf(words)) && (bare(words) || !(sourceOf(words, null, from)?.at > old.at));
 
   const edits = () => new Map(db.prepare('SELECT * FROM learned_kept').all().map((r) => [r.key, r]));
   const rules = () => rulesFrom(db.prepare("SELECT key, topic, words, project, chat, said, mark, state, seeded FROM project_memory WHERE kind = 'habit' AND checked = 1 AND (state = 'dropped' OR (state = 'live' AND picked = 0))").all(), edits());
@@ -373,8 +373,8 @@ export function createProjectMemory({ db, now = Date.now }) {
     move: (chat, project) => whole('memory_move', () => {
       const removed = db.prepare(`SELECT id, words, at FROM project_memory AS l WHERE chat = ? AND project IS NOT ? AND state = 'replaced' AND EXISTS (SELECT 1 FROM project_memory AS r
         WHERE r.chat IS NULL AND r.mark = 'removed' AND r.project IS l.project AND r.kind = l.kind AND r.said = l.at AND l.key IN (r.key, substr(r.key, 1, length(r.key) - 37)))`).all(chat, project), from = removed.length ? sources(chat) : [];
-      for (const r of removed) if (stays(r, r.words, from)) db.prepare("UPDATE project_memory SET state = 'gone', mark = 'removed' WHERE id = ?").run(r.id);
       const rows = db.prepare("SELECT project, key, kind FROM project_memory WHERE chat = ? AND state != 'gone' AND project IS NOT ?").all(chat, project);
+      for (const r of removed) if (stays(r, r.words, from)) db.prepare("UPDATE project_memory SET state = 'gone', mark = 'removed' WHERE id = ?").run(r.id);
       db.prepare("UPDATE project_memory SET project = ? WHERE chat = ? AND state != 'gone'").run(project, chat);
       for (const r of rows) if (r.kind !== 'habit') { settle(r.project, r.key); settle(project, r.key); }
       for (const r of rows) if (r.kind === 'idea' && !hasIdea(r.project, r.key, "AND state = 'live'")) sentTo(r.project, r.key, project, r.key);
