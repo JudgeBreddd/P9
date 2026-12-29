@@ -1342,6 +1342,21 @@ sprint. A worker is an ordinary chat: you can open it, type in it and stop it.
   free. A Stop, a `stop_chat`, an archive, any new message, another agent or a closed sprint ends the wait. The time comes from
   the agent's own words or the plan's reading, so a wrong one can only send that message early or late: at most 3 repeats
   after another limit, nothing more than 7 days ahead, and nothing over a day late (P9 was off).
+- **Idle chats kept warm or compacted.** P9 sends these to a running, idle Claude chat by itself, with nobody there. With "Keep long
+  chats warm while they wait on you" on (the default, while Asks are on), a long chat waiting on an Ask gets a tiny message
+  about once an hour, for up to 8 hours. With the user's "Compact long idle chats" on (`POST /idle-compact`, off by default) any
+  Claude chat of 150,000 tokens or more gets up to three of those and then the agent's own `/compact`, or the `/compact` alone
+  when another chat started it, if Claude Code's own transcript shows the chat's cache lasts an hour (P9 reads the end of that
+  file). That shortens what the agent remembers and can't be undone; the chat's history in P9 stays whole.
+  No tool turns either on or changes their limits. The message is marked as P9's and says it is no answer or approval. During
+  either one a permission request is refused and a P9 tool does nothing, and a tool call the agent starts cancels it and ends
+  both until the chat's next message; the call may have run before the cancel reached it. P9 starts no agent for this and sends
+  nothing while the agent lock is on, to a chat that is working, waiting on an approval or question, or has a message,
+  background task or subagent, to one archived or in a paused or closed sprint, one with a goal or a provider profile, at a plan
+  limit, or once the hour is over. A command the agent left running also holds the compaction, where P9 can see it (a chat with
+  its own scope). A message sent during a compaction waits in P9's queue, kept through a restart, and goes at its end. The
+  Claude adapter's own idle compaction (at 54 minutes, over 200,000 tokens, shown by no P9 setting) is always turned off, so
+  with the setting off no idle chat is compacted, however long.
 - **The agent lock.** `open_chat`, `send_chat`, `save_reply`, `set_rules`, `sprint_setup_save`, `archive_chat`, `compact_chat`, `rename_chat`, `answer_chat`, `schedule_prompt`, `schedule_macro`, `pause_schedule`, `remove_schedule` and `withdraw_ask` on another chat's Ask are refused while it
   is on, as are `ready`, `verdict` and `close_sprint`. Reading (`list_chats`, `list_providers`, `plan_usage`, `sprint_scripts`, `sprint_status`, `sprint_setup`, `read_chat`, `wait_chat`) and `stop_chat` still work: a locked
   agent may always stop work it started. A close under the lock stops and archives nothing.
