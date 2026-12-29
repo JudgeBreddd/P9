@@ -1993,8 +1993,7 @@ before P9 (§ Earlier chats, "Learning from them"). It needs the notes
   the topic takes only the newer one off the list. The mark knows a moved idea by its topic, and by its first and its latest words in the notes. Four
   limits: a fork of a fork can bring the idea back once the chat in the middle is deleted; so can a chat whose old project was
   deleted, under another topic, as the words went with the project; an idea an agent had put in its own words, moved unedited to a project deleted
-  since, can come back once its chat quotes those words from you; and what an agent writes under the moved idea's topic stays hidden, even in quite other words, in a chat
-  that had a line on that topic or a fork of one. Typing an idea that is already listed under another topic is such a move too, to a topic of its own in the same project.
+  since, can come back once its chat quotes those words from you; and what an agent writes in a fork under the moved idea's topic stays hidden, even in quite other words.
 - **How long it lives.** Deleting an idea, or its project, deletes its list of chats. A deleted chat stays on that list, shown as "A deleted chat" without a link; P9 keeps the title
   it had when the idea was last sent to it.
   A deleted chat's lines stay on the page, without a link. Deleting a project deletes its decisions, ideas, page and
