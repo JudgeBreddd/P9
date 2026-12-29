@@ -7,7 +7,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';
-import { root } from './helpers.mjs';
+import { lineList, lowerEntry, matchingLines, root } from './helpers.mjs';
 
 const ALLOW = {
   // Claude-only: profiles run on Claude, its compact window, raw SDK messages, the handoff to Remote Control, its live
@@ -47,9 +47,9 @@ export function literalProblems(counts, allow = ALLOW, lines = () => []) {
   const problems = [], here = 'test/agent-literals.test.mjs';
   for (const file of new Set([...Object.keys(counts), ...Object.keys(allow)])) {
     const n = counts[file] ?? 0, kept = allow[file] ?? 0;
-    if (n > kept) problems.push(`${file}: ${n} 'claude'/'codex' strings, ${kept} allowed: read the agent from apps/server/agents.mjs. Strings on line ${lines(file).join(', ')}\n`
-      + `  Truly that one agent's own behaviour? In ${here}, with a comment saying why: '${file}': ${n},`);
-    else if (n < kept) problems.push(`${file}: ${n} 'claude'/'codex' strings, ${kept} allowed: lower its number\n  In ${here}: ${n ? `'${file}': ${n},` : `delete '${file}': ${kept},`}`);
+    if (n > kept) problems.push(`${file}: ${n} 'claude'/'codex' strings, ${kept} allowed: read the agent from apps/server/agents.mjs. Strings on line ${lineList(lines(file))}\n`
+      + `  Truly that one agent's own behaviour? Have a person review it, then in ${here}, with a comment saying why: '${file}': ${n},`);
+    else if (n < kept) problems.push(`${file}: ${n} 'claude'/'codex' strings, ${kept} allowed: lower its number\n  In ${here}: ${lowerEntry(file, n, kept)}`);
   }
   return problems;
 }
@@ -59,7 +59,7 @@ test('CAT-1j: no new claude or codex string outside the agent catalog', () => {
   const files = ['apps', 'packages', 'scripts'].flatMap((top) => readdirSync(path.join(root, top), { recursive: true, withFileTypes: true })
     .filter((d) => d.isFile()).map((d) => path.relative(root, path.join(d.parentPath, d.name)).split(path.sep).join('/')));
   const text = (f) => readFileSync(path.join(root, f), 'utf8');
-  const problems = literalProblems(literalCounts(files, text), ALLOW, (f) => text(f).split('\n').flatMap((line, i) => (line.match(LITERAL) ? [i + 1] : [])));
+  const problems = literalProblems(literalCounts(files, text), ALLOW, (f) => matchingLines(text(f), LITERAL));
   assert.ok(!problems.length, problems.join('\n'));
   console.log('PASS CAT-1j literals: every claude/codex string outside agents.mjs is on the allow-list, at its count');
 });
@@ -71,7 +71,7 @@ test('CAT-1j: the check catches a new string in any quote, in a new file or an a
   assert.deepEqual(counts, { 'apps/server/new.mjs': 1, 'apps/web/src/a.ts': 2 }, 'longer names, bare words, the catalog, built and installed files are not counted');
   const problems = literalProblems(counts, { 'apps/web/src/a.ts': 1, 'apps/server/gone.mjs': 2 }, () => [1]);
   assert.equal(problems.length, 3);
-  assert.match(problems[0], /^apps\/server\/new\.mjs: 1 .* 0 allowed: read the agent.* Strings on line 1\n.*test\/agent-literals\.test\.mjs.*: 'apps\/server\/new\.mjs': 1,$/);
+  assert.match(problems[0], /^apps\/server\/new\.mjs: 1 .* 0 allowed: read the agent.* Strings on line 1\n.*Have a person review it, then in test\/agent-literals\.test\.mjs.*: 'apps\/server\/new\.mjs': 1,$/);
   assert.match(problems[1], /^apps\/web\/src\/a\.ts: 2 .* 1 allowed: read the agent/);
   assert.match(problems[2], /^apps\/server\/gone\.mjs: 0 .* 2 allowed: lower its number\n  In .*: delete 'apps\/server\/gone\.mjs': 2,$/);
   console.log('PASS CAT-1j literals check: a new string in a new or allowed file is refused, a removed one asks for a lower number');

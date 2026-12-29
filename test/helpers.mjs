@@ -367,3 +367,9 @@ export async function inView(page, at) {
     assert.ok(Date.now() < end, `off screen: ${at} ${JSON.stringify(b)}`);
   }
 }
+
+// For the checks that hold a count per file (agent-literals, model-literals, comment-history): the entry to write or
+// delete when a file's count went down, and the lines to look at when it went up.
+export const lowerEntry = (file, n, kept) => (n ? `'${file}': ${n},` : `delete '${file}': ${kept},`);
+export const lineList = (lines) => (lines.length > 20 ? `${lines.slice(0, 5).join(', ')} and ${lines.length - 5} more: look at the lines your own diff adds` : lines.join(', '));
+export const matchingLines = (text, pattern) => text.split('\n').flatMap((line, i) => (line.match(pattern) ? [i + 1] : []));

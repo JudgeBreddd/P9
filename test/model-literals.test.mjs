@@ -9,7 +9,7 @@ import assert from 'node:assert/strict';
 import { readdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import ts from 'typescript';
-import { root } from './helpers.mjs';
+import { lineList, lowerEntry, matchingLines, root } from './helpers.mjs';
 
 const ALLOW = {
   // App: the price table (one row per model id), the new-session menu's and the model picker's sample models, and the
@@ -82,9 +82,9 @@ export function modelProblems(counts, allow = ALLOW, lines = () => []) {
   const problems = [];
   for (const file of new Set([...Object.keys(counts), ...Object.keys(allow)])) {
     const n = counts[file] ?? 0, kept = allow[file] ?? 0;
-    if (n > kept) problems.push(`${file}: ${n} model names, ${kept} allowed: read the model from apps/server/agents.mjs or the fixture. Names on line ${lines(file).join(', ')}\n`
-      + `  Not a model, such as a poem? In ${SELF}, with a comment saying so: '${file}': ${n},`);
-    else if (n < kept) problems.push(`${file}: ${n} model names, ${kept} allowed: lower its number\n  In ${SELF}: ${n ? `'${file}': ${n},` : `delete '${file}': ${kept},`}`);
+    if (n > kept) problems.push(`${file}: ${n} model names, ${kept} allowed: read the model from apps/server/agents.mjs or the fixture. Names on line ${lineList(lines(file))}\n`
+      + `  Not a model, such as a poem? Have a person review it, then in ${SELF}, with a comment saying so: '${file}': ${n},`);
+    else if (n < kept) problems.push(`${file}: ${n} model names, ${kept} allowed: lower its number\n  In ${SELF}: ${lowerEntry(file, n, kept)}`);
   }
   return problems;
 }
@@ -94,7 +94,7 @@ test('R8: no new model name outside the agent catalog, in the app or its tests',
   const files = ['apps', 'packages', 'scripts', 'test'].flatMap((top) => readdirSync(path.join(root, top), { recursive: true, withFileTypes: true })
     .filter((d) => d.isFile()).map((d) => path.relative(root, path.join(d.parentPath, d.name)).split(path.sep).join('/')));
   const read = (f) => readFileSync(path.join(root, f), 'utf8');
-  const problems = modelProblems(modelCounts(files, read), ALLOW, (f) => read(f).split('\n').flatMap((line, i) => (line.match(NAME) ? [i + 1] : [])));
+  const problems = modelProblems(modelCounts(files, read), ALLOW, (f) => matchingLines(read(f), NAME));
   assert.ok(!problems.length, problems.join('\n'));
 });
 
@@ -108,7 +108,7 @@ test('R8: the check counts a model name in any quote and case, not a comment, th
   assert.deepEqual(counts, { 'apps/server/new.mjs': 3, 'test/a.test.mjs': 1, 'test/fixtures/acp/x.json': 1 });
   const problems = modelProblems(counts, { 'test/a.test.mjs': 1, 'test/fixtures/acp/x.json': 2, 'test/gone.test.mjs': 4 }, () => [1]);
   assert.equal(problems.length, 3, problems.join('\n'));
-  assert.match(problems[0], /^apps\/server\/new\.mjs: 3 .* 0 allowed: read the model.* Names on line 1\n.*test\/model-literals\.test\.mjs.*: 'apps\/server\/new\.mjs': 3,$/);
+  assert.match(problems[0], /^apps\/server\/new\.mjs: 3 .* 0 allowed: read the model.* Names on line 1\n.*Have a person review it, then in test\/model-literals\.test\.mjs.*: 'apps\/server\/new\.mjs': 3,$/);
   assert.match(problems[1], /^test\/fixtures\/acp\/x\.json: 1 .* 2 allowed: lower its number\n  In test\/model-literals\.test\.mjs: 'test\/fixtures\/acp\/x\.json': 1,$/);
   assert.match(problems[2], /^test\/gone\.test\.mjs: 0 .* 4 allowed: lower its number\n  In .*: delete 'test\/gone\.test\.mjs': 4,$/);
 });

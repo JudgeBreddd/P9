@@ -8,7 +8,7 @@ import assert from 'node:assert/strict';
 import { readdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import ts from 'typescript';
-import { root } from './helpers.mjs';
+import { lineList, lowerEntry, root } from './helpers.mjs';
 
 // The count of history comment lines per file when this check started. Only a file with a count is listed.
 const ALLOW = {
@@ -154,8 +154,8 @@ export function historyProblems(counts, allow = ALLOW, lines = () => []) {
   for (const file of new Set([...Object.keys(counts), ...Object.keys(allow)])) {
     const n = counts[file] ?? 0, kept = allow[file] ?? 0;
     if (file in allow && !(file in counts)) problems.push(`${file}: gone from the walk\n  ${here}: delete '${file}': ${kept},`);
-    else if (n > kept) problems.push(`${file}: ${n} history comment lines, allowed ${kept}. Say what the code does and why; history goes in the commit and the PR.\n  Its history lines: ${lines(file).join(', ')}`);
-    else if (n < kept) problems.push(`${file}: now ${n}, not ${kept}\n  ${here}: ${n ? `'${file}': ${n},` : `delete '${file}': ${kept},`}`);
+    else if (n > kept) problems.push(`${file}: ${n} history comment lines, allowed ${kept}. Say what the code does and why; history goes in the commit and the PR.\n  Its history lines: ${lineList(lines(file))}`);
+    else if (n < kept) problems.push(`${file}: now ${n}, not ${kept}\n  ${here}: ${lowerEntry(file, n, kept)}`);
   }
   return problems;
 }
@@ -222,6 +222,8 @@ if (process.env.COMMENT_HISTORY_PRINT) {
     const problems = historyProblems(counts, { 'apps/server/a.mjs': 3, 'apps/server/b.mjs': 2, 'apps/server/gone.mjs': 4 }, () => [7, 9]);
     assert.equal(problems.length, 3, problems.join('\n'));
     assert.match(problems[0], /^apps\/server\/a\.mjs: 5 history comment lines, allowed 3\. Say what the code does and why; history goes in the commit and the PR\.\n  Its history lines: 7, 9$/);
+    const many = historyProblems({ 'apps/server/a.mjs': 188 }, {}, () => Array.from({ length: 188 }, (_, i) => i + 1));
+    assert.match(many[0], /Its history lines: 1, 2, 3, 4, 5 and 183 more: look at the lines your own diff adds$/);
     assert.match(problems[1], /^apps\/server\/b\.mjs: now 0, not 2\n  In ALLOW in .*: delete 'apps\/server\/b\.mjs': 2,$/);
     assert.match(problems[2], /^apps\/server\/gone\.mjs: gone from the walk\n  In ALLOW in .*: delete 'apps\/server\/gone\.mjs': 4,$/);
   });
