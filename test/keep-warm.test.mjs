@@ -449,6 +449,30 @@ test('an update: a message in flight ends first, and the plan limit is still kno
   assert.equal(one.sends(limit), 1, 'on extra usage, still');
 });
 
+test('an update that cuts a compaction: the header no longer says Compacting, and a message that waited goes once', LINUX, async (t) => {
+  const { first, swap } = await updating(t), one = await tools(t, first);
+  const [a, b] = [await one.waiting('long context', false), await one.waiting('long context', false)];
+  await call(first, '/idle-compact', 'POST', { on: true });
+  for (const c of [a, b]) {
+    fs.writeFileSync(path.join(c.folder, 'compact-slow'), '');
+    one.cache(c.conversation, [900, 0]);
+    one.db.prepare('UPDATE conversations SET parent = ? WHERE id = ?').run('00000000-0000-4000-8000-0000000000aa', c.conversation);
+    one.age(c.conversation);
+    assert.ok(await one.settle(async () => (await one.count(c.conversation, 'idle-compacting')) === 1));
+  }
+  one.db.prepare('UPDATE conversations SET parent = NULL WHERE id = ?').run(b.conversation); // no such chat: its message would be refused
+  assert.equal((await call(first, `/chat/${b.conversation}/prompt`, 'POST', { text: 'first' })).status, 202);
+  const second = await swap(() => { for (const c of [a, b]) for (const name of ['compact-fail', 'go']) fs.writeFileSync(path.join(c.folder, name), ''); });
+  const all = await events(second, a.conversation), s = { id: a.conversation, agent: 'claude', state: 'running', events: [], held: [] };
+  for (const e of all) applyEvent(s, e);
+  assert.ok(!all.some((e) => e.type === 'stopped'), 'the update kept its agent');
+  assert.deepEqual([s.compacting, ...['idle-compacting', 'idle-compact'].map((type) => all.filter((e) => e.type === type).map((e) => e.data))], [false, [{}], [{ off: 'failed' }]], 'ended, and not tried again');
+  assert.ok(!s.events.some((e) => /^Compacted/.test(e.text ?? '')), 'and no line');
+  assert.ok(await one.settle(async () => (await saidIn(second, b.conversation)).length === 1), 'the message that waited');
+  await pause(1500);
+  assert.deepEqual(await saidIn(second, b.conversation), ['first'], 'once');
+});
+
 test('an update in the middle of it: the next P9 goes on with the count, then compacts', LINUX, async (t) => {
   const { first, swap } = await updating(t);
   const one = await tools(t, first), a = await one.waiting('long context', false), id = a.conversation;

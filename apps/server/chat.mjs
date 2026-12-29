@@ -5761,7 +5761,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
         } finally {
           clearTimeout(timer);
           // Written before what waited goes, so it belongs to this idle spell.
-          if (compact && row(id) && (warm.compacted || !closing)) emit(id, 'idle-compact', warm.compacted ? { from, ...(warm.to > 0 && { to: warm.to }) } : { off: 'failed' });
+          if (compact && row(id)) emit(id, 'idle-compact', warm.compacted ? { from, ...(warm.to > 0 && { to: warm.to }) } : { off: 'failed' });
           session.warm = null;
           if (compact) drain(id, session);
         }
