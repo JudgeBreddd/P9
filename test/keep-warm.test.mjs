@@ -308,9 +308,11 @@ test('in the daemon, compacting on: a worker is compacted at once, its starter i
   const { folder } = await waiting('long context', false), lead = { ...await agent(t, instance, { mode: 'Auto' }), folder };
   await call(instance, '/idle-compact', 'POST', { on: true });
   const worker = async (key) => { const made = await lead.tool('open_chat', { text: 'cwd', key }), { chat } = made; assert.ok(chat, JSON.stringify(made)); await until(instance, (e) => e.conversation === chat && e.type === 'turn-end'); await prompt(chat, 'long context', 'long'); await settle(async () => (await count(chat, 'turn-end')) === 2); await pause(500); return chat; };
-  const file = (name) => path.join(lead.folder, name), told = async () => (await events(instance, lead.conversation)).length;
+  const file = (name) => path.join(lead.folder, name), told = async () => (await events(instance, lead.conversation)).map((e) => e.type + ' ' + JSON.stringify(e.data).slice(0, 200));
+  // What the starter hears of the worker's own turns can come a little after them: read once nothing new has come for a second.
+  const quiet = async () => { for (let was = await told(); ;) { await pause(1000); const now = await told(); if (now.length === was.length) return now; was = now; } };
 
-  const failing = await worker('w1'), heard = await told();
+  const failing = await worker('w1'), heard = await quiet();
   fs.writeFileSync(file('compact-fail'), '');
   age(failing);
   assert.ok(await settle(async () => (await count(failing, 'idle-compact')) === 1));
@@ -318,10 +320,10 @@ test('in the daemon, compacting on: a worker is compacted at once, its starter i
   age(failing);
   await pause(1000);
   assert.equal(sends(lead, 'compact.log'), 1, 'not again');
-  assert.equal(await told(), heard, 'the chat that started it hears nothing');
+  assert.deepEqual(await told(), heard, 'the chat that started it hears nothing');
   fs.rmSync(file('compact-fail'));
 
-  const slow = await worker('w2'), hears = await told();
+  const slow = await worker('w2'), hears = await quiet();
   fs.writeFileSync(file('compact-slow'), '');
   age(slow);
   assert.ok(await settle(() => sends(lead, 'compact.log') === 2));
@@ -332,7 +334,7 @@ test('in the daemon, compacting on: a worker is compacted at once, its starter i
   const sent = await call(instance, `/chat/${slow}/prompt`, 'POST', { text: 'hello after it' });
   assert.equal(sent.status, 202, 'taken at once, not kept waiting');
   assert.equal(await count(slow, 'held'), 1, 'and shown as waiting');
-  assert.equal(await told(), hears);
+  assert.deepEqual(await told(), hears);
   fs.writeFileSync(file('go'), '');
   await until(instance, (e) => e.conversation === slow && e.data?.content?.text?.includes('echo:hello after it'));
   const all = await events(instance, slow), at = (match) => all.findIndex(match);

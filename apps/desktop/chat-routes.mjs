@@ -360,8 +360,9 @@ export const chatRoutes = (AGENT_IDS) => {
     frontReload: () => ['POST', '/front/reload', {}],
     // Suggest my next message: {} reads it, anything else saves it (the daemon checks the shape).
     nextMessage: body => !Object.keys(body).length ? ['GET', '/next-message'] : ['POST', '/next-message', body],
-    // Resume chats when usage resets: {} reads the switch, on saves it; and one chat's own buttons.
+    // Compact long idle chats: {} reads the switch, on saves it.
     idleCompact: ({ on }) => on === undefined ? ['GET', '/idle-compact'] : typeof on === 'boolean' && ['POST', '/idle-compact', { on }],
+    // Resume chats when usage resets: {} reads the switch, on saves it; and one chat's own buttons.
     limitResume: ({ on }) => on === undefined ? ['GET', '/limit-resume'] : typeof on === 'boolean' && ['POST', '/limit-resume', { on }],
     limitAct: ({ id: item, action }) => uuid(item) && ['at-reset', 'now', 'cancel'].includes(action) && ['POST', `/chat/${item}/limit`, { action }],
     idleStop: body => !Object.keys(body).length ? ['GET', '/idle-stop'] : ['POST', '/idle-stop', body],
