@@ -1480,7 +1480,8 @@ sprint. A worker is an ordinary chat: you can open it, type in it and stop it.
   workers in any project without the start question and has no sprint tools. Its workers' events (an end, a failure,
   an approval or question they wait on, a compaction, a message to it) never reach the chat you talk in: each goes to its
   back lane, a chat P9 makes for it on its first event, on its provider and folder, shown in no chat list. When Prime goes
-  to another project, the lane is in that project from its next turn on, and starts in its files if P9 keeps them. The lane's
+  to another project, the lane goes there at its next event, project and folder together, if it can start there and is at
+  rest; until then it works on in the project it has. The lane's
   tools act as that Prime chat and nothing wider: its mode, its workers, its Asks (an `ask_user` from the lane is an Ask
   on Prime's chat) and its ledger, under the same agent lock, modes and worker cap. Each lane turn's end shows on Prime's
   chat as a collapsed row (what the lane was sent and its reply); the agent is never sent it. The ledger (`ledger`, Prime

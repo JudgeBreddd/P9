@@ -3369,18 +3369,20 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
   // ponytail: in memory only. P9 restarted while one waits: Settings offers the reload again.
   let reload = null;
   const restarted = (id) => (reload?.id === id ? reload.work : undefined);
-  // A back lane goes where its front chat went: before each of its turns it gets the front chat's project, and an agent
-  // still in another folder than the lane now starts in is stopped, so this turn starts it there. Checked here and not when
-  // the front chat moves, so an event that waited for the lane's turn, and a lane being made meanwhile, follow too.
-  // True: its agent is at work in the old folder, so what comes now waits for that turn's end and is not steered into it.
+  // A back lane goes where its front chat went, at its next event: only when it can start in the front chat's project and is
+  // at rest, so its project and its agent's folder change together. Else it stays as it was, handles the event there, and
+  // this is tried again at the event after. Checked here and not when the front chat moves: a lane being made then follows too.
   async function laneFollows(id) {
     const front = ID.test(id ?? '') && row(api.laneOf(id)), lane = front && row(id);
-    if (!lane) return;
-    if (lane.project !== front.project) await projects.chats.move(id, { project: front.project });
-    const cwd = live.get(id)?.cwd, now = cwd && await startOf(row(id)).catch(() => null);
-    if (!now || now === cwd) return false;
-    if (!api.idleLive().includes(id)) return true;
-    await api.stopIdle(id, { by: 'project' });
+    if (!lane || lane.project === front.project) return;
+    const to = await startOf({ ...lane, project: front.project }).catch(() => null);
+    if (!to || row(id)?.state === 'turn') return;
+    if (live.has(id)) {
+      if (!api.idleLive().includes(id)) return;
+      if (live.get(id).cwd !== to) await api.stopIdle(id, { by: 'project' });
+      if (row(id)?.state === 'cleanup-failed') return;
+    }
+    await projects.chats.move(id, { project: front.project });
   }
   const promptHash = (text) => createHash('sha256').update(text).digest('hex').slice(0, 12);
   const frontTold = (id) => db.prepare('SELECT value FROM prefs WHERE key = ?').get('front-told:' + id)?.value;
@@ -4228,13 +4230,13 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
       if (solo && body && typeof body === 'object') solos.set(body, solo);
       await recovered;
       await live.get(id)?.warm?.done; // a message sent during the keep-warm one goes right after it
-      if (await laneFollows(id) && body && body.when === undefined) body.when = 'queue';
       // #646: a prompt that meets the idle stop waits for it, then resumes the chat, instead of being refused as stopping.
       // An idle stop that could not confirm its cleanup is tried once more on the chat's next prompt, whenever it comes, not
       // left for a Stop the user never pressed.
       if (idling.has(id)) await stops.get(id)?.catch(() => {});
       await restarted(id);
       if (idleFailed.delete(id) && row(id)?.state === 'cleanup-failed') await stopConversation(id, { quiet: true }).catch(() => {});
+      await laneFollows(id);
       const release = lifecycle.begin();
       if (!release) return refused(503, lifecycle.refusal());
       let conversation = ID.test(id) && row(id);
