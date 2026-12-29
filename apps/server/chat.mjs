@@ -4817,13 +4817,14 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
         // O275: the barrier again, for a set added during the snapshot (a lock pressed meanwhile); then admit(), with no
         // await from it to the prompt, so a toggle is either seen here or reaches the agent after the prompt.
         if (session.setWaits) await settled(session);
+        // The last wait: from here to the prompt nothing waits, so a stop or a close is either seen below or finds the prompt sent.
+        const parentRefusal = conversation.parent || far?.childOf(id) ? await parentIssue() : null;
         // A Stop while the agent the chat left wrote its handover: the message reached no agent, so it goes back to its
         // box with its notes, and the turn ends here (the chat lives on, so no exit ends Working for it).
         if (session.cut === turn && handing && waited === true && !gone()) handBack(null, 'stopped', true);
         if (session.cut === turn) return { stopReason: 'cancelled' };
         // A stop meanwhile: the message is handed back, not lost. At shutdown it is not (the restart's cut line says it).
         if (gone()) { if (closing) throw new Error('stopping'); handBack(null); }
-        const parentRefusal = conversation.parent || far?.childOf(id) ? await parentIssue() : null;
         if (parentRefusal) handBack(parentRefusal.message);
         const why = admit(session, want);
         if (why) handBack(why === 'unsettled' ? 'A setting has not answered; nothing was sent.' : locked ? 'The agent lock is not confirmed; nothing was sent.' : 'The mode changed before it went; nothing was sent.');
@@ -4847,6 +4848,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
         const onWay = repo && !command && { dir: repo.dir, said: turn }, sentTo = session.sessionId;
         if (onWay) repoTold(id, onWay); // on its way: not known until the prompt succeeded; one the user cancelled may never have been read
         flushChunks(id); leftAt = db.prepare('SELECT max(cursor) AS last FROM events WHERE conversation = ?').get(id).last;
+        session.promptSent = turn; // from here a Stop that fails leaves the turn running (cancel)
         const prompted = session.agent.prompt({ sessionId: session.sessionId, prompt: notes.length ? [{ type: 'text', text: notes.join('\n') + '\n\n' }, ...prompt] : prompt });
         if (onWay) prompted.then((r) => { if (r?.stopReason !== 'cancelled' && keptPref('repo-told:' + id)?.said === turn) repoTold(id, { ...onWay, session: sentTo }); }).catch(() => {});
         steeringReady.resolve();
@@ -4982,10 +4984,26 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
         await session.unstop;
         return { status: 200, ok: true };
       }
-      if (typeof by === 'string') cutBy(id, by);
+      // Every stop of this turn still under way or done, so one that fails takes back only its own part.
+      const turn = session.turn, stop = { now, reason, by: typeof by === 'string' ? by : null };
+      if (session.stops?.turn !== turn) session.stops = { turn, list: [], was: keptPref('cut-by:' + id) };
+      session.stops.list.push(stop);
+      if (stop.by !== null) cutBy(id, stop.by);
       if (!now) { session.halt = session.turn; for (const item of [...session.held, ...session.queued]) if (nows.delete(item.body)) markKept(id, item.id, { now: undefined }); }
       session.cut = session.turn; session.cutWhy = reason; // MC-15: a Stop while the turn's start snapshot runs sends no prompt
-      try { await session.agent.cancel({ sessionId: session.sessionId }); } catch (error) { if (!now && session.halt === session.turn) session.halt = null; throw error; } // the turn runs on: sends wait again
+      try { await session.agent.cancel({ sessionId: session.sessionId }); } catch (error) {
+        if (session.turn !== turn) throw error; // that turn is over: the next one's stops are its own
+        // The turn runs on, so sends wait again, unless another stop holds. A prompt that has not left yet stays cut: it never goes.
+        const { list, was } = session.stops;
+        list.splice(list.indexOf(stop), 1);
+        if (list.every((other) => other.now)) session.halt = null;
+        if (!list.length && session.promptSent !== turn) throw error;
+        if (!list.length) session.cut = null;
+        session.cutWhy = list.at(-1)?.reason;
+        const cutter = list.findLast((other) => other.by !== null)?.by ?? was;
+        if (cutter === null) db.prepare('DELETE FROM prefs WHERE key = ?').run('cut-by:' + id); else cutBy(id, cutter);
+        throw error;
+      }
       return { status: 200, ok: true };
     },
     // CP1: the x on a message still waiting in this turn. Gone already (sent, or handed back at the turn's end): 409.
