@@ -3,6 +3,7 @@
 // is P9 and not this device's network. A refusal shows at once.
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { registerHooks } from 'node:module';
 import { createLiveStore } from '../apps/web/src/next/live-store.mjs';
 import { createSeededFakeStore } from '../apps/web/src/next/demo-store.mjs';
 import { A, B, C, HISTORY, LIST, ev } from './next-live-shared.mjs';
@@ -11,6 +12,8 @@ import { phoneChat, phoneRequest } from '../apps/web/src/next/phone-chat.mjs';
 import { both, phoneWithChat } from './next-phone-shared.mjs';
 
 const AGAIN = 'Reconnecting…', GONE = "P9 isn't answering. Retrying…", DOWN = { status: 503, body: { error: 'daemon-unavailable' } };
+// The page's part that sends a return's line (a browser module), in its place here: the lines a test's page would send.
+registerHooks({ resolve: (name, context, next) => name === '../phone-errors' ? { url: 'data:text/javascript,export const reportReturn = (n) => globalThis.returnLines?.push(n)', shortCircuit: true } : next(name, context) });
 const settle = async () => { for (let i = 0; i < 8; i++) await new Promise(r => setImmediate(r)); };
 
 // Mocked time, moved on by the function it returns. Not node's own mock: there the store's save timer stopped firing once
@@ -32,15 +35,17 @@ function clock(put) {
 
 // A store on a page that can be hidden, on mocked time, and a P9 whose mode is 'up', 'down' (every call fails at once),
 // 'hang' (no call is answered) or an answer every call gets. saved: the phone's saved list.
-async function page(t, { mode = 'up', saved = null, act = () => undefined, over = (answer) => answer } = {}) {
+async function page(t, { mode = 'up', saved = null, left = null, act = () => undefined, over = (answer) => answer } = {}) {
   const put = (k, value) => { const had = Object.getOwnPropertyDescriptor(globalThis, k); Object.defineProperty(globalThis, k, { value, configurable: true, writable: true }); t.after(() => had ? Object.defineProperty(globalThis, k, had) : delete globalThis[k]); };
   const doc = Object.assign(new EventTarget(), { hidden: false, querySelector: s => saved !== null && s.includes('p9-remote') ? {} : null });
   put('document', doc);
   const win = new EventTarget(); for (const k of ['addEventListener', 'removeEventListener', 'dispatchEvent']) put(k, win[k].bind(win));
   const kept = new Map(saved ? [['p9-phone-cache-v1', JSON.stringify(saved)]] : []);
+  if (left) kept.set('p9-left', left);
+  put('requestAnimationFrame', fn => setTimeout(fn, 16)); const lines = []; put('returnLines', lines);
   put('localStorage', { getItem: k => kept.get(k) ?? null, setItem: (k, v) => kept.set(k, String(v)), removeItem: k => kept.delete(k) });
   const time = clock(put);
-  const p = { mode, doc, calls: [], notices: [], list: LIST.map(c => ({ ...c })), history: [...HISTORY], queued: [] };
+  const p = { mode, doc, calls: [], notices: [], lines, list: LIST.map(c => ({ ...c })), history: [...HISTORY], queued: [] };
   const waiting = new Set();
   const answer = async (action, body) => {
     p.calls.push([action, body]);
@@ -505,4 +510,31 @@ test('a phone\'s /next opens a saved list changed by hand, with a title that is 
   for (const title of ['Built', 'Proto']) assert.equal(await row(title).locator('[data-slot="thread-project"] svg.lucide-folder').count(), 1, title + ': the folder, as for any icon P9 does not know');
   await restore();
   assert.deepEqual(errors.filter((e) => !/ERR_FAILED|Failed to load/.test(e)), []);
+});
+
+// The line a return writes to P9's log (phone-return.mjs), through the store.
+const NONE = { v: 1, at: 1, active: null, conversations: [], tails: {} };
+test('reconnect: a return before the first list was read counts what was missed from the last event known, and says null with none', async (t) => {
+  for (const [name, left, missed] of [['none known', null, null], ['known before the page was closed', '1000 5', 3]]) await t.test(name, async (t) => {
+    const p = await page(t, { saved: NONE, mode: 'hang', left });
+    await p.pass(500); await p.show(false); p.lines.length = 0;
+    p.mode = 'up'; await p.show(true); await p.pass(1000);
+    assert.deepEqual(p.lines.map((l) => [l.missed, l.dropped, l.drawnMs === null]), [[missed, false, false]]);
+  });
+});
+
+test('reconnect: a chat\'s own read asked again on a return is no further try', async (t) => {
+  let hold = true;
+  const p = await page(t, { saved: NONE, act: (a, b) => hold && a === 'events' && b.only?.[0] === B ? new Promise(() => {}) : undefined });
+  await p.pass(500); p.store.selectChat(B); await p.pass(500);
+  await p.show(false); hold = false; await p.show(true); await p.pass(1000);
+  assert.deepEqual(p.lines.map((l) => [l.tries, l.missed]), [[1, 0]]);
+});
+
+test('reconnect: no return line while a linked machine\'s chat is the one drawn', async (t) => {
+  const p = await page(t, { saved: NONE }); await p.pass(500);
+  p.store.setDrawn(() => false); await p.show(false); await p.show(true); await p.pass(1000);
+  assert.deepEqual(p.lines, []);
+  p.store.setDrawn(() => true); await p.show(false); await p.show(true); await p.pass(1000);
+  assert.equal(p.lines.length, 1);
 });

@@ -491,7 +491,7 @@ test('a phone shows the front chat\'s headset on its row, its header and the but
 test('a phone\'s /next Settings switches Agent lock, File protection and Keep asking independently, rebuilds, and reports errors', { timeout: 120000 }, async (t) => {
   const { server, page, errors } = await phoneWithChat(t, 'next-phone-extras');
   // An error on the phone's /next goes to the daemon's journal as the phone page's do: structure only, never its words.
-  const report = page.waitForRequest((r) => r.url().endsWith('/phone-error') && r.method() === 'POST', { timeout: 15000 });
+  const report = page.waitForRequest((r) => r.url().endsWith('/phone-error') && r.method() === 'POST' && r.postDataJSON().kind === 'error', { timeout: 15000 });
   await page.evaluate(() => { setTimeout(() => { const e = new Error('private words'); e.name = 'NextCheck'; throw e; }); });
   const sent = await report;
   const body = sent.postDataJSON();

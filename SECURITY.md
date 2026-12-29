@@ -652,6 +652,10 @@ enrollment mutation; a missing or different Origin is 403.
   and writes each report as one JSON line. A send that gets no answer is tried again by the phone with the same stored
   report: after 2 s, doubling to once a minute, one at a time, while the phone is online. No answer leaves delivery
   unknown, so when only the answer was lost the same line can appear twice in the journal.
+  Each return to P9 on a phone goes the same way as one `P9_PHONE_RETURN` line: how long it took, in five numbers and a yes or no
+  (docs/guide.md, When coming back on a phone is slow), with no chat, device or text in it. To time it, the phone
+  stores when it left P9 and the number of the last event it had read. The daemon writes whole numbers
+  and one yes or no, drops the rest, and keeps 10 of these a minute per device.
 - **Alerts (threat model row O593).** A paired device can ask for alerts (Web Push) while P9 is closed there: it hands
   P9 the address its browser's push company gave it, and P9 sends each alert to that address.
   - **Off until you turn them on**, on each device, in its own Settings > Alerts. `GET /push`, `POST /push/save`,
@@ -2007,6 +2011,13 @@ before P9 (§ Earlier chats, "Learning from them"). It needs the notes
   the topic takes only the newer one off the list. The mark knows a moved idea by its topic, and by its first and its latest words in the notes. Three
   limits: a fork of a fork can bring the idea back once the chat in the middle is deleted; so can a chat whose old project was
   deleted, under another topic, as the words went with the project; and what an agent writes in a fork under the moved idea's topic stays hidden, even in quite other words.
+- **A decision or idea you removed.** It stays removed when a chat that noted it goes to another project, to none, or back. That chat's line stays behind, hidden:
+  its words stay in the old project as readable text in P9's database until that project is deleted; outside a project they have no end. Those of a decision go
+  sooner if the chat notes other words on the topic. Other words on the topic, yours or an agent's, go with the chat and show. Five limits: a removed line that an
+  agent words anew can show again in its new wording, and in the old one, or one you had edited away, once the agent notes that again after it; a chat that notes the
+  removed words only after the removal takes them along; so does another chat that had the same words, when an earlier version of P9 stored the removal; words said
+  again in a line the notes already had show only once that line changes; and once the old project is deleted, a removed line shows again when the agent notes it
+  again, as its words went with the project.
 - **How long it lives.** Deleting an idea, or its project, deletes its list of chats. A deleted chat stays on that list, shown as "A deleted chat" without a link; P9 keeps the title
   it had when the idea was last sent to it.
   A deleted chat's lines stay on the page, without a link. Deleting a project deletes its decisions, ideas, page and

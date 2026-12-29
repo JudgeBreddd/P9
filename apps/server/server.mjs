@@ -1923,7 +1923,7 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
       stillAuthorized();
       return reply(c, result);
     });
-    // O128 (threat model row O128): the phone's own errors, one journal line each. Before the operations ledger: a report
+    // The phone's own errors and the times of its returns to P9, one journal line each. Before the operations ledger: a report
     // is not an operation, so it takes no ledger row and spends none of the device's quota (it has its own, 10 a minute).
     remoteApp.post('/phone-error', async (c) => {
       const result = phoneErrors(c.get('device'), await c.req.text());
