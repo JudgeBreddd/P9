@@ -740,6 +740,34 @@ test('Capcom lanes: with Capcom itself stopped, a worker its lane prompted ends 
   assert.equal(seen.lane.times, 1);
 });
 
+test('Capcom lanes: a worker the back lane opens gets its /goal once after the lane\'s turn, unless Capcom\'s turn is stopped meanwhile', { timeout: 180000 }, async (t) => {
+  const o = await outlived(t), first = await o.cursor();
+  await o.open({ text: 'hello', title: 'W0' });
+  const row = await laneRow(o.instance, o.id, first), lane = row.hit.data.lane;
+  await o.prompt(lane, { text: 'mcp' });
+  const l = await connect(t, o.instance, lane, row.cursor);
+  for (const stopped of [false, true]) {
+    for (const name of ['go', 'late-go', 'late-waiting']) fs.rmSync(o.file(name), { force: true });
+    const title = stopped ? 'W2' : 'W1', at = await o.cursor();
+    await o.prompt(lane, { text: 'gate' });
+    await said(o.instance, lane, 'gating', at);
+    const made = await l.tool('open_chat', { text: 'late gate', goal: 'ship it', title, folder: '' }); assert.ok(made.chat, JSON.stringify(made));
+    for (let i = 0; !fs.existsSync(o.file('late-waiting')); i += 1) { assert.ok(i < 600, 'the worker did not start'); await pause(50); }
+    fs.writeFileSync(o.file('go'), '');
+    await o.ended(lane, at);
+    if (stopped) {
+      await o.prompt(o.id, { text: 'slow' });
+      assert.equal((await call(o.instance, `/chat/${o.id}/cancel`, 'POST', { reason: 'stop-button' })).status, 200);
+    }
+    const from = await o.letGo(), { hit } = await o.arrives(`[p9] ${title} `, from);
+    await pause(4000);
+    assert.deepEqual(await o.goals(made.chat), stopped ? [] : ['/goal ship it']);
+    assert.equal((await o.got(`[p9] ${title} `, from)).length, 1);
+    if (stopped) assert.match(linesOf(hit)[0], /its \/goal was not sent \(you were stopped/);
+    else assert.deepEqual([hit.type, linesOf(hit)], ['lane', [`[p9] ${title} ended its turn: goal sent`]]);
+  }
+});
+
 test('Capcom lanes: a worker\'s end that waits behind a lane turn is not lost when Capcom\'s turn ends first; a worker\'s own message there keeps its own check', { timeout: 180000 }, async (t) => {
   const o = await outlived(t), first = await o.cursor(), w = await o.open({ text: 'mcp', title: 'W', provider: 'codex' });
   const row = await laneRow(o.instance, o.id, first), lane = row.hit.data.lane, worker = await connect(t, o.instance, w, first);
