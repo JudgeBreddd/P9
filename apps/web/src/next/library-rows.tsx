@@ -7,6 +7,7 @@ import { Button } from "@/components/ui/button"
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog"
 import { Input } from "@/components/ui/input"
 import { LIVE, plan, seen, upper, waits, wentHow, when, wentBad, runsSay } from "../schedule-rules.mjs"
+import { ArchivedMark } from "./archived-mark"
 import { JobRuns } from "./job-runs"
 import JobForm, { type Job, type JobStore } from "./jobs"
 import { ORDER, type Macro, type MacroProject } from "./macro-form"
@@ -58,7 +59,7 @@ export type Tab = "projects" | "schedules" | "macros" | "skills" | "ideas" | "ru
 type PageTab = "decisions" | "pageIdeas" // on a project's page only
 type Kind = { kind: "project"; raw: Project } | { kind: "job"; raw: Job } | { kind: "prompt"; raw: Prompt }
   | { kind: "macro"; raw: Macro & { trusted?: boolean }; of: MacroProject; last: boolean } | { kind: "skill"; raw: Skill; of: string | null; scope: string } | { kind: "memo"; raw: Memo }
-export type Item = Kind & { key: string; name: string; where: string; project: string | null; machine: Machine; line: string; on?: boolean; bad?: string; at?: number; hay: string }
+export type Item = Kind & { key: string; name: string; where: string; project: string | null; machine: Machine; line: string; on?: boolean; bad?: string; at?: number; archived?: boolean; hay: string }
 type Got = { items?: Item[]; bad?: string }
 type Source = { key: string; what: string; machine: Machine; read: () => Promise<Got> }
 
@@ -83,6 +84,12 @@ const scheduleItems = (lib: Lib, m: Machine, jobs: Job[], prompts: Prompt[]) => 
     ...prompts.map((x) => item({ ...shared(x), bad: failed(x.last), kind: "prompt", raw: x, project: x.project, where: place(x.project) ?? "No project",
       line: [plan(x), x.by === "agent" && "set by its agent", (x.start ? "a new chat each time, from " : "to ") + (x.chat && x.chat !== x.home && !x.start ? lib.chats.find((c) => c.id === x.chat)?.title ?? "another chat" : x.title), went(x)].filter(Boolean).join(" · ") }, x.text + "\n" + x.title)),
   ].sort((a, b) => a.at! - b.at!)
+}
+
+// P9 sends nothing to an archived chat, so its prompts are marked and go last; one still switched on says so first.
+const archivedLast = (items: Item[], ids: Set<string>) => {
+  const [open, shut] = [false, true].map((is) => items.filter((x) => (x.kind === "prompt" && ids.has(x.raw.chat)) === is))
+  return [...open, ...shut.map((x): Item => ({ ...x, archived: true, ...(x.on && { bad: undefined, line: ["Won't run while archived", x.bad, x.line].filter(Boolean).join(" · ") }) }))]
 }
 
 // Where a tab's rows come from, this machine's first: one read per machine (schedules, the skills for every chat) or per
@@ -149,14 +156,15 @@ export function useItems(lib: Lib, tab: Tab, only: string | null) {
     const t = tab === "schedules" ? setInterval(read, 60000) : undefined // their next run and last result move on by themselves
     return () => { window.removeEventListener("focus", read); clearInterval(t); clearTimeout(timer.current); turn.current++ }
   }, [read, tab])
+  const shut = tab === "schedules" ? lib.chats.filter((c) => c.archived).map((c) => c.id).join() : "" // as the chat list has it now, so a chat brought back changes its rows at once
   const items = React.useMemo(() => {
     if (tab === "projects") return lib.machines.flatMap((m) => lib.projects.filter((p) => machineOf(lib, p.id) === m && (!only || p.id === only)).map((p) => {
       const n = lib.chats.filter((c) => c.projectId === p.id && !c.archived).length
       return item({ kind: "project", raw: p, key: p.id, name: p.name, where: "", project: p.id, machine: m, line: [n === 1 ? "1 chat" : `${n} chats`, p.folder].filter(Boolean).join(" · ") }, p.folder)
     }))
-    const all = ref.current.flatMap((s) => got[s.key]?.items ?? [])
+    const all = archivedLast(ref.current.flatMap((s) => got[s.key]?.items ?? []), new Set(shut.split(",")))
     return only ? all.filter((x) => x.project === only) : all
-  }, [got, tab, only, shape, tab === "projects" && lib.projects, tab === "projects" && lib.chats]) // eslint-disable-line react-hooks/exhaustive-deps
+  }, [got, tab, only, shape, shut, tab === "projects" && lib.projects, tab === "projects" && lib.chats]) // eslint-disable-line react-hooks/exhaustive-deps
   const down = [...new Set((tab === "projects" ? lib.machines : from.map((s) => s.machine)).filter((m) => m.down || m.lost))] // not read now: said at once, in quiet words until it is lost
   const say = [...down.map((m) => !m.lost ? `Connecting to ${m.local ? "P9 on this computer" : m.name}…` : `${m.local ? "P9 on this computer" : m.name} can't be reached. ${items.some((x) => x.machine === m || x.machine.id === m.id) ? "What it had when last read is shown." : "What it keeps is not shown."}`),
     ...from.flatMap((s) => (got[s.key]?.bad && !down.includes(s.machine) ? [(lib.machines.length > 1 && s.key.startsWith("m:") ? s.machine.name + ": " : "") + got[s.key].bad!] : []))]
@@ -293,7 +301,10 @@ const Row = React.memo(function Row({ x, at, many, down }: { x: Item; at: React.
               <span className={"truncate text-sm text-foreground" + (x.on ? " dark:text-ring" : "")}>{x.name}</span>
               {place && <span className="max-w-[45%] shrink-0 truncate text-xs text-muted-foreground">{place}</span>}
             </span>
-            <span className="truncate text-xs text-muted-foreground">{x.bad && <span className="text-destructive">{x.bad} · </span>}{x.line}</span>
+            <span className="flex min-w-0 items-center gap-x-1.5 text-xs text-muted-foreground @max-xl:flex-wrap">
+              {x.archived && <ArchivedMark>Archived chat</ArchivedMark>}
+              <span className="truncate">{x.bad && <span className="text-destructive">{x.bad} · </span>}{x.line}</span>
+            </span>
           </span>
         </Button>
         <span className="flex shrink-0 gap-0.5">{all.map((a) => button(a, a.main ? "" : "hidden @xl:inline-flex"))}</span>

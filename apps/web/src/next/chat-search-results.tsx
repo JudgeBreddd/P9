@@ -1,8 +1,8 @@
 // The top search's results: the chats named by the words, then each place they were said, the words marked.
 import * as React from "react"
-import { Badge } from "@/components/ui/badge"
 import { CommandItem, CommandList } from "@/components/ui/command"
 import { senderName } from "../chat-events.mjs"
+import { ArchivedMark } from "./archived-mark"
 import type { Chat, SearchHit } from "./chat-search"
 
 // Each searched word marked wherever it is in text, in any order, whatever its case (the daemon matches them so too).
@@ -37,7 +37,7 @@ export default function SearchResults({ entries, byId, each, note, choose }: {
                 {project && <><span className="shrink-0">·</span>
                 <span className="truncate">{h.text === undefined ? marked(project, each) : project}</span></>}
                 <span className="shrink-0">· {c.agent}</span>
-                {c.archived && <Badge variant="ghost" className="ml-auto h-4.5 rounded px-1.25 py-0 font-normal text-muted-foreground ring-1 ring-border ring-inset hover:bg-transparent dark:hover:bg-transparent">Archived</Badge>}
+                {c.archived && <ArchivedMark className="ml-auto" />}
               </div>
               {h.text !== undefined && (
                 <div className="mt-0.5 break-words whitespace-pre-wrap text-xs text-foreground/90">
