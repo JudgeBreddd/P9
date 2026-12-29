@@ -2146,7 +2146,7 @@ test('O125 #199 FIX1: send_chat default auto with replaces replaces the queued w
 
 // Side by side too: they wait for the end hold and for a turn's tools.
 describe('worker notes that wait', { concurrency: 4 }, () => {
-// O125 point 2: a worker's end line that says nothing for its parent sends no note (the worker's status keeps it). An end
+// A worker's end line that says nothing for its parent sends no note (the worker's status keeps it). An end
 // note waits 3 s, so a third worker that ends after them shows when theirs would have come.
 test('O125 point 2: a worker whose end line says nothing for its parent sends no note, and its status keeps the line', { timeout: 120000 }, async (t) => {
   const instance = await start(t);

@@ -1115,7 +1115,7 @@ const connection = acp.connectAgent(stream, {
       await say(text + ' reply');
       return { stopReason: 'end_turn' };
     }
-    // O194 FIX1: "bg-late-mark" is "bg-marked" whose end mark comes 12 s after its last line.
+    // "bg-late-mark" is "bg-marked" whose end mark comes 12 s after its last line.
     if (text === 'bg-late-mark') {
       const task = (update) => asyncTasks && connection.sessionUpdate({ sessionId, update });
       setTimeout(async () => {

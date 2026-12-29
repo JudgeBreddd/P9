@@ -46,7 +46,7 @@ test('O140: a scheduled prompt fires at its time and every minute, across a daem
   assert.equal(await reach('single', 1, 30), 1, 'the once prompt did not go after it');
   // Its old MCP client went with the restart: a new one from a fresh 'mcp' message.
   const fresh = (await call(instance, '/chat/events?after=0')).body.cursor;
-  // O271: the prompt's user event is seen before its turn ends; a plain 'mcp' that met that turn was steered in and
+  // The prompt's user event is seen before its turn ends; a plain 'mcp' that met that turn was steered in and
   // never answered 'mcp:'. Queued, it waits for the turn's end; a 409 (still starting or stopping) is tried again.
   let asked;
   for (let i = 0; i < 100 && (asked = await call(instance, `/chat/${a.conversation}/prompt`, 'POST', { text: 'mcp', when: 'queue' })).status === 409; i += 1) await pause(100);
