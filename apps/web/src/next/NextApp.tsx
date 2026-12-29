@@ -1469,12 +1469,16 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
   // Not under a project's page, which opening a chat closes.
   const showsUnopened = !pane && isLive && liveReady && !snap.activeChatId && !projectPage && activeChat?.id
   React.useEffect(() => { if (showsUnopened) store.selectChat(showsUnopened) }, [showsUnopened, store])
+  // A chat with a box that is not empty stays in the list: one stopped before anything was sent is left out of it otherwise.
   React.useEffect(() => {
-    if (!keptIds || !liveReady || liveOffline || liveError || chatsIn === false) return
+    if (!keepDrafts || !liveReady) return
+    const keepListed = (store as unknown as { keepListed?: (id: string) => boolean }).keepListed
+    const lost = Object.keys(drafts).filter((id) => id && !empty(drafts[id]) && !chats.some((c) => c.id === id) && !keepListed?.(id))
+    if (!keptIds || liveOffline || liveError || chatsIn === false) return
     setKeptIds(null)
-    const have = new Set(chats.map((c) => c.id)), gone = keptIds.filter((id) => id && !have.has(id))
+    const gone = keptIds.filter((id) => lost.includes(id))
     if (gone.length) setDrafts((all) => { const next = { ...all }; for (const id of gone) delete next[id]; return next })
-  }, [keptIds, liveReady, liveOffline, liveError, chatsIn, chats])
+  }, [keepDrafts, keptIds, liveReady, liveOffline, liveError, chatsIn, chats, drafts, store])
   const keptWas = React.useRef<Record<string, Draft>>({})
   React.useEffect(() => {
     if (!keepDrafts) return

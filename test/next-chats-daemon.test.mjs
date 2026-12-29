@@ -448,6 +448,51 @@ test('/next desktop: words typed in a chat never sent to are still in its box wh
   await page.waitForFunction(() => document.querySelector('[data-slot="chat-dock"] textarea')?.value === 'half a thought', null, { timeout: 10000 });
 });
 
+test('/next desktop: words typed in a chat never sent to, then stopped, are still there after a reload', { timeout: 120000 }, async (t) => {
+  const instance = await daemon(t, undefined, false, async () => ({ args: ['--acp-override', fake] }));
+  const make = async () => (await call(instance, '/chat', 'POST', { provider: 'claude' })).conversation;
+  await make(); await make();
+  const { page, shot } = await open(t, instance);
+  const box = page.locator('[data-slot="chat-dock"] textarea').first(), rows = page.locator('[data-slot="sidebar-thread"]');
+  const pick = async (i) => { await rows.nth(i).click(); await rows.nth(i).locator('[data-slot="sidebar-thread-card"][data-active="true"]').waitFor(); };
+  // The boxes this browser keeps, as [words, chat], once there are n of them.
+  const kept = async (n) => {
+    let got; for (const end = Date.now() + 10000; Date.now() < end; await sleep(100)) {
+      got = await page.evaluate(() => new Promise((resolve, reject) => {
+        const open = indexedDB.open('p9-next-drafts'); open.onerror = () => reject(open.error);
+        open.onsuccess = () => { const db = open.result, out = [], req = db.transaction('chats').objectStore('chats').openCursor();
+          req.onerror = () => reject(req.error);
+          req.onsuccess = () => { const c = req.result; if (!c) { db.close(); return resolve(out); } out.push([c.value.text, c.key]); c.continue(); }; };
+      }));
+      if (got.length === n) break;
+    }
+    assert.equal(got.length, n, 'kept boxes: ' + JSON.stringify(got)); return Object.fromEntries(got);
+  };
+  await rows.nth(1).waitFor();
+  await pick(0); await box.fill('half a thought');
+  await pick(1); await box.fill('words of a deleted chat');
+  const { 'half a thought': typed, 'words of a deleted chat': deleted } = await kept(2);
+  const bare = await make(), used = await make();
+  await call(instance, `/chat/${used}/prompt`, 'POST', { text: 'hello' });
+  for (const id of [typed, bare]) await call(instance, `/chat/${id}/stop`, 'POST');
+  await call(instance, `/chat/${deleted}/delete`, 'POST', {});
+  await sleep(1000);
+  await kept(2); // the page had the deleted chat's box until now: the reload is what drops it
+  await page.reload();
+  await page.locator('[data-slot="sidebar-thread-card"][data-active="true"]').waitFor();
+  await sleep(1500);
+  const seen = [];
+  for (let i = 0; i < await rows.count(); i += 1) { await pick(i); seen.push(await box.inputValue()); }
+  await pick(seen.indexOf('half a thought'));
+  assert.deepEqual(seen.sort(), ['', 'half a thought'], 'the used chat and the one with words, not the empty or the deleted one');
+  assert.deepEqual(await kept(1), { 'half a thought': typed }, 'the deleted chat\'s box is still kept');
+  await shot('stopped-with-words-dark');
+  // The left bar's picture is a dark one, so the light shot goes without it, as when it can't be loaded.
+  await page.evaluate(() => { document.querySelector('[data-slot="space-art"] img')?.dispatchEvent(new Event('error')); document.documentElement.classList.remove('dark'); });
+  await sleep(500);
+  await shot('stopped-with-words-light');
+});
+
 test('/next desktop: Settings > Chats: Archive unused chats after is read from P9 and saved; each check is one bell line, no toast, none twice; a skipped page, a failed read or an older P9 counts each chat once', { timeout: 180000 }, async (t) => {
   const instance = await daemon(t, undefined, false, async () => ({ args: ['--acp-override', fake] }));
   const { DatabaseSync } = await import('node:sqlite');

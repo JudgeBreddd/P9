@@ -443,6 +443,8 @@ export function createMultiStore(primaryStore, catalog, { sendCap, preload, usag
       emit();
       return ok;
     },
+    // Asked of every machine: a chat left out of its machine's list has no owner here yet.
+    keepListed: (chatId) => allStores().some(([, st]) => st.keepListed?.(chatId)),
     async reveal(chatId, cursor) {
       const owner = findChatOwner(chatId);
       if (!owner) return false;
