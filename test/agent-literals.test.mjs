@@ -42,12 +42,14 @@ export function literalCounts(files, read) {
   }
   return counts;
 }
-export function literalProblems(counts, allow = ALLOW) {
-  const problems = [];
+// lines(file): the numbers of its lines that hold such a string, to find the new one by.
+export function literalProblems(counts, allow = ALLOW, lines = () => []) {
+  const problems = [], here = 'test/agent-literals.test.mjs';
   for (const file of new Set([...Object.keys(counts), ...Object.keys(allow)])) {
     const n = counts[file] ?? 0, kept = allow[file] ?? 0;
-    if (n > kept) problems.push(`${file}: ${n} 'claude'/'codex' strings, ${kept} allowed: read the agent from apps/server/agents.mjs`);
-    else if (n < kept) problems.push(`${file}: ${n} 'claude'/'codex' strings, ${kept} allowed: lower its number in test/agent-literals.test.mjs`);
+    if (n > kept) problems.push(`${file}: ${n} 'claude'/'codex' strings, ${kept} allowed: read the agent from apps/server/agents.mjs. Strings on line ${lines(file).join(', ')}\n`
+      + `  Truly that one agent's own behaviour? In ${here}, with a comment saying why: '${file}': ${n},`);
+    else if (n < kept) problems.push(`${file}: ${n} 'claude'/'codex' strings, ${kept} allowed: lower its number\n  In ${here}: ${n ? `'${file}': ${n},` : `delete '${file}': ${kept},`}`);
   }
   return problems;
 }
@@ -56,7 +58,9 @@ test('CAT-1j: no new claude or codex string outside the agent catalog', () => {
   // A walk, not git ls-files: the dev space's copy has no .git. Built and installed folders are skipped by literalCounts.
   const files = ['apps', 'packages', 'scripts'].flatMap((top) => readdirSync(path.join(root, top), { recursive: true, withFileTypes: true })
     .filter((d) => d.isFile()).map((d) => path.relative(root, path.join(d.parentPath, d.name)).split(path.sep).join('/')));
-  assert.deepEqual(literalProblems(literalCounts(files, (f) => readFileSync(path.join(root, f), 'utf8'))), []);
+  const text = (f) => readFileSync(path.join(root, f), 'utf8');
+  const problems = literalProblems(literalCounts(files, text), ALLOW, (f) => text(f).split('\n').flatMap((line, i) => (line.match(LITERAL) ? [i + 1] : [])));
+  assert.ok(!problems.length, problems.join('\n'));
   console.log('PASS CAT-1j literals: every claude/codex string outside agents.mjs is on the allow-list, at its count');
 });
 
@@ -65,10 +69,10 @@ test('CAT-1j: the check catches a new string in any quote, in a new file or an a
     'apps/server/ok.mjs': "provider === 'claudette' || 'claude-code' || claude", 'apps/server/agents.mjs': "id: 'claude'", 'apps/web/dist/x.js': "'claude'", 'apps/web/node_modules/y.js': "'codex'" })[f];
   const counts = literalCounts(['apps/server/new.mjs', 'apps/web/src/a.ts', 'apps/server/ok.mjs', 'apps/server/agents.mjs', 'apps/web/dist/x.js', 'apps/web/node_modules/y.js', 'README.md'], read);
   assert.deepEqual(counts, { 'apps/server/new.mjs': 1, 'apps/web/src/a.ts': 2 }, 'longer names, bare words, the catalog, built and installed files are not counted');
-  const problems = literalProblems(counts, { 'apps/web/src/a.ts': 1, 'apps/server/gone.mjs': 2 });
+  const problems = literalProblems(counts, { 'apps/web/src/a.ts': 1, 'apps/server/gone.mjs': 2 }, () => [1]);
   assert.equal(problems.length, 3);
-  assert.match(problems[0], /^apps\/server\/new\.mjs: 1 .* 0 allowed: read the agent/);
+  assert.match(problems[0], /^apps\/server\/new\.mjs: 1 .* 0 allowed: read the agent.* Strings on line 1\n.*test\/agent-literals\.test\.mjs.*: 'apps\/server\/new\.mjs': 1,$/);
   assert.match(problems[1], /^apps\/web\/src\/a\.ts: 2 .* 1 allowed: read the agent/);
-  assert.match(problems[2], /^apps\/server\/gone\.mjs: 0 .* 2 allowed: lower its number/);
+  assert.match(problems[2], /^apps\/server\/gone\.mjs: 0 .* 2 allowed: lower its number\n  In .*: delete 'apps\/server\/gone\.mjs': 2,$/);
   console.log('PASS CAT-1j literals check: a new string in a new or allowed file is refused, a removed one asks for a lower number');
 });

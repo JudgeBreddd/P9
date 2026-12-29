@@ -77,12 +77,14 @@ export function modelCounts(files, read) {
   }
   return counts;
 }
-export function modelProblems(counts, allow = ALLOW) {
+// lines(file): the numbers of its lines that hold a name, a comment's too, to find the new one by.
+export function modelProblems(counts, allow = ALLOW, lines = () => []) {
   const problems = [];
   for (const file of new Set([...Object.keys(counts), ...Object.keys(allow)])) {
     const n = counts[file] ?? 0, kept = allow[file] ?? 0;
-    if (n > kept) problems.push(`${file}: ${n} model names, ${kept} allowed: read the model from apps/server/agents.mjs or the fixture (not a model, such as a poem: raise the number here and say so)`);
-    else if (n < kept) problems.push(`${file}: ${n} model names, ${kept} allowed: lower its number in ${SELF}`);
+    if (n > kept) problems.push(`${file}: ${n} model names, ${kept} allowed: read the model from apps/server/agents.mjs or the fixture. Names on line ${lines(file).join(', ')}\n`
+      + `  Not a model, such as a poem? In ${SELF}, with a comment saying so: '${file}': ${n},`);
+    else if (n < kept) problems.push(`${file}: ${n} model names, ${kept} allowed: lower its number\n  In ${SELF}: ${n ? `'${file}': ${n},` : `delete '${file}': ${kept},`}`);
   }
   return problems;
 }
@@ -91,7 +93,9 @@ test('R8: no new model name outside the agent catalog, in the app or its tests',
   // A walk, not git ls-files: the dev space's copy has no .git.
   const files = ['apps', 'packages', 'scripts', 'test'].flatMap((top) => readdirSync(path.join(root, top), { recursive: true, withFileTypes: true })
     .filter((d) => d.isFile()).map((d) => path.relative(root, path.join(d.parentPath, d.name)).split(path.sep).join('/')));
-  assert.deepEqual(modelProblems(modelCounts(files, (f) => readFileSync(path.join(root, f), 'utf8'))), []);
+  const read = (f) => readFileSync(path.join(root, f), 'utf8');
+  const problems = modelProblems(modelCounts(files, read), ALLOW, (f) => read(f).split('\n').flatMap((line, i) => (line.match(NAME) ? [i + 1] : [])));
+  assert.ok(!problems.length, problems.join('\n'));
 });
 
 test('R8: the check counts a model name in any quote and case, not a comment, the catalog or a longer word', () => {
@@ -102,11 +106,11 @@ test('R8: the check counts a model name in any quote and case, not a comment, th
   };
   const counts = modelCounts([...Object.keys(text), 'README.md'], (f) => text[f]);
   assert.deepEqual(counts, { 'apps/server/new.mjs': 3, 'test/a.test.mjs': 1, 'test/fixtures/acp/x.json': 1 });
-  const problems = modelProblems(counts, { 'test/a.test.mjs': 1, 'test/fixtures/acp/x.json': 2, 'test/gone.test.mjs': 4 });
+  const problems = modelProblems(counts, { 'test/a.test.mjs': 1, 'test/fixtures/acp/x.json': 2, 'test/gone.test.mjs': 4 }, () => [1]);
   assert.equal(problems.length, 3, problems.join('\n'));
-  assert.match(problems[0], /^apps\/server\/new\.mjs: 3 .* 0 allowed: read the model/);
-  assert.match(problems[1], /^test\/fixtures\/acp\/x\.json: 1 .* 2 allowed: lower its number/);
-  assert.match(problems[2], /^test\/gone\.test\.mjs: 0 .* 4 allowed: lower/);
+  assert.match(problems[0], /^apps\/server\/new\.mjs: 3 .* 0 allowed: read the model.* Names on line 1\n.*test\/model-literals\.test\.mjs.*: 'apps\/server\/new\.mjs': 3,$/);
+  assert.match(problems[1], /^test\/fixtures\/acp\/x\.json: 1 .* 2 allowed: lower its number\n  In test\/model-literals\.test\.mjs: 'test\/fixtures\/acp\/x\.json': 1,$/);
+  assert.match(problems[2], /^test\/gone\.test\.mjs: 0 .* 4 allowed: lower its number\n  In .*: delete 'test\/gone\.test\.mjs': 4,$/);
 });
 
 test('R8 review B1: a comment or a regex literal is not a string; a poem word still counts', () => {

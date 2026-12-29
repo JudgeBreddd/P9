@@ -74,6 +74,8 @@ export async function duwopPins(directory) {
   console.log('PASS phase4 DUWOP: every unmodified vendor file matches its pinned sha256');
 }
 
+// Code that opens, writes, moves or removes a file, or starts a program.
+const WRITES = /(?:node:fs|node:child_process|\b(?:open|writeFile|writeFileSync|rename|renameSync|unlink|unlinkSync|mkdir|appendFile|createWriteStream|copyFile|rm|truncate|symlink|link|chmod)\s*\(|\.write\s*\()/;
 export async function mutationInventory(directory, files) {
   // Inventory filesystem/process access, including server's read-only recovery count.
   // side.mjs = the side panel's own side.open(slot, ...) and close (c12: a panel in the page, no filesystem; the page has no fs at all).
@@ -197,6 +199,7 @@ export async function mutationInventory(directory, files) {
   const sourceExtensions = new Set(['.sh', '.js', '.cjs', '.mjs', '.ps1', '.nsh', '.ts', '.tsx', '.astro', '.html']);
   const dataExtensions = new Set(['.md', '.json', '.yaml', '.yml', '.css', '.svg', '.webmanifest']);
   const specialFiles = new Set(['LICENSE', '.publish', '.publishignore', '.gitignore', '.gitattributes', '.gitleaksignore', '.githooks/pre-commit', '.githooks/pre-push']);
+  const problems = [];
   for (const file of files ?? await paths(directory)) {
     const relative = path.relative(directory, file);
     const extension = path.extname(file);
@@ -213,13 +216,19 @@ export async function mutationInventory(directory, files) {
       if (relative === 'scripts/stands-alone-baseline.txt') continue;
       // pnpm patches to a dependency (pnpm-workspace.yaml patchedDependencies): a diff read at install, reviewed in its PR.
       if (relative.startsWith('patches/') && extension === '.patch') continue;
-      throw new Error('unsupported-source-extension: ' + relative);
+      problems.push(`unsupported-source-extension: ${relative}: scripts/gate.mjs cannot read this kind of file; name it there, saying what it is, once a person has reviewed it`);
+      continue;
     }
     if (relative.startsWith('test/')) continue;
     const source = await readFile(file, 'utf8');
-    if (/(?:node:fs|node:child_process|\b(?:open|writeFile|writeFileSync|rename|renameSync|unlink|unlinkSync|mkdir|appendFile|createWriteStream|copyFile|rm|truncate|symlink|link|chmod)\s*\(|\.write\s*\()/.test(source)
-        && !allowed.has(relative)) throw new Error('unreviewed-write-module: ' + relative);
+    if (WRITES.test(source)
+        && !allowed.has(relative)) {
+      const at = source.split('\n').flatMap((line, i) => (WRITES.test(line) ? [i + 1] : []));
+      problems.push(`unreviewed-write-module: ${relative}, ${at.length ? 'line ' + at.join(', ') : 'a call over two lines'}: take the file access or program start out, or have a person review it, then add\n`
+        + `  '${relative}', to the allowed set in scripts/gate.mjs, with a comment there saying what it writes and runs`);
+    }
   }
+  if (problems.length) throw new Error(problems.join('\n'));
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) await gate();

@@ -2,19 +2,15 @@
 // piles real minutes onto one shard. scripts/refresh-timings.mjs rebuilds it from a green Tests run's shard logs.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
-import { readdirSync, readFileSync } from 'node:fs';
+import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { root } from './helpers.mjs';
-import { fileTimes, LIMIT, merged, refusal, SCRIPT, SHARDS, untimed } from '../scripts/refresh-timings.mjs';
+import { fileTimes, merged, refusal, SCRIPT, SHARDS, untimed } from '../scripts/refresh-timings.mjs';
 
-test('test/timings.json times every shard file but at most 10', () => {
-  const timings = JSON.parse(readFileSync(path.join(root, 'test/timings.json'), 'utf8'));
-  const quick = execFileSync(process.execPath, ['test/shard.mjs', 'quick'], { cwd: root, encoding: 'utf8' }).trim().split(/\s+/).map((f) => path.basename(f));
-  const missing = untimed(timings, readdirSync(path.join(root, 'test')).filter((n) => n.endsWith('.test.mjs') && !quick.includes(n)));
-  assert.ok(missing.length <= LIMIT, `${missing.length} test files have no time in test/timings.json, so each counts 8 s: ${missing.join(', ')}. `
-    + `Dispatch Tests on your branch naming them (gh workflow run test.yaml --ref <branch> -f files="${missing.map((n) => 'test/' + n).join(' ')}"), `
-    + `then ${SCRIPT} --add <that run id>, and commit test/timings.json.`);
+test('--missing adds main\'s times for the files that have none, in order, and changes nothing else', () => {
+  const old = { 'b.test.mjs': 40, 'gone.test.mjs': 5 };
+  assert.deepEqual(Object.entries(merged(old, { 'c.test.mjs': 3, 'b.test.mjs': 90, 'a.test.mjs': 7, 'elsewhere.test.mjs': 2 }, ['a.test.mjs', 'b.test.mjs', 'c.test.mjs', 'new.test.mjs'], 'missing')),
+    [['a.test.mjs', 7], ['b.test.mjs', 40], ['c.test.mjs', 3], ['gone.test.mjs', 5]]);
 });
 
 test('the shard count the script checks is test.yaml\'s', () => {
@@ -49,7 +45,7 @@ test('a run refreshes only when it is a green Tests run with every shard green, 
   assert.match(refusal(1, run, { ...logs, 3: 'P9_RUN_DONE\n' }), /shard 3 log has no P9_TIME lines/);
 });
 
-test('--add takes a green run of named files and adds only their times, which clears the quick check', () => {
+test('--add takes a green run of named files and adds only their times', () => {
   // A branch with 11 new, untimed shard files.
   const fresh11 = Array.from({ length: 11 }, (_, i) => `new-${i}.test.mjs`), old = { 'kept.test.mjs': 40, 'gone.test.mjs': 5 };
   const names = ['kept.test.mjs', ...fresh11].sort();
@@ -61,7 +57,6 @@ test('--add takes a green run of named files and adds only their times, which cl
   assert.equal(refusal(1, run, logs, true), null);
   const next = merged(old, fileTimes(logs[0]), names, true);
   assert.equal(untimed(next, names).length, 0);
-  assert.ok(untimed(next, names).length <= LIMIT);
   // Every other entry stays as it was, even one for a file no longer on disk; new-10 ran 11 s.
   assert.equal(next['kept.test.mjs'], 40);
   assert.equal(next['gone.test.mjs'], 5);

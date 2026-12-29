@@ -148,13 +148,14 @@ export function historyCounts(files, read) {
   return counts;
 }
 
-export function historyProblems(counts, allow = ALLOW) {
-  const problems = [];
+// lines(file): the numbers of its history comment lines, to find the new one by.
+export function historyProblems(counts, allow = ALLOW, lines = () => []) {
+  const problems = [], here = 'In ALLOW in test/comment-history.test.mjs';
   for (const file of new Set([...Object.keys(counts), ...Object.keys(allow)])) {
     const n = counts[file] ?? 0, kept = allow[file] ?? 0;
-    if (file in allow && !(file in counts)) problems.push(`${file}: gone from the walk, remove it from ALLOW`);
-    else if (n > kept) problems.push(`${file}: ${n} history comment lines, allowed ${kept}. Say what the code does and why; history goes in the commit and the PR.`);
-    else if (n < kept) problems.push(`${file}: now ${n}, lower ALLOW to ${n}.`);
+    if (file in allow && !(file in counts)) problems.push(`${file}: gone from the walk\n  ${here}: delete '${file}': ${kept},`);
+    else if (n > kept) problems.push(`${file}: ${n} history comment lines, allowed ${kept}. Say what the code does and why; history goes in the commit and the PR.\n  Its history lines: ${lines(file).join(', ')}`);
+    else if (n < kept) problems.push(`${file}: now ${n}, not ${kept}\n  ${here}: ${n ? `'${file}': ${n},` : `delete '${file}': ${kept},`}`);
   }
   return problems;
 }
@@ -171,7 +172,9 @@ if (process.env.COMMENT_HISTORY_PRINT) {
   console.log(JSON.stringify(Object.fromEntries(Object.keys(counts).filter((f) => counts[f]).sort().map((f) => [f, counts[f]])), null, 2));
 } else {
   test('no new history comment line in apps, packages or scripts; the counts only go down', () => {
-    assert.deepEqual(historyProblems(historyCounts(walk(), (f) => readFileSync(path.join(root, f), 'utf8'))), []);
+    const read = (f) => readFileSync(path.join(root, f), 'utf8');
+    const problems = historyProblems(historyCounts(walk(), read), ALLOW, (f) => [...commentLines(f, read(f))].map((i) => i + 1).sort((a, b) => a - b));
+    assert.ok(!problems.length, problems.join('\n'));
   });
 
   test('the count is per source line: a string, a template, a regex or JSX text holds no comment, and one line counts once', () => {
@@ -216,10 +219,10 @@ if (process.env.COMMENT_HISTORY_PRINT) {
 
   test('a file over, under or gone from its ALLOW number says so', () => {
     const counts = { 'apps/server/a.mjs': 5, 'apps/server/b.mjs': 0 };
-    const problems = historyProblems(counts, { 'apps/server/a.mjs': 3, 'apps/server/b.mjs': 2, 'apps/server/gone.mjs': 4 });
+    const problems = historyProblems(counts, { 'apps/server/a.mjs': 3, 'apps/server/b.mjs': 2, 'apps/server/gone.mjs': 4 }, () => [7, 9]);
     assert.equal(problems.length, 3, problems.join('\n'));
-    assert.match(problems[0], /^apps\/server\/a\.mjs: 5 history comment lines, allowed 3\. Say what the code does and why; history goes in the commit and the PR\.$/);
-    assert.match(problems[1], /^apps\/server\/b\.mjs: now 0, lower ALLOW to 0\.$/);
-    assert.match(problems[2], /^apps\/server\/gone\.mjs: gone from the walk, remove it from ALLOW$/);
+    assert.match(problems[0], /^apps\/server\/a\.mjs: 5 history comment lines, allowed 3\. Say what the code does and why; history goes in the commit and the PR\.\n  Its history lines: 7, 9$/);
+    assert.match(problems[1], /^apps\/server\/b\.mjs: now 0, not 2\n  In ALLOW in .*: delete 'apps\/server\/b\.mjs': 2,$/);
+    assert.match(problems[2], /^apps\/server\/gone\.mjs: gone from the walk\n  In ALLOW in .*: delete 'apps\/server\/gone\.mjs': 4,$/);
   });
 }
