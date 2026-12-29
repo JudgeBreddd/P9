@@ -226,6 +226,7 @@ test('a worker\'s approval: the user answers it there at tasks, and at full only
   assert.equal(await still(), request);
 
   assert.equal((await level(b, idA, 'full')).status, 200);
+  assert.match((await p.tool('answer_chat', { chat: made.chat, request, forUser: 'Writes a file.' })).detail, /on this machine/, 'forUser reached another machine');
   assert.equal((await says('reject', p.tool('answer_chat', yes))).error, 'not-allowed');
   assert.equal(await still(), request, 'a refused answer still reached the worker');
   // Not the words the user agreed to: refused there.

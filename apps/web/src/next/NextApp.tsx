@@ -3566,7 +3566,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
                       {msg.time && <span className="text-muted-foreground" title={msg.timeFull}>· {msg.time}</span>}
                     </div>
                     <div data-reply={msg.ask ? undefined : msg.id} data-cur={msg.cur} className={cn("text-sm leading-relaxed text-foreground", msg.ask && "whitespace-pre-wrap")}>
-                      {msg.ask ? msg.text : msg.parts ? msg.parts.map((p, k) => ("artifact" in p ? p.artifact.mode === "inline" ? visual(p.artifact, k, msg.id, msg.pics) : chip(p.artifact, k)
+                      {msg.ask ? !msg.ask.said && msg.text : msg.parts ? msg.parts.map((p, k) => ("artifact" in p ? p.artifact.mode === "inline" ? visual(p.artifact, k, msg.id, msg.pics) : chip(p.artifact, k)
                         : <Markdown key={k} text={p.text} chat={activeChat?.id} github={!!githubRepo} local={localAt} />))
                         : <Markdown text={msg.text ?? ""} chat={activeChat?.id} github={!!githubRepo} local={localAt} />}
                     </div>
@@ -3611,7 +3611,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
                           ) : (
                             <AskCard
                               eyebrow={msg.ask.sending ? "Sending your answer…" : msg.ask.from ? "Worker needs approval" : "Needs your decision"}
-                              question={msg.ask.question}
+                              question={msg.ask.said?.text ?? msg.ask.question}
                               options={msg.ask.options}
                               onAnswer={
                                 msg.ask.sending || liveSaved
@@ -3619,6 +3619,12 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
                                   : (choice: string) => activeChat && store.answerApproval(activeChat.id, msg.id, choice)
                               }
                             >
+                              {msg.ask.said && (
+                                <details data-ask-command className="mt-1.5 text-xs text-muted-foreground">
+                                  <summary>In the words of “{msg.ask.said.by}”. Show command</summary>
+                                  <pre className="mt-1.5 max-h-60 overflow-auto font-mono whitespace-pre-wrap break-words text-foreground">{[msg.ask.question, msg.text].filter(Boolean).join("\n\n")}</pre>
+                                </details>
+                              )}
                               {workerHint(msg.ask.from)}
                               {msg.ask.plan && !msg.ask.from && (
                                 <Button type="button" variant="outline" size="xs" className="mt-1.5" onClick={() => openArtifact(planView(msg.ask!.plan!))}>
