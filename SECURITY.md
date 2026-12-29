@@ -1304,12 +1304,15 @@ sprint. A worker is an ordinary chat: you can open it, type in it and stop it.
   choice, P9 tells the agent to go on with that choice when its time (10 minutes unless it says) is up. That message is P9's,
   says it is not the user's answer or approval, and widens nothing: the chat keeps its mode and its approvals still ask. The
   agent names the choice and P9 cannot judge it, so "wait for what cannot be undone" is an instruction, not a control; a
-  permissions list (`hands_off`) never times out and no agent can choose on it. Dismiss (`POST /asks/:id/withdraw`, the user's
-  routes only) closes an Ask with no answer: it stops the timer, changes no permissions list, and tells the agent it is neither
-  a yes nor a no. P9's own questions show no Dismiss. An Ask's texts carry the links a message of the asking chat would, by the
-  same rules, whatever chat or machine lists it. A chat the user stopped is not
+  permissions list (`hands_off`) never times out and no agent can choose on it. A chat the user stopped is not
   started by it. A stopped worker it starts takes a worker place, as a scheduled prompt's does; with the agent lock on, the
-  sprint paused or an approval open, it waits and the Ask shows no choice. The answer comes from the user
+  sprint paused or an approval open, it waits and the Ask shows no choice. Dismiss (`POST /asks/:id/withdraw`, the user's
+  routes only) closes an Ask with no answer: it stops the timer, changes no permissions list, and tells the agent it is neither
+  a yes nor a no, as P9's own message. For an agent that may wait on it, that message joins the running turn or starts one, under
+  the timer's holds: a chat the user stopped, or one held by the agent lock, a paused sprint, the worker limit or an open
+  approval, is not started and its approval not declined; it reads the line with its next message (or in the turn it is in).
+  P9's own questions show no Dismiss. An Ask's texts carry the links a message of the asking chat would, by the same rules,
+  whatever chat or machine lists it. The answer comes from the user
   over the same authenticated routes as the chat (`/asks`, the phone included, which can also change the switch)
   and goes to the asking chat as the user's own message, the way Send does, so it carries the agent's question text
   inside a user message to the same chat that wrote it. Archiving a chat that another chat started withdraws

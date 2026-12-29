@@ -76,7 +76,15 @@ test('Capcom Asks: a worker\'s Ask waits for the back lane; passed on, the user 
   await laneSaid(instance, p.conversation, '[p9] The user answered W1\'s Ask "Pick a colour?": blue', before);
   assert.ok(!(await bar(instance, p.conversation)).find((x) => x.content.startsWith('W1'))._meta?.['p9/needs'], 'the answered Ask still shows as needed');
   assert.deepEqual(await leaked(instance, p.conversation, at), [], 'a worker\'s Ask reached Capcom\'s chat');
-  console.log('PASS Capcom Asks: held, passed on, answered by the user, the lane told');
+  // Dismissed instead: the lane hears that no answer comes.
+  hold(instance, true);
+  const next = await w.tool('ask_user', { question: 'Pick a font?', ifNoAnswer: 'wait' });
+  await reached(instance, lane, next.askId, before);
+  assert.deepEqual(await l.tool('pass_ask', { ask: next.askId }), { ask: next.askId, passed: 'to the user' });
+  hold(instance, false);
+  assert.equal((await call(instance, `/asks/${next.askId}/withdraw`, 'POST', {})).status, 200);
+  await laneSaid(instance, p.conversation, '[p9] The user dismissed W1\'s Ask "Pick a font?" without answering it: neither a yes nor a no.', before);
+  console.log('PASS Capcom Asks: held, passed on, answered or dismissed by the user, the lane told');
 });
 
 test('Capcom lanes: a worker\'s note to its Capcom while the back lane works enters the lane\'s running turn, as it would its lead\'s; Capcom\'s chat gets nothing', { timeout: 180000 }, async (t) => {

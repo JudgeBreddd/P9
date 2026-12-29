@@ -6157,6 +6157,24 @@ test('live store Asks: a failed list read is tried again, and a failed answer ke
   await until(store, s => !s.openAsks.length);
 });
 
+test('live store Asks: a dismissal P9 has not confirmed at the deadline is not called undone; the Ask updates when it lands', { timeout: 20000 }, async (t) => {
+  const ASK1 = { id: 'k0', chat: A, folder: '/w', question: 'Ship it?', options: ['Yes'], at: new Date(T0).toISOString(), state: 'open' }, now = Date.now;
+  t.after(() => { Date.now = now; });
+  const b = bridge({ act: async (a) => {
+    if (a === 'asks') return { status: 200, body: { asks: [ASK1] } };
+    if (a === 'withdrawAsk') { Date.now = () => now() + 61_000; return { status: 409, body: { error: 'outcome-unknown' } }; } // the call's deadline is up
+  } });
+  const store = await opened(b);
+  t.after(() => { store.stop(); b.push(); });
+  await until(store, s => s.openAsks.length === 1);
+  store.answerAsk('k0', null, 'chat');
+  await until(store, s => s.openAsks[0]?.error);
+  Date.now = now;
+  assert.equal(store.getState().openAsks[0].error, 'P9 has not confirmed the dismissal yet. This Ask updates when it does.');
+  b.push(ev(20, A, 'ask', { ...ASK1, state: 'withdrawn', withdrawnBy: 'user' }));
+  await until(store, s => !s.openAsks.length);
+});
+
 test('live store Asks: a not-sent note survives the delivering and open pushes that land after the reply', { timeout: 20000 }, async (t) => {
   const ASK1 = { id: 'k2', chat: A, folder: '/w', question: 'Ship it?', options: ['Yes'], at: new Date(T0).toISOString(), state: 'open' };
   const b = bridge({ act: async (a) => {

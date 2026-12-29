@@ -1395,7 +1395,8 @@ export function createDelegate({ chat, allowed, tier = () => 1, usage, macros = 
   const frontOf = (id) => { const at = chat.info(id)?.parent; return at && chat.front?.(at) && !shelved(at) ? at : null; };
   const userAsks = chat.db ? createAsks({ chat, asleep, leads: (caller, id) => below(chat.family(), caller).includes(id), acts: { loop: pairAnswer, wake: wakeAnswer }, wake: (id) => (onHold(id) ? { error: 'paused' } : mayStart(id)), told: (kind, r) => { const front = frontOf(r.chat); if (!front) return;
     chat.planBar(front);
-    if (kind === 'answered') notify(front, 'answered', `[p9] The user answered ${chat.info(r.chat)?.title ?? r.chat}'s Ask "${r.question.slice(0, 200)}": ${String(r.answer ?? '').slice(0, 600)}`, r.chat + ':answered:' + r.id); } }) : null, NO_ASKS = { error: 'asks-unavailable' };
+    if (kind === 'answered') notify(front, 'answered', `[p9] The user answered ${chat.info(r.chat)?.title ?? r.chat}'s Ask "${r.question.slice(0, 200)}": ${String(r.answer ?? '').slice(0, 600)}`, r.chat + ':answered:' + r.id);
+    if (kind === 'dismissed') notify(front, 'answered', `[p9] The user dismissed ${chat.info(r.chat)?.title ?? r.chat}'s Ask "${r.question.slice(0, 200)}" without answering it: neither a yes nor a no. The worker is told; do nothing that needed a yes.`, r.chat + ':answered:' + r.id); } }) : null, NO_ASKS = { error: 'asks-unavailable' };
   const limitResume = chat.db && usage ? createLimitResume({ chat, usage, gate: (id) => {
     const shut = asleep(id);
     if (shut) return shut.again ? { hold: shut.error } : { drop: 'closed' };
