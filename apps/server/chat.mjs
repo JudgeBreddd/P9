@@ -3707,7 +3707,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
     if (from.length > 1 || mixed.has(send[0].body)) mixed.set(body, from.length > 1 ? from : mixed.get(send[0].body));
     else if (from[0]) titles.set(body, titles.get(send[0].body) ?? null); // O73 FIX1: one sender's queued messages keep its send-time title
     if (repeats.has(send[0].body)) repeats.add(body);
-    // A /goal is never joined (O310, above). Its context turn started once: were that one to fail and be due again, it would repeat without end.
+    // A /goal is never joined with another message (above). Its context turn started once: were that one to fail and be due again, it would repeat without end.
     if (contexted.get(send[0].body)) contexted.set(body, true);
     const result = await authority.run(allowed, () => api.prompt(id, body, send.flatMap((item) => [item.id, ...(item.was ?? [])]), from.length > 1 ? undefined : from[0], solos.get(send[0].body), from.length > 1 ? send : undefined)).catch(() => refused(403, 'session-ended'));
     // O246 round 3: a full held list refuses only this batch (another chat's or P9's); the owner's message behind it may run.
