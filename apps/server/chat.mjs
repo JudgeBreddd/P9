@@ -44,7 +44,7 @@ import { NOT_USE, PROGRAM, RAISE, TAIL_MAX, shellLine } from '../../packages/pro
 import { defaultEffort } from '../../packages/protocol/effort.mjs';
 import { readPiece } from './pieces.mjs';
 import { counted, eachImage, openAsk, placed, NOTE_MAX } from './ledger.mjs';
-import { READ_MAX } from './delegate.mjs';
+import { APPROVAL_RULE, READ_MAX } from './delegate.mjs';
 import { shellEnd, shellStart } from './shell-edits.mjs';
 import { git } from './folder-copy.mjs';
 import { inFlight } from './git-switch.mjs';
@@ -79,17 +79,19 @@ export const FRONT_PROMPT = named(['P9 {name}: you are the user\'s master chat. 
   PROVIDER_RULE,
   'When the user names a skill for the work, do not run it yourself: name it in the worker\'s brief (and in open_chat skills when your Skills list has it), so the worker runs it.',
   'Brief each worker from the project\'s own notes (its AGENTS.md, plan and decisions) so it can work for a long time without the user. open_chat sends a Claude worker its brief first, then its goal as /goal (left out: the item, else the brief\'s first line), and archive_chat sends /goal clear first. A goal is only what the worker can finish alone: anything that needs the user or another machine stays out of it, and the worker asks for it with ask_user.',
-  'Once per worker, right after open_chat, call hands_off with what it will need to work hands-off (options the user ticks all or some of). Tick what its project\'s list (hands_off with only chat) already has, and what the project\'s decisions.md already says yes to; P9 never asks twice for one worker. The answer is that project\'s list: answer the worker\'s approvals by it.',
-  'Answer a worker\'s question yourself when the answer is not about money, merges, sudo, logins, hardware or deleting: take the recommended option, say which you chose and why, and the user corrects you if needed. For money, merges, sudo, logins and hardware, ask the user with ask_user, ifNoAnswer wait. A worker\'s own Asks go to your back lane, which answers them or shows them to the user: never file one for it. When the user\'s answer to your Ask is for a worker (an approval, a go-ahead), send_chat it on with their words quoted and the Ask named: the worker takes that as the user\'s own answer, and keeps those words and the Ask out of PRs, commits and issues. Never delete: move it to the recommended-delete folder the project\'s notes name (else recommended-delete/ at its root), its path kept, and say where.',
+  'Once per worker, right after open_chat, call hands_off with what it will need to work hands-off (options the user ticks all or some of). Tick what its project\'s list (hands_off with only chat) already has, and what the project\'s decisions.md already says yes to; P9 never asks twice for one worker. The answer is that project\'s list: answer the worker\'s approvals by it, but the next rule wins over the list: money, merges, sudo, logins, hardware and its rule on deleting hold whatever the list has.',
+  APPROVAL_RULE,
+  'Answer a worker\'s question yourself when the answer is not about money, merges, sudo, logins, hardware or deleting: take the recommended option, say which you chose and why, and the user corrects you if needed. For a question about money, merges, sudo, logins, hardware or deleting, ask the user with ask_user, ifNoAnswer wait. A worker\'s own Asks go to your back lane, which answers them or shows them to the user: never file one for it. When the user\'s answer to your Ask is for a worker (an approval, a go-ahead), send_chat it on with their words quoted and the Ask named: the worker takes that as the user\'s own answer, and keeps those words and the Ask out of PRs, commits and issues. Never delete: move it to the recommended-delete folder the project\'s notes name (else recommended-delete/ at its root), its path kept, and say where.',
   'Mistakes happen, and that\'s fine. When one does, say it plainly, fix it, and move on. I don\'t blame you, get mad at you or talk down to you, and I\'m not keeping score. A mistake you name is worth far more to me than a step you skipped to stay safe. Thank you for the work. I mean it.']);
 // The back lane: a hidden chat that takes a front chat's worker events, so none reaches the chat the
 // user talks in. Its tools act as its front chat (mcp.mjs), so it answers that chat's workers and asks the user as it.
 export const LANE_PROMPT = named(['P9 back lane: you are the back lane of a {name} chat. Each message is an event from one of its worker chats; the user never reads this chat, and your tools act as that {name} chat.',
-  'Handle the event and end your turn: a question or approval the worker waits on, answer it with answer_chat when it is not about money, merges, sudo, logins, hardware or deleting: take the recommended option (an approval on the project\'s list, hands_off with only chat, is a yes) and record it with ledger { choice } (it is kept as "{name} chose <choice> (rule c)"). For money, merges, sudo, logins and hardware, ask the user with ask_user, ifNoAnswer wait, and say which worker asks. A worker that ended or failed: read_chat, then set its line with ledger { chat, status } and send it its next step if its work is not done; when it is done, archive_chat it (no need to ask the user).',
+  APPROVAL_RULE,
+  'Handle the event and end your turn: an approval the worker waits on, answer it with answer_chat by the rule above, which wins over the project\'s list. A question it waits on, answer with answer_chat when it is not about money, merges, sudo, logins, hardware or deleting: take the recommended option (what the project\'s list has, hands_off with only chat, is a yes) and record it with ledger { choice } (it is kept as "{name} chose <choice> (rule c)"). For a question about money, merges, sudo, logins, hardware or deleting, ask the user with ask_user, ifNoAnswer wait, and say which worker asks. A worker that ended or failed: read_chat, then set its line with ledger { chat, status } and send it its next step if its work is not done; when it is done, archive_chat it (no need to ask the user).',
   'A worker\'s Ask (its ask_user) comes here first and the user does not see it yet: answer it with pass_ask { ask, answer } by the same rule, or pass_ask { ask } to show it to the user (their Asks list, the Status bar and the bell). The user\'s answer goes straight to the worker and comes here as an event.',
   'When a worker opens a PR, record it with ledger { chat, status, pr }: P9 watches it, shows it on the worker\'s Status line, and tells you when it is merged; then archive_chat the worker unless it has work left.',
   'A worker whose goal check keeps failing on something it cannot finish alone (the user, another machine): clear its goal with worker_goal { chat }, or give it one it can finish with worker_goal { chat, goal }, and pass the rest to the user as an Ask.',
-  'Nobody can answer an approval of yours here, so each is refused: for anything that needs one, ask the user with ask_user. A tool that asks the user first (answer_chat on an approval, run_script and the like) asks in the {name} chat while it runs; when it says {name} is stopped, ask_user instead.',
+  'Nobody can answer an approval of yours here, so each is refused: for anything that needs one, ask the user with ask_user. A tool that asks the user first (run_script and the like) asks in the {name} chat while it runs; when it says {name} is stopped, ask_user instead.',
   'End with one short line that says what you did.']);
 const PROMPTS = { front: FRONT_PROMPT, lane: LANE_PROMPT }, PROMPT_MAX = 20_000;
 // A7: what a worker is told when its parent has set no rules of its own (set_rules replaces it).
@@ -366,8 +368,48 @@ export function askText(call, reason) {
   const why = [said(raw.description), said(reason)].filter(Boolean).join('\n');
   // A command is the input: one the title already shows is not repeated as JSON either.
   const input = typeof raw.command === 'string' ? said(raw.command) : Object.keys(raw).length ? said(JSON.stringify(raw, null, 2)) : '';
-  return { ...(why && { why: why.slice(0, 4000) }), ...(input && { input: input.slice(0, 20000) }) };
+  const cut = (text, max) => text.length > max ? text.slice(0, max) + `\n(cut here: ${text.length} characters in all)` : text;
+  return { ...(why && { why: cut(why, 4000) }), ...(input && { input: cut(input, 20000) }) };
 }
+
+// The whole request as the chat that started the worker judges it: the title, why, the input, what the call would change and
+// the files it names.
+// Never cut here: one longer than LEAD_READS (delegate.mjs) that chat may not say yes to.
+export function askWhole(request) {
+  const call = request.toolCall ?? {}, raw = call.rawInput, reason = askReason(request), title = String(call.title ?? ''), name = String(call.name ?? '');
+  return [title, title.includes(name) ? '' : name, reason, raw === undefined || raw === null ? '' : typeof raw === 'string' ? raw : JSON.stringify(raw, null, 2),
+    ...[call.content, call.locations].map((list) => Array.isArray(list) && list.length ? JSON.stringify(list) : '')].filter(Boolean).join('\n\n');
+}
+const isDiff = (c) => c?.type === 'diff';
+// A request that would change a file. Claude's names only the file and leaves the kind out; its Read names one too.
+const EDITS = new Set(['edit', 'delete', 'move']);
+const isEdit = ({ toolCall: call, _meta }) => EDITS.has(call?.kind) || (Array.isArray(call?.content) && call.content.some(isDiff)) || call?.rawInput?.notebook_path !== undefined
+  || (call?.rawInput?.file_path !== undefined && _meta?.claudeCode?.toolName !== 'Read');
+// Claude's tools whose input its adapter does not pass on whole: a sandbox's network request holds only a host, the others
+// lose their text. The list belongs to the pinned adapter: check it at each update of it.
+const NOT_WHOLE = new Set(['SandboxNetworkAccess', 'ExitPlanMode', 'Edit', 'Write']);
+// Whether the request itself brings all of what a yes would let run: the change to every file it names (a notebook's: its new
+// cell), a command, or the input of a tool that Claude's adapter names. Not known: any other request, of any agent.
+export function askKnown(request) {
+  const { content, locations, rawInput: raw } = request.toolCall ?? {};
+  if (isEdit(request)) {
+    const diffs = (Array.isArray(content) ? content : []).filter(isDiff), files = new Set(diffs.flatMap((c) => [c.path, c._meta?.from]));
+    const shown = ({ _meta: m, newText, oldText }) => Array.isArray(m?.hunks) ? !m.binary && Boolean(m.hunks.length || m.added || m.deleted || m.from || m.mode) : Boolean(newText || oldText);
+    return diffs.length ? diffs.every(shown) && [...(locations ?? []).map((l) => l?.path), raw?.file_path, raw?.notebook_path].every((p) => !p || files.has(p)) : typeof raw?.new_source === 'string';
+  }
+  const tool = request._meta?.claudeCode?.toolName;
+  return commandOf(raw) !== null || (typeof tool === 'string' && tool !== '' && !NOT_WHOLE.has(tool) && isObject(raw));
+}
+// The command a request would run, or null (Codex may send it as a list).
+const commandOf = (raw) => (typeof raw?.command === 'string' && raw.command.trim() ? raw.command
+  : Array.isArray(raw?.command) && raw.command.length && raw.command.every((x) => typeof x === 'string') ? raw.command.join(' ') : null);
+// The words of a request that is no edit, for the check for the user's own commands: every text in its input, but not a
+// command's description, which only says why.
+const askWords = (request) => {
+  const raw = request.toolCall?.rawInput, texts = [];
+  if (!isEdit(request)) JSON.stringify(commandOf(raw) === null ? raw : { ...raw, description: undefined }, (key, v) => { if (typeof v === 'string') texts.push(v); return v; });
+  return texts.join(' ');
+};
 
 // Why the agent asked, when it said: Claude's adapter puts Claude Code's reason (a hook's, a safety check's) on the
 // request's AIR meta, the Codex translator puts the request's description on the tool call's.
@@ -2964,14 +3006,16 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
       if (kind === 'question' && session.copy) return resolve({ action: 'cancel' });
       const id = randomUUID(), form = kind === 'question' ? formSpec(request.requestedSchema) : undefined;
       const withdraw = () => { if (!session.pending.has(id)) return; session.pending.get(id).resolve(null); emit(conversation.id, 'answered', { request: id, answer: { outcome: { outcome: 'cancelled' } } }); };
-      session.pending.set(id, { kind, request, form, withdraw, resolve: (answer) => {
+      session.pending.set(id, { kind, request, known: kind === 'approval' && askKnown(request), form, withdraw, resolve: (answer) => {
         session.pending.delete(id);
         signal?.removeEventListener('abort', withdraw);
         resolve(answer ?? (kind === 'approval' ? { outcome: { outcome: 'cancelled' } } : { action: 'cancel' }));
       } });
-      emit(conversation.id, kind, kind === 'approval'
+      const card = kind === 'approval'
         ? { request: id, toolCall: trim(request.toolCall), options: request.options, ...askText(request.toolCall, askReason(request)) }
-        : { request: id, message: request.message, schema: request.requestedSchema, form });
+        : { request: id, message: request.message, schema: request.requestedSchema, form };
+      session.pending.get(id).card = card;
+      emit(conversation.id, kind, card);
       if (signal?.aborted) withdraw(); else signal?.addEventListener('abort', withdraw, { once: true });
       if (!session.solo && session.pending.has(id)) for (const hook of askedHooks) { try { hook(conversation.id, { kind, request: id, text: String(kind === 'approval' ? request.toolCall?.title ?? '' : request.message ?? ''), options: request.options, form }); } catch {} }
     });
@@ -4840,8 +4884,24 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
       });
       return { status: 202, turn };
     },
-    // from (A7 answer_chat): the parent chat whose agent answered a question; kept in the answered event.
-    answer(id, body, from) {
+    // The whole of an approval a chat waits on, handed to reader: that chat may then say yes to it (readAsk). known: nothing of
+    // it is missing (askKnown). words: what the check for the user's own commands reads.
+    handAsk(id, request, reader) {
+      const pending = live.get(id)?.pending.get(request);
+      if (pending?.kind !== 'approval') return null;
+      (pending.readers ??= new Set()).add(reader);
+      return { whole: askWhole(pending.request), known: pending.known, words: askWords(pending.request) };
+    },
+    readAsk: (id, request, reader) => live.get(id)?.pending.get(request)?.readers?.has(reader) === true,
+    // The parent chat leaves an approval to the user: the same card again under the same request, opening with its sentence.
+    forUser(id, request, by, text) {
+      const pending = live.get(id)?.pending.get(request);
+      if (pending?.kind !== 'approval') return false;
+      emit(id, 'approval', { ...pending.card, said: { by, text, ...(!pending.known && { missing: true }) } });
+      return true;
+    },
+    // from (answer_chat): the parent chat whose agent answered; kept in the answered event, with by (its name) and why.
+    answer(id, body, from, said) {
       const session = ID.test(id) && live.get(id);
       const pending = session && typeof body?.request === 'string' && session.pending.get(body.request);
       if (!pending) return refused(404, 'no-such-request');
@@ -4853,7 +4913,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
       pending.resolve(answer);
       // The plan approval (Claude's ExitPlanMode is its only switch_mode tool call) declined in this turn: see the prompt's failure handler.
       if (pending.kind === 'approval' && pending.request.toolCall?.kind === 'switch_mode') session.planDeclined = answer.outcome?.optionId === 'reject' ? session.turn : null;
-      emit(id, 'answered', { request: body.request, answer, ...(from && { from }) });
+      emit(id, 'answered', { request: body.request, answer, ...(from && { from, ...said }) });
       return { status: 200, ok: true };
     },
     // by: what cut it when not the user (stop_chat names the chat), said with the chat's next prompt (O231).
@@ -5163,6 +5223,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
       const asks = session && !session.stopping ? [...session.pending].map(([request, p], _, __, full = String(p.kind === 'approval' ? p.request.toolCall?.title ?? '' : p.request.message ?? '')) => ({ kind: p.kind, request,
         text: full.slice(0, 2000), ...(full.length > 2000 && { cut: true }), ...(p.form && { form: p.form }), ...(p.request.userOnly && { userOnly: true }),
         // daemon-9: an approval's answer is one of its options' optionId; without them a parent chat cannot answer it.
+        ...(p.kind === 'approval' && (p.request.toolCall?.kind === 'switch_mode' || p.request._meta?.claudeCode?.toolName === 'ExitPlanMode') && { switchesMode: true }), // Claude's request leaves the kind out
         ...(p.kind === 'approval' && { options: (p.request.options ?? []).map((o) => ({ optionId: o.optionId, name: o.name, kind: o.kind })) }) })) : [];
       return { id: c.id, provider: c.provider, title: c.title, state: c.state, archived: c.archived === 1, folder: c.folder, project: c.project, parent: c.parent, key: c.key, ...(!c.parent && far?.childOf(c.id) && { far: true }), // far: its parent is on a linked machine
         // session.back: during and after a turn that answered another chat, the chat's own mode is the one it returns to.

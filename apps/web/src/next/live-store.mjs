@@ -219,7 +219,7 @@ export function toMessages(s, titleOf = () => null, skip = null, div = null) {
     // ponytail: as plain text, not a drawn diff; Claude's plan also opens as Markdown in the Plan view (ask.plan).
     // Only open asks are in s.events (answered drops them), drawn last: a subagent's ask leaves the parent working, and
     // later work would push it out of sight (the old screen pins it under the transcript).
-    else if (e.t === 'approval' || e.t === 'question') open.push({ id: `${s.id}:ask:${e.request}`, role: 'assistant', author, text: e.plan ?? ((e.diff ?? []).map(([k, l]) => k === 'file' || k === 'hunk' ? l : (k === 'add' ? '+ ' : k === 'del' ? '− ' : '  ') + l).join('\n') || [e.why, e.input].filter(Boolean).join('\n\n')), ask: { ...(e.t === 'question' ? { question: e.title, fields: e.fields, unsupported: e.unsupported } : { question: e.title, options: labels(e.options ?? []), ...(e.plan && { plan: e.plan }) }), ...(e.at && { at: e.at }) } });
+    else if (e.t === 'approval' || e.t === 'question') open.push({ id: `${s.id}:ask:${e.request}`, role: 'assistant', author, text: e.plan ?? ((e.diff ?? []).map(([k, l]) => k === 'file' || k === 'hunk' ? l : (k === 'add' ? '+ ' : k === 'del' ? '− ' : '  ') + l).join('\n') || [e.why, e.input].filter(Boolean).join('\n\n')), ask: { ...(e.said && { said: e.said }), ...(e.t === 'question' ? { question: e.title, fields: e.fields, unsupported: e.unsupported } : { question: e.title, options: labels(e.options ?? []), ...(e.plan && { plan: e.plan }) }), ...(e.at && { at: e.at }) } });
   });
   // The lane's line sits directly above the newest front reply (none yet: at the end) and holds the back lane's newest 10
   // turns, and every entry from another chat or P9.

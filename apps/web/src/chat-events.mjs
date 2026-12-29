@@ -285,7 +285,8 @@ export function applyEvent(s, ev, into, on = {}) {
       else if (d.sessionUpdate === 'cursor_update' && d.capabilities?.fork) { const e = s.events.findLast(x => x.t === 'agent' || x.t === 'tool' || x.t === 'user' || x.woken); if (e?.t === 'agent') e.fork = true; }
       else if (d.sessionUpdate === 'plan') { const entries = (Array.isArray(d.entries) ? d.entries : []).map(x => { const m = x?._meta, needs = typeof m?.['p9/needs'] === 'string' ? m['p9/needs'].slice(0, 200) : null, link = typeof m?.['p9/link'] === 'string' && /^https:\/\//.test(m['p9/link']) ? m['p9/link'] : null; /* the front chat's Status bar: what a worker needs from the user, and its PR */ return needs || link ? [String(x?.status), String(x?.content ?? ''), { ...(needs && { needs }), ...(link && { link }) }] : [String(x?.status), String(x?.content ?? '')]; }), plan = s.events.find(e => e.t === 'plan'); if (plan) plan.entries = entries; else s.events.push({ t: 'plan', entries }); }
       break;
-    case 'approval': s.events.push({ ...d, t: 'approval', at: ev.at, title: d.toolCall?.title || 'Tool call', diff: toolDiff(d.toolCall?.content) || [], options: d.options.map(o => [o.optionId, o.name, o.kind]), plan: planText(d.toolCall) }); s.pending = 'approval'; break;
+    // The same request again: the chat that started this one left it to the user, and it now opens with said (its sentence).
+    case 'approval': s.events = s.events.filter(e => e.t !== 'approval' || e.request !== d.request); s.events.push({ ...d, t: 'approval', at: ev.at, title: d.toolCall?.title || 'Tool call', diff: toolDiff(d.toolCall?.content) || [], options: d.options.map(o => [o.optionId, o.name, o.kind]), plan: planText(d.toolCall) }); s.pending = 'approval'; break;
     case 'question': {
       // The daemon's form (formSpec in chat.mjs) is the one P9 renders and checks; null means P9 cannot show it faithfully.
       // A required choice starts unpicked; an optional one starts on "No answer" (left out of the reply).
@@ -299,7 +300,9 @@ export function applyEvent(s, ev, into, on = {}) {
       // The button's own words, not its internal id (the id only when the approval is not in this replay).
       const id = d.answer.outcome?.optionId, option = s.events.find(e => e.request === d.request)?.options?.find(o => o[0] === id);
       s.events = s.events.filter(e => e.request !== d.request); s.pending = s.events.some(e => e.t === 'approval') ? 'approval' : s.events.some(e => e.t === 'question') ? 'question' : null;
-      notice(d.answer.outcome ? (d.answer.outcome.outcome === 'selected' ? 'You chose: ' + (option?.[1] || id) : 'Approval cancelled') : 'Question: ' + d.answer.action); break; }
+      const said = option?.[1] || id;
+      if (d.from) notice(`${d.by || 'Another chat'} ${d.why ? `${d.yes ? 'allowed this once' : 'said no'}: ${d.why}` : `answered: ${said || d.answer.action || 'cancelled'}`}`);
+      else notice(d.answer.outcome ? (d.answer.outcome.outcome === 'selected' ? 'You chose: ' + said : 'Approval cancelled') : 'Question: ' + d.answer.action); break; }
     case 'auto-allowed': case 'lock-rejected': notice((ev.type === 'auto-allowed' ? `P9 answered Yes (${d.by === 'bypass' ? 'Bypass permissions' : "a read in this project's files"}): ` : d.ask ? 'Answering another chat (read-only): rejected ' : 'Agent lock: rejected ') + (d.toolCall?.title || 'a tool call')); break;
     case 'restart-request': s.events.push({ t: 'notice', text: 'The agent asks you to restart P9: ' + d.reason, restart: true }); break; // with a Restart button
     case 'steer-lost': notice('This message may not have reached the agent: ' + d.text); break;

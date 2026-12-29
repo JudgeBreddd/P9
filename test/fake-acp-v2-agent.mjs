@@ -31,7 +31,7 @@ const patch = 'diff --git /w/notes.md /w/notes.md\n--- /w/notes.md\n+++ /w/notes
 async function turn(id, params) {
   const { sessionId } = params, { mcp, mode, model } = of(sessionId);
   const said = text(params.prompt), chunk = (reply) => update(sessionId, { sessionUpdate: 'agent_message_chunk', messageId: 'msg_1', content: { type: 'text', text: reply } });
-  if (!v2) { chunk('v1:' + said); return send({ id, result: { stopReason: 'end_turn', usage } }); }
+  if (!v2) { chunk(said === 'mcp' ? 'mcp:' + JSON.stringify(mcp) : 'v1:' + said); return send({ id, result: { stopReason: 'end_turn', usage } }); }
   update(sessionId, { sessionUpdate: 'state_update', state: 'running' });
   update(sessionId, { sessionUpdate: 'session_info_update', _meta: { codex: { threadStatus: { type: 'active', activeFlags: [] } } } });
   update(sessionId, { sessionUpdate: 'user_message_chunk', messageId: 'u1', content: { type: 'text', text: said } });
@@ -89,6 +89,16 @@ async function turn(id, params) {
       update(sessionId, { sessionUpdate: 'tool_call_update', toolCallId: id, status: exitStatus.exitCode === 0 ? 'completed' : 'failed' });
       chunk('after ' + title + '. ');
     }
+    return update(sessionId, { sessionUpdate: 'state_update', state: 'idle', usage });
+  }
+  // perm2 { told, call, options, title, description }: told is the tool call as announced first (none: not announced), call what the
+  // request names of it (codex-acp 2.18.0: of an edit only its files, of a tool call only the id).
+  if (said.includes('perm2 {')) {
+    const { told, call, ...rest } = JSON.parse(said.slice(said.indexOf('perm2 {') + 6));
+    if (told) update(sessionId, { sessionUpdate: 'tool_call_update', status: 'in_progress', ...told });
+    const answer = await ask('session/request_permission', { sessionId, ...rest, subject: { type: 'tool_call', toolCall: { status: 'pending', ...call } } });
+    if (told) update(sessionId, { sessionUpdate: 'tool_call_update', toolCallId: told.toolCallId, status: 'completed' });
+    chunk('permission:' + (answer?.outcome?.optionId ?? answer?.outcome?.outcome));
     return update(sessionId, { sessionUpdate: 'state_update', state: 'idle', usage });
   }
   if (said === 'mode') chunk('mode:' + mode + ' model:' + model);

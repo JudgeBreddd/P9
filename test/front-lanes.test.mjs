@@ -62,7 +62,7 @@ test('Capcom lanes: the back lane answers a worker\'s question as Capcom and log
   assert.ok((await l.list()).includes('ledger'), 'the lane does not have Capcom\'s tools');
   await call(instance, `/chat/${made.chat}/prompt`, 'POST', { text: 'ask' });
   const asked = await laneRow(instance, p.conversation, mine.cursor);
-  assert.match(asked.hit.data.events[0], /^\[p9\] W2 is waiting on a question: Pick a colour\. answer_chat request /);
+  assert.match(asked.hit.data.events[0], /^\[p9\] The worker chat named "W2" is waiting on a question\. .*: "Pick a colour"\. answer_chat request /);
   assert.equal((await p.tool('ledger')).workers[made.chat].status, 'waiting on a question');
   const request = JSON.parse(asked.hit.data.events[0].match(/answer_chat request ("[^"]+")/)[1]);
   assert.deepEqual(await l.tool('answer_chat', { chat: made.chat, request, answer: { action: 'accept', content: { colour: 'red' } } }), { chat: made.chat, action: 'answered' });
@@ -306,18 +306,20 @@ test('Capcom lanes: Capcom stopped, its lane still sends workers their next step
   const sent = await l.tool('send_chat', { chat: made.chat, text: 'hello again' });
   assert.ok(!sent.error, 'the lane of a stopped Capcom could not send: ' + JSON.stringify(sent));
   await said(instance, made.chat, 'echo:hello again');
-  // The worker waits on an approval; answering it would ask the user in Capcom, which is stopped, so the lane is told
-  // that (File protection is on here), not that the user said no.
+  // The worker waits on an approval: the lane answers it as Capcom, in Capcom's own Auto, once it has read it whole.
   const at = (await call(instance, '/chat/events?after=0')).body.cursor;
-  assert.ok(!(await l.tool('send_chat', { chat: made.chat, text: 'permission' })).error);
+  assert.ok(!(await l.tool('send_chat', { chat: made.chat, text: 'perm-json {"title":"ls","rawInput":{"command":"ls"}}' })).error);
   const waits = await laneRow(instance, p.conversation, at);
   const line = waits.hit.data.events.find((x) => /waiting on an approval/.test(x));
   assert.ok(line, JSON.stringify(waits.hit.data.events));
   const request = JSON.parse(line.match(/answer_chat request ("[^"]+")/)[1]);
-  const asked = await l.tool('answer_chat', { chat: made.chat, request, answer: { optionId: 'allow' } });
-  assert.equal(asked.error, 'front-stopped', JSON.stringify(asked));
+  const yes = { chat: made.chat, request, answer: { optionId: 'allow-once' }, why: 'in the task' };
+  assert.equal((await l.tool('answer_chat', yes)).error, 'read-it-first');
+  const asked = await l.tool('answer_chat', yes);
+  assert.equal(asked.action, 'answered', JSON.stringify(asked));
+  assert.equal((await events(instance, made.chat)).findLast((e) => e.type === 'answered').data.from, p.conversation, 'the answer is Capcom\'s, not its hidden lane\'s');
   // Deleting Capcom deletes its lane.
   assert.equal((await call(instance, `/chat/${p.conversation}/delete`, 'POST', {})).status, 200);
   await until(instance, (e) => e.conversation === lane && e.type === 'deleted', first.cursor);
-  console.log('PASS Capcom lanes stopped: one lane turn per end; ask_chat to Capcom ' + 'refused; stopped Capcom\'s lane sent "hello again"; answer_chat said ' + asked.error + '; lane ' + lane + ' deleted with Capcom');
+  console.log('PASS Capcom lanes stopped: one lane turn per end; ask_chat to Capcom ' + 'refused; stopped Capcom\'s lane sent "hello again"; answer_chat ' + asked.action + '; lane ' + lane + ' deleted with Capcom');
 });

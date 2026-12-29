@@ -297,7 +297,7 @@ export function createLinkChats({ db, chat, links, d }) {
     if (!passes(peer, ask)) return userOnly(links.self().name);
     // The words the user was asked to agree to on the other machine are these ones, or the answer is not theirs.
     if (ask.kind !== 'question' && body.saw !== ask.text) return { error: 'request-refused', detail: 'That approval changed; read it again.' };
-    const result = chat.answer(body.chat, { request: body.request, answer: body.answer }, senderOf(peer.machine_id, body));
+    const result = chat.answer(body.chat, { request: body.request, answer: body.answer }, senderOf(peer.machine_id, body), { by: clean(body.parentTitle) });
     return result.status === 200 ? { chat: body.chat, action: 'answered' } : { error: result.error, ...(ask.form && { form: ask.form }) };
   }
 
@@ -538,6 +538,7 @@ export function createLinkChats({ db, chat, links, d }) {
       }
       return done;
     }
+    if (args.answer === undefined) return { error: 'request-refused', detail: `The user answers an approval on ${nameOf(machine)} there, or in your chat when you send your answer: forUser is for a worker on this machine.` };
     // An approval there does what it says there, so the user agrees to its own words here first (answer_chat's rule).
     const now = await links.chats(machine, { op: 'state', chat: args.chat });
     if (now.error) return said(machine, now);
