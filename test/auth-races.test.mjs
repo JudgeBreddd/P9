@@ -191,6 +191,11 @@ test('Phase 12: a remote device gets 600 new operation IDs an hour; the desktop 
   assert.equal(over.status, 429);
   assert.equal((await over.json()).error, 'operation-quota');
   assert.equal((await post(remote, 'b')).status, 200);
+  // An ID one device used answers nobody else, even for the same request: the stored reply is that device's.
+  const id = randomUUID(), again = (dev) => remote.request('/x', { method: 'POST', headers: { 'x-p9-op': id, 'x-dev': dev }, body: '{}' });
+  assert.equal((await again('c')).status, 200);
+  assert.equal((await again('c')).headers.get('x-p9-replayed'), '1');
+  assert.deepEqual([(await again('d')).status, (await (await again('d')).json()).error], [409, 'operation-reused']);
   for (let i = 0; i < 700; i++) assert.equal((await post(desktop)).status, 200);
   console.log('PASS operation quota: device a 600 then 429, device b 200, desktop 700 unlimited');
 });
@@ -219,4 +224,139 @@ test('P2: a second browser\'s login keeps the first signed in; sessions slide to
   auth.lock('d1');
   assert.deepEqual([...kept.slice(1), fifth].map((s) => auth.session(s.token).status), [423, 423, 423, 423]);
   console.log('PASS P2: two browsers stay signed in, sliding to the 7-day cap, four at most, lock ends all');
+});
+
+// Sync and login passes between linked machines: what only the machine that receives them can get wrong.
+async function linkedSetup() {
+  const dir = await mkdtemp(path.join(process.env.TMPDIR ?? os.tmpdir(), 'p9-auth-'));
+  const ledger = openLedger(path.join(dir, 'ledger.db')), linked = new Set(['peer']), closed = [];
+  let clock = 1_700_000_000_000;
+  const auth = createAuth({ ledger, rpID: 'p9.localhost', origin: 'http://app.p9.localhost', now: () => clock, isLinkActive: (id) => linked.has(id) });
+  auth.onClose((device) => closed.push(device));
+  const id = '11111111-1111-4111-8111-111111111111';
+  const record = (over) => ({ id, name: 'phone', credential: 'cred', publicKey: 'AQID', counter: 0, state: 'active', created: clock, updated: clock, rpId: 'p9.localhost', via: null, ...over });
+  const pass = () => auth.mintPass({ kind: 'device', deviceId: id, linkId: 'peer', sessionCreated: clock });
+  const sync = (over) => { clock += 1000; closed.length = 0; return auth.mergeDevices([record(over)], 'Peer'); };
+  return { auth, db: ledger.db, linked, closed, id, record, pass, sync };
+}
+
+test('a revoke, lock or unlock synced from a linked machine closes the device\'s open screens here; a newer active record closes nothing', async () => {
+  const { auth, closed, id, record, pass, sync } = await linkedSetup();
+  sync({});
+  const { token } = auth.redeemPass(pass().pass);
+  assert.equal(sync({ counter: 1 }), 1);
+  assert.deepEqual([closed, auth.session(token).status], [[], 0], 'still active: signed in as before');
+  sync({ state: 'locked' });
+  assert.deepEqual([closed, auth.session(token).status], [[id], 423], 'locked there');
+  auth.mergeDevices([record({ updated: record().updated - 500 })], 'Peer');
+  assert.equal(auth.session(token).status, 423, 'a record from before the lock does not undo it');
+  sync({ state: 'active' });
+  assert.deepEqual([closed, auth.session(token).status], [[id], 401], 'unlocked there: a fresh sign-in here');
+  const again = auth.redeemPass(pass().pass);
+  assert.equal(auth.session(again.token).status, 0);
+  sync({ state: 'revoked' });
+  assert.deepEqual([closed, auth.session(again.token).status], [[id], 401], 'revoked there');
+});
+
+test('a login pass needs an active link and no lock since it was made; an unlinked machine\'s sessions stay ended when it is linked again', async () => {
+  const { auth, linked, closed, pass, sync } = await linkedSetup();
+  sync({});
+  const before = pass();
+  assert.equal(before.status, 200);
+  sync({ state: 'locked' });
+  sync({ state: 'active' });
+  assert.equal(auth.redeemPass(before.pass).status, 401, 'made before the lock');
+  const desktop = () => auth.mintPass({ kind: 'desktop', linkId: 'peer' }).pass;
+  const late = desktop(), desk = auth.redeemPass(desktop());
+  assert.equal(auth.session(desk.token).status, 0);
+  linked.delete('peer');
+  assert.equal(auth.redeemPass(late).status, 401, 'a pass from before the unlink');
+  closed.length = 0;
+  auth.revokeLink('peer');
+  assert.deepEqual(closed, ['link:peer'], 'its open screens close');
+  assert.equal(pass().status, 403, 'no pass for a machine that is not linked');
+  linked.add('peer');
+  assert.equal(auth.session(desk.token).status, 401, 'linked again: the old session is gone');
+  const newer = auth.redeemPass(desktop());
+  assert.equal(auth.session(newer.token).status, 0);
+  auth.reset();
+  assert.equal(auth.session(newer.token).status, 401, 'a reset ends a linked machine\'s session too');
+});
+
+test('a malformed device record from a linked machine adds no device', async () => {
+  const { auth, db, record } = await linkedSetup();
+  const bad = [null, 'text', record({ id: 'short' }), record({ id: 7 }), record({ name: '<b>' }), record({ name: 7 }), record({ credential: '' }), record({ credential: 7 }),
+    record({ credential: 'c'.repeat(513) }), record({ publicKey: '' }), record({ publicKey: 7 }), record({ publicKey: 'A'.repeat(4097) }), record({ publicKey: 'A'.repeat(4000) }),
+    record({ counter: -1 }), record({ counter: '1' }), record({ state: 'admin' }), record({ created: -1 }), record({ created: '1' })];
+  for (const item of bad) assert.equal(auth.mergeDevices([item], 'Peer'), 0, JSON.stringify(item)?.slice(0, 200));
+  assert.equal(db.prepare('SELECT COUNT(*) AS n FROM devices').get().n, 0);
+  assert.equal(auth.mergeDevices([record({ credential: 'c'.repeat(512) })], 'Peer'), 1, 'a sound one at the length limit is added');
+});
+
+// The gates themselves, each at its edge.
+async function doorSetup() {
+  const dir = await mkdtemp(path.join(process.env.TMPDIR ?? os.tmpdir(), 'p9-auth-'));
+  const ledger = openLedger(path.join(dir, 'ledger.db')), closed = [], asked = [], changes = [];
+  let clock = 1_700_000_000_000, good = true;
+  const auth = createAuth({ ledger, rpID: 'p9.localhost', origin: 'http://app.p9.localhost', now: () => clock, onDeviceChange: () => changes.push(1), verify: {
+    registration: async (options) => { asked.push(options.requireUserVerification); return { verified: good, registrationInfo: { credential: { id: 'cred' + asked.length, publicKey: new Uint8Array([1]), counter: 0 } } }; },
+    authentication: async (options) => { asked.push(options.requireUserVerification); return { verified: good && options.expectedChallenge(options.response.challenge), authenticationInfo: { newCounter: 5 } }; },
+  } });
+  auth.onClose((device) => closed.push(device));
+  for (const n of [1, 2]) ledger.db.prepare("INSERT INTO devices VALUES (?, 'phone', ?, ?, 0, 'active', 0)").run('d' + n, 'key' + n, Buffer.from([1]));
+  const challenge = async () => (await auth.loginOptions()).options.challenge;
+  return { auth, db: ledger.db, closed, asked, changes, challenge, login: async (id) => auth.loginVerify({ id, challenge: await challenge() }),
+    advance: (ms) => { clock += ms; }, fails: () => { good = false; } };
+}
+
+test('enrolling: an id nobody approved gets no options and no device while another one is approved; one use per approval; three may wait', async () => {
+  const { auth, db, asked } = await doorSetup();
+  const devices = () => db.prepare('SELECT COUNT(*) AS n FROM devices').get().n;
+  const mine = auth.request({ name: 'mine' }).enrollment, other = auth.request({ name: 'other' }).enrollment;
+  auth.approve(mine);
+  assert.equal((await auth.enrollOptions(other)).status, 403, 'not approved');
+  assert.equal((await auth.enrollOptions('no-such-id')).status, 403, 'unknown');
+  assert.equal((await auth.enrollOptions(mine)).status, 200);
+  assert.equal((await auth.enrollOptions(mine)).status, 403, 'its options were given out');
+  assert.equal((await auth.enrollVerify(other, {})).status, 403, 'not approved');
+  assert.equal((await auth.enrollVerify('no-such-id', {})).status, 403, 'unknown');
+  assert.equal(devices(), 2);
+  assert.equal((await auth.enrollVerify(mine, {})).status, 201);
+  assert.equal((await auth.enrollVerify(mine, {})).status, 403, 'used');
+  assert.equal(devices(), 3);
+  assert.deepEqual(asked, [true], 'the phone must check who holds it');
+  const more = [1, 2, 3].map(() => auth.request({ name: 'more' }));
+  assert.deepEqual(more.map((m) => m.status), [201, 201, 429], 'three at most wait for an answer');
+  auth.refuse(other);
+  assert.equal(auth.approve(other).status, 404, 'refused');
+  assert.equal(auth.approve(more[0].enrollment).status, 200, 'refusing one leaves the others waiting');
+  for (const body of [null, {}, { name: 7 }, { name: '<b>' }, { name: 'x'.repeat(41) }, { name: 'phone', more: 1 }]) assert.equal(auth.request(body).status, 400, JSON.stringify(body));
+});
+
+test('signing in: a challenge lasts two minutes, only that device changes, and ten failures in five minutes close the door for everyone', async () => {
+  const { auth, db, asked, challenge, login, advance, fails } = await doorSetup();
+  const old = await challenge();
+  advance(2 * 60 * 1000 + 1);
+  assert.equal((await auth.loginVerify({ id: 'key1', challenge: old })).status, 401, 'an old challenge');
+  auth.lock('d1'); auth.lock('d2');
+  const used = await challenge();
+  assert.equal((await auth.loginVerify({ id: 'key1', challenge: used })).status, 200);
+  assert.equal((await auth.loginVerify({ id: 'key1', challenge: used })).status, 401, 'a used challenge');
+  assert.deepEqual(db.prepare('SELECT id, state, counter FROM devices ORDER BY id').all().map((d) => [d.id, d.state, d.counter]), [['d1', 'active', 5], ['d2', 'locked', 0]]);
+  assert.ok(asked.length === 3 && asked.every((v) => v === true), 'the phone must check who holds it');
+  fails();
+  for (let i = 0; i < 8; i++) assert.equal((await login('key1')).status, 401, 'failure ' + (i + 3));
+  assert.equal((await auth.loginOptions()).status, 429);
+  assert.equal(auth.request({ name: 'phone' }).status, 429);
+  advance(5 * 60 * 1000 + 1);
+  assert.equal((await auth.loginOptions()).status, 200, 'open again five minutes later');
+});
+
+test('a lock, an unlock and a revoke each close the device\'s open screens, tell the linked machines and are in the device log', async () => {
+  const { auth, closed, changes, login } = await doorSetup();
+  for (const [act, event] of [[() => auth.lock('d1', 'desktop'), 'locked'], [() => login('key1'), 'unlocked'], [() => auth.revoke('d1'), 'revoked']]) {
+    closed.length = changes.length = 0;
+    assert.equal((await act()).status, 200);
+    assert.deepEqual([closed, changes.length, auth.list().audit[0].event, auth.list().audit[0].device], [['d1'], 1, event, 'd1']);
+  }
 });

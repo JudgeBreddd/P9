@@ -8,7 +8,7 @@ import { fileURLToPath } from 'node:url';
 import { DatabaseSync } from 'node:sqlite';
 import os from 'node:os';
 import path from 'node:path';
-import { MIGRATIONS, SCHEMA, openLedger } from '../apps/server/ledger.mjs';
+import { MIGRATIONS, SCHEMA, openLedger, rollbackLedger } from '../apps/server/ledger.mjs';
 
 const app = fileURLToPath(new URL('..', import.meta.url));
 // What a later build would ship: one more step on top of this build's list.
@@ -90,6 +90,19 @@ test('Phase 13: backup before migration, interrupted migration recovered, newer 
   assert.match(again.stderr, /state-current: .* is schema \d+; this build opens it/);
   assert.deepEqual(readFileSync(file), bytes);
   console.log('PASS R2-2/R2-4: revoked phone still revoked, sessions dropped, stale marker cleared, second rollback refused state-current');
+});
+
+test('rollback of a ledger too damaged to read signs every device out, and never takes a backup this build cannot open', () => {
+  const file = preRelease();
+  open(file);
+  const devices = "CREATE TABLE IF NOT EXISTS devices (id TEXT PRIMARY KEY, state TEXT NOT NULL); CREATE TABLE IF NOT EXISTS sessions (hash TEXT PRIMARY KEY, device TEXT NOT NULL); INSERT INTO devices VALUES ('phone', 'active');";
+  const db = new DatabaseSync(file + '.v0.bak');
+  try { db.exec(devices); } finally { db.close(); }
+  copyFileSync(file, file + '.v' + (SCHEMA + 1) + '.bak');
+  writeFileSync(file, 'torn');
+  assert.equal(rollbackLedger(file), file + '.v0.bak');
+  assert.equal(read(file, "SELECT state FROM devices WHERE id = 'phone'").state, 'revoked', 'who was revoked since the backup is not known, so everyone is');
+  assert.equal(events(file), 1);
 });
 
 const systemd = process.platform === 'linux' && spawnSync('systemctl', ['--user', 'is-system-running']).status !== null;
