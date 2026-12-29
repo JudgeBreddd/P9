@@ -4162,8 +4162,9 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
         if (workPr?.until >= Date.now()) outside = workPr;
         else if (projects.startFolder(project) === folder && !project.work.taken) outside = await outsideCheck(folder, project.work.identity).catch(() => null);
       }
+      // IN_P9 is taken only from the chat this one is made from, never from a client or for a worker.
       const there = () => outside ? outsideCheck(folder, outside.identity).then(() => true, () => false)
-        : (body.folder === undefined || body.folder === WORKER ? startOf({ folder, project: project?.id, parent: lineage?.parent, key: lineage?.key }).then(() => true, () => false) : folderThere(folder));
+        : (body.folder === undefined || body.folder === WORKER || (lineage && before && folder === IN_P9) ? startOf({ folder, project: project?.id, parent: lineage?.parent, key: lineage?.key }).then(() => true, () => false) : folderThere(folder));
       if (outside === null && project?.work.taken && folder === project.work.folder) return { ...refused(400, 'folder-unavailable'), taken: true, detail: "This project's folder is not allowed: it was taken back. Allow it again on the project's page to start a chat." };
       // A folder that is not there is folder-unavailable (the window gives folder advice on that code only); a malformed one,
       // or a worker folder asked without its key, is request-refused.
