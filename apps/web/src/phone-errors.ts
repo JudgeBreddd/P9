@@ -1,4 +1,4 @@
-// O128 (threat model row O128): the phone's uncaught errors, rejected promises, failed script and style loads and its
+// The phone's uncaught errors, rejected promises, failed script and style loads and its
 // service worker's failures go to the daemon's journal (POST /phone-error, one line each). Imported by /next on the phone
 // (pages/next.astro), on its own. Reports wait in this phone's storage (at most 20) while it is offline or
 // signed out, and go when it is back online or on the next open. A send that got no answer is tried again by itself:
@@ -8,7 +8,9 @@
 // up to 5 stack frames of this origin as path:line:column. Never the message: it can carry chat or typed text. The
 // daemon checks every field again. ponytail: a report made while signed out waits for the next signed-in open; the
 // login page itself reports nothing.
-type Report = { kind: string; name: string; frames: string[]; file: string; page: string; app: string; sw: string };
+// Its returns to P9 (next/phone-return.mjs) wait and go the same way, as numbers only.
+type Return = { away: number; dropped: boolean; answerMs: number | null; drawnMs: number | null; tries: number; missed: number | null };
+type Report = Return & { kind: 'return' } | { kind: string; name: string; frames: string[]; file: string; page: string; app: string; sw: string };
 const KEY = 'p9-phone-errors', MAX = 20;
 const app = new URL(import.meta.url).pathname.split('/').pop() ?? '';
 const sw = () => { try { return new URL(navigator.serviceWorker?.controller?.scriptURL ?? '').searchParams.get('v') ?? ''; } catch { return ''; } };
@@ -52,6 +54,11 @@ function frames(stack: string, name: string, message: string) {
     if (out.length === 5) break;
   }
   return out;
+}
+// One left again before it was drawn is kept: it goes with the next report, not as the page is put to sleep.
+export function reportReturn(numbers: Return) {
+  keep([...queued(), { kind: 'return', ...numbers }]);
+  if (!document.hidden) void flush();
 }
 export function reportError(kind: string, error: unknown, file = '') {
   const e = error && typeof error === 'object' ? error as { name?: unknown; message?: unknown; stack?: unknown } : null;
