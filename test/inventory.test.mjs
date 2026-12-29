@@ -17,7 +17,17 @@ test('mutation inventory checks every supported source extension and refuses unk
       await writeFile(path.join(directory, 'README.md'), 'Allowed documentation');
       await mutationInventory(directory);
       await writeFile(path.join(directory, 'rogue' + extension), "import fs from 'node:fs'; fs.writeFileSync('target', 'changed');");
-      await assert.rejects(mutationInventory(directory), /unreviewed-write-module|unsupported-source-extension/);
+      // One run names every file, with its line and what to add once it is reviewed.
+      await writeFile(path.join(directory, 'second' + extension), "\nimport fs from 'node:fs';");
+      await assert.rejects(mutationInventory(directory), (error) => {
+        const lines = error.message.split('\n');
+        for (const name of ['rogue', 'second']) assert.equal(lines.filter((l) => l.includes(`: ${name}${extension}`)).length, 1, error.message);
+        if (lines[0].startsWith('unreviewed-write-module: ')) {
+          assert.ok(lines.some((l) => l.includes(`: second${extension}, line 2: `)), error.message);
+          assert.ok(lines.some((l) => l.startsWith(`  'second${extension}', to the allowed set in scripts/gate.mjs`)), error.message);
+        } else assert.match(lines[0], /^unsupported-source-extension: /);
+        return true;
+      });
     });
   }
 });

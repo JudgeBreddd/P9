@@ -7,8 +7,8 @@ import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { distDir, openDist } from './next-live-shared.mjs';
 
-// ponytail: one fixed budget, raw bytes parsed before the mark. It only goes down; a raise only during the /next build,
-// never to pass CI. Set to the first measured value with no margin (dev space and CI measure the same bytes).
+// ponytail: one fixed budget, raw bytes parsed before the mark. It only goes down: a change that goes over cuts or combines
+// code until it fits, and only the owner may allow a raise. Set to the first measured value with no margin (dev space and CI measure the same bytes).
 const BUDGET = 1100000;
 // ponytail: warm median of four loads, checked only where P9_TIMED is set: CI's quarantine job runs this file alone with
 // it set, and that job never blocks. 220 is a guess: dev space warm median 92 ms (loads 175 158 92 91 86), times the old

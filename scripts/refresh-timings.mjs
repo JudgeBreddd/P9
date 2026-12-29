@@ -5,6 +5,8 @@
 //   on disk is dropped.
 // - node scripts/refresh-timings.mjs --add <run id>: only the files a green run of named files timed (a Tests dispatch
 //   naming them, which runs no quick check and one shard), the way to time files only a branch has. Nothing else changes.
+// - node scripts/refresh-timings.mjs --missing: once more than LIMIT files have no time, main's newest green push run's times
+//   for those files only. A maintainer's tool runs it before a pull request opens. A merge conflict in the list: keep both sides.
 import { execFileSync } from 'node:child_process';
 import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
@@ -13,7 +15,7 @@ import { fileURLToPath } from 'node:url';
 
 export const SCRIPT = 'node scripts/refresh-timings.mjs';
 export const SHARDS = 7; // test.yaml's shard count (`node test/shard.mjs "$SHARD" 7`); test/timings.test.mjs holds them equal
-export const LIMIT = 10; // shard files test/timings.test.mjs lets go untimed
+export const LIMIT = 10; // shard files --missing leaves untimed: each counts 8 s in test/shard.mjs, so a few do no harm
 
 // fileTimes(log text) -> { 'name.test.mjs': whole seconds, at least 1 }. A file retry-once ran again has two lines, one per full
 // run of the file; the longer one is kept.
@@ -47,16 +49,24 @@ export function refusal(id, run, logs, add = false) {
   return null;
 }
 
-// The new timings.json: old, with the run's times. names: the test files on disk.
+// The new timings.json: old, with the run's times. names: the test files on disk. add: true, only what the run timed;
+// 'missing', only what old has no time for.
 export function merged(old, fresh, names, add = false) {
+  if (add === 'missing') names = names.filter((n) => !(n in old));
   if (add) return Object.fromEntries(Object.entries({ ...old, ...Object.fromEntries(names.filter((n) => n in fresh).map((n) => [n, fresh[n]])) }).sort(([a], [b]) => (a < b ? -1 : 1)));
   return Object.fromEntries(names.flatMap((n) => (n in fresh ? [[n, fresh[n]]] : n in old ? [[n, old[n]]] : [])));
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const repo = path.join(path.dirname(fileURLToPath(import.meta.url)), '..'), gh = (...args) => execFileSync('gh', args, { cwd: repo, encoding: 'utf8' }).trim();
-  const add = process.argv[2] === '--add', arg = process.argv[add ? 3 : 2];
+  const flag = process.argv[2], add = flag === '--add', missing = flag === '--missing', arg = missing ? undefined : process.argv[add ? 3 : 2];
   if (add && !arg) throw new Error(`usage: ${SCRIPT} --add <run id>`);
+  const file = path.join(repo, 'test/timings.json'), old = JSON.parse(readFileSync(file, 'utf8'));
+  const names = readdirSync(path.join(repo, 'test')).filter((n) => n.endsWith('.test.mjs')).sort();
+  if (missing) {
+    const quick = execFileSync(process.execPath, ['test/shard.mjs', 'quick'], { cwd: repo, encoding: 'utf8' }).trim().split(/\s+/).map((f) => path.basename(f));
+    if (untimed(old, names.filter((n) => !quick.includes(n))).length <= LIMIT) process.exit(0);
+  }
   const id = arg || gh('run', 'list', '--workflow', 'test.yaml', '--branch', 'main', '--event', 'push', '--status', 'success', '--limit', '1', '--json', 'databaseId', '-q', '.[0].databaseId');
   const run = JSON.parse(gh('run', 'view', id, '--json', 'workflowName,event,conclusion,headBranch,headSha,jobs'));
   const dir = mkdtempSync(path.join(os.tmpdir(), 'timings-'));
@@ -66,11 +76,9 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     const why = refusal(id, run, logs, add);
     if (why) throw new Error(why);
     const fresh = Object.assign({}, ...Object.values(logs).map(fileTimes));
-    const file = path.join(repo, 'test/timings.json'), old = JSON.parse(readFileSync(file, 'utf8'));
-    const names = readdirSync(path.join(repo, 'test')).filter((n) => n.endsWith('.test.mjs')).sort();
-    const next = merged(old, fresh, names, add);
+    const next = merged(old, fresh, names, missing ? 'missing' : add);
     writeFileSync(file, JSON.stringify(next, null, 2) + '\n');
-    const timed = names.filter((n) => n in fresh);
-    console.log(`test/timings.json ${add ? 'added to' : 'refreshed'} from run ${id} (${run.headBranch} ${run.headSha.slice(0, 8)}, ${Object.keys(logs).length} shard logs): ${timed.length} files timed${add ? ` (${timed.map((n) => `${n} ${old[n] ?? 'none'} -> ${next[n]}`).join(', ')})` : `, ${Object.keys(next).length - timed.length} kept from before`}, ${names.length - Object.keys(next).length} of ${names.length} with no time`);
+    const timed = names.filter((n) => n in fresh && !(missing && n in old));
+    console.log(`test/timings.json ${add || missing ? 'added to' : 'refreshed'} from run ${id} (${run.headBranch} ${run.headSha.slice(0, 8)}, ${Object.keys(logs).length} shard logs): ${timed.length} files timed${add || missing ? ` (${timed.map((n) => `${n} ${old[n] ?? 'none'} -> ${next[n]}`).join(', ')})` : `, ${Object.keys(next).length - timed.length} kept from before`}, ${names.length - Object.keys(next).length} of ${names.length} with no time`);
   } finally { rmSync(dir, { recursive: true, force: true }); }
 }
