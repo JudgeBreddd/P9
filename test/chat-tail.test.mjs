@@ -1,6 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { remoteDaemon } from './helpers.mjs';
+import path from 'node:path';
+import { mkdir } from 'node:fs/promises';
+import { ledgerPath, remoteDaemon } from './helpers.mjs';
+import { chatRoutes } from '../apps/desktop/chat-routes.mjs';
 import { openLedger } from '../apps/server/ledger.mjs';
 
 const BIG = '00000000-0000-4000-8000-0000000000d1';
@@ -89,4 +92,19 @@ test('the tail read is refused with no chat named or a size out of range', { tim
   const status = async (query) => (await server.desk('/chat/events?after=0' + query)).status;
   assert.deepEqual([await status('&tail=5'), await status('&tail=0&only=' + BIG), await status('&tail=201&only=' + BIG), await status('&tail=x&only=' + BIG)], [400, 400, 400, 400]);
   assert.equal(await status('&tail=5&only=' + BIG), 200, 'a good tail read is answered');
+});
+
+test('a page that says so is told it is a full page behind, with no events; one that does not gets the page, as an older one expects', { timeout: 60000 }, async (t) => {
+  const server = await remoteDaemon(t, { setup: async (paths) => {
+    const file = ledgerPath(paths); await mkdir(path.dirname(file), { recursive: true, mode: 0o700 });
+    const ledger = openLedger(file); for (let i = 0; i < 600; i++) ledger.append(BIG, 'note', { text: 'n' + i }); ledger.db.close();
+    return {};
+  } });
+  const read = async (query) => { const { body } = await server.desk(chatRoutes([]).events(query)[1]); return [body.events.length, body.far]; };
+  assert.deepEqual(await read({ after: 0, far: true }), [0, true], 'the live poll');
+  assert.deepEqual(await read({ after: 0, only: [BIG], far: true }), [0, true], 'one chat\'s own read');
+  assert.deepEqual(await read({ after: 0 }), [500, undefined], 'an older page');
+  const [near, far] = await read({ after: 550, only: [BIG], far: true });
+  assert.ok(near >= 50 && far === undefined, 'less than a page behind: the events');
+  assert.equal((await read({ after: 0, only: [BIG], tail: 5, far: true }))[1], undefined, 'a tail read is never far');
 });

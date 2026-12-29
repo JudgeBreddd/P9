@@ -238,11 +238,12 @@ export const chatRoutes = (AGENT_IDS) => {
     // look: the chats a focused window has on screen, so no alert is sent about them; one the daemon could not know is left out, and the read goes on.
     // tail (P20, with only): the newest tail blocks of each of those chats. shots: images as places.
     // github: sent while the page is on screen, the count of GitHub changes it last heard (-1: none yet).
-    events: ({ after = 0, wait = 0, only, until, tail, github, look }) => Number.isSafeInteger(after) && after >= 0 && Number.isSafeInteger(wait) && wait >= 0 && wait <= 8000
+    // far: this page reads the state as it is now when it is a full page behind, so P9 says that (far) and sends no events.
+    events: ({ after = 0, wait = 0, only, until, tail, github, look, far }) => Number.isSafeInteger(after) && after >= 0 && Number.isSafeInteger(wait) && wait >= 0 && wait <= 8000
       && (only === undefined || Array.isArray(only) && only.length <= 100 && only.every(uuid)) && (until === undefined || Number.isSafeInteger(until) && until >= 0)
       && (tail === undefined || only !== undefined && Number.isSafeInteger(tail) && tail >= 1 && tail <= TAIL_MAX)
       && (github === undefined || Number.isSafeInteger(github) && github >= -1)
-      && ['GET', `/chat/events?shots=1&after=${after}&wait=${wait}${only ? '&only=' + only.join(',') : ''}${until === undefined ? '' : '&until=' + until}${tail === undefined ? '' : '&tail=' + tail}${github === undefined ? '' : '&github=' + github}${lookOf(look)}`],
+      && ['GET', `/chat/events?shots=1&after=${after}&wait=${wait}${only ? '&only=' + only.join(',') : ''}${until === undefined ? '' : '&until=' + until}${tail === undefined ? '' : '&tail=' + tail}${github === undefined ? '' : '&github=' + github}${far === true ? '&far=1' : ''}${lookOf(look)}`],
     create: body => ['POST', '/chat', body],
     allowFolder: (body) => ['POST', '/chat-folder', body],
     allowProjectFolder: (body) => ['POST', '/project-folder', body],

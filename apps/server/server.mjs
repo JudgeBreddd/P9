@@ -963,7 +963,7 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
     // github (sent only while the page is on screen): the count of GitHub changes it last heard. The reply carries the count
     // now, at once when it is another; the page then reads again what it shows of them.
     const heard = c.req.query('github'); if (heard !== undefined) github.seen();
-    const read = await chat.events(Number(c.req.query('after') ?? 0), heard !== undefined && Number(heard) !== github.changes() ? 0 : Number(c.req.query('wait') ?? 0), only === undefined ? undefined : only.split(',').filter(Boolean), until === undefined ? undefined : Number(until), tail === undefined ? undefined : Number(tail), c.req.query('shots') === '1');
+    const read = await chat.events(Number(c.req.query('after') ?? 0), heard !== undefined && Number(heard) !== github.changes() ? 0 : Number(c.req.query('wait') ?? 0), only === undefined ? undefined : only.split(',').filter(Boolean), until === undefined ? undefined : Number(until), tail === undefined ? undefined : Number(tail), c.req.query('shots') === '1', c.req.query('far') === '1');
     // Near its memory cap, every screen's feed carries what P9 says about it (memory-guard.mjs). boot: this daemon's start,
     // so a screen whose feed now names another knows P9 restarted. health: every reading that went wrong or came back,
     // by name, for /next to say each once (memory-guard.mjs health()).

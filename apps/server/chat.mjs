@@ -43,7 +43,7 @@ import { dropWait, endWait, recordWait, viewOf as limitView, waiting as limitWai
 import { NOT_USE, PROGRAM, RAISE, TAIL_MAX, shellLine } from '../../packages/protocol/index.mjs';
 import { defaultEffort } from '../../packages/protocol/effort.mjs';
 import { readPiece } from './pieces.mjs';
-import { counted, eachImage, openAsk, placed, NOTE_MAX } from './ledger.mjs';
+import { counted, eachImage, openAsk, placed, FULL, NOTE_MAX } from './ledger.mjs';
 import { APPROVAL_RULE, READ_MAX } from './delegate.mjs';
 import { shellEnd, shellStart } from './shell-edits.mjs';
 import { git } from './folder-copy.mjs';
@@ -5971,8 +5971,9 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
     // desktop replays only the chats that are not stopped, then loads a stopped one's history when it is opened (E2).
     // tail (P20, with only): the newest tail blocks of each chat instead (ledger.tail), for the phone.
     // shots (O249): each image as its place, not its data (ledger.mjs placed), for a window that fetches pictures when seen.
-    async events(after, waitMs, only, until, tail, shots) {
-      const out = (read) => (shots ? { ...read, events: read.events.map(placed) } : read);
+    // far: a full page behind is answered as that, with no events, for a page that then reads the state as it is now.
+    async events(after, waitMs, only, until, tail, shots, far) {
+      const out = (read) => (far && tail === undefined && read.events.length >= FULL ? { ...read, events: [], far: true } : shots ? { ...read, events: read.events.map(placed) } : read);
       if (!Number.isSafeInteger(after) || after < 0 || !Number.isSafeInteger(waitMs) || waitMs < 0) return refused(400, 'request-refused');
       if (only !== undefined || until !== undefined || tail !== undefined) {
         if (!Array.isArray(only) || only.length > 100 || !only.every((id) => ID.test(id)) || (until !== undefined && (!Number.isSafeInteger(until) || until < after))

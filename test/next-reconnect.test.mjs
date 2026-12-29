@@ -232,7 +232,7 @@ test('reconnect: a cold reopen shows the saved list and chat, answers nothing sa
   assert.equal(p.store.answerApproval(A, ask.id, 'Allow'), false, 'a saved approval is not answered');
   assert.equal(p.store.answerAsk('any', 'yes', 'chat'), false, 'nor an Ask');
   p.store.selectChat(A); await settle();
-  assert.ok(!p.calls.some(([a, b]) => a === 'answer' || a === 'answerAsk' || b.only?.[0] === A), 'nothing sent, and no chat read before the list');
+  assert.ok(!p.calls.some(([a, b]) => a === 'answer' || a === 'answerAsk'), 'nothing sent');
   p.mode = 'up'; await p.pass(1500);
   assert.deepEqual([p.live().ready, p.live().saved, p.live().error], [true, false, null]);
   assert.deepEqual(p.store.getState().chats.map(c => c.id).sort(), LIST.map(c => c.id).sort(), 'the fresh list');
@@ -537,4 +537,102 @@ test('reconnect: no return line while a linked machine\'s chat is the one drawn'
   assert.deepEqual(p.lines, []);
   p.store.setDrawn(() => true); await p.show(false); await p.show(true); await p.pass(1000);
   assert.equal(p.lines.length, 1);
+});
+
+const text = (p, id = A) => p.chat(id).messages.map((m) => m.text ?? '').join('|');
+const word = (cursor, id, said) => ev(cursor, id, 'update', { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: said }, messageId: 'w' + cursor });
+const times = (all, said) => all.split(said).length - 1;
+// The two reads of a return: the open chat's own (from its last event) and the live poll's.
+const own = (a, b) => a === 'events' && b.only?.[0] === A && b.after > 0, poll = (a, b) => a === 'events' && !b.only;
+const answerWith = (events, cursor, more) => ({ status: 200, body: { events, cursor, ...more } });
+
+test('return: the open chat is drawn from its own read while the live poll is still out, and each event is played once, whichever read is first', async (t) => {
+  for (const first of ['own', 'poll']) await t.test(first + ' first', async (t) => {
+    const held = [], missed = [word(101, B, 'other'), word(102, A, 'while away')];
+    let away = false;
+    const p = await page(t, { saved: NONE, act: (a, b) => {
+      if (!away || !(own(a, b) || poll(a, b)) || b.after >= 102) return;
+      const is = own(a, b) ? 'own' : 'poll', got = answerWith(missed.filter((e) => e.cursor > b.after && (is === 'poll' || e.conversation === A)), 102);
+      return is === first ? got : new Promise((res) => held.push(() => res(got)));
+    } });
+    await p.pass(500); p.store.selectChat(A); await p.pass(500);
+    await p.show(false); away = true; await p.show(true); await p.pass(200);
+    assert.equal(times(text(p), 'while away'), 1, 'drawn with the other read still out');
+    for (const go of held.splice(0)) go(); await p.pass(500);
+    assert.equal(times(text(p), 'while away'), 1, 'not played again');
+  });
+});
+
+test('return: a page too far behind is told so, and draws the open chat once with its newest words; an older P9 that sends the full page does the same', async (t) => {
+  const many = Array.from({ length: 500 }, (_, i) => word(200 + i, B, 'n')), last = word(800, A, 'the newest');
+  for (const older of [false, true]) await t.test(older ? 'an older P9' : 'this P9', async (t) => {
+    let away = false; const asked = [];
+    const p = await page(t, { saved: NONE, act: (a, b) => {
+      if (!away) return;
+      if (poll(a, b) && b.after < 800) { asked.push(b.far); return older ? answerWith(many, 699) : answerWith([], 699, { far: true }); }
+      if (own(a, b)) return older ? answerWith(many.map((e) => ({ ...e, conversation: A })), 699) : answerWith([], 800, { far: true });
+      if (a === 'list') return { status: 200, body: { conversations: p.list, cursor: 800 } };
+    } });
+    await p.pass(500); p.store.selectChat(A); await p.pass(500);
+    await p.show(false); p.history.push(last); away = true; await p.show(true); await p.pass(2000);
+    assert.equal(asked[0], true);
+    assert.equal(times(text(p), 'the newest'), 1);
+    away = false; await p.cut(); await p.pass(100); // ends the poll the return gave up, which would take the next event here
+    await p.push(word(801, A, 'after it')); await p.pass(500);
+    assert.equal(times(text(p), 'after it'), 1, 'the live poll goes on from there');
+  });
+});
+
+test('return: the open chat is asked for at once also when the old poll had failed before the page was shown', async (t) => {
+  const p = await page(t, { saved: NONE });
+  await p.pass(500); p.store.selectChat(A); await p.pass(500);
+  await p.show(false); p.mode = 'down'; await p.cut(); // the live poll is in its pause before the next try
+  p.mode = 'up'; const before = p.calls.length;
+  p.doc.hidden = false; p.doc.dispatchEvent(new Event('visibilitychange'));
+  assert.equal(p.calls.slice(before).filter(([a, b]) => own(a, b)).length, 1);
+  await p.pass(500);
+  assert.equal(p.calls.slice(before).filter(([a, b]) => own(a, b)).length, 1, 'once');
+});
+
+test('return: an own read that comes after a catch-up is dropped', async (t) => {
+  let away = false, late;
+  const p = await page(t, { saved: NONE, act: (a, b) => {
+    if (!away) return;
+    if (own(a, b)) return new Promise((res) => { late = () => res(answerWith([word(790, A, 'too late')], 790)); });
+    if (poll(a, b) && b.after < 800) return answerWith([], 699, { far: true });
+    if (a === 'list') return { status: 200, body: { conversations: p.list, cursor: 800 } };
+  } });
+  await p.pass(500); p.store.selectChat(A); await p.pass(500);
+  await p.show(false); p.history.push(word(800, A, 'the newest')); away = true; await p.show(true); await p.pass(1000);
+  late(); await p.pass(500);
+  assert.deepEqual([times(text(p), 'the newest'), times(text(p), 'too late')], [1, 0]);
+});
+
+test('return: an Ask answered elsewhere while away is played once, not opened again by the live poll', async (t) => {
+  let away = false, go;
+  const ask = (cursor, state) => ev(cursor, A, 'ask', { id: 'q1', chat: A, state, at: cursor, question: 'Which one?' });
+  const missed = [ask(101, 'open'), ask(102, 'answered')], counts = [];
+  const p = await page(t, { saved: NONE, act: (a, b) => {
+    if (away && own(a, b)) return answerWith(missed, 102);
+    if (away && poll(a, b) && b.after < 102) return new Promise((res) => { go = () => res(answerWith(missed, 102)); });
+  } });
+  await p.pass(500); p.store.selectChat(A); await p.pass(500);
+  globalThis.addEventListener('p9:asks', () => counts.push(1));
+  await p.show(false); away = true; await p.show(true); await p.pass(200);
+  assert.equal(counts.length, 2, 'both played by the open chat\'s read');
+  go(); await p.pass(500);
+  assert.equal(counts.length, 2, 'neither is played again');
+});
+
+test('reopened: the open chat\'s newest events are asked for beside the list, drawn before it, and not read again after it', async (t) => {
+  const conv = { ...LIST.find((c) => c.id === A) }, saved = { v: 1, at: 1, active: A, conversations: [conv], tails: { [A]: { events: HISTORY.filter((e) => e.conversation === A) } } };
+  let list; const reads = [];
+  const p = await page(t, { saved, act: (a, b) => {
+    if (a === 'events' && b.only) { reads.push(b); return answerWith([...HISTORY.filter((e) => e.conversation === A), word(900, A, 'while closed')], 900); }
+    if (a === 'list') return new Promise((res) => { list = () => res({ status: 200, body: { conversations: [conv], cursor: 900 } }); });
+  } });
+  await p.pass(300);
+  assert.equal(times(text(p), 'while closed'), 1, 'drawn with the list still out');
+  list(); await p.pass(500);
+  assert.deepEqual([times(text(p), 'while closed'), reads.filter((b) => b.only[0] === A).length], [1, 1]);
 });

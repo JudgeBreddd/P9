@@ -496,7 +496,7 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
   // the daemon's next probe), so the open chat's draw reads it; a read already out stays ordered by its cursor (folderTakes).
   // The page shown again or back online asks again at once: it ends every wait, and every read out (orWoke), which a sleep may have cut.
   let era = 0;
-  const wakes = new Set(), WOKE = {}, wake = () => { for (const w of [...wakes]) w(WOKE); }, onWake = () => { if (!globalThis.document?.hidden) wake(); };
+  const wakes = new Set(), WOKE = {}, wake = () => { for (const w of [...wakes]) w(WOKE); }, onWake = () => { if (globalThis.document?.hidden) return; wake(); openFirst(); };
   // Each return to P9 on this phone, timed for its log. ponytail: this page's own P9 only; with a linked machine's chat drawn there is no line.
   const timed = !peer && isRemotePhone() ? phoneReturn() : null;
   const allDrawn = () => { if (!isDrawn()) timed?.skip(); const s = chats.get(active); if (!s || s.loaded && !s.stale && !s.reading) timed?.drawn(); };
@@ -917,6 +917,8 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
   };
   const said = lost => lost.length ? `No longer offered: ${lost.join(', ')}. Your next message goes without it; pick again.` : null;
   const take = ev => {
+    // The open chat's own read (openFirst) can bring an event before the live poll does: each is played once, whichever comes first.
+    const had = chats.get(ev.conversation); if (had) { if (ev.cursor <= had.upTo) return; had.upTo = ev.cursor; }
     if (ev.type === 'archived' && ev.data?.archived && ev.data.auto) archive(m => m.autoArchived({ ...ev.data.auto, ids: [ev.conversation] }, machine));
     // An Ask's change comes on the asking chat, or on a chat its answer opened: it is kept by its ID either way.
     if (ev.type === 'ask' && typeof ev.data?.id === 'string') { asks.set(ev.data.id, ev.data); askTouched.add(ev.data.id);
@@ -1007,31 +1009,49 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
   };
   // Not before the first list: until then there is no cursor to read up to, and the chat opened then is read after it (show).
   const load = async (s, until = cursor, buf = [], bg = false) => {
-    if (!ready || !s || s.reading || (s.loaded && !s.stale)) return;
+    if (!ready && until !== null || !s || s.reading || (s.loaded && !s.stale)) return;
     const c = s.loadClock = clock(() => emit()); c.start();
     try { await loadNow(s, until, buf, bg); } finally { c.end(); clocks.delete(c); }
+  };
+  // A phone shown again, or back online, asks for the open chat's missed events beside the live poll, so it is drawn before the other chats'
+  // are in. The poll's cursor stays: the poll brings the same events again, and take skips them. One too far behind is read
+  // as a page. An answer that comes after a catch-up (era), or for a chat replaced meanwhile, is dropped.
+  const openFirst = async () => {
+    const s = chats.get(active), was = era;
+    if (!isRemotePhone() || !ready || stopped || catching || !s?.loaded || s.stale || s.reading) return;
+    const r = await orWoke(call('events', { after: cursor, only: [s.id], far: true }), READ_CAP, true);
+    if (stopped || r?.status !== 200 || !Array.isArray(r.body?.events) || was !== era || chats.get(s.id) !== s || s.reading) return;
+    if (r.body.far || r.body.events.length >= PAGE) { s.stale = true; await load(s, null, [], true); s.stale = false; return; } // not read: the poll's own answer still brings them
+    for (const ev of r.body.events) take(ev);
+    timed?.caughtUp(r.body.cursor);
+    emit(); allDrawn();
   };
   const loadNow = async (s, until, buf, bg) => {
     s.reading = true; s.buf = buf;
     const pageTail = isRemotePhone() ? PHONE_TAIL : TAIL;
-    let r;
-    for (;;) {
-      r = await orWoke(call('events', { after: 0, only: [s.id], until, tail: pageTail }), READ_CAP, true);
+    // until null: up to the newest, wherever the answer says that is. Such a page is kept (page), so the catch-up it ran
+    // beside does not read it again.
+    let r = until !== null && s.page?.cursor >= until ? { status: 200, body: s.page } : null;
+    while (!r) {
+      r = await orWoke(call('events', { after: 0, only: [s.id], ...(until !== null && { until }), tail: pageTail }), READ_CAP, true);
       if (chats.get(s.id) !== s || stopped) return;
-      if (r === WOKE) continue;
+      if (r === WOKE) { r = null; continue; }
       if (r?.status === 200 && Array.isArray(r.body?.events)) break;
       if (r?.status === 400) { r = null; break; } // the old screen's rule: a refused ID leaves the chat empty, not stuck
       if (bg) { s.reading = false; return; }
       if (s.loadError !== why(r)) { s.loadError = why(r); s.loadDenied = refuses(r); emit(); }
       await again(s.loadClock);
       if (chats.get(s.id) !== s || stopped) return;
+      r = null;
     }
+    // What came in meanwhile and is on this page already is not played twice.
+    const top = Math.max(until ?? 0, r?.body?.cursor ?? 0); if (r) s.buf = s.buf.filter(e => e.cursor > top);
     // A move that landed during this read brought its whole history through the buffer, past the page: read again through
     // moved-in, keeping only what came after it.
     const mv = s.buf.findLast(e => e.type === 'moved-in');
     if (mv) { s.reading = false; return load(s, mv.cursor, s.buf.slice(s.buf.indexOf(mv) + 1), bg); }
     const was = picks(s), opts = s.events.filter(e => e.opt != null);
-    const f = { ...s, events: [], held: [], loose: undefined, early: undefined, buf: undefined, reading: false, loadError: null, loadDenied: false, loadClock: null, loaded: true, stale: false, endSeen: false, guess: null };
+    const f = { ...s, events: [], held: [], loose: undefined, early: undefined, buf: undefined, reading: false, loadError: null, loadDenied: false, loadClock: null, loaded: true, stale: false, endSeen: false, guess: null, upTo: s.buf.at(-1)?.cursor ?? top, page: until === null ? r?.body : undefined };
     tailed(f, r?.body ?? { events: [] });
     replay(f, [...r?.body.events ?? [], ...s.buf]);
     if (s.goal !== undefined) f.goal = s.goal; // the list's goal is newer than an older one in the tail (the old screen's rule)
@@ -1220,7 +1240,7 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
       const o = was.get(c.id), s = stubOf(c);
       if (o && agentKey(o.agent, o.profile) === agentKey(s.agent, s.profile)) for (const k of ['modelPick', 'pick', 'modePick']) if (o[k] !== undefined) s[k] = o[k]; // not a chat switched meanwhile: they were the other agent's
       // Keep cached/loaded events on screen while the fresh tail loads in the background so reopening never flashes blank.
-      if (o?.loaded && isRemotePhone()) Object.assign(s, { events: o.events, held: o.held ?? [], more: o.more, early: o.early, loaded: true, stale: true });
+      if (o?.loaded && isRemotePhone()) Object.assign(s, { events: o.events, held: o.held ?? [], more: o.more, early: o.early, loaded: true, stale: true, page: o.page });
       chats.set(c.id, s);
     }
     openedHere(chats.get(active)); // opened while the daemon could not be told
@@ -1273,6 +1293,7 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
         const pick0 = pick();
         if (pick0) active = pick0;
         emit();
+        load(chats.get(active), null, [], true); // beside the list, so its newest messages do not wait for it
       }
       loadProjects(); loadAgents(); loadProfiles();
     }
@@ -1293,7 +1314,7 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
       // After a failure, or shown again, P9 is asked to answer at once (wait: 1), so the next word on it does not take 8 s.
       const was0 = era, quick = woke || unreached(); waiting(quick ? 0 : 8);
       // look: the chats being looked at, so a phone gets no alert about one.
-      const r = await orWoke(call('events', { after: cursor, wait: quick ? 1 : 8000, ...(!globalThis.document?.hidden && { github: githubSeen }), look: [active, ...panes.keys()].filter(onScreen) }), 20000);
+      const r = await orWoke(call('events', { after: cursor, wait: quick ? 1 : 8000, ...(isRemotePhone() && { far: true }), ...(!globalThis.document?.hidden && { github: githubSeen }), look: [active, ...panes.keys()].filter(onScreen) }), 20000);
       if (stopped) return;
       if (r === WOKE || was0 !== era || catching) { woke = r === WOKE; await catching; continue; }
       woke = false;
@@ -1306,7 +1327,7 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
       first = false;
       if (r.body.closing) { if (down !== 'closing') { down = 'closing'; tell({ key: 'up', kind: 'P9', level: 'warn', txt: 'P9 is restarting or shutting down. This window reconnects by itself and says when it is back.' }); } }
       else if (down || again && !peer) { down = null; tell({ key: 'up', kind: 'P9', level: 'ok', txt: again ? 'P9 restarted and is back up.' : 'P9 is answering again.' }); }
-      if (r.body.events.length >= PAGE) { await catchUp(); if (error) await retry(); continue; }
+      if (r.body.far || r.body.events.length >= PAGE) { await catchUp(); if (error) await retry(); continue; }
       const was = unreached(); reached();
       for (const ev of r.body.events) take(ev);
       if (r.body.events.some(ev => chats.get(ev.conversation)?.parent)) sprintLater();

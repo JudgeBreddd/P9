@@ -144,6 +144,7 @@ function compact(db, file) {
 
 // The longest quick note, in UTF-16 units, as a textarea's maxLength counts them.
 export const NOTE_MAX = 20000;
+export const FULL = 500; // the most events one read of the feed brings
 
 export function openLedger(file, { steps = MIGRATIONS, crashAfter } = {}) {
   const marker = file + '.migrating';
@@ -427,12 +428,12 @@ export function openLedger(file, { steps = MIGRATIONS, crashAfter } = {}) {
         JSON.stringify(type === 'created' ? data : { ...data, _meta: { 'p9/import': true } }), at).lastInsertRowid));
       return { first: cursors[0], last: cursors.at(-1) };
     },
-    after(cursor, limit = 500) {
+    after(cursor, limit = FULL) {
       return statements.after.all(cursor, limit).map(parsed);
     },
     // The events of the conversations in only, after cursor and up to until (default: the newest). The cursor returned
     // is how far the scan got, matching or not, so a caller can carry on from it.
-    of(only, cursor, until = Infinity, limit = 500) {
+    of(only, cursor, until = Infinity, limit = FULL) {
       const top = Math.min(until, statements.top.get().n), rows = statements.of.all(cursor, top, JSON.stringify(only), limit);
       return { events: rows.map(parsed), cursor: rows.length === limit ? rows.at(-1).cursor : Math.max(cursor, top) };
     },
