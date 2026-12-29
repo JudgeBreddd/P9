@@ -2,8 +2,12 @@
 // The old one leaves the queue marked replaced (never silently dropped), and only the new one goes as the next prompt.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { writeFile } from 'node:fs/promises';
+import os from 'node:os';
+import { mkdtemp, writeFile } from 'node:fs/promises';
 import path from 'node:path';
+import { createChat } from '../apps/server/chat.mjs';
+import { openLedger } from '../apps/server/ledger.mjs';
+import { createLifecycle } from '../apps/server/lifecycle.mjs';
 import { daemon, http, authenticated, root } from './helpers.mjs';
 
 const fake = path.join(root, 'test/fake-acp-agent.mjs');
@@ -79,4 +83,29 @@ test('A2 step 3: a waiting message edited by its ID keeps its place and goes wit
   const sent = (await events(instance, id)).filter((e) => e.type === 'user').map((e) => e.data.text).join('\n');
   assert.ok(!sent.includes('alpha wording') && !sent.includes('alpha stale') && !sent.includes('charlie') && sent.indexOf('alpha edited') >= 0 && sent.indexOf('alpha edited') < sent.indexOf('bravo wording'), 'the edit goes in its old place: ' + sent);
   assert.equal((await call(instance, '/chat/' + id + '/held-text', 'POST', { held: first.body.held, text: 'too late', was: 'alpha edited' })).status, 409, 'a message already sent is not edited');
+});
+
+test('send now when the turn cannot be stopped: it says so, and the message waits first in line for the turn\'s end as an ordinary one', { timeout: 60000 }, async (t) => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'p9-send-now-')), ledger = openLedger(path.join(dir, 'ledger.db'));
+  const chat = createChat({ ledger, workspace: dir, adapterOverride: fake, instance: 'sendnow-' + process.pid, lifecycle: createLifecycle() });
+  t.after(() => chat.shutdown());
+  const id = (await chat.create({ provider: 'claude' })).conversation, seen = [];
+  let cursor = 0;
+  const wait = (check, what) => until(async () => { const page = await chat.events(cursor, 200); cursor = page.cursor; seen.push(...page.events); return seen.some(check); }, what);
+  assert.equal((await chat.prompt(id, { text: 'gate' })).status, 202);
+  await wait((e) => e.data?.content?.text === 'gating', 'the turn runs');
+  await chat.prompt(id, { text: 'one', when: 'queue' });
+  const two = await chat.prompt(id, { text: 'two', when: 'queue' });
+  const stop = t.mock.method(chat, 'cancel', async () => { throw new Error('the stop did not reach the agent'); });
+  const now = await chat.unhold(id, { held: two.held, now: true });
+  assert.equal(stop.mock.callCount(), 1);
+  stop.mock.restore();
+  assert.deepEqual([now.status, now.error], [502, 'cancel-failed']);
+  const kept = JSON.parse(ledger.db.prepare('SELECT value FROM prefs WHERE key = ?').get('resuming:' + id).value);
+  assert.deepEqual(kept.map((k) => [k.body.text, k.now]), [['one', undefined], ['two', undefined]], 'both still waiting, neither to be sent ahead after a restart');
+  // First in line, and no longer apart from the rest: the two go as one prompt.
+  await writeFile(path.join(dir, 'go'), '');
+  await wait((e) => e.type === 'user' && e.data.text.includes('one'), 'what waited went out');
+  assert.deepEqual(seen.filter((e) => e.type === 'user').map((e) => e.data.text), ['gate', 'two\n\none']);
+  assert.ok(!seen.some((e) => e.type === 'unheld'), 'nothing was handed back');
 });
