@@ -148,6 +148,7 @@ export function fleetList({ db, chat, asks, limitResume, prWake, protection, pro
     delegation: { get: () => chat.delegation().start, set: ok((v) => ['off', 'ask', 'agent'].includes(v), (v) => chat.setDelegation({ start: v })) },
     asks: { get: () => pref('asks') === 'on', set: (v) => asks()?.setOn(v) },
     'keep-warm': { get: () => pref('keep-warm') !== 'off', set: (v) => asks()?.setOn(undefined, v) },
+    'idle-compact': { get: () => pref('idle-compact') === 'on', set: ok(bool, (v) => asks()?.warm.setCompacts(v)) },
     front: { get: () => chat.frontOn(), set: (v) => chat.setFrontOn(v) },
     'front-wake': { get: () => chat.frontWakes(), set: (v) => chat.setFrontWakes(v) },
     'next-message': { get: () => chat.nextMessage().on, set: (v) => chat.setNextMessage(v) },

@@ -130,6 +130,7 @@ export const NEXT_ACTIONS = [
   'memoryLimit',
   'stopCommand',
   'limitResume',
+  'idleCompact',
   'limitAct',
   'gitWriter',
   'prWords',
@@ -360,6 +361,7 @@ export const chatRoutes = (AGENT_IDS) => {
     // Suggest my next message: {} reads it, anything else saves it (the daemon checks the shape).
     nextMessage: body => !Object.keys(body).length ? ['GET', '/next-message'] : ['POST', '/next-message', body],
     // Resume chats when usage resets: {} reads the switch, on saves it; and one chat's own buttons.
+    idleCompact: ({ on }) => on === undefined ? ['GET', '/idle-compact'] : typeof on === 'boolean' && ['POST', '/idle-compact', { on }],
     limitResume: ({ on }) => on === undefined ? ['GET', '/limit-resume'] : typeof on === 'boolean' && ['POST', '/limit-resume', { on }],
     limitAct: ({ id: item, action }) => uuid(item) && ['at-reset', 'now', 'cancel'].includes(action) && ['POST', `/chat/${item}/limit`, { action }],
     idleStop: body => !Object.keys(body).length ? ['GET', '/idle-stop'] : ['POST', '/idle-stop', body],

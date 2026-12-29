@@ -5,10 +5,13 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { DatabaseSync } from 'node:sqlite';
-import { createKeepWarm, KEEP_WARM_TEXT } from '../apps/server/keep-warm.mjs';
+import { createKeepWarm, IDLE_WARM_TEXT, KEEP_WARM_TEXT } from '../apps/server/keep-warm.mjs';
 import { createAsks } from '../apps/server/asks.mjs';
 import { applyEvent } from '../apps/web/src/chat-events.mjs';
+import { ENV } from '../apps/server/agents.mjs';
+import { adapterEntry } from '../apps/server/chat.mjs';
 import { idleStop } from '../apps/server/idle-stop.mjs';
 import { start, call, pause, events, rows, agent, until } from './delegate-helpers.mjs';
 import { daemon, restart, root, ledgerPath } from './helpers.mjs';
@@ -17,16 +20,17 @@ const MIN = 60_000;
 function fake(t) {
   const db = new DatabaseSync(':memory:'); t.after(() => db.close());
   db.exec('CREATE TABLE prefs (key TEXT PRIMARY KEY, value TEXT); CREATE TABLE conversations (id TEXT, session TEXT); CREATE TABLE asks (id TEXT, chat TEXT, at INTEGER, state TEXT, chosen TEXT, act TEXT, due INTEGER, warmOff TEXT)');
-  const s = { now: 1_000_000_000, asked: 0, info: { provider: 'claude' }, context: 120_000, live: true, over: false, held: false, asksOn: true, subagent: false, sent: [], lines: 0,
+  const s = { now: 1_000_000_000, asked: 0, info: { provider: 'claude' }, context: 120_000, live: true, over: false, held: false, asksOn: true, subagent: false, sent: [], lines: 0, warmed: 0, spellOver: false, job: false, hidden: false,
     reply: { usage: { inputTokens: 100, cachedReadTokens: 119_000, cachedWriteTokens: 0 } } };
   s.asked = s.now;
   const chat = { db, info: () => s.info, contextUsed: () => s.context, overLimit: () => s.over, lastRequest: () => s.last, idleLive: () => (s.live ? ['c'] : []),
-    ping: (id, text) => { if (!s.live) return null; s.sent.push(text); s.last = s.now; return Promise.resolve(s.reply); }, warmed: () => { s.lines += 1; } };
+    ping: (id, text, compact) => { if (!s.live) return null; s.sent.push(text); s.last = s.now; if (compact) s.spellOver = true; return Promise.resolve(compact ? s.compacting : s.reply); }, warmed: () => { s.lines += 1; s.warmed += 1; },
+    hidden: () => s.hidden, idleSpell: () => ({ warmed: s.warmed, over: s.spellOver }), idleOver: () => { s.spellOver = true; } };
   s.last = s.now;
   s.warm = createKeepWarm({ chat, now: () => s.now, asksOn: () => s.asksOn, held: () => s.held });
   s.ask = (more = {}) => { const a = { id: 'a', chat: 'c', at: s.asked, state: 'open', chosen: null, act: null, due: null, ...more };
     db.prepare('DELETE FROM asks').run(); db.prepare('INSERT INTO asks VALUES (?, ?, ?, ?, ?, ?, ?, NULL)').run(a.id, a.chat, a.at, a.state, a.chosen, a.act, a.due); };
-  s.after = async (minutes) => { s.now += minutes * MIN; await s.warm.tick(() => s.subagent); return s.sent.length; };
+  s.after = async (minutes) => { s.now += minutes * MIN; await s.warm.tick(() => s.subagent, () => s.job); return s.sent.length; };
   s.db = db;
   s.ask();
   return s;
@@ -65,6 +69,86 @@ test('none unless the chat is long, Claude, idle, not held, under the plan limit
   }
 });
 
+// The Claude adapter compacts a chat over 200,000 tokens at 54 minutes by itself. P9's own setting decides that, so each Claude
+// agent starts with the adapter's timer out of reach. The adapter's real code: an update that renames or drops this fails here.
+test("the Claude adapter's own idle compaction is off for every agent P9 starts", async () => {
+  const { IdleCompaction } = await import(pathToFileURL(path.join(path.dirname(adapterEntry('claude')), 'idle-compaction.js')));
+  const armed = (env) => {
+    let delay = null;
+    const timer = new IdleCompaction({ isBusy: () => false, contextTokens: () => 300_000, settings: () => ({}), compact: async () => {}, log: () => {} }, { env, setTimeout: (run, ms) => { delay = ms; return {}; } });
+    timer.noteRequest({ cache_creation: { ephemeral_1h_input_tokens: 1 } }, 'one');
+    timer.onIdle();
+    return delay / MIN;
+  };
+  assert.ok(Math.abs(armed({}) - 54) < 1, 'left alone it compacts at 54 minutes');
+  assert.ok(armed(ENV.claude) > 24 * 24 * 60, 'with what P9 starts it with, not for over 24 days');
+});
+
+// The same with "Compact long idle chats" on and no Ask: a chat the user started, 160,000 tokens.
+function idle(t, change = () => {}) {
+  const s = fake(t);
+  s.db.prepare("DELETE FROM asks").run();
+  s.warm.setCompacts(true);
+  s.context = 160_000; s.compacting = { compacted: true };
+  change(s);
+  return s;
+}
+const worker = (s) => { s.info = { provider: 'claude', parent: 'lead' }; };
+
+test('compacting on: a chat the user started is kept warm 3 times, then compacted once; a worker is compacted at once', async (t) => {
+  const s = idle(t);
+  assert.equal(await s.after(52), 0);
+  assert.equal(await s.after(1), 1, 'at 53 minutes, before a plugin\'s 55');
+  for (let i = 0; i < 9; i += 1) await s.after(53);
+  assert.deepEqual(s.sent, [IDLE_WARM_TEXT, IDLE_WARM_TEXT, IDLE_WARM_TEXT, '/compact'], 'and no second compaction');
+  for (const change of [worker, (x) => { x.info = { provider: 'claude', far: true }; }]) {
+    const w = idle(t, change);
+    assert.equal(await w.after(52), 0);
+    await w.after(1);
+    for (let i = 0; i < 3; i += 1) await w.after(53);
+    assert.deepEqual(w.sent, ['/compact']);
+  }
+});
+
+test('compacting on: a chat waiting on an Ask is kept warm for 8 hours, then compacted; the shorter ones only as before', async (t) => {
+  for (const change of [() => {}, worker]) {
+    const s = idle(t, change);
+    s.ask();
+    for (let i = 0; i < 12; i += 1) await s.after(53);
+    assert.deepEqual(s.sent, [...Array(9).fill(KEEP_WARM_TEXT), '/compact'], 'the ninth at 7 h 57 min');
+  }
+  const short = idle(t, (s) => { s.context = 149_999; s.ask(); });
+  for (let i = 0; i < 12; i += 1) await short.after(53);
+  assert.deepEqual(short.sent, Array(9).fill(KEEP_WARM_TEXT), 'under 150,000: kept warm for its Ask, never compacted');
+});
+
+test('compacting on: nothing is sent to a chat that must be left alone', async (t) => {
+  const cases = {
+    'setting off': (s) => s.warm.setCompacts(false), short: (s) => { s.context = 149_999; }, 'past the hour': (s) => { s.last -= 7 * MIN; },
+    'mid-turn, queued, asking, background task, stopped': (s) => { s.live = false; }, 'a subagent mid-work': (s) => { s.subagent = true; }, 'a command left running': (s) => { s.job = true; },
+    archived: (s) => { s.info = { ...s.info, archived: true }; }, 'lock, paused or closed sprint': (s) => { s.held = true; }, goal: (s) => { s.info = { ...s.info, goal: { condition: 'x' } }; },
+    profile: (s) => { s.info = { ...s.info, profile: 'x' }; }, 'usage limit': (s) => { s.over = true; }, codex: (s) => { s.info = { ...s.info, provider: 'codex' }; }, "P9's own helper chat": (s) => { s.hidden = true; },
+    "an Ask's timer due in 10 min": (s) => { s.ask({ due: s.now + 60 * MIN }); },
+  };
+  for (const [name, change] of Object.entries(cases)) for (const who of [() => {}, worker]) {
+    const s = idle(t, who);
+    change(s);
+    assert.equal(await s.after(53), 0, name);
+  }
+});
+
+test('compacting on: a keep-warm that did not work, or a failed compaction, ends it for that idle spell', async (t) => {
+  for (const reply of [{ usage: { inputTokens: 100, cachedReadTokens: 40_000, cachedWriteTokens: 80_000 } }, { tool: true }, { error: 'timeout' }]) for (const asking of [false, true]) {
+    const s = idle(t, (x) => { x.reply = reply; if (asking) x.ask(); });
+    for (let i = 0; i < 12; i += 1) await s.after(53);
+    assert.equal(s.sent.length, 1, 'no more, and no compaction');
+    assert.equal(s.warm.kept('c'), false);
+  }
+  const failed = idle(t, (s) => { worker(s); s.compacting = { error: 'timeout' }; });
+  for (let i = 0; i < 4; i += 1) await failed.after(53);
+  assert.deepEqual(failed.sent, ['/compact']);
+});
+
 test('a tool call, a failure or a cold read ends it for the Asks open then', async (t) => {
   for (const [why, reply] of [['tool', { tool: true }], ['failed', { error: 'timeout' }], ['cold', { usage: { inputTokens: 100, cachedReadTokens: 40_000, cachedWriteTokens: 80_000 } }], ['cold', {}]]) {
     const s = fake(t);
@@ -98,18 +182,18 @@ async function tools(t, instance) {
   const age = (id, minutes = 56) => db.prepare('UPDATE events SET at = at - ? WHERE conversation = ?').run(minutes * MIN, id);
   const count = async (id, type) => (await events(instance, id)).filter((e) => e.type === type).length;
   const settle = async (check) => { for (let i = 0; i < 100 && !(await check()); i += 1) await pause(100); return check(); };
-  const waiting = async (long = 'long context') => {
+  const waiting = async (long = 'long context', ask = true) => {
     const a = await agent(t, instance);
     await call(instance, `/chat/${a.conversation}/prompt`, 'POST', { text: 'cwd' });
     const said = (await until(instance, (e) => e.conversation === a.conversation && e.data?.content?.text?.startsWith('cwd:'))).hit.data.content.text;
     a.folder = said.slice(said.indexOf('/'));
-    for (const name of ['warm.log', 'warm-tool', 'warm-cold', 'warm-slow', 'go']) fs.rmSync(path.join(a.folder, name), { force: true });
+    for (const name of ['warm.log', 'warm-tool', 'warm-cold', 'warm-slow', 'compact.log', 'compact-slow', 'compact-fail', 'go']) fs.rmSync(path.join(a.folder, name), { force: true });
     await prompt(a.conversation, long, 'long');
-    a.ask = (await a.tool('ask_user', { question: 'Which colour?', ifNoAnswer: 'wait' })).askId;
+    if (ask) a.ask = (await a.tool('ask_user', { question: 'Which colour?', ifNoAnswer: 'wait' })).askId;
     await settle(async () => (await count(a.conversation, 'turn-end')) === 3);
     return a;
   };
-  const sends = (a) => { try { return fs.readFileSync(path.join(a.folder, 'warm.log'), 'utf8').split('\n').filter(Boolean).length; } catch { return 0; } };
+  const sends = (a, log = 'warm.log') => { try { return fs.readFileSync(path.join(a.folder, log), 'utf8').split('\n').filter(Boolean).length; } catch { return 0; } };
   const off = (a) => db.prepare('SELECT warmOff FROM asks WHERE id = ?').get(a.ask).warmOff;
   return { db, prompt, age, count, settle, waiting, sends, off };
 }
@@ -183,6 +267,79 @@ test('in the daemon: sent unseen, the chat unmoved, tokens counted; a tool call 
   assert.equal(sends(over), 0, 'on extra usage');
 });
 
+test('in the daemon, compacting on: 3 times warm, one compaction, the chat unmoved, then stopped; off for a new user', { timeout: 180000 }, async (t) => {
+  const instance = await start(t, { P9_KEEP_WARM_MS: '200' });
+  const { db, age, count, settle, waiting, sends, prompt } = await tools(t, instance);
+  const a = await waiting('long context', false), id = a.conversation, row = async () => (await rows(instance)).find((c) => c.id === id);
+  assert.deepEqual((await call(instance, '/idle-compact')).body, { on: false });
+  await prompt(id, 'env', 'env:');
+  assert.ok((await events(instance, id)).some((e) => e.data?.content?.text?.includes('CLAUDE_AGENT_ACP_IDLE_COMPACT_DELAY_MS')), 'the agent is started with it, the setting off too');
+  assert.equal((await call(instance, '/idle-compact', 'POST', { on: 'yes' })).status, 400);
+  age(id);
+  await pause(1000);
+  assert.equal(sends(a) + sends(a, 'compact.log'), 0, 'off: nothing');
+  assert.ok((await a.list()).every((name) => !/warm|setting|idle/.test(name)), 'no agent tool for it');
+  await call(instance, '/agent-lock', 'POST', { on: true });
+  assert.deepEqual((await call(instance, '/idle-compact', 'POST', { on: true })).body, { on: true });
+  await pause(1000);
+  assert.equal(sends(a), 0, 'locked: nothing');
+  const before = await row(), ends = await count(id, 'turn-end'), said = await count(id, 'user');
+  await call(instance, '/agent-lock', 'POST', { on: false });
+  for (const n of [1, 2, 3]) { assert.ok(await settle(async () => (await count(id, 'warm')) === n), 'warm ' + n); age(id); }
+  assert.ok(await settle(async () => (await count(id, 'idle-compact')) === 1), 'compacted');
+  const all = await events(instance, id), now = await row();
+  assert.ok(all.filter((e) => e.type === 'warm').every((e) => e.data.idle));
+  assert.deepEqual(all.find((e) => e.type === 'idle-compact').data, { from: 150010, to: 10 });
+  assert.equal(all.findLast((e) => e.data?.sessionUpdate === 'usage_update').data.used, 10, 'the context meter gets the new size');
+  assert.ok(!all.some((e) => e.data?.title === 'Compact conversation' || e.data?.text === '/compact'), 'nothing else of it in the chat');
+  assert.deepEqual([await count(id, 'turn-end'), await count(id, 'user')], [ends, said]);
+  assert.deepEqual([now.state, now.raised, now.used, now.preview], [before.state, before.raised - 3 * 56 * MIN, before.used, before.preview], 'not moved, not unread (this test moved it back three times), not use, for the list or for auto-archive');
+  age(id);
+  await pause(1000);
+  assert.deepEqual([sends(a), sends(a, 'compact.log')], [3, 1], 'and nothing more');
+  db.prepare('UPDATE conversations SET created = created - ? WHERE id = ?').run(300 * MIN, id);
+  assert.equal((await call(instance, '/idle-stop', 'POST', { minutes: 61 })).status, 200);
+  assert.ok(await settle(async () => (await row()).state === 'stopped'), 'the idle stop ends it: the compaction did not start its minutes again');
+});
+
+test('in the daemon, compacting on: a worker is compacted at once, its starter is not told, a message sent meanwhile goes right after; a failed one is not tried again', { timeout: 180000 }, async (t) => {
+  const instance = await start(t, { P9_KEEP_WARM_MS: '200' });
+  const { age, count, settle, waiting, sends, prompt } = await tools(t, instance);
+  const { folder } = await waiting('long context', false), lead = { ...await agent(t, instance, { mode: 'Auto' }), folder };
+  await call(instance, '/idle-compact', 'POST', { on: true });
+  const worker = async (key) => { const made = await lead.tool('open_chat', { text: 'cwd', key }), { chat } = made; assert.ok(chat, JSON.stringify(made)); await until(instance, (e) => e.conversation === chat && e.type === 'turn-end'); await prompt(chat, 'long context', 'long'); await settle(async () => (await count(chat, 'turn-end')) === 2); await pause(500); return chat; };
+  const file = (name) => path.join(lead.folder, name), told = async () => (await events(instance, lead.conversation)).length;
+
+  const failing = await worker('w1'), heard = await told();
+  fs.writeFileSync(file('compact-fail'), '');
+  age(failing);
+  assert.ok(await settle(async () => (await count(failing, 'idle-compact')) === 1));
+  assert.deepEqual((await events(instance, failing)).find((e) => e.type === 'idle-compact').data, { off: 'failed' });
+  age(failing);
+  await pause(1000);
+  assert.equal(sends(lead, 'compact.log'), 1, 'not again');
+  assert.equal(await told(), heard, 'the chat that started it hears nothing');
+  fs.rmSync(file('compact-fail'));
+
+  const slow = await worker('w2'), hears = await told();
+  fs.writeFileSync(file('compact-slow'), '');
+  age(slow);
+  assert.ok(await settle(() => sends(lead, 'compact.log') === 2));
+  assert.equal(sends(lead), 0, 'a worker is not kept warm first');
+  assert.equal((await call(instance, '/idle-stop', 'POST', { minutes: 61 })).status, 200);
+  await pause(300);
+  assert.equal((await rows(instance)).find((c) => c.id === slow).state, 'running', 'not stopped in the middle of it');
+  const sent = await call(instance, `/chat/${slow}/prompt`, 'POST', { text: 'hello after it' });
+  assert.equal(sent.status, 202, 'taken at once, not kept waiting');
+  assert.equal(await count(slow, 'held'), 1, 'and shown as waiting');
+  assert.equal(await told(), hears);
+  fs.writeFileSync(file('go'), '');
+  await until(instance, (e) => e.conversation === slow && e.data?.content?.text?.includes('echo:hello after it'));
+  const all = await events(instance, slow), at = (match) => all.findIndex(match);
+  assert.equal(all.filter((e) => e.type === 'user' && e.data.text === 'hello after it').length, 1);
+  assert.ok(at((e) => e.type === 'idle-compact' && e.data.to === 10) < at((e) => e.type === 'user' && e.data.text === 'hello after it'), 'right after the compaction');
+});
+
 test('a context size reported with no model call behind it (a reopened Claude chat) is not use, and does not put the keep-warm message off', { timeout: 120000 }, async (t) => {
   const instance = await start(t, { P9_KEEP_WARM_MS: '200' });
   const { db, count, settle, waiting } = await tools(t, instance);
@@ -214,7 +371,7 @@ test('asking whether a chat may be sent to takes no worker place', (t) => {
 });
 
 // Under an update's pass the daemon leaves its agents to the next one (a stand-in systemd, as in idle-stop.test.mjs).
-test('an update: a message in flight ends first, and the plan limit is still known', { skip: process.platform !== 'linux' && 'holders are Linux only', timeout: 180000 }, async (t) => {
+async function updating(t) {
   const runtime = fs.mkdtempSync(path.join(os.tmpdir(), 'p9-run-')), bin = path.join(runtime, 'bin');
   fs.mkdirSync(path.join(runtime, 'systemd'));
   fs.writeFileSync(path.join(runtime, 'systemd', 'private'), '');
@@ -227,6 +384,26 @@ test('an update: a message in flight ends first, and the plan limit is still kno
   t.after(() => fs.rmSync(runtime, { recursive: true, force: true }));
   const first = await daemon(t, undefined, false, async () => ({ args: ['--acp-override', path.join(root, 'test', 'fake-acp-agent.mjs')],
     path: bin + path.delimiter + process.env.PATH, env: { INVOCATION_ID: 'test', XDG_RUNTIME_DIR: runtime, P9_KEEP_WARM_MS: '200' } }));
+  return { first, async swap(meanwhile = () => {}) {
+    for (const folder of fs.readdirSync(path.join(runtime, 'p9-holders'))) {
+      const pass = path.join(runtime, 'p9-holders', folder, 'pass.json');
+      passes.push(pass);
+      fs.writeFileSync(pass, JSON.stringify({ deadline: Date.now() + 120_000 }));
+    }
+    const exited = new Promise((r) => (first.child.exitCode !== null ? r() : first.child.once('exit', r)));
+    first.child.kill('SIGTERM');
+    await pause(500);
+    meanwhile();
+    await exited;
+    const second = await restart(t, first, 'state-2');
+    await pause(2000);
+    for (const pass of passes) fs.rmSync(pass, { force: true }); // what the swap does when it is done
+    return second;
+  } };
+}
+const LINUX = { skip: process.platform !== 'linux' && 'holders are Linux only', timeout: 180000 };
+test('an update: a message in flight ends first, and the plan limit is still known', LINUX, async (t) => {
+  const { first, swap } = await updating(t);
   const one = await tools(t, first);
   await call(first, '/asks/setting', 'POST', { on: true });
   const limit = await one.waiting(), slow = await one.waiting();
@@ -235,23 +412,38 @@ test('an update: a message in flight ends first, and the plan limit is still kno
   assert.ok(await one.settle(() => one.sends(slow) === 1), 'sent, not yet answered');
   await call(first, `/chat/${limit.conversation}/prompt`, 'POST', { text: 'long context over' });
   assert.ok(await one.settle(async () => (await one.count(limit.conversation, 'turn-end')) === 4));
-  for (const folder of fs.readdirSync(path.join(runtime, 'p9-holders'))) {
-    const pass = path.join(runtime, 'p9-holders', folder, 'pass.json');
-    passes.push(pass);
-    fs.writeFileSync(pass, JSON.stringify({ deadline: Date.now() + 120_000 }));
-  }
-  const exited = new Promise((r) => (first.child.exitCode !== null ? r() : first.child.once('exit', r)));
-  first.child.kill('SIGTERM');
-  await pause(500);
-  fs.writeFileSync(path.join(slow.folder, 'go'), '');
-  await exited;
-  const second = await restart(t, first, 'state-2');
-  await pause(2000);
-  for (const pass of passes) fs.rmSync(pass, { force: true }); // what the swap does when it is done
+  const second = await swap(() => fs.writeFileSync(path.join(slow.folder, 'go'), ''));
   assert.ok(!(await events(second, slow.conversation)).some((e) => e.data?.content?.text === 'ok'), 'the reply is not taken for the agent working on its own');
   one.age(limit.conversation);
   await pause(1500);
   assert.equal(one.sends(limit), 1, 'on extra usage, still');
+});
+
+test('an update in the middle of it: the next P9 goes on with the count, then compacts', LINUX, async (t) => {
+  const { first, swap } = await updating(t);
+  const one = await tools(t, first), a = await one.waiting('long context', false), id = a.conversation;
+  await call(first, '/idle-compact', 'POST', { on: true });
+  for (const n of [1, 2]) { one.age(id); assert.ok(await one.settle(async () => (await one.count(id, 'warm')) === n)); }
+  const second = await swap(), type = async (name) => (await events(second, id)).filter((e) => e.type === name);
+  one.age(id);
+  assert.ok(await one.settle(async () => (await type('warm')).length === 3));
+  assert.equal((await type('warm'))[2].data.n, 3);
+  one.age(id);
+  assert.ok(await one.settle(async () => (await type('idle-compact')).length === 1));
+  assert.equal((await type('warm')).length, 3);
+});
+
+test('a chat P9 compacted shows one line, in place of how often it was kept warm', () => {
+  const s = { id: 'c1', agent: 'claude', state: 'running', events: [], held: [], used: 1 }, at = new Date(2026, 0, 5, 14, 5).getTime();
+  const told = (type, data) => { applyEvent(s, { conversation: 'c1', type, at, data }); return s.events.map((e) => e.text); };
+  assert.deepEqual(told('warm', { n: 1, idle: true }), ['Kept warm once while idle']);
+  assert.deepEqual(told('warm', { n: 3, idle: true }), ['Kept warm 3 times while idle']);
+  const [line, ...more] = told('idle-compact', { from: 342_100, to: 47_900 });
+  assert.match(line, /^Compacted while idle, 342k to 48k · /);
+  assert.deepEqual(more, []);
+  assert.equal(told('idle-compact', { off: 'failed' }).length, 1, 'one that failed shows nothing');
+  assert.equal(s.used, 1, 'not use');
+  assert.ok(!s.working);
 });
 
 test('a call recorded from a keep-warm message does not show the chat running', () => {

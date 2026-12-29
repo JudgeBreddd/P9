@@ -465,24 +465,32 @@ test('/next Asks: the keep-warm switch under the Asks switch, greyed when Asks a
   const { server, browser } = await openDist(t);
   const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
   const errors = []; page.on('pageerror', e => errors.push(e.message)); page.on('console', m => m.type() === 'error' && errors.push('console: ' + m.text()));
-  const shot = async name => { if (process.env.GITHUB_ACTIONS) return; for (const look of ['light', 'dark']) { await page.evaluate(d => document.documentElement.classList.toggle('dark', d), look === 'dark'); await page.waitForTimeout(300); console.log(`P9_SHOT ${name}-${look} ` + (await page.screenshot()).toString('base64')); } };
+  const shot = async name => { if (process.env.GITHUB_ACTIONS) return; for (const look of ['light', 'dark']) { await page.evaluate(d => document.documentElement.classList.toggle('dark', d), look === 'dark'); await page.waitForTimeout(300); console.log(`P9_SHOT ${name}-${look} ` + (await page.screenshot({ animations: 'disabled' })).toString('base64')); } };
   const now = Date.now(), at = ms => now - ms * 60000;
-  const LIST = [{ id: A, provider: 'claude', title: 'Deploy check', folder: '/w', project: 'p1', created: at(200), used: at(130), state: 'idle' }];
+  const IDLE = '99999999-9999-4999-8999-999999999999';
+  const LIST = [{ id: A, provider: 'claude', title: 'Deploy check', folder: '/w', project: 'p1', created: at(200), used: at(130), state: 'idle' },
+    { id: IDLE, provider: 'claude', title: 'Tidy the docs', folder: '/w', project: 'p1', created: at(400), used: at(260), state: 'idle' }];
   const q = { id: Q1, chat: A, folder: '/w', question: 'Ship tonight?', options: ['Yes', 'No'], at: new Date(at(130)).toISOString(), state: 'open' };
   const HISTORY = [{ cursor: 1, conversation: A, type: 'user', at: at(131), data: { text: 'Plan the migration' } },
     { cursor: 2, conversation: A, type: 'ask', at: at(130), data: q },
     { cursor: 3, conversation: A, type: 'update', at: at(130), data: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'Asked; waiting on you.' }, messageId: 'm1' } },
     { cursor: 4, conversation: A, type: 'turn-end', at: at(130), data: { stopReason: 'end_turn' } },
     { cursor: 5, conversation: A, type: 'warm', at: at(75), data: { n: 1 } },
-    { cursor: 6, conversation: A, type: 'warm', at: at(20), data: { n: 2 } }];
+    { cursor: 6, conversation: A, type: 'warm', at: at(20), data: { n: 2 } },
+    { cursor: 7, conversation: IDLE, type: 'user', at: at(262), data: { text: 'Tidy the docs' } },
+    { cursor: 8, conversation: IDLE, type: 'update', at: at(261), data: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'Done: the docs are tidy.' }, messageId: 'm2' } },
+    { cursor: 9, conversation: IDLE, type: 'turn-end', at: at(260), data: { stopReason: 'end_turn' } },
+    ...[1, 2, 3].map(n => ({ cursor: 9 + n, conversation: IDLE, type: 'warm', at: at(260 - 53 * n), data: { n, idle: true } })),
+    { cursor: 13, conversation: IDLE, type: 'idle-compact', at: at(48), data: { from: 412345, to: 12400 } }];
   await page.addInitScript(({ LIST, HISTORY, q }) => {
-    window.__asks = { on: true };
+    window.__asks = { on: true }; window.__compact = false;
     window.p9 = { chat: async (action, body) => {
       if (action === 'list') return { status: 200, body: { conversations: LIST, lists: {} } };
       if (action === 'projects') return { status: 200, body: { projects: [{ id: 'p1', name: 'P9', folder: '/w' }] } };
       if (action === 'asks') return { status: 200, body: { ...window.__asks, asks: [q] } };
       if (action === 'asksSetting') { Object.assign(window.__asks, body); if (window.__asks.warm === true) delete window.__asks.warm; return { status: 200, body: body }; }
-      if (action === 'events' && body.only) return { status: 200, body: { events: HISTORY.filter(e => body.only.includes(e.conversation)), cursor: 6 } };
+      if (action === 'idleCompact') { if (body?.on !== undefined) window.__compact = body.on; return { status: 200, body: { on: window.__compact } }; }
+      if (action === 'events' && body.only) return { status: 200, body: { events: HISTORY.filter(e => body.only.includes(e.conversation)), cursor: 13 } };
       return new Promise(() => {});
     } };
   }, { LIST, HISTORY, q });
@@ -491,6 +499,11 @@ test('/next Asks: the keep-warm switch under the Asks switch, greyed when Asks a
   await line.waitFor({ timeout: 15000 });
   assert.equal(await page.getByText(/Kept warm/).count(), 1, 'one line, updated');
   await shot('keep-warm-line');
+  // A long idle chat P9 compacted: that line takes the place of the kept-warm one.
+  await page.getByText('Tidy the docs').first().click();
+  await page.getByText(/^Compacted while idle, 412k to 12k · \d/).waitFor({ timeout: 15000 });
+  assert.equal(await page.getByText(/Kept warm/).count(), 0, 'one line, not two');
+  await shot('idle-compact-line');
 
   await page.getByRole('button', { name: 'Settings', exact: true }).first().click();
   const win = page.locator('[data-slot="settings-window"]');
@@ -509,6 +522,14 @@ test('/next Asks: the keep-warm switch under the Asks switch, greyed when Asks a
   await shot('keep-warm-setting-asks-off');
   await asks.click();
   await warm.click();
+  const compact = win.getByRole('checkbox', { name: 'Compact long idle chats' });
+  await compact.scrollIntoViewIfNeeded();
+  assert.equal(await compact.isChecked(), false, 'off unless turned on');
+  await shot('idle-compact-setting-off');
+  await compact.click();
+  await page.waitForFunction(() => window.__compact === true);
+  assert.equal(await compact.isChecked(), true);
+  await shot('idle-compact-setting');
   await page.setViewportSize({ width: 390, height: 844 });
   await warm.scrollIntoViewIfNeeded();
   await shot('keep-warm-setting-narrow');

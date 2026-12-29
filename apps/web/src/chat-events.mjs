@@ -167,10 +167,13 @@ export function applyEvent(s, ev, into, on = {}) {
     case 'held': if (mine(d) && !d.again) s.said = Math.max(s.said || 0, ev.at); (s.held ||= []).push({ id: d.id, text: d.text, when: d.when, at: ev.at, ...(d.info && { info: true }), ...(d.fixed && { fixed: true }), ...(d.from && { from: d.from, fromTitle: d.fromTitle }) }); break;
     case 'macro': if (d?.run?.id) { mergeRun(s, d.run); if (d.run.state === 'running') on.macroList?.(s); } break; // a macro run's start and its end (the card's rows); running marks the last run
     case 'held-text': for (const h of s.held || []) if (h.id === d.id) { h.text = d.text; if (d.when) h.when = d.when; } break;
-    // P9's keep-warm message restarted the cache's hour; one line, updated in place.
-    case 'warm': {
+    // P9 kept an idle chat's cache warm (its hour starts again), or compacted the chat: one line, updated in place.
+    case 'warm': case 'idle-compact': {
+      if (d.off) break; // it did not work: nothing to show
       s.lastEnd = ev.at;
-      const line = { t: 'notice', warm: true, text: 'Kept warm ' + (d.n === 1 ? 'once' : d.n + ' times') + ' while waiting' };
+      const k = n => Math.round(n / 1000) + 'k';
+      const line = ev.type === 'warm' ? { t: 'notice', warm: true, text: 'Kept warm ' + (d.n === 1 ? 'once' : d.n + ' times') + ' while ' + (d.idle ? 'idle' : 'waiting') }
+        : { t: 'notice', text: 'Compacted while idle, ' + k(d.from) + (d.to ? ' to ' + k(d.to) : '') + ' · ' + new Date(ev.at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) };
       if (last?.warm) s.events[s.events.length - 1] = line; else s.events.push(line);
       break;
     }
