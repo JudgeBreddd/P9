@@ -5,6 +5,9 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { chromium } from '@playwright/test';
 import { remoteDaemon, passkeyDevice, enrollDevice } from './helpers.mjs';
+import { setup } from './next-phone-shared.mjs';
+import { createPhoneErrors } from '../apps/server/phone-errors.mjs';
+import { phoneReturn } from '../apps/web/src/next/phone-return.mjs';
 
 async function signedInPage(browser, server, name) {
   const device = await passkeyDevice(browser, server, name);
@@ -139,4 +142,107 @@ test('O128: the phone sends the structure of its uncaught errors, rejections and
   assert.ok(!/AnonCheck|ForgedCheck|BigCheck/.test(journal), 'refused reports wrote nothing');
   assert.doesNotMatch(journal, SECRET, 'no message text anywhere in the journal');
   console.log('PASS O128 phone errors: 4 kinds plus a service worker failure as structure only, no text stored or sent, offline later, 401/403/413, patterns enforced, 10 a minute');
+});
+
+test('a return to P9 is one line of numbers: nothing else a phone sends is written, and returns and errors each have their own 10 a minute', () => {
+  const lines = [], report = createPhoneErrors((line) => lines.push(line), () => 1000);
+  const good = { kind: 'return', away: 64, dropped: false, answerMs: 412, drawnMs: 655, tries: 1, missed: 12 };
+  assert.equal(report('phone-1', JSON.stringify({ ...good, title: 'private words', chat: 'c1' })).status, 204);
+  assert.equal(lines.pop(), 'P9_PHONE_RETURN {"away":64,"dropped":false,"answerMs":412,"drawnMs":655,"tries":1,"missed":12}');
+  assert.equal(report('phone-1', JSON.stringify({ kind: 'return', away: 'private words', dropped: 'private words', answerMs: -1, drawnMs: null, tries: 1.5, missed: ['private words'] })).status, 204);
+  assert.equal(lines.pop(), 'P9_PHONE_RETURN {"away":null,"dropped":false,"answerMs":null,"drawnMs":null,"tries":null,"missed":null}');
+  for (let i = 0; i < 9; i++) report('phone-1', JSON.stringify(good));
+  assert.equal(lines.filter((l) => l.startsWith('P9_PHONE_RETURN ')).length, 8, '10 in the minute');
+  assert.equal(report('phone-1', JSON.stringify(good)).status, 429);
+  assert.equal(report('phone-1', JSON.stringify({ kind: 'error', name: 'Error' })).status, 204, 'an error still has its place');
+  assert.ok(!lines.some((l) => l.startsWith('P9_PHONE_ERRORS_DROPPED')), 'no error was dropped, and no device is named');
+});
+
+test('the return timer: one line each, counted from the return or the dropped page\'s start; left before it was drawn gives null; no storage gives none', (t) => {
+  const put = (k, value) => { const had = Object.getOwnPropertyDescriptor(globalThis, k); Object.defineProperty(globalThis, k, { value, configurable: true, writable: true }); t.after(() => had ? Object.defineProperty(globalThis, k, had) : delete globalThis[k]); };
+  const kept = new Map(), frames = [], sent = [];
+  put('localStorage', { getItem: (k) => kept.get(k) ?? null, setItem: (k, v) => kept.set(k, String(v)), removeItem: (k) => kept.delete(k) });
+  put('requestAnimationFrame', (fn) => frames.push(fn)); put('setTimeout', (fn) => fn());
+  let at = 0; put('performance', { now: () => at }); let date = 1_000_000; put('Date', { now: () => date });
+  const paint = () => { for (const fn of frames.splice(0)) fn(); }, send = (n) => sent.push(n);
+  const first = phoneReturn(send);
+  first.asked(); first.answered(); first.caughtUp(5); first.drawn(); paint();
+  assert.deepEqual(sent, [], 'a first open is no return');
+  // Hidden for a minute: two tries, the first with no answer.
+  first.hide(100); date += 60_000; at = 5000; first.show(103);
+  first.asked(); at = 5400; first.asked(); first.drawn(); paint();
+  assert.deepEqual(sent, [], 'not drawn before it has caught up');
+  at = 5500; first.answered(); at = 5600; first.answered(); first.asked(); first.caughtUp(110); first.caughtUp(500); first.drawn(); at = 5700; first.drawn(); paint();
+  assert.deepEqual(sent.splice(0), [{ away: 60, dropped: false, answerMs: 500, drawnMs: 700, tries: 2, missed: 7 }]);
+  first.drawn(); paint(); assert.deepEqual(sent, [], 'one line');
+  // Left again with nothing answered.
+  first.hide(110); date += 3000; first.show(110); first.asked(); first.hide(110);
+  assert.deepEqual(sent.splice(0), [{ away: 3, dropped: false, answerMs: null, drawnMs: null, tries: 1, missed: null }]);
+  // The system drops the page; the new one counts from its own start, and from what the old one had read.
+  date += 900_000; at = 800; const second = phoneReturn(send);
+  second.asked(); second.answered(); second.caughtUp(840); at = 1200; second.drawn(); paint();
+  assert.deepEqual(sent.splice(0), [{ away: 900, dropped: true, answerMs: 800, drawnMs: 1200, tries: 1, missed: 730 }]);
+  put('localStorage', null);
+  second.hide(1); second.show(1); second.asked(); second.answered(); second.caughtUp(2); second.drawn(); paint();
+  assert.deepEqual(sent, []);
+});
+
+test('a phone coming back to /next writes one return line, for a short absence, one of 500 events or more, a first request with no answer, and a page opened anew', { timeout: 180000 }, async (t) => {
+  const server = await remoteDaemon(t, { setup });
+  let journal = ''; server.child.stderr.on('data', (chunk) => { journal += chunk; });
+  const lines = () => journal.split('\n').slice(0, -1).filter((line) => line.startsWith('P9_PHONE_RETURN ')).map((line) => JSON.parse(line.slice(16)));
+  const chat = (await server.desk('/chat', 'POST', { provider: 'claude' })).body.conversation;
+  const say = async (text) => assert.equal((await server.desk('/chat/' + chat + '/prompt', 'POST', { text })).status, 202);
+  await say('words before');
+  const browser = await chromium.launch(); t.after(() => browser.close());
+  const { page, context } = await signedInPage(browser, server, 'return-phone');
+  const shown = (text) => page.getByText(text, { exact: true }).waitFor({ timeout: 30000 });
+  await shown('echo:words before');
+  const next = async (what) => { const n = seen; for (let i = 0; i < 300 && lines().length <= n; i++) await new Promise((r) => setTimeout(r, 100)); assert.equal(lines().length, n + 1, 'one line for ' + what + '\n' + journal.slice(-2000)); seen = n + 1; return lines()[n]; };
+  let seen = 0;
+  // signedInPage opened the page twice, which is a return of its own.
+  const reload = await next('the reload'); assert.equal(reload.dropped, true, JSON.stringify(reload));
+  // The page as the phone's system leaves it: hidden, with no network until it is shown again.
+  const hidden = (on) => page.evaluate((v) => { Object.defineProperty(document, 'hidden', { value: v, configurable: true }); document.dispatchEvent(new Event('visibilitychange')); }, on);
+  const away = async () => { await hidden(true); await context.route('**/chat/events**', (route) => route.abort()); };
+  const back = async () => { await context.unroute('**/chat/events**'); await hidden(false); };
+  const whole = (line, what) => {
+    assert.deepEqual(Object.keys(line), ['away', 'dropped', 'answerMs', 'drawnMs', 'tries', 'missed'], what);
+    for (const k of ['away', 'answerMs', 'drawnMs', 'tries', 'missed']) assert.ok(Number.isSafeInteger(line[k]), what + ': ' + JSON.stringify(line));
+    assert.ok(line.drawnMs >= line.answerMs && line.tries >= 1, what + ': ' + JSON.stringify(line));
+    console.log('RETURN ' + what + ' ' + JSON.stringify(line));
+  };
+  await away(); await say('words while away'); await page.waitForTimeout(3000); await back();
+  await shown('echo:words while away');
+  const short = await next('a short absence'); whole(short, 'short');
+  assert.ok(!short.dropped && short.away >= 2 && short.missed > 0 && short.missed < 500, JSON.stringify(short));
+  await away(); await say('tool flood 600');
+  for (let i = 0; i < 300; i++) { if ((await server.desk('/chat')).body.conversations.find((c) => c.id === chat)?.state === 'idle') break; await page.waitForTimeout(100); }
+  await say('words after many'); await page.waitForTimeout(2000); await back();
+  await shown('echo:words after many');
+  const long = await next('500 events or more'); whole(long, 'long');
+  assert.ok(!long.dropped && long.missed >= 500, JSON.stringify(long));
+  // The first request on return fails: the next one is the second try.
+  await away(); await say('words behind a failure'); await page.waitForTimeout(1000);
+  await context.unroute('**/chat/events**');
+  let failed = 0; await context.route('**/chat/events**', (route) => failed++ ? route.fallback() : route.abort());
+  await hidden(false);
+  await shown('echo:words behind a failure');
+  const second = await next('a failed first request'); whole(second, 'failed');
+  assert.ok(second.tries >= 2 && second.answerMs >= 500, JSON.stringify(second));
+  await context.unroute('**/chat/events**');
+  await hidden(true); await say('words before the reopen'); await page.reload();
+  await shown('echo:words before the reopen');
+  const anew = await next('a page opened anew'); whole(anew, 'dropped');
+  assert.equal(anew.dropped, true);
+  // Offline: an error waits on the phone, and 25 returns left before they were drawn do not push it out.
+  await context.route('**/phone-error', (route) => route.abort());
+  await page.evaluate(() => { setTimeout(() => { const e = new Error('words'); e.name = 'WaitingCheck'; throw e; }); });
+  const waiting = () => page.evaluate(() => JSON.parse(localStorage.getItem('p9-phone-errors') ?? '[]').map((r) => r.name ?? r.kind));
+  for (let i = 0; i < 100 && !(await waiting()).length; i++) await page.waitForTimeout(50);
+  for (let i = 0; i < 25; i++) { await hidden(true); await hidden(false); }
+  await page.waitForTimeout(500);
+  const left = await waiting();
+  assert.ok(left.includes('WaitingCheck') && left.length === 10, JSON.stringify(left));
+  assert.doesNotMatch(journal, /words|return-phone/, 'no text and no device name');
 });

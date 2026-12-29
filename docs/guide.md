@@ -626,6 +626,23 @@ Delete a draft once you have what you need.
 
 **Usage ping (on once shown).** An installed release shows it ticked once, in the setup wizard or in What's new; unticking it is no, and `DO_NOT_TRACK=1` turns it off. On, it sends exactly three things, at startup and at most once a day: a random ID for this install, the P9 version, and the system (linux, windows, mac or other). Nothing else. The Privacy switch in Settings → General turns it off, which also forgets the ID. A build from source has no ping. Details: [SECURITY.md](../SECURITY.md) § Usage ping.
 
+**When coming back on a phone is slow.** P9 writes one line of numbers to its log each time a phone comes back to it, usually within seconds. On Linux, read them on the server with `journalctl --user -u p9-foundation -g P9_PHONE_RETURN -o short` (on a Mac they are in `daemon.log`):
+
+```
+P9_PHONE_RETURN {"away":64,"dropped":false,"answerMs":412,"drawnMs":655,"tries":1,"missed":12}
+```
+
+| Number | Means |
+|---|---|
+| `away` | seconds since the phone left P9 |
+| `dropped` | `true`: the page had been closed, by the system or by you, so it loaded again and the times count from its start. With `away` near 0 it was a reload |
+| `answerMs` | milliseconds until P9's first good answer |
+| `drawnMs` | milliseconds until the open chat showed all it missed |
+| `tries` | requests for news or the chat list made until that first answer; more than 1 means some failed or were given up |
+| `missed` | about how many events all chats had since the phone last read them; from about 500, P9 reads the chat list again. `null` with a `drawnMs`: the phone had not read any before it left |
+
+`null` means it had not happened when the phone left P9 again; that line comes with the next one. No chat, device or text is in the line. While a chat from a linked machine is open, no line is written.
+
 ## Develop and test
 
 ```sh
