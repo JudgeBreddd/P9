@@ -157,6 +157,30 @@ test('Send to server: the chat resumes on the server with the same session, once
   assert.ok((await said(server, id)).at(-1).startsWith('recall:') && !(await said(server, id)).at(-1).endsWith('+note'));
 });
 
+test('Send to server: a fork of a chat with a git repository folder is told on the server that its repository is the working folder', { skip, timeout: 60000 }, async (t) => {
+  const { laptop, server, move } = await pair(t);
+  for (const instance of [laptop, server]) await mkdir(path.join(instance.workspace, 'forks')); // the stand-in can fork a session
+  await mkdir(path.join(laptop.workspace, 'one'));
+  const { id } = await chat(laptop, 'hello');
+  assert.equal((await call(laptop, `/chat/${id}/repo`, 'POST', { folder: 'one' })).status, 200);
+  await turn(laptop, id, 'tmp');
+  const reply = (await events(laptop, id)).findLast((e) => e.data?.sessionUpdate === 'agent_message_chunk').cursor;
+  await writeFile(path.join(server.workspace, 'log-prompts'), '');
+  const got = async (chat) => { await turn(server, chat, 'hello'); return JSON.parse((await readFile(path.join(server.workspace, 'prompts.log'), 'utf8')).trim().split('\n').at(-1)).join('\n'); };
+  const fork = async () => { const made = await call(laptop, `/chat/${id}/fork`, 'POST', { at: reply }); assert.equal(made.status, 201, JSON.stringify(made)); return made.conversation; };
+  const unused = await fork(), commanded = await fork(), used = await fork();
+  // A fork with no session of its own yet has nothing to move.
+  const refusal = await move(unused); assert.equal(refusal.status, 409, JSON.stringify(refusal)); assert.match(refusal.body.message, /Send it a message first/);
+  // One that was told of the folder here, and one whose only message was a command, which carries no note.
+  await turn(laptop, commanded, '/tmp');
+  await turn(laptop, used, 'tmp');
+  for (const [name, chat] of Object.entries({ commanded, used })) {
+    const moved = await move(chat); assert.equal(moved.status, 200, name + ': ' + JSON.stringify(moved));
+    assert.match(await got(chat), /git repository is its working folder again\./, name);
+    assert.doesNotMatch(await got(chat), /git repository/, name + ': once');
+  }
+});
+
 test('O310: the first message after a move may be a typed /goal: the move note goes first in a turn of its own, then the /goal alone', { skip, timeout: 60000 }, async (t) => {
   const { laptop, server, move } = await pair(t);
   const { id } = await chat(laptop, 'hello');

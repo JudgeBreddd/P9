@@ -102,6 +102,14 @@ const projects = () => existsSync('claude-home') && process.env.XDG_STATE_HOME ?
 // As codex, the same marker keeps a rollout where Codex does, <home>/.codex/sessions/YYYY/MM/DD/rollout-<time>-<id>.jsonl,
 // and resumes only a session whose rollout is there (item 10).
 const rollouts = () => projects() && path.join(process.env.XDG_STATE_HOME, '.codex', 'sessions');
+// A new session's or a fork's: its transcript file, made as the session is.
+const keepTranscript = (sessionId, cwd) => {
+  if (!projects()) return;
+  const codex = process.argv[2] === 'codex', now = new Date().toISOString();
+  const dir = codex ? path.join(rollouts(), now.slice(0, 4), now.slice(5, 7), now.slice(8, 10)) : path.join(projects(), cwd.replace(/[^a-zA-Z0-9]/g, '-'));
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(path.join(dir, (codex ? 'rollout-' + now.slice(0, 19).replace(/:/g, '-') + '-' : '') + sessionId + '.jsonl'), JSON.stringify({ type: codex ? 'session_meta' : 'session', cwd, sessionId }) + '\n');
+};
 const transcript = (sessionId) => {
   if (process.argv[2] === 'codex') {
     const root = rollouts();
@@ -244,15 +252,7 @@ const connection = acp.connectAgent(stream, {
     called('new');
     systemText = systemOf(params);
     cwd = 'new:' + params.cwd; folder = params.cwd; mcpServers = params.mcpServers; const sessionId = existsSync('uuid-sessions') ? randomUUID() : `fake-${process.argv[2]}-${process.pid}-${Date.now()}`;
-    if (projects() && process.argv[2] === 'codex') {
-      const now = new Date().toISOString(), dir = path.join(rollouts(), now.slice(0, 4), now.slice(5, 7), now.slice(8, 10));
-      mkdirSync(dir, { recursive: true });
-      writeFileSync(path.join(dir, 'rollout-' + now.slice(0, 19).replace(/:/g, '-') + '-' + sessionId + '.jsonl'), JSON.stringify({ type: 'session_meta', cwd: params.cwd, sessionId }) + '\n');
-    } else if (projects()) {
-      const dir = path.join(projects(), params.cwd.replace(/[^a-zA-Z0-9]/g, '-'));
-      mkdirSync(dir, { recursive: true });
-      writeFileSync(path.join(dir, sessionId + '.jsonl'), JSON.stringify({ type: 'session', cwd: params.cwd, sessionId }) + '\n');
-    }
+    keepTranscript(sessionId, params.cwd);
     commands(sessionId); return { sessionId, configOptions: configOptions() };
   },
   async forkSession(params) {
@@ -260,7 +260,7 @@ const connection = acp.connectAgent(stream, {
     if (existsSync('forks/pids')) appendFileSync('forks/pids', process.pid + '\n'); // every process that was asked to fork, for a test that checks none is left
     if (existsSync('signed-out')) throw acp.RequestError.authRequired();
     if (existsSync('forks/refuse') || !existsSync(forkFile(params.sessionId))) throw new Error('This session cannot be forked.');
-    const all = forkHistory(params.sessionId), sessionId = `fake-${process.argv[2]}-${process.pid}-fork-${Date.now()}`;
+    const all = forkHistory(params.sessionId), sessionId = existsSync('uuid-sessions') ? randomUUID() : `fake-${process.argv[2]}-${process.pid}-fork-${Date.now()}`;
     appendFileSync('forks/asked', JSON.stringify({ sessionId: params.sessionId, _meta: params._meta }) + '\n');
     const step = params._meta?.jetbrains?.air?.fork?.messageId;
     if (stepped() && step && !readFileSync('forks/steps', 'utf8').startsWith('1.5.23')) {
@@ -271,6 +271,7 @@ const connection = acp.connectAgent(stream, {
     writeFileSync(forkFile(sessionId), JSON.stringify(params.cursorId ? all.slice(0, Number(params.cursorId.slice('after:'.length))) : all));
     systemText = systemOf(params);
     cwd = 'fork:' + params.cwd; folder = params.cwd; mcpServers = params.mcpServers;
+    keepTranscript(sessionId, params.cwd);
     commands(sessionId); return { sessionId, configOptions: configOptions() };
   },
   async resumeSession(params) {
@@ -386,7 +387,8 @@ const connection = acp.connectAgent(stream, {
     if (existsSync('log-prompts')) appendFileSync('prompt-kinds.log', JSON.stringify(params.prompt.map((block) => block.type)) + '\n'); // every block's kind, files too
     const text = textOf(params.prompt);
     const say = (reply) => connection.sessionUpdate({ sessionId, update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: reply } } });
-    for (const block of params.prompt) if (block.type === 'text' && block.text.startsWith(NOTE) && block.text.includes(']\n\n')) await say('note:' + block.text.slice(block.text.indexOf(']\n\n') + 3).trim());
+    // Read out before the answer, but not in front of "long quiet", which says nothing.
+    if (!textOf(params.prompt).endsWith('long quiet')) for (const block of params.prompt) if (block.type === 'text' && block.text.startsWith(NOTE) && block.text.includes(']\n\n')) await say('note:' + block.text.slice(block.text.indexOf(']\n\n') + 3).trim());
     if (text === 'crash') process.exit(3);
     if (text.startsWith('title ')) { await say('named'); await connection.sessionUpdate({ sessionId, update: { sessionUpdate: 'session_info_update', title: text.slice(6) } }); return { stopReason: 'end_turn' }; } // names the chat, as the adapters do after a first turn
     if (text === 'later') { await say('started'); setTimeout(() => say('done'), 500); return { stopReason: 'end_turn' }; } // answers again by itself after its turn, with no tool call
@@ -881,14 +883,14 @@ const connection = acp.connectAgent(stream, {
     }
     // "long work": a prompted turn that works on its own until cancelled, a step every 300 ms, as an unattended agent does.
     // "long step": one step that runs until Stop, as a long build.
-    if (text === 'long step') {
+    if (text.endsWith('long step')) { // what P9 puts in front of a message may be part of it
       cancelled.delete(sessionId);
       await connection.sessionUpdate({ sessionId, update: { sessionUpdate: 'tool_call', toolCallId: 'ls-1', title: 'Building the app', kind: 'execute', status: 'in_progress' } });
       while (!cancelled.has(sessionId)) await new Promise((resolve) => setTimeout(resolve, 200));
       return { stopReason: 'cancelled' };
     }
     // "long quiet": a turn that writes nothing and makes no step until Stop.
-    if (text === 'long quiet') {
+    if (text.endsWith('long quiet')) { // what P9 puts in front of a message may be part of it
       cancelled.delete(sessionId);
       while (!cancelled.has(sessionId)) await new Promise((resolve) => setTimeout(resolve, 200));
       return { stopReason: 'cancelled' };
