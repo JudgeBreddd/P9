@@ -498,6 +498,118 @@ test('a phone\'s /next gives a message back after a 401 on Send and the sign-in,
   assert.deepEqual(errors, []);
 });
 
+// What this browser keeps of the unsent boxes: the words and the file names by chat, and the marks of boxes just sent.
+const storedBoxes = (page) => page.evaluate(() => new Promise((resolve, reject) => {
+  const open = indexedDB.open('p9-next-drafts', 2); open.onerror = () => reject(open.error);
+  open.onsuccess = () => {
+    const db = open.result, tx = db.transaction(['chats', 'files']), words = {}, files = {};
+    const each = (name, put) => { const req = tx.objectStore(name).openCursor(); req.onsuccess = () => { const c = req.result; if (c) { put(c.key, c.value); c.continue(); } }; };
+    each('chats', (id, v) => { words[id] = v.text; }); each('files', (id, v) => { files[id] = v.map((x) => x.name); });
+    tx.oncomplete = () => { db.close(); resolve({ words, files, sent: JSON.parse(localStorage.getItem('p9-next-drafts-cleared') || '{}') }); };
+  };
+}));
+const storedUntil = async (page, want, what) => {
+  let got; for (const end = Date.now() + 10000; Date.now() < end; await page.waitForTimeout(100)) { got = await storedBoxes(page); try { assert.deepEqual(got, want); return; } catch { /* not yet */ } }
+  assert.deepEqual(got, want, what);
+};
+
+// A slow phone: the kept boxes are read, but not on screen yet. The test holds that gap open with the code for 0.1.8's
+// unsent words, which the read loads last. No write in it may take the empty box on screen for one just emptied.
+test('a phone\'s /next keeps an unsent box through every write that comes before the box is on screen', { timeout: 120000 }, async (t) => {
+  const { page, errors, chat } = await phoneWithChat(t, 'next-kept-slow', { serviceWorkers: 'block' });
+  const box = page.locator('[data-slot="chat-dock"] textarea').first();
+  const kept = { words: { [chat]: 'half a thought' }, files: {}, sent: {} };
+  let asked, open;
+  await page.route(/\/old-phone[-.][^/]*\.js(\?.*)?$/, async (route) => { const gate = open.promise; asked.resolve(); await gate; await route.continue().catch(() => {}); });
+  const writes = {
+    'the write planned at the first draw': () => page.waitForTimeout(800), // it runs 400 ms after the draw
+    'the page hidden': () => page.evaluate(() => { Object.defineProperty(document, 'visibilityState', { get: () => 'hidden', configurable: true }); document.dispatchEvent(new Event('visibilitychange')); delete document.visibilityState; }),
+    'the page left': () => page.evaluate(() => window.dispatchEvent(new Event('pagehide'))),
+    'the sign-in ended': async () => {
+      await page.route((u) => /^\/chat(\/|$)/.test(u.pathname), (r) => r.fulfill({ status: 401, json: { error: 'login-required' } }), { times: 1 });
+      await page.waitForURL(/\/login(#chat=[0-9a-f-]{36})?$/);
+    },
+  };
+  const lost = [];
+  for (const [name, write] of Object.entries(writes)) {
+    await box.fill('half a thought');
+    await storedUntil(page, kept, 'the box is kept');
+    asked = Promise.withResolvers(); open = Promise.withResolvers();
+    await page.evaluate((id) => localStorage.setItem('p9-draft', JSON.stringify({ id, text: 'typed in 0.1.8' })), chat);
+    await page.reload({ waitUntil: 'commit' });
+    await asked.promise;
+    await box.waitFor();
+    assert.equal(await box.inputValue(), '', 'the kept box is not on screen yet');
+    await write();
+    try { assert.deepEqual(await storedBoxes(page), kept); } catch { lost.push(name); }
+    open.resolve();
+    if (name === 'the sign-in ended') break;
+    await page.waitForFunction((el) => el.value === 'half a thought', await box.elementHandle(), { timeout: 10000 });
+  }
+  assert.deepEqual(lost, [], 'writes that deleted the kept box');
+  assert.deepEqual(errors, []);
+});
+
+// The read itself is held: the browser's storage answers only when the test lets it, or never.
+test('a phone\'s /next saves what is typed while the kept boxes are still being read, and a send then stays sent', { timeout: 120000 }, async (t) => {
+  const { page, errors, chat } = await phoneWithChat(t, 'next-kept-reading');
+  const box = page.locator('[data-slot="chat-dock"] textarea').first();
+  await page.addInitScript(() => {
+    if (!localStorage.getItem('t-hold')) return;
+    const real = IDBDatabase.prototype.transaction, gate = new Promise((r) => { window.answer = r; });
+    IDBDatabase.prototype.transaction = function (...a) {
+      const tx = real.apply(this, a);
+      if (this.name !== 'p9-next-drafts' || a[1] !== 'readonly') return tx;
+      IDBDatabase.prototype.transaction = real; // the page's one read; the test's own come after it
+      const done = new Promise((r) => tx.addEventListener('complete', r));
+      Object.defineProperty(tx, 'oncomplete', { set: (f) => { window.reading = true; void Promise.all([done, gate]).then(() => f.call(tx)); } });
+      return tx;
+    };
+  });
+  const load = async (hold) => {
+    await page.evaluate((on) => (on ? localStorage.setItem('t-hold', '1') : localStorage.removeItem('t-hold')), hold);
+    await page.reload();
+    await page.getByText('echo:hello from the desk', { exact: true }).waitFor({ timeout: 30000 });
+    if (hold) await page.waitForFunction(() => window.reading);
+  };
+  const value = async (text, what) => { for (const end = Date.now() + 10000; await box.inputValue() !== text;) { assert.ok(Date.now() < end, what + ': ' + await box.inputValue()); await page.waitForTimeout(100); } };
+  // A box with words and a file is kept. Words typed before the read ends are written over it, and a page left before
+  // the read ends still has them.
+  await box.fill('older words');
+  const [chooser] = await Promise.all([page.waitForEvent('filechooser'), page.getByRole('button', { name: 'Attach file' }).first().click()]);
+  await chooser.setFiles({ name: 'notes.txt', mimeType: 'text/plain', buffer: Buffer.from('notes') });
+  await storedUntil(page, { words: { [chat]: 'older words' }, files: { [chat]: ['notes.txt'] }, sent: {} }, 'the box is kept');
+  await load(true);
+  await box.fill('typed while it reads');
+  await page.evaluate(() => window.dispatchEvent(new Event('pagehide')));
+  assert.equal((await storedBoxes(page)).words[chat], 'typed while it reads', 'written before the read ended');
+  // The read ends: the words on screen stay, and the file of the box they replaced goes from storage.
+  await page.evaluate(() => window.answer());
+  await storedUntil(page, { words: { [chat]: 'typed while it reads' }, files: {}, sent: {} }, 'only the typed box is kept');
+  await value('typed while it reads', 'the typed words stay');
+  // Typed and sent before the read ends: the send stays sent, and the box kept from before comes back and is kept again.
+  await load(true);
+  await box.fill('sent while it reads');
+  await storedUntil(page, { words: { [chat]: 'sent while it reads' }, files: {}, sent: {} }, 'written while the read runs');
+  await box.press('Enter');
+  await page.getByText(/^echo:sent while it reads/).first().waitFor({ timeout: 30000 });
+  await page.evaluate(() => window.answer());
+  await value('typed while it reads', 'the kept box comes back');
+  await storedUntil(page, { words: { [chat]: 'typed while it reads' }, files: {}, sent: {} }, 'and is kept again');
+  // A read that never answers stops no save, for as long as the page is open: typed is kept, sent is gone.
+  await load(true);
+  await box.fill('sent without an answer');
+  await storedUntil(page, { words: { [chat]: 'sent without an answer' }, files: {}, sent: {} }, 'saved with no answer to the read');
+  await box.press('Enter');
+  await page.getByText(/^echo:sent without an answer/).first().waitFor({ timeout: 30000 });
+  await storedUntil(page, { words: {}, files: {}, sent: {} }, 'the sent box is gone from storage');
+  await box.fill('the last words');
+  await storedUntil(page, { words: { [chat]: 'the last words' }, files: {}, sent: {} }, 'and the next words are saved');
+  await load(false);
+  await value('the last words', 'a reload has the last words, not a sent box');
+  assert.deepEqual(errors, []);
+});
+
 // The send box: one tap sends and keeps the box, an empty box sends nothing, text typed mid-turn turns Stop back into
 // Send and goes as one steer with no cancel, text the box got with no input event goes on the Stop tap, and a Stop from
 // another device leaves the box sending to this chat.
