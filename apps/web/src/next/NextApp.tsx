@@ -48,9 +48,10 @@ import {
 
 import { cn } from "@/lib/utils"
 import { AskCard } from "@/components/ui/ask-card"
-import type { QuestionField } from "./question-form"
 import type { Artifact } from "./artifact-view"
 import type { SideTab, SideTabs } from "./side-panel"
+import type { Att, AtName, Back, Change, ChatMessage, ChatThread, Draft, FileNode, Kept, Quote } from "./chat-types"
+import { composerIn, copyOf, GitHubText, HeldEdit, keepBoxFocus, markBox, Markdown, named, NearView, NO_NAMES, QueuedLine, QuoteBox, replyNodes, sawPaths, sentBody, type HeldEdits } from "./message-text"
 const QuestionForm = lazy(() => import("./question-form"), "QuestionForm")
 const QUEUED_HINT = "A message sent now waits on this phone and goes once you answer this."
 import { Button } from "@/components/ui/button"
@@ -70,7 +71,6 @@ import {
 } from "@/components/ui/model-menu"
 import { ChatModelMenu } from "./chat-model-menu"
 import { Panel, PanelRow } from "@/components/ui/panel"
-import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
 import { ProjectIcon } from "./project-icon"
 import { KeepState } from "./view-frame"
 import { ProjectSwitcher } from "@/components/ui/project-switcher"
@@ -82,8 +82,6 @@ import {
 import { CHAT_DRAG, LIBRARY, SidebarFooter, SidebarNav, type SidebarFooterAction, type UpdateArrow } from "@/components/ui/sidebar-nav"
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible"
 import { Tag } from "@/components/ui/tag"
-import { Textarea } from "@/components/ui/textarea"
-import { CodeView } from "@/components/ui/code-view"
 import { StepGroup, type Step } from "@/components/ui/tool-steps"
 import { KeepPlace, LaneLine } from "./lane-line"
 import { TooltipProvider } from "@/components/ui/tooltip"
@@ -119,15 +117,14 @@ const AskBlock = lazy(() => import("./ask-block"), "AskBlock")
 const PhoneUpdates = lazy(() => import("./server-update"), "UpdatesButton")
 const InlineVisual = lazy(() => import("./visual"))
 import { beforeLogin, cantKeep, openTab, phoneChat, phoneRequest, phoneUsage, shownChat } from "./phone-chat.mjs"
-import { askDrafts, useCantKeep } from "./cant-keep"
+import { askDrafts } from "./cant-keep"
 import { holdPlace, showTop } from "./hold-place.mjs"
 import { atEnd, blank, columnHeight, follow, gap, movedUp as movedUpFrom, readAt, restTop, trim } from "./stick.mjs"
 import { displayMachineName, machineLine, machineName, remoteHosts, type Machine } from "./machine"
 import { keyText, noLocal } from "./keys.mjs"
 import { fromEdge, isEdgeSwipe } from "./edge-swipe.mjs"
-import { pastedFiles, quoted, sentParts, overCap, overLimit, MAX_TEXT, mdReply, mdParts, esc, copyCode, copy, pathAsk, cacheClock, CACHE_WHY, ageOf, touchScreen } from "../helpers.mjs"
+import { pastedFiles, quoted, overCap, overLimit, MAX_TEXT, copy, pathAsk, cacheClock, CACHE_WHY, touchScreen } from "../helpers.mjs"
 import { pickFiles } from "../pick-files.mjs"
-import { referenceParts } from "./github-reference.mjs"
 import { ESC_AGAIN, STOP_AGAIN, STOP_GUARD, escapeDoes, msSince, stamp } from "../composer.mjs"
 import { recalled } from "./prompt-recall.mjs"
 import { DEV_WHY } from "../dev-why.mjs"
@@ -136,7 +133,6 @@ import { LOCAL, artifactTab, changeTab, farMachine, fileHome, fileTab, localTab,
 import { wsPath, prText, fwd } from "../chat-files.mjs"
 import { useNow } from "@/components/ui/use-now"
 import { readDrafts } from "../draft-list.mjs"
-import { onCodeColours, codeColoursVersion } from "../code-colours.mjs"
 import { KIND_NAMES } from "../artifact.mjs"
 import { commands } from "../commands.mjs"
 const GoalBar = lazy(() => import("@/components/ui/goal-bar"), "GoalBar")
@@ -146,7 +142,6 @@ const SwitchPart = (p: React.ComponentProps<typeof SwitchLazy>) => <React.Suspen
 let switchAsked = false
 const AgentGoal = lazy(() => import("./goal-line"), "AgentGoal")
 const GoalLine = lazy(() => import("./goal-line"), "GoalLine")
-import type { Limit } from "./limit-line"
 const LimitLine = lazy(() => import("./limit-line"), "LimitLine")
 const LimitClock = lazy(() => import("./limit-line"), "LimitClock")
 const QuickNote = lazy(() => import("./quick-note"), "QuickNote")
@@ -162,7 +157,7 @@ let toChatNow: (x: ToChat) => void = () => {}, toChatWired = false, focusWired =
 // The sidebar rows' hover card loads the first time one opens (it is never on screen at startup).
 // A project's page loads the first time one opens (never on screen at startup; pays for the hover card's bytes).
 const ProjectPage = lazy(() => import("./project-page"), "ProjectPage")
-import { agentColour, nameParts, namesIn } from "./at-names.mjs"
+import { agentColour, namesIn } from "./at-names.mjs"
 import { respan, typedInput, typedOf } from "./typed-text.mjs"
 import type { PreviewStore } from "./link-preview"
 const LinkPreview = lazy(() => import("./link-preview"))
@@ -199,7 +194,6 @@ const MacroForm = lazy(() => import("./macro-form"))
 const ScheduleDialog = lazy(() => import("./schedule"))
 const Library = lazy(() => import("./library"))
 const Updates = lazy(() => import("./updates-popover"))
-const MsgCopy = lazy(() => import("./msg-copy"))
 const MsgFork = lazy(() => import("./msg-fork"))
 const TooOld = lazy(() => import("./updates-popover"), "TooOld")
 const WhatsNew = lazy(() => import("./updates-popover"), "WhatsNew")
@@ -214,7 +208,6 @@ const SprintSetup = lazy(() => import("./sprint-setup"))
 const MacroInputs = lazy(() => import("./macro-form"), "MacroInputs")
 const MacroOutput = lazy(() => import("./macro-form"), "MacroOutput")
 const PreviewPanel = lazy(() => import("./preview"), "PreviewPanel")
-const WebOffer = lazy(() => import("./web-page"), "WebOffer")
 // Dev Focus (the editor view, its files-only width and the terminal drawer): loaded on the first switch to Dev.
 const DevFocus = lazy(() => import("./dev"), "DevFocus")
 const loadFiles = () => import("./files")
@@ -259,158 +252,6 @@ const SIDE_STORAGE_KEY = "p9-next-side-width"
 const SIDE_MIN = 360, STAGE_MIN = 420 // the side panel's own least width, and the chat's beside it
 const GITHUB_MAX_WIDTH = 1080 // the GitHub page: its rows have a column on the right
 
-type FileNode = {
-  id: string
-  name: string
-  kind: "folder" | "file"
-  size?: string
-  children?: FileNode[]
-}
-
-// A file this chat changed (live-card.mjs changesOf): one row per file, at its newest write.
-type Change = { id: string; path: string; name: string; kind: string; add: number; del: number; line: number; deleted: boolean; from?: string; diffs: unknown[] }
-
-type ChatMessage = {
-  id: string
-  role: "user" | "assistant" | "steps" | "lane" // lane: the back lane's line (lane-line.tsx)
-  events?: (Step & { other?: boolean; cur?: number })[] // the line's newest back-lane turns and what other chats sent (other), oldest first
-  dropped?: boolean // older ones are not in it
-  other?: boolean // another chat's message: its turn starts here, and it is drawn in the lane's line, not as a row
-  author?: string
-  time?: string
-  timeFull?: string // the full date and time, on hover
-  divider?: string
-  // live: the chat went on with another agent here (live-store toMessages): who to whom, who asked, the mode line when
-  // the mode had to narrow, and the handover the new agent is given
-  switched?: { from: string; to: string; fromModel?: string; toModel?: string; by: string; mode?: string; handover?: string }
-  tooOld?: boolean // the divider says the agent's program is too old for P9: it has Update (live-store toMessages)
-  signIn?: boolean // the divider says the agent is not signed in here: it has Sign in (live-store toMessages)
-  level?: "notice" | "warn" | "error" // the divider's kind: an error is red, a warning amber
-  restart?: boolean // an agent asked for a restart of P9: the divider has Restart P9
-  origin?: { id: string; working: boolean; history?: boolean } // the line where a fork begins: the chat it was forked from, and whether that one was working then
-  fork?: boolean // live: a new chat can be forked at this reply (live-store toMessages)
-  forkAt?: number // live: where in it, when the agent added to it after its turn ended (chat-events.mjs turn-end); else cur
-  text?: string
-  writing?: boolean // live: the agent may still be adding to this reply (live-store toMessages)
-  cur?: number // live: the ledger cursor of its first event, where a search hit scrolls to (live-store toMessages)
-  attached?: string[]
-  parts?: ({ text: string } | { artifact: Artifact })[] // a live reply cut at its artifact blocks (live-store partsOf)
-  pics?: Record<string, string> // its visuals' local pictures, by src: data: or shot: (chat.mjs visualImages)
-  images?: string[] // a live chat's pictures: sent ones by hash, the agent's and tools' as data: or shot: (store.imageOf draws them)
-  steps?: Step[]
-  summary?: string // the folded line of the steps, when it says more than a count
-  held?: { id: string; back: boolean; at?: number; now?: boolean; edit?: boolean } // a live message waiting for the turn's end: back, Take back puts it in the box; now, Send now sends it at once
-  userAsk?: UserAsk // an Ask an agent put without stopping (ask-block.tsx), drawn where it was asked
-  ask?: {
-    question: string
-    detail?: string
-    options?: string[]
-    fields?: QuestionField[] // a question asked as a form (live chats), answered with store.answerQuestion
-    unsupported?: boolean
-    sending?: boolean // its answer is on its way: the card takes no other
-    chosen?: string
-    from?: string // a worker's ask drawn in the chat that started it: the worker's title (the answer goes to the worker)
-    plan?: string // Claude's plan-mode plan an approval asks about, Markdown (Open plan)
-    at?: number // when it was asked (the card's Waiting on you says how long)
-  }
-}
-
-// back: the text a live chat put back at the top of the box (onPutBack), so the next put-back goes after it.
-// files: what a live chat's box carries to send (attach.mjs readAttachment: pictures, and files with file: true); back marks one
-// a live chat handed back, kept on the file so removing or adding a chip cannot lose count (attachBody never sends it).
-type Att = { name: string; data: string; mimeType?: string; file?: true; back?: true }
-// A reply's words as its text nodes, leaving out an artifact chip's label (marked data-no-quote), each with its place in
-// full, the reply's text with its parts a blank line apart (as it reads): what a quote's text, its place and its context
-// are read from, and where its flash is drawn.
-// A reply is drawn as Markdown, so one sentence can be several text nodes (a bold word): nodes in the same block run on,
-// a line break is one newline, and a new block (paragraph, list item, cell, code block) starts after a blank line. The
-// newlines the renderer puts between tags are not words.
-const BLOCK = "p,li,td,th,pre,h1,h2,h3,h4,h5,h6,blockquote,[data-part]"
-// A Code Block draws each line as its own span with no newline in its text; an empty line holds one.
-const codeLineBreak = (e: Element) => e.matches('[data-slot="code-block-line"]') && !!e.previousElementSibling && e.previousElementSibling.textContent !== "\n"
-const replyNodes = (el: Element) => {
-  const w = document.createTreeWalker(el, NodeFilter.SHOW_TEXT | NodeFilter.SHOW_ELEMENT, {
-    acceptNode: (n) => (n.nodeType === 1 ? ((n as Element).closest("[data-no-quote]") ? NodeFilter.FILTER_REJECT : (n as Element).tagName === "BR" || codeLineBreak(n as Element) ? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_SKIP) : n.parentElement?.closest("[data-no-quote]") || (/^\s*\n\s*$/.test((n as Text).data) && !n.parentElement?.closest("pre")) ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT),
-  })
-  const nodes: { n: Text; at: number }[] = []
-  let full = "", block: Element | null = null
-  for (let n = w.nextNode(); n; n = w.nextNode()) {
-    if (n.nodeType === 1) { full += "\n"; continue }
-    const b = n.parentElement?.closest(BLOCK) ?? el
-    if (full && b !== block && !full.endsWith("\n\n")) full += full.endsWith("\n") ? "\n" : "\n\n"
-    block = b
-    nodes.push({ n: n as Text, at: full.length }); full += (n as Text).data
-  }
-  return { nodes, full }
-}
-// A reply's text as Markdown (helpers.mjs mdReply: escaped text, raw HTML shown as text, links only plain http(s)), drawn
-// again when a late code colour, the path marks or the daemon's found paths arrive. Parsed once per text, so a streaming
-// reply re-parses only the part that changed. chat: a live chat's id, so a path the daemon finds in it is a link
-// (chat-paths.mjs pathLinks; pathAsk is set by NextApp for a live store only).
-const colourSubs = new Set<() => void>()
-const redrawReplies = () => colourSubs.forEach((f) => f())
-onCodeColours(redrawReplies)
-const subscribeColours = (f: () => void) => (colourSubs.add(f), () => { colourSubs.delete(f) })
-let pathsSeen = 0
-const repliesVersion = () => codeColoursVersion() + "/" + pathsSeen
-// A text with each linked chat's name in its provider's colour. In the box it is drawn over the words themselves (composer.tsx
-// marks), so there only a look that keeps the letters' widths: a stroke, no weight.
-const named = (text: string, names: { title: string; agent?: string }[], box?: boolean, github?: boolean) => nameParts(text, names).map((p, k) =>
-  typeof p !== "string" ? <span key={k} data-slot="at-name" className={box ? undefined : "font-semibold"} style={{ color: agentColour(p.agent), WebkitTextStroke: box ? "0.5px" : undefined }}>@{p.title}</span>
-    : github ? <GitHubText key={k} text={p} /> : p)
-const markBox = (text: string, names: { title: string; agent?: string }[], prTones?: Record<number, string>) =>
-  prTones ? referenceParts(text).map((p, k) => typeof p === "number" && prTones[p]
-    ? <span key={k} data-slot="pr-mark" data-mark-click={String(p)} data-pr-tone={prTones[p]} className="underline">#{p}</span>
-    : <React.Fragment key={k}>{named(typeof p === "number" ? `#${p}` : p, names, true)}</React.Fragment>)
-    : named(text, names, true)
-// The words beside a quote's pick, on one line and cut at a word, so a quote stays a line or two long.
-const NEAR = 40
-const nearBefore = (t: string) => { const s = t.replace(/\s+/g, " "); return s.length > NEAR ? "…" + s.slice(-NEAR).replace(/^\S*\s(?=\S)/, "") : s }
-const nearAfter = (t: string) => { const s = t.replace(/\s+/g, " "); return s.length > NEAR ? s.slice(0, NEAR).replace(/(\S)\s\S*$/, "$1") + "…" : s }
-// A sent message: each quote in its own box, the pick marked among the dim words around it, and what was typed as text.
-const sentBody = (text: string, words: (text: string) => React.ReactNode) => sentParts(text).map((p, k) => typeof p === "string" ? <div key={k}>{words(p)}</div> : (
-  <blockquote key={k} data-slot="sent-quote" title={p.before || p.after ? p.before + p.text + p.after : undefined} className="my-1.5 max-h-60 overflow-y-auto rounded-lg bg-foreground/5 px-2.5 py-1.5 wrap-anywhere text-muted-foreground dark:bg-black/35">
-    {nearBefore(p.before)}<mark className="rounded-sm bg-foreground/15 box-decoration-clone px-0.5 text-foreground">{p.text}</mark>{nearAfter(p.after)}
-  </blockquote>
-))
-function GitHubText({ text }: { text: string }) {
-  const v = React.useSyncExternalStore(subscribeColours, repliesVersion)
-  return React.useMemo(() => <span dangerouslySetInnerHTML={{ __html: pathAsk.links(esc(text), undefined, true) }} />, [text, v])
-}
-const mdCache = new Map<string, any[]>()
-function parseMarkdown(text: string, colours: string) {
-  const key = colours + "\0" + text
-  const hit = mdCache.get(key)
-  if (hit) { mdCache.delete(key); mdCache.set(key, hit); return hit }
-  const out = mdParts(mdReply, text).map((p: any) => p.html === undefined ? p : { html: copyCode(p.html.trim()).replaceAll("data-copycode>", "data-copycode data-no-quote>") })
-  mdCache.set(key, out)
-  if (mdCache.size > 400) mdCache.delete(mdCache.keys().next().value!)
-  return out
-}
-function Markdown({ text, chat, github, local }: { text: string; chat?: string; github?: boolean; local?: import("./web-page").LocalAt }) {
-  const v = React.useSyncExternalStore(subscribeColours, repliesVersion)
-  // a found path only re-marks links; the parse waits for a new text or a late code colour.
-  const colours = v.slice(0, v.lastIndexOf("/"))
-  // Top-level fences are CodeView parts (Phase 8); a fence inside a list or quote stays in the HTML with its Copy button.
-  const parsed = React.useMemo(() => parseMarkdown(text, colours), [text, colours])
-  const parts = React.useMemo(() => parsed.map((p: any) => p.html === undefined
-    ? p : { html: pathAsk.links(p.html, chat, github) }), [parsed, chat, v, github])
-  return (
-    <div data-part data-md>
-      {parts.map((p: any, i: number) => p.html === undefined
-        ? p.lang === "web-page" && p.closed ? <React.Suspense key={i} fallback={null}><WebOffer text={p.code} local={local} /></React.Suspense>
-        : <CodeView key={i} code={p.code} language={p.lang} closed={p.closed} className="my-2" />
-        : <div key={i} data-run className="contents" dangerouslySetInnerHTML={{ __html: p.html }} />)}
-    </div>
-  )
-}
-// key: the chip's own, so the pencil and x act on it wherever chips move; back: handed back by a refused send.
-// at: where the pick starts in its reply's text; before/after: the sentence around it, sent as context (helpers.mjs quoted).
-type Quote = { key: number; msg: string; text: string; comment: string; at?: number; before?: string; after?: string; back?: true; file?: string } // file: a saved draft's file chip, kept so it goes back on the list as it came
-// waiting: hand-backs that would put the box over what one message may carry (attach.mjs overLimit, the text cap), each kept
-// whole in the order handed back; the first comes into the box once the box's send is taken (handleSend).
-type Back = { sentText: string; files: Att[]; kept?: Kept }
-type Kept = { typed?: string; quotes?: Quote[]; names?: AtName[] }
 // Why a dropped folder did not go in (dropped-folder.mjs's refusals).
 // The start of the message a failed visual sends the agent (a reply to one never reports again).
 const VISUAL_FAILED = "A visual in your reply failed to draw. Fix it and send it again:"
@@ -427,11 +268,6 @@ const FOLDER_SAY: Record<string, string> = {
 type Saved = { id?: string; text: string; at?: number; quotes?: { text: string; comment: string; file?: string }[] }
 const DRAFTS = "p9-drafts"
 const asSaved = (d: Draft): Saved => ({ id: Date.now().toString(36) + Math.random().toString(36).slice(2), text: d.text, at: Date.now(), ...(d.quotes?.length ? { quotes: d.quotes.map(({ text, comment, file }) => ({ text, comment, ...(file ? { file } : {}) })) } : {}) })
-// names: the chats picked from the @ list in this box; a send links the ones its text still names. They go with
-// it and come back with it (kept): the same name typed by hand links nothing.
-type Draft = { text: string; chips: string[]; back?: string; files?: Att[]; quotes?: Quote[]; waiting?: Back[]; names?: AtName[]; mine?: import("./typed-text.mjs").Mine }
-type AtName = { id: string; title: string; agent?: string }
-
 // A hand-back put in a box: its words at the top, after the ones handed back before; files and quote chips likewise.
 // kept: the typed words and quotes of a refused send (handleSend gives them with it): the words come back as typed and
 // the quotes as chips, after chips handed back before and ahead of ones added since, as handed-back files go.
@@ -451,110 +287,6 @@ function mergeBack(was: Draft, { sentText, files: back_files, kept }: Back): Dra
   return { ...d, text: back + rest, back }
 }
 
-// How many wait for the turn's end and how long the oldest has (a stuck queue shows), ticking on its own.
-// A queued message edited where it waits (the old screen's pencil): Enter saves, Shift+Enter is a new line, Esc cancels;
-// a touch screen has Save and Cancel instead, and its Enter is a new line. Read-only while its save is out. Drawn again from the store's words when another window's save moves them along.
-type HeldEdits = {
-  heldEdit?: (held: string) => { text: string; was: string; saving: string | null } | null
-  editHeld?: (chat: string, held: string, text: string | null) => void
-  editText?: (held: string, text: string) => void
-  saveHeld?: (held: string) => Promise<void>
-}
-// A picture the daemon holds is read only when it comes within 1000 px of its scroller's view, so a long chat over a slow
-// remote link does not fetch every picture at once; until then it is the "picture" tag.
-function NearView({ children }: { children: () => React.ReactNode }) {
-  const [near, setNear] = React.useState(false)
-  const ref = React.useRef<HTMLSpanElement>(null)
-  React.useEffect(() => {
-    const el = ref.current
-    if (near || !el) return
-    if (typeof IntersectionObserver === "undefined") return void setNear(true)
-    const o = new IntersectionObserver((hits) => { if (hits.some((h) => h.isIntersecting)) setNear(true) }, { root: el.closest(".next-scroll"), rootMargin: "1000px 0px" })
-    o.observe(el)
-    return () => o.disconnect()
-  }, [near])
-  return near ? <>{children()}</> : <span ref={ref} data-picture-far><Tag className="text-xs">picture</Tag></span>
-}
-
-function HeldEdit({ store, chat, held, edit }: { store: HeldEdits; chat: string; held: string; edit: { text: string; was: string; saving: string | null } }) {
-  const [text, setText] = React.useState(edit.text)
-  const saving = edit.saving != null, [touch] = React.useState(touchScreen)
-  return (
-    <>
-    <Textarea data-slot="held-edit" rows={2} autoFocus readOnly={saving} value={saving ? (edit.saving as string) : text}
-      aria-label={saving ? "Saving this edit" : touch ? "Edit this queued message" : "Edit this queued message (Enter saves, Esc cancels)"} title={saving ? "Saving…" : undefined}
-      className="min-h-0 text-sm"
-      onFocus={(e) => e.currentTarget.setSelectionRange(1e6, 1e6)}
-      onChange={(e) => { setText(e.target.value); store.editText?.(held, e.target.value) }}
-      onKeyDown={(e) => {
-        if (e.nativeEvent.isComposing) return
-        if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); store.editHeld?.(chat, held, null) }
-        else if (e.key === "Enter" && !e.shiftKey && !touch) { e.preventDefault(); e.stopPropagation(); void store.saveHeld?.(held) }
-      }} />
-    {touch && (
-      <div className="mt-2 flex justify-end gap-2">
-        <Button type="button" variant="outline" className="h-11" disabled={saving} onClick={() => store.editHeld?.(chat, held, null)}>Cancel</Button>
-        <Button type="button" className="h-11" disabled={saving} onClick={() => void store.saveHeld?.(held)}>{saving ? "Saving…" : "Save"}</Button>
-      </div>
-    )}
-    </>
-  )
-}
-
-function QueuedLine({ held }: { held: { at?: number }[] }) {
-  const now = useNow(true), at = Math.min(...held.map((h) => h.at || Infinity))
-  return <div data-slot="queued-status" role="status" className="text-center text-xs text-muted-foreground">{held.length} queued{at < Infinity ? `, oldest waiting ${ageOf(at, now)}` : ""}</div>
-}
-// The message box in root: a window in split view has two, one in each pane's chat-main.
-const keepBoxFocus = (e: React.SyntheticEvent) => { if ((e.target as Element).closest?.('button[aria-label="Send"], button[aria-label="Stop"]')) e.preventDefault() }
-const composerIn = (root: ParentNode | null = document) => (root ?? document).querySelector<HTMLTextAreaElement>('[data-slot="chat-dock"] textarea[aria-label="Message composer"]')
-
-// Copy under a message (the row's look: next.css msg-controls). It is not needed to draw the screen, so its code loads
-// with the first message; until then its room is held.
-const copyOf = (text: string) => <React.Suspense fallback={<span className="size-6" />}><MsgCopy text={text} /></React.Suspense>
-// The comment box for a quote, opened from its trigger (a reply's Quote, the Comment button over a selection, or a quote
-// chip's pencil): Enter adds it, Shift+Enter is a new line, Esc or Cancel closes it adding nothing. Clicking away keeps
-// what was typed (a new quote with no comment typed is not added). onAdd returns false to keep it open.
-// Add, Save, Cancel and Esc hand the cursor back to the message box, as the old screen does; clicking away leaves it where
-// the click put it.
-function QuoteBox({ trigger, start, onAdd, onOpenChange, box = composerIn }: {
-  trigger: React.ReactElement; start?: string; onAdd: (comment: string) => boolean; onOpenChange?: (open: boolean) => void
-  box?: () => HTMLTextAreaElement | null
-}) {
-  const [open, setOpen] = React.useState(false)
-  const [text, setText] = React.useState(start ?? "")
-  useCantKeep(open && text.trim() !== (start ?? "").trim() ? "your comment on a quote" : null)
-  const back = React.useRef(false)
-  const set = (o: boolean, toBox = false) => { back.current = toBox; setOpen(o); if (o) setText(start ?? ""); onOpenChange?.(o) }
-  const add = () => { if (onAdd(text.trim())) set(false, true) }
-  const change = (o: boolean, d?: { reason?: string; cancel?: () => void }) => {
-    const typed = text.trim(), kept = start === undefined ? typed !== "" : typed !== start.trim()
-    if (!o && d?.reason !== "escape-key" && kept && !onAdd(typed)) return d?.cancel?.()
-    set(o, d?.reason === "escape-key")
-  }
-  return (
-    <Popover open={open} onOpenChange={change}>
-      <PopoverTrigger render={trigger} />
-      <PopoverContent align="start" sticky data-slot="quote-box" finalFocus={() => (back.current ? box() ?? true : true)} className="max-h-(--available-height) w-72 gap-2 overflow-y-auto p-2">
-        <Textarea
-          autoFocus
-          rows={3}
-          value={text}
-          aria-label="Comment on the quote"
-          placeholder="Add a comment (optional)"
-          onChange={(e) => setText(e.target.value)}
-          onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); add() } }}
-          className="min-h-16 text-[13px]"
-        />
-        <div className="flex justify-end gap-1.5">
-          <Button type="button" variant="ghost" size="xs" onClick={() => set(false, true)}>Cancel</Button>
-          <Button type="button" size="xs" onClick={add}>{start === undefined ? "Add" : "Save"}</Button>
-        </div>
-      </PopoverContent>
-    </Popover>
-  )
-}
-
 // The old screen's cache clock (helpers.mjs cacheClock): minutes left of a Claude chat's 1-hour prompt cache since its
 // last output, on the shared 1 s clock. from: that output's time; null, a chat with no output yet. Only the clock shows, its
 // colour the state: green while warm, orange under 10 minutes left, red once expired; the time left is its hover and its label.
@@ -569,74 +301,6 @@ function CacheClock({ from }: { from: number | null }) {
       <ClockIcon className="size-3.5" aria-hidden="true" />
     </span>
   )
-}
-
-const NO_NAMES: AtName[] = []
-type ChatThread = {
-  /** Its wait after a usage limit stopped it (limit-line.tsx). */
-  limit?: Limit
-  id: string
-  title: string
-  asks?: number // its open Asks (the live store's row)
-  pr?: { number: number; draft: boolean; checks: string | null; title: string } | null
-  agent: string
-  agentId?: string // live: its runner's id, for its own pet
-  lastEvent?: string | null // live: its newest event's kind (a pet thinks on "thought", looks failed on "error")
-  model: string
-  projectId: string | null
-  projectName: string
-  projectIcon?: string // a phone's saved chat, until the projects are read: its project's icon and colour
-  projectColor?: string
-  branch: string
-  updated: string
-  elapsed?: string
-  since?: number // live: when its turn began, so its row counts up
-  state: "running" | "idle" | "stopped" | "needs-review"
-  unseen?: "done" | "failed" | null // live: a turn ended off screen (done) or it errored, not yet seen
-  pinned: boolean
-  archived: boolean
-  askable?: boolean // live: other chats in its project may ask it a question
-  prWake?: boolean // live: false once its menu turned off waking for its PR's news
-  links?: string[] // live: the chats it is linked to, the newest first
-  names?: { title: string; agent?: string }[] // live, the open chat: linked chats' names its messages may hold
-  usedAt?: number
-  machineId?: string // live, several machines: the one it is on
-  front?: boolean // live: the front chat, marked at its start
-  repo?: string | null // live: the git repository folder the user set for it, when not its own folder
-  worker?: boolean // live: a sprint worker (it has a parent chat), so it has a notes file
-  sprint?: WorkerSprint // live: a worker's review record and work queue, for its row on the card
-  parentId?: string | null // live: the chat that started this one; the list puts it right under that chat
-  far?: boolean // live: the chat that started it is on a linked machine
-  sprintClosed?: boolean // live: it leads a sprint that was closed
-  depth?: number // the list's: how many steps in under its parent (0 for a chat on its own)
-  goal: { title: string; label?: string; steps: { id: string; label: string; done: boolean; needs?: string; link?: string }[]; plan?: string; agent?: { status: string; checks: number; lastCheck: string | null; fixed: boolean } } | null // plan: the entries as Markdown (Open)
-  cards?: { id: string; kind: string; text: string }[] // live: what its agent pinned with pin_card
-  report?: { key: string; text: string; worker: string | null } | null // live: the newest worker report not closed
-  messages: ChatMessage[]
-  loading?: boolean
-  loadError?: string | null
-  prompts?: { text: string }[] // live: the user's own prompts in this chat, oldest first (Up and Down in the box)
-  guess?: string | null // live: the agent's guess at the user's next message
-  more?: boolean
-  earlierError?: string | null
-  pages?: number
-  sending?: boolean
-  sendShare?: number | null // live: the share of a big file's bytes sent so far (Sending… n%)
-  sendError?: string | null
-  handedOff?: boolean // live: a send was refused because the chat runs in a terminal (Remote Control)
-  takingBack?: boolean // live: taken back, so the next send resumes the session here
-  canStop?: boolean // live: a turn the daemon confirmed (working or an ask open)
-  stopping?: boolean
-  running?: boolean // live: its turn, an ask it waits on, or background tasks past the turn: the status line's count
-  canHalt?: boolean // live: anything still running (the turn, background tasks, a worker it started): the side bar's Stop session
-  halting?: boolean
-  commands?: { name: string; desc: string }[]
-  pickNote?: string | null
-  handoverBack?: boolean // live: the x on that line can still take the switch back whole
-  handoverTo?: string | { writing: string; to: string } | null // live: a switched chat's new agent, still owed its handover: it goes with the next message; both agents while the old one writes its own
-  folderToConfirm?: string
-  folderPick?: boolean // live: an empty chat outside a project, which can start again in another folder
-  fresh?: boolean // live: an empty chat, which can start again on another machine (the box's machine chip)
 }
 
 function readSavedSidebarWidth(): number {
@@ -1223,7 +887,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
     const paths = (store as { paths?: (id: string, list: string[]) => Promise<unknown[] | null> }).paths
     if (!paths || pane) return // the main pane's listener opens a pane's path links too
     const main = !!(window as { p9?: { openFound?: unknown } }).p9?.openFound
-    Object.assign(pathAsk, { ask: paths, redraw: () => { pathsSeen++; redrawReplies() },
+    Object.assign(pathAsk, { ask: paths, redraw: sawPaths,
       usable: (f: { type?: string; rel?: unknown; real?: unknown; project?: unknown }) => f.type === "dir" ? typeof f.rel === "string" && !f.project
         : ["pdf", "other"].includes(f.type ?? "") ? main ? typeof f.rel === "string" || typeof f.real === "string" : typeof f.rel === "string" && !f.project
         : ["text", "image", "svg"].includes(f.type ?? "") && (typeof f.rel === "string" || typeof f.real === "string") })
