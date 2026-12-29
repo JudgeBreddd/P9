@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// `node --test` for CI's Linux shards, except that the files start in the order given (O844). Node's command line sorts
+// `node --test` for CI's Linux shards, except that the files start in the order given. Node's command line sorts
 // them by name, so a long file that came late ran on beside two empty slots, up to 100 s on a shard. test/shard.mjs prints
 // a shard's files longest first; node:test's run({ files }) keeps that order. It is the same run() the command line calls,
 // with the same slots (one less than the processors) and a process per file. Flags as in test.yaml's run(); any other is refused.
