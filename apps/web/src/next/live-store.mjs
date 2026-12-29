@@ -1019,27 +1019,34 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
   };
   // A phone shown again, or back online, asks for the open chat's missed events beside the live poll, so it is drawn before the other chats'
   // are in. The poll's cursor stays: the poll brings the same events again, and take skips them. One too far behind is read
-  // as a page. An answer that comes after a catch-up (era), or for a chat replaced meanwhile, is dropped.
+  // as a page. An answer for a chat replaced meanwhile (a catch-up replaces them all) is dropped.
   const openFirst = async () => {
-    const s = chats.get(active), was = era;
-    if (!isRemotePhone() || !ready || stopped || catching || !s?.loaded || s.stale || s.reading) return;
+    const s = chats.get(active);
+    if (!isRemotePhone() || !isDrawn() || !ready || stopped || catching || !s?.loaded || s.stale || s.reading) return;
     const r = await orWoke(call('events', { after: cursor, only: [s.id], far: true }), READ_CAP, true);
-    if (stopped || r?.status !== 200 || !Array.isArray(r.body?.events) || was !== era || chats.get(s.id) !== s || s.reading) return;
+    if (stopped || r?.status !== 200 || !Array.isArray(r.body?.events) || chats.get(s.id) !== s || s.reading) return;
     if (r.body.far || r.body.events.length >= PAGE) { s.stale = true; await load(s, null, [], true); s.stale = false; return; } // not read: the poll's own answer still brings them
     for (const ev of r.body.events) take(ev);
     timed?.caughtUp(r.body.cursor);
     emit(); allDrawn();
   };
+  // The open chat's page read beside the list or the live poll (load with until null), { id, read }. The list replaces every chat,
+  // so the chat now in its place takes this read over, done or still on its way, instead of asking again.
+  let early = null;
   const loadNow = async (s, until, buf, bg) => {
     s.reading = true; s.buf = buf;
     const pageTail = isRemotePhone() ? PHONE_TAIL : TAIL;
-    // until null: up to the newest, wherever the answer says that is. Such a page is kept (page), so the catch-up it ran
-    // beside does not read it again.
-    let r = until !== null && s.page?.cursor >= until ? { status: 200, body: s.page } : null;
+    // until null: up to the newest, wherever the answer says that is.
+    let r = null, kept = until !== null && early?.id === s.id ? early.read : null;
+    if (kept) early = null;
     while (!r) {
-      r = await orWoke(call('events', { after: 0, only: [s.id], ...(until !== null && { until }), tail: pageTail }), READ_CAP, true);
+      const over = kept, read = over ?? call('events', { after: 0, only: [s.id], ...(until !== null && { until }), tail: pageTail });
+      kept = null; if (until === null) early = { id: s.id, read };
+      r = await orWoke(read, READ_CAP, true);
+      if (r?.status !== 200 && early?.read === read) early = null;
       if (chats.get(s.id) !== s || stopped) return;
-      if (r === WOKE) { r = null; continue; }
+      // A read taken over that failed, or ends before the list does, is asked for again as any other.
+      if (r === WOKE || over && !(r?.body?.cursor >= until)) { r = null; continue; }
       if (r?.status === 200 && Array.isArray(r.body?.events)) break;
       if (r?.status === 400) { r = null; break; } // the old screen's rule: a refused ID leaves the chat empty, not stuck
       if (bg) { s.reading = false; return; }
@@ -1055,7 +1062,7 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
     const mv = s.buf.findLast(e => e.type === 'moved-in');
     if (mv) { s.reading = false; return load(s, mv.cursor, s.buf.slice(s.buf.indexOf(mv) + 1), bg); }
     const was = picks(s), opts = s.events.filter(e => e.opt != null);
-    const f = { ...s, events: [], held: [], loose: undefined, early: undefined, buf: undefined, reading: false, loadError: null, loadDenied: false, loadClock: null, loaded: true, stale: false, endSeen: false, guess: null, upTo: s.buf.at(-1)?.cursor ?? top, page: until === null ? r?.body : undefined };
+    const f = { ...s, events: [], held: [], loose: undefined, early: undefined, buf: undefined, reading: false, loadError: null, loadDenied: false, loadClock: null, loaded: true, stale: false, endSeen: false, guess: null, upTo: s.buf.at(-1)?.cursor ?? top };
     tailed(f, r?.body ?? { events: [] });
     replay(f, [...r?.body.events ?? [], ...s.buf]);
     if (s.goal !== undefined) f.goal = s.goal; // the list's goal is newer than an older one in the tail (the old screen's rule)
@@ -1075,6 +1082,7 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
     // A save in flight is settled by its answer instead.
     editsBack(s.id, f.held);
     for (const e of [...edits.values()]) if (e.chat === s.id) { const h = f.held.find(h => h.id === e.held); if (h) editSeen(e, { id: h.id, text: h.text }); else if (e.saving == null) editGone(e, false); }
+    if (until === null) timed?.caughtUp(top);
     emit();
     allDrawn();
     if (!bg && s.id === active && isRemotePhone()) setTimeout(prefetchRecent, 50);
@@ -1244,7 +1252,7 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
       const o = was.get(c.id), s = stubOf(c);
       if (o && agentKey(o.agent, o.profile) === agentKey(s.agent, s.profile)) for (const k of ['modelPick', 'pick', 'modePick']) if (o[k] !== undefined) s[k] = o[k]; // not a chat switched meanwhile: they were the other agent's
       // Keep cached/loaded events on screen while the fresh tail loads in the background so reopening never flashes blank.
-      if (o?.loaded && isRemotePhone()) Object.assign(s, { events: o.events, held: o.held ?? [], more: o.more, early: o.early, loaded: true, stale: true, page: o.page });
+      if (o?.loaded && isRemotePhone()) Object.assign(s, { events: o.events, held: o.held ?? [], more: o.more, early: o.early, loaded: true, stale: true });
       chats.set(c.id, s);
     }
     openedHere(chats.get(active)); // opened while the daemon could not be told

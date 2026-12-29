@@ -636,3 +636,74 @@ test('reopened: the open chat\'s newest events are asked for beside the list, dr
   list(); await p.pass(500);
   assert.deepEqual([times(text(p), 'while closed'), reads.filter((b) => b.only[0] === A).length], [1, 1]);
 });
+
+// An answer after ms of the page's time.
+const after = (ms, got) => new Promise((res) => setTimeout(() => res(got), ms));
+const SAVED_A = { v: 1, at: 1, active: A, conversations: [LIST[0]], tails: { [A]: { events: HISTORY } } };
+const pageRead = (a, b) => a === 'events' && b.only?.[0] === A && !!b.tail;
+const listAt = (cursor, conversations = [LIST[0]]) => ({ status: 200, body: { conversations, cursor } });
+
+test('reopened: the open chat\'s page still on its way when the list comes is waited for, not asked for again; one that failed or is older than the list is', async (t) => {
+  const fresh = answerWith([...HISTORY, word(900, A, 'while closed')], 900);
+  for (const [name, first, reads] of [['good', fresh, 1], ['failed', DOWN, 2], ['refused', { status: 403, body: { error: 'not-allowed' } }, 2], ['older', answerWith(HISTORY, 899), 2]]) await t.test(name, async (t) => {
+    let asked = 0;
+    const p = await page(t, { saved: SAVED_A, act: (a, b) => pageRead(a, b) ? (asked++ ? after(100, fresh) : after(3000, first)) : a === 'list' ? after(1000, listAt(900)) : undefined });
+    await p.pass(2800);
+    assert.equal(asked, 1, 'the list is in, the page is not');
+    await p.pass(700);
+    assert.deepEqual([asked, times(text(p), 'while closed')], [reads, 1]);
+    assert.equal(p.chat().loadError ?? null, null);
+  });
+});
+
+test('return: an open chat too far behind is read once, also when the catch-up\'s list comes before its page', async (t) => {
+  let away = false, asked = 0;
+  const p = await page(t, { saved: NONE, act: (a, b) => {
+    if (!away) return;
+    if (pageRead(a, b)) { asked++; return after(3000, answerWith([...HISTORY, word(800, A, 'the newest')], 800)); }
+    if (own(a, b)) return answerWith([], 800, { far: true });
+    if (poll(a, b) && b.after < 800) return answerWith([], 699, { far: true });
+    if (a === 'list') return after(1000, listAt(800, p.list));
+  } });
+  await p.pass(500); p.store.selectChat(A); await p.pass(500);
+  await p.show(false); away = true; await p.show(true); await p.pass(3500);
+  assert.deepEqual([asked, times(text(p), 'the newest')], [1, 1]);
+});
+
+test('reopened: a page that comes for a chat the list no longer has is dropped', async (t) => {
+  const p = await page(t, { saved: SAVED_A, act: (a, b) => pageRead(a, b) ? after(3000, answerWith(HISTORY, 900)) : a === 'list' ? after(1000, listAt(900, [LIST[1]])) : undefined });
+  await p.pass(4000);
+  assert.deepEqual(p.store.getState().chats.map((c) => c.id), [B]);
+});
+
+test('reopened: an event on the page and brought again by the live poll is drawn once, and the return line is sent when the page is drawn', async (t) => {
+  const last = word(900, A, 'while closed');
+  const p = await page(t, { saved: SAVED_A, left: '1000 5', act: (a, b) => pageRead(a, b) ? answerWith([...HISTORY, last], 900) : a === 'list' ? after(5000, listAt(890)) : undefined });
+  await p.pass(1000);
+  assert.deepEqual(p.lines.map((l) => [l.dropped, l.drawnMs !== null]), [[true, true]], 'sent with the list still out');
+  await p.pass(4500);
+  p.queued.push(last); await p.cut(); await p.pass(500);
+  assert.equal(times(text(p), 'while closed'), 1);
+});
+
+test('return: an event the live poll brings while the open chat\'s page is out is drawn once when it is on that page', async (t) => {
+  let away = false;
+  const last = word(800, A, 'the newest');
+  const p = await page(t, { saved: NONE, act: (a, b) => {
+    if (!away) return;
+    if (pageRead(a, b)) return after(2000, answerWith([...HISTORY, last], 800));
+    if (own(a, b)) return answerWith([], 800, { far: true });
+    if (poll(a, b) && b.after < 800) return after(500, answerWith([last], 800));
+  } });
+  await p.pass(500); p.store.selectChat(A); await p.pass(500);
+  await p.show(false); away = true; await p.show(true); await p.pass(3000);
+  assert.equal(times(text(p), 'the newest'), 1);
+});
+
+test('return: a machine whose chat is not the one drawn is not asked for its open chat first', async (t) => {
+  const p = await page(t, { saved: NONE });
+  await p.pass(500); p.store.selectChat(A); await p.pass(500);
+  p.store.setDrawn(() => false); await p.show(false); const before = p.calls.length;
+  await p.show(true); await p.pass(500);
+  assert.equal(p.calls.slice(before).filter(([a, b]) => own(a, b)).length, 0);
+});
