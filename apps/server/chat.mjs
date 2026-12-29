@@ -4638,9 +4638,10 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
         // window ends its pick; a later pick is asked for again.
         if (want && want === refusedMode) { want = session.mode; tellMode(session, conversation.provider, refusedMode, true); }
         // An event for a back lane was sent in its front chat's mode, which may be narrower by now: the lane may have waited or
-        // started since. By tier: the front chat may run another agent.
-        const front = from === 'p9' && !locked && !solo && row(api.laneOf(id)), now = front && ownMode(front.id);
-        if (now?.value && now.tier < (tierOf(conversation.provider, want ?? session.mode) ?? 4)) want = MODES[conversation.provider][modeUnder(conversation.provider, now.tier, offered)];
+        // started since. By tier: the front chat may run another agent. No mode that narrow offered: the agent refuses the
+        // no-write one, and nothing is sent.
+        const front = row(api.laneOf(id)), now = front && ownMode(front.id);
+        if (now?.value && now.tier < (tierOf(conversation.provider, want ?? session.mode) ?? 4)) want = MODES[conversation.provider][modeUnder(conversation.provider, now.tier, offered)] ?? NARROW[conversation.provider];
         if (want && (want !== session.mode || session.setWaits)) {
           // A solo's set is quiet: the window's pill and a later resume keep the chat's own mode.
           try { await setMode(session, conversation.provider, want, !solo, 5000); }

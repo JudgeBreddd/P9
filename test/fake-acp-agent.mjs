@@ -154,9 +154,9 @@ const provider = (what, params) => {
   if (key === 'wrong-key') throw acp.RequestError.authRequired();
 };
 const called = (what) => { if (existsSync('calls.log')) appendFileSync('calls.log', process.argv[2] + ' ' + what + '\n'); };
-// As agy, the modes agy lists where its terminal sandbox is not rolled out (no auto), and it refuses any other.
+// As agy, the modes agy lists where its terminal sandbox is not rolled out (no auto), and it refuses any other. no-plan: none for plan.
 let sessionEnded = false; // auto-off, below
-const MODE_OPTIONS = process.argv[2] === 'agy' ? ['default', 'accept-edits', 'plan', ...(existsSync('offer-auto') ? ['auto'] : [])].map((value) => ({ value, name: value }))
+const MODE_OPTIONS = process.argv[2] === 'agy' ? ['default', 'accept-edits', ...(existsSync('no-plan') ? [] : ['plan']), ...(existsSync('offer-auto') ? ['auto'] : [])].map((value) => ({ value, name: value }))
   : [{ value: 'agent', name: 'Agent' }, { value: 'workspace-write', name: 'Workspace write' }];
 const configOptions = () => [{ id: 'mode', name: 'Mode', type: 'select', currentValue: mode, options: MODE_OPTIONS },
   // PD-1: no-model in the workspace: a model list with no current model (P9's model: null for the chat).

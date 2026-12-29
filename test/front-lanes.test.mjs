@@ -328,8 +328,8 @@ test('Capcom lanes: Capcom stopped, its lane still sends workers their next step
 });
 
 // A front chat in a project, with its back lane made by a first worker's end; ends(title) ends one more worker.
-async function laned(t, instance, project, mode) {
-  const front = await agent(t, instance, { front: true, title: 'Capcom', project, mode });
+async function laned(t, instance, project, mode, provider = 'claude') {
+  const front = await agent(t, instance, { front: true, title: 'Capcom', project, mode, provider });
   const ends = async (title) => { const made = await front.tool('open_chat', { text: 'hello', title, folder: '' }); assert.ok(made.chat, JSON.stringify(made)); return made.chat; };
   const w1 = await ends('W1');
   const first = await laneRow(instance, front.conversation, front.cursor), lane = first.hit.data.lane;
@@ -344,7 +344,14 @@ async function laned(t, instance, project, mode) {
   // A worker that sends Capcom messages itself, once its own end was handled.
   const talker = async () => { const at = (await call(instance, '/chat/events?after=0')).body.cursor, made = await front.tool('open_chat', { text: 'mcp', title: 'T', provider: 'codex' }); assert.ok(made.chat, JSON.stringify(made));
     const worker = await connect(t, instance, made.chat, at); await laneRow(instance, front.conversation, at); return (text) => worker.tool('send_chat', { chat: front.conversation, text }); };
-  return { front, lane, first, ends, record, where, move, heard, starts, talker, w1 };
+  // W1 ends once more: the row of the lane, or the note on Capcom, that comes of it.
+  const endsAgain = async () => { for (let i = 0; ; i += 1) { // 409: P9 may still be stopping W1, whose mode Capcom's new one narrowed
+    const at = (await call(instance, '/chat/events?after=0')).body.cursor, sent = await call(instance, `/chat/${w1}/prompt`, 'POST', { text: 'hello', mode: 'Plan' }); // Plan: never above Capcom's
+    if (sent.status === 202) return at;
+    assert.ok(sent.status === 409 && i < 200, sent.text); await pause(50); } };
+  const outcome = async (at) => (await until(instance, (e) => e.conversation === front.conversation && ((e.type === 'lane' && e.data.events.some((x) => x.includes('[p9] W1 ended'))) || (e.type === 'note' && e.data.text.includes('[p9] W1 ended'))), at)).hit;
+  const laneMode = async () => (await events(instance, lane)).findLast((e) => e.type === 'mode').data.mode;
+  return { front, lane, first, ends, record, where, move, heard, starts, talker, w1, endsAgain, outcome, laneMode };
 }
 const newProject = async (instance, name, work, instructions) => { const made = await call(instance, '/projects', 'POST', { name, work, ...(instructions && { instructions }) }); assert.equal(made.status, 201, made.text); return made.body.project.id; };
 
@@ -546,10 +553,38 @@ test('Capcom lanes: an event tried again while the lane starts goes in the mode 
   assert.equal((await said(instance, l.lane, 'mode:', after)).hit.data.content.text, 'mode:plan');
 });
 
+test('Capcom lanes: after Capcom is switched to another agent and back, its back lane still handles its events, in its own agent\'s mode no wider than Capcom\'s', { timeout: 180000 }, async (t) => {
+  const instance = await start(t), l = await laned(t, instance, undefined, 'Bypass permissions'), id = l.front.conversation;
+  for (const [provider, mode, wants] of [['codex', 'Accept edits', 'acceptEdits'], ['claude', 'Plan', 'plan']]) {
+    const switched = await call(instance, `/chat/${id}/switch`, 'POST', { provider, mode });
+    assert.equal(switched.status, 200, switched.text);
+    const hit = await l.outcome(await l.endsAgain());
+    assert.equal(hit.type, 'lane', `with Capcom on ${provider} the end was not handled: ` + JSON.stringify(hit.data));
+    assert.equal(await l.laneMode(), wants);
+  }
+});
+
+test('Capcom lanes: when the lane\'s agent offers no mode as narrow as Capcom\'s, the event starts no lane turn', { timeout: 180000 }, async (t) => {
+  const instance = await start(t), signIn = path.join(path.dirname(instance.workspace), '.gemini/antigravity-cli');
+  fs.mkdirSync(signIn, { recursive: true });
+  fs.writeFileSync(path.join(signIn, 'antigravity-oauth-token'), '{}');
+  const l = await laned(t, instance, undefined, 'Accept edits', 'agy'), id = l.front.conversation;
+  assert.equal((await call(instance, `/chat/${id}/switch`, 'POST', { provider: 'claude' })).status, 200);
+  const capcom = async (mode) => { const at = (await call(instance, '/chat/events?after=0')).body.cursor; await call(instance, `/chat/${id}/prompt`, 'POST', { text: 'hello', mode }); await until(instance, (e) => e.conversation === id && e.type === 'turn-end', at); };
+  await capcom('Accept edits');
+  fs.writeFileSync(path.join(instance.workspace, 'no-plan'), '');
+  const held = await heldStart(instance, l), at = await l.endsAgain();
+  await held.begun();
+  await capcom('Plan');
+  held.release();
+  assert.equal((await l.outcome(at)).type, 'note', 'the lane ran in ' + await l.laneMode());
+  assert.deepEqual((await events(instance, l.lane)).filter((e) => e.cursor > at && e.data?.content), [], 'the lane\'s agent was given the event');
+});
+
 test('Capcom lanes: a refused or failed try takes only its own line off the lane\'s row, not an equal one the lane was given', async () => {
   // A stand-in chat, so the test decides which prompt is refused; answers holds what each one says, in order.
   const id = (n) => String(n).repeat(8) + '-0000-4000-8000-000000000000', front = id(1), lane = id(2), worker = id(3), ends = [], rowsOf = [];
-  const chats = { [front]: { title: 'Capcom', mode: 'Auto', state: 'running' }, [lane]: { state: 'turn' }, [worker]: { title: 'T', parent: front, state: 'turn', mode: 'Auto' } }, answers = [];
+  const chats = { [front]: { provider: 'claude', title: 'Capcom', mode: 'Auto', state: 'running' }, [lane]: { provider: 'claude', state: 'turn' }, [worker]: { provider: 'claude', title: 'T', parent: front, state: 'turn', mode: 'Auto' } }, answers = [];
   const known = { info: (x) => chats[x] ?? null, front: (x) => x === front, backLane: () => lane, laneOf: (x) => (x === lane ? front : null), lock: () => ({ on: false }), db: undefined, links: undefined,
     projects: { closed: () => false }, sprintFiles: { exists: () => false }, settled: (told) => { ends.push(told); }, reply: () => '', laneRow: (x, row) => { rowsOf.push(row.events); }, restarted: async () => ({ chats: [] }),
     prompt: async () => { const answer = answers.shift(); if (answer instanceof Error) throw answer; return answer; } };

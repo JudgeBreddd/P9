@@ -2424,7 +2424,8 @@ export function createDelegate({ chat, allowed, tier = () => 1, usage, macros = 
     const changed = prompt && saw !== seen ? `[P9: the user changed your instructions. They now read, in place of your system prompt's:\n${prompt}]\n\n` : '';
     const text = changed + line + '\n' + PROVIDER_RULE; // every event, so the rule outlives a compaction (the row keeps the event alone)
     const send = async (when) => {
-      const mode = chat.info(front)?.mode ?? chat.lastMode?.(front) ?? undefined; // never wider than its front chat, which may have changed since the last try
+      // Never wider than its front chat, which may have changed since the last try, and may run another agent: the lane's own mode at that tier.
+      const lead = chat.info(front), mode = under(chat.info(lane)?.provider ?? lead?.provider, tierOf(lead?.provider, lead?.mode ?? chat.lastMode?.(front)));
       laneIn.set(lane, [...laneIn.get(lane) ?? [], taken]); // before the prompt: its turn may end before the prompt returns
       let sent;
       try { sent = await chat.prompt(lane, { text, ...(when && { when }), ...(mode && { mode }) }, undefined, 'p9'); }
