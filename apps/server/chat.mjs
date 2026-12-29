@@ -496,6 +496,9 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
   const projectHooks = new Set(); // called on each of those (server.mjs: the GitHub cache follows the links)
   let quickNotesSeen = 0; // The same for a saved quick note, so an open note updates on every device
   const stops = new Map(); // conversation -> the Stop in progress
+  // conversation -> how often it or its turn was stopped, counted as the Stop comes in, before the turn's end is written. Not
+  // P9's own quiet stops (idle, a switch). For work that may outlive a turn that ended, but not one that was stopped (mcp.mjs).
+  const cuts = new Map(), countCut = (id) => cuts.set(id, (cuts.get(id) ?? 0) + 1);
   const switching = new Set(); // conversations whose switch to another agent is between its stop and its write (api.switch)
   const coming = new Map(); // conversation -> its messages on their way in (prompt)
   const claims = new Map(); // conversation -> the token of the start that set it to 'turn' (prompt, after the note read)
@@ -3482,6 +3485,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
     if (reload?.id === id && by?.by !== 'prompt') reload = null; // any other stop (Stop, hand off, delete, a move) ends a reload: the chat stays stopped
     if (stops.has(id)) return stops.get(id);
     bump(id, 'stop'); // a hook run still in preflight is refused at its claim
+    if (!quiet) countCut(id);
     const session = live.get(id), proc = session?.proc ?? failed.get(id), wasFailed = row(id)?.state === 'cleanup-failed';
     // What this Stop ends, read before it ends: the stopped chat names it (a turn, an unprompted run, background tasks).
     const ended = session && { turn: !!(session.turn || session.quiet || session.marked || session.ghost), tasks: session.tasks?.size ?? 0 };
@@ -3952,6 +3956,9 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
       db.prepare("INSERT INTO prefs (key, value) VALUES ('chat-safety', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").run(JSON.stringify(saved));
       return { status: 200, ...saved };
     },
+    cuts: (id) => cuts.get(id) ?? 0,
+    // Stopped, and its turn (or the run nobody prompted) has not ended yet.
+    cutting(id) { const session = live.get(id); return Boolean(session?.unstop || (session?.turn && session.cut === session.turn)); },
     actionAuthority(id) {
       const session = live.get(id), turn = session?.turn;
       return () => Boolean(session && live.get(id) === session && session.turn === turn && !session.stopping);
@@ -4557,7 +4564,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
       const acceptedWorker = from === conversation.parent && Boolean(from) && source?.afterBriefAccepted;
       if (acceptedWorker && !source()) { setState(id, conversation.state); release(); return refused(403, 'session-ended'); }
       const permitted = acceptedWorker || captureAuthority();
-      const authorityLost = acceptedWorker ? 'The parent chat can no longer send this brief.' : 'This device was signed out; nothing was sent.';
+      const authorityLost = acceptedWorker ? `The parent chat can no longer send this ${acceptedWorker.why ? 'goal' : 'brief'}.` : 'This device was signed out; nothing was sent.';
       // note: the moved note goes in with this message (movedNote), so the history shows what the agent was told.
       if (moveNotes.some(Boolean)) setPref('move-notes:' + id, moveNotes);
       emit(id, 'user', { text: body.text, ...shown(images), ...(held && { held }), ...(note && { note }), ...(sentNote && { projectNote: sentNote }), ...(rules && { rules: rules.hash }), ...(body.typed && { typed: body.typed }), ...sender(body), ...(solo && { ask: true }), ...(repeats.has(body) && { repeat: true }), ...(bare && { command: true }), ...(typeof body.macro === 'string' && { macro: body.macro, ...(typeof body.macroProject === 'string' && { macroProject: body.macroProject }) }) }, // hash and type only: events stay small; macroProject: whose Last run it marks
@@ -4776,8 +4783,11 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
       // need asking for again.
       // A handed-back start's turn is cut, so a steer that waited on its snapshot is refused (steer), not sent to an agent
       // with no turn while the start's Shell edits finish.
+      // A worker's /goal handed back is told to the chat that gave it here (back: delegate.mjs), not as a failed turn.
+      let toldBack = false;
       const handBack = (message, why = 'stopped', ends = false) => {
         session.cut = turn;
+        if (message && acceptedWorker?.back) { toldBack = true; acceptedWorker.back(message); }
         // Round 3: a batch of several senders goes back as its messages, each with its own sender, as the drain hands back.
         if (parts) unheld(id, parts, why);
         // #638: an idle-only request (Create PR) was never typed: refused, not stopped, so no box (the window's or a phone's)
@@ -4897,7 +4907,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
           }
         }
         // Nor after a turn that answered another chat: its asker has the reply, and it was not the parent's task.
-        else if (!more && !session.stopping && ended?.stopReason !== 'cancelled') {
+        else if (!more && !session.stopping && !toldBack && ended?.stopReason !== 'cancelled') {
           if (ended?.stopReason === 'end_turn' && session.turnCompacted && !session.typedCompact && live.get(id) === session && !api.reply(id)) { session.resumes = true; quiet(session, id); }
           else for (const hook of settledHooks) { try { hook(id, Boolean(ended)); } catch {} }
         }
@@ -4946,7 +4956,9 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
       // A Stop also ends the chat's wait for its usage to reset, the only thing to stop when nothing runs.
       const dropped = !now && ID.test(id) && dropWait(db, id, { stopped: true, tell: reason !== 'stop-chat' });
       if (dropped || (!now && limitView(db, id))) tellLimit(id); // a wait that was not going by itself is cancelled too
-      if (!session?.turn && !session?.quiet && !session?.ghost && !session?.unstop) return dropped ? { status: 200, ok: true } : refused(409, 'no-turn');
+      const idle = !session?.turn && !session?.quiet && !session?.ghost && !session?.unstop;
+      if (!idle || row(id)?.state === 'turn') countCut(id); // also while its turn is still being set up: refused below, but pressed
+      if (idle) return dropped ? { status: 200, ok: true } : refused(409, 'no-turn');
       // A question or approval still open is declined, prompted turn or not, so the agent's wait on it ends.
       cancelAsks(session, id);
       if (!session.turn) {

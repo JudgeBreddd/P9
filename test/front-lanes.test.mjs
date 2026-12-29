@@ -627,3 +627,221 @@ test('Capcom lanes: a message too long for the lane is refused alone, not with t
   assert.equal(long.error, 'request-refused', JSON.stringify(long));
   for (const x of [one, three, four]) assert.equal(x.sent, 'to its back lane', JSON.stringify(x));
 });
+
+// A front chat whose worker works on after the front chat's own turn. during(): the front chat takes a turn, work() starts the
+// worker's in it (the stand-in's 'late gate'), and the front chat's turn ends first; letGo() then ends the worker's.
+async function outlived(t, mode = 'Auto', env = undefined) {
+  const instance = await start(t, env), front = await agent(t, instance, { front: true, title: 'Capcom', mode }), id = front.conversation;
+  await call(instance, `/chat/${id}/prompt`, 'POST', { text: 'cwd' });
+  const reply = (await said(instance, id, 'cwd:', front.cursor)).hit.data.content.text, file = (name) => path.join(reply.slice(reply.indexOf('/')), name);
+  const cursor = async () => (await call(instance, '/chat/events?after=0')).body.cursor;
+  const prompt = async (chat, body) => { for (let i = 0; ; i += 1) { const sent = await call(instance, `/chat/${chat}/prompt`, 'POST', body); if (sent.status === 202) return; assert.ok(sent.status === 409 && i < 200, sent.text); await pause(50); } };
+  const ended = (chat, after) => until(instance, (e) => e.conversation === chat && e.type === 'turn-end', after);
+  const during = async (work, end = async () => {}) => {
+    for (const name of ['go', 'late-go', 'late-waiting']) fs.rmSync(file(name), { force: true });
+    const at = await cursor();
+    await prompt(id, { text: 'gate', mode });
+    await said(instance, id, 'gating', at);
+    const made = await work();
+    for (let i = 0; !fs.existsSync(file('late-waiting')); i += 1) { assert.ok(i < 600, 'the worker did not start'); await pause(50); }
+    await end();
+    fs.writeFileSync(file('go'), '');
+    await ended(id, at);
+    return { at, made };
+  };
+  const letGo = async () => { const at = await cursor(); fs.writeFileSync(file('late-go'), ''); return at; };
+  const open = async (args) => { const made = await front.tool('open_chat', { folder: '', ...args }); assert.ok(made.chat, JSON.stringify(made)); return made.chat; };
+  // Every row or note on the front chat that has these words.
+  const got = async (words, after = 0) => (await events(instance, id)).filter((e) => e.cursor > after && ((e.type === 'lane' && e.data.events.some((x) => x.includes(words))) || (e.type === 'note' && e.data.text.includes(words))));
+  const arrives = (words, after) => until(instance, (e) => e.conversation === id && ((e.type === 'lane' && e.data.events.some((x) => x.includes(words))) || (e.type === 'note' && e.data.text.includes(words))), after);
+  const goals = async (chat) => (await events(instance, chat)).filter((e) => e.type === 'user' && e.data.text.startsWith('/goal ')).map((e) => e.data.text);
+  return { instance, front, id, file, cursor, prompt, ended, during, letGo, open, got, arrives, goals };
+}
+const linesOf = (e) => (e.type === 'lane' ? e.data.events : [e.data.text]);
+
+test('Capcom lanes: a worker whose brief ends after Capcom\'s turn gets its /goal once, and its end reaches the lane once', { timeout: 180000 }, async (t) => {
+  const o = await outlived(t);
+  const { made } = await o.during(() => o.open({ text: 'late gate', goal: 'ship it', title: 'W' }));
+  const at = await o.letGo(), { hit } = await o.arrives('[p9] W ', at);
+  assert.equal(hit.type, 'lane', JSON.stringify(hit.data));
+  assert.deepEqual(linesOf(hit), ['[p9] W ended its turn: goal sent']);
+  await pause(4000); // past the hold of an end line: a second one would be here
+  assert.deepEqual(await o.goals(made), ['/goal ship it']);
+  assert.equal((await o.got('[p9] W ')).length, 1, 'the end came more than once');
+});
+
+for (const [what, change, why] of [
+  ['the user stopped Capcom\'s turn', 'cancel', /you were stopped/],
+  ['the user stopped Capcom\'s turn just before it opened the worker', 'cancel first', /you were stopped/],
+  ['the user cut Capcom\'s turn off with a message sent now', 'now', /you were stopped/],
+  ['the user archived Capcom', (o) => call(o.instance, `/chat/${o.id}/archive`, 'POST', { archived: true }), /archived or gone/],
+  ['Capcom was set to a narrower mode', (o) => o.prompt(o.id, { text: 'hello', mode: 'Plan' }), /mode is narrower/],
+  ['the agent lock is on', (o) => call(o.instance, '/agent-lock', 'POST', { on: true }), /agent lock is on/],
+]) test(`Capcom lanes: no /goal after the brief when ${what}, and Capcom is told why and what gives the worker one`, { timeout: 180000 }, async (t) => {
+  const o = await outlived(t);
+  // In Plan, so a Capcom set to Plan does not stop the worker itself.
+  const stop = async () => assert.equal((await call(o.instance, `/chat/${o.id}/cancel`, 'POST', { reason: 'stop-button' })).status, 200), cut = typeof change === 'string', gone = what.includes('archived');
+  const { made } = await o.during(async () => { if (change === 'cancel first') await stop(); return o.open({ text: 'late gate', goal: 'ship it', title: 'W', mode: 'Plan' }); },
+    change === 'cancel' ? stop : change === 'now' ? () => o.prompt(o.id, { text: 'hello', when: 'now' }) : undefined);
+  if (!cut) { const at = await o.cursor(); await change(o); if (what.includes('mode')) await o.ended(o.id, at); }
+  const at = await o.letGo(), { hit } = await o.arrives('its /goal was not sent', at), line = linesOf(hit).find((x) => x.includes('its /goal was not sent'));
+  assert.match(line, why);
+  assert.match(line, /worker_goal \{ chat, goal \}/);
+  if (cut || gone) assert.equal(hit.type, 'note', 'a stopped Capcom\'s lane was started for it');
+  await pause(4000);
+  assert.deepEqual(await o.goals(made), []);
+  assert.equal((await o.got('[p9] W ', at)).length, 1, 'told more than once');
+  if (!gone) assert.match((await o.front.tool('ledger')).workers[made].status, /its \/goal was not sent/); // an archived chat has no tools
+});
+
+// P9 takes the /goal, and the check stops holding before the agent gets it (the start waits 3 s here).
+for (const [what, change, why] of [
+  ['the user stops Capcom\'s turn', (o) => call(o.instance, `/chat/${o.id}/cancel`, 'POST', { reason: 'stop-button' }), /you were stopped/],
+  ['the agent lock comes on', (o) => call(o.instance, '/agent-lock', 'POST', { on: true }), /agent lock is on/],
+]) test(`Capcom lanes: a /goal handed back because ${what} as it starts is told as one not sent, not as a failed worker`, { timeout: 180000 }, async (t) => {
+  const o = await outlived(t, 'Auto', { P9_SHELL_START_MS: '3000' });
+  const { made } = await o.during(() => o.open({ text: 'late gate', goal: 'ship it', title: 'W', mode: 'Plan' })), at = await o.cursor();
+  await o.prompt(o.id, { text: 'slow', mode: 'Auto' });
+  await said(o.instance, o.id, 'working', at);
+  await o.letGo();
+  await until(o.instance, (e) => e.conversation === made && e.type === 'user' && e.data.text.startsWith('/goal '), at);
+  assert.equal((await change(o)).status, 200);
+  const { hit } = await o.arrives('[p9] W ', at), line = linesOf(hit).find((x) => x.includes('[p9] W '));
+  assert.match(line, /its \/goal was not sent/);
+  assert.match(line, why);
+  if (what.includes('stops')) assert.equal(hit.type, 'note', 'a stopped Capcom\'s lane was started for it');
+  await pause(5000); // past the hold of a failed worker's line
+  assert.equal((await o.got('[p9] W ', at)).length, 1, 'told more than once');
+  const mine = (await events(o.instance, made)).filter((e) => e.cursor > at);
+  assert.equal(mine.filter((e) => e.type === 'unheld' && e.data.text === '/goal ship it').length, 1, 'the /goal was not handed back');
+  if (what.includes('stops')) assert.ok(mine.some((e) => e.type === 'error' && e.data.message === 'The parent chat can no longer send this goal.'));
+  assert.match((await o.front.tool('ledger')).workers[made].status, /its \/goal was not sent/);
+});
+
+for (const [what, stopped, busy] of [['gets its /goal once they are'], ['gets none after a Stop in that time', true], ['gets none when the user prompts it in that time, and the note names that, not Capcom\'s mode', false, true]]) test(`Capcom lanes: a worker whose brief ends while settings of Capcom are being applied ${what}`, { timeout: 180000 }, async (t) => {
+  const o = await outlived(t);
+  const { made } = await o.during(() => o.open({ text: 'late gate', goal: 'ship it', title: 'W', mode: 'Plan' })), at = await o.cursor();
+  // Two settings, one after the other, each 1.5 s.
+  fs.writeFileSync(o.file('slow-config'), '1500');
+  const wide = call(o.instance, `/chat/${o.id}/prompt`, 'POST', { text: 'hello', mode: busy ? 'Plan' : 'Bypass permissions', config: { effort: 'high' } });
+  for (let i = 0; !fs.existsSync(o.file('config-started')); i += 1) { assert.ok(i < 600, 'no setting was started'); await pause(20); }
+  await o.letGo();
+  await o.ended(made, at);
+  // There is no turn to end yet, so the Stop itself is refused; that it was pressed counts.
+  if (stopped) assert.equal((await call(o.instance, `/chat/${o.id}/cancel`, 'POST', { reason: 'stop-button' })).body.error, 'no-turn');
+  if (busy) await o.prompt(made, { text: 'slow' });
+  assert.equal((await wide).status, 202, (await wide).text);
+  fs.rmSync(o.file('slow-config'), { force: true });
+  const { hit } = await o.arrives('[p9] W ', at);
+  if (stopped || busy) assert.match(linesOf(hit)[0], stopped ? /its \/goal was not sent \(you were stopped/ : /its \/goal was not sent \(turn-running\)/); else assert.deepEqual(linesOf(hit), ['[p9] W ended its turn: goal sent']);
+  assert.deepEqual(await o.goals(made), stopped || busy ? [] : ['/goal ship it']);
+});
+
+// What becomes of a worker's end is the same whoever started its turn: the user, or Capcom in a turn that is over by then.
+for (const [what, mode, change] of [
+  ['nothing else changed', 'Auto', async () => {}],
+  ['Capcom set to a narrower mode', 'Auto', async (o) => { const at = await o.cursor(); await o.prompt(o.id, { text: 'hello', mode: 'Plan' }); await o.ended(o.id, at); }],
+  ['the agent lock on', 'Auto', (o) => call(o.instance, '/agent-lock', 'POST', { on: true })],
+  ['Capcom\'s turn stopped by the user', 'Auto', 'cancel'],
+]) test(`Capcom lanes: with ${what}, a worker's end after Capcom's turn goes as it does for a worker the user prompted`, { timeout: 180000 }, async (t) => {
+  const o = await outlived(t, mode), first = await o.cursor(), w = await o.open({ text: 'hello', title: 'W', mode: 'Plan' });
+  const lane = (await laneRow(o.instance, o.id, first)).hit.data.lane, seen = {};
+  for (const who of ['user', 'capcom']) {
+    const { at } = await o.during(async () => { if (who === 'user') await o.prompt(w, { text: 'late gate' }); else { const sent = await o.front.tool('send_chat', { chat: w, text: 'late gate' }); assert.ok(!sent.error, JSON.stringify(sent)); } },
+      change === 'cancel' ? async () => assert.equal((await call(o.instance, `/chat/${o.id}/cancel`, 'POST', {})).status, 200) : undefined);
+    if (change !== 'cancel') await change(o);
+    await o.letGo();
+    const { hit } = await o.arrives('[p9] W ended its turn: late reply', at);
+    await pause(4000);
+    const mine = (await events(o.instance, lane)).filter((e) => e.cursor > at);
+    seen[who] = { type: hit.type, lines: linesOf(hit), times: (await o.got('[p9] W ended', at)).length, laneTurns: mine.filter((e) => e.type === 'user').length, dropped: mine.filter((e) => e.type === 'unheld').length,
+      laneMode: (await events(o.instance, lane)).findLast((e) => e.type === 'mode')?.data.mode };
+    await call(o.instance, '/agent-lock', 'POST', { on: false });
+  }
+  console.log('SEEN ' + what + ' ' + JSON.stringify(seen));
+  assert.deepEqual(seen.capcom, seen.user);
+  assert.equal(seen.capcom.times, 1);
+});
+
+test('Capcom lanes: with Capcom itself stopped, a worker its lane prompted ends as one the user prompted', { timeout: 180000 }, async (t) => {
+  const o = await outlived(t), first = await o.cursor(), w = await o.open({ text: 'hello', title: 'W', mode: 'Plan' });
+  const row = await laneRow(o.instance, o.id, first), lane = row.hit.data.lane, seen = {};
+  await o.prompt(lane, { text: 'mcp' });
+  const l = await connect(t, o.instance, lane, row.cursor);
+  await call(o.instance, `/chat/${o.id}/stop`, 'POST', {});
+  for (const who of ['user', 'lane']) {
+    for (const name of ['go', 'late-go', 'late-waiting']) fs.rmSync(o.file(name), { force: true });
+    const at = await o.cursor();
+    await o.prompt(lane, { text: 'gate' });
+    await said(o.instance, lane, 'gating', at);
+    if (who === 'user') await o.prompt(w, { text: 'late gate' }); else { const sent = await l.tool('send_chat', { chat: w, text: 'late gate' }); assert.ok(!sent.error, JSON.stringify(sent)); }
+    for (let i = 0; !fs.existsSync(o.file('late-waiting')); i += 1) { assert.ok(i < 600, 'the worker did not start'); await pause(50); }
+    fs.writeFileSync(o.file('go'), '');
+    await o.ended(lane, at);
+    await o.letGo();
+    const { hit } = await o.arrives('[p9] W ended its turn: late reply', at);
+    await pause(4000);
+    seen[who] = { type: hit.type, lines: linesOf(hit), times: (await o.got('[p9] W ended', at)).length };
+  }
+  console.log('SEEN Capcom stopped ' + JSON.stringify(seen));
+  assert.deepEqual(seen.lane, seen.user);
+  assert.equal(seen.lane.times, 1);
+});
+
+test('Capcom lanes: a worker the back lane opens gets its /goal once after the lane\'s turn, unless Capcom\'s turn is stopped meanwhile', { timeout: 180000 }, async (t) => {
+  const o = await outlived(t), first = await o.cursor();
+  await o.open({ text: 'hello', title: 'W0' });
+  const row = await laneRow(o.instance, o.id, first), lane = row.hit.data.lane;
+  await o.prompt(lane, { text: 'mcp' });
+  const l = await connect(t, o.instance, lane, row.cursor);
+  for (const stopped of [false, true]) {
+    for (const name of ['go', 'late-go', 'late-waiting']) fs.rmSync(o.file(name), { force: true });
+    const title = stopped ? 'W2' : 'W1', at = await o.cursor();
+    await o.prompt(lane, { text: 'gate' });
+    await said(o.instance, lane, 'gating', at);
+    const made = await l.tool('open_chat', { text: 'late gate', goal: 'ship it', title, folder: '' }); assert.ok(made.chat, JSON.stringify(made));
+    for (let i = 0; !fs.existsSync(o.file('late-waiting')); i += 1) { assert.ok(i < 600, 'the worker did not start'); await pause(50); }
+    fs.writeFileSync(o.file('go'), '');
+    await o.ended(lane, at);
+    if (stopped) {
+      await o.prompt(o.id, { text: 'slow' });
+      assert.equal((await call(o.instance, `/chat/${o.id}/cancel`, 'POST', { reason: 'stop-button' })).status, 200);
+    }
+    const from = await o.letGo(), { hit } = await o.arrives(`[p9] ${title} `, from);
+    await pause(4000);
+    assert.deepEqual(await o.goals(made.chat), stopped ? [] : ['/goal ship it']);
+    assert.equal((await o.got(`[p9] ${title} `, from)).length, 1);
+    if (stopped) assert.match(linesOf(hit)[0], /its \/goal was not sent \(you were stopped/);
+    else assert.deepEqual([hit.type, linesOf(hit)], ['lane', [`[p9] ${title} ended its turn: goal sent`]]);
+  }
+});
+
+test('Capcom lanes: a worker\'s end that waits behind a lane turn is not lost when Capcom\'s turn ends first; a worker\'s own message there keeps its own check', { timeout: 180000 }, async (t) => {
+  const o = await outlived(t), first = await o.cursor(), w = await o.open({ text: 'mcp', title: 'W', provider: 'codex' });
+  const row = await laneRow(o.instance, o.id, first), lane = row.hit.data.lane, worker = await connect(t, o.instance, w, first);
+  // The lane runs a tool call that lasts until free(), so what comes to it meanwhile waits.
+  const free = () => fs.rmSync(o.file('hold-tools'), { force: true });
+  const busy = async () => { fs.writeFileSync(o.file('hold-tools'), ''); const from = await o.cursor(); await o.prompt(lane, { text: 'tools 1' }); await until(o.instance, (e) => e.conversation === lane && e.data?.sessionUpdate === 'tool_call', from); return from; };
+  const waits = (words, after) => until(o.instance, (e) => e.conversation === lane && e.type === 'held' && e.data.text.includes(words), after);
+  const { at } = await o.during(async () => {
+    const from = await busy();
+    await o.open({ text: 'hello', title: 'W2', provider: 'codex' });
+    await waits('[p9] W2 ended its turn: echo:hello', from);
+    fs.writeFileSync(o.file('late-waiting'), '');
+  });
+  free();
+  await o.ended(lane, at);
+  assert.equal((await o.arrives('[p9] W2 ended its turn: echo:hello', at)).hit.type, 'lane');
+  await pause(1000);
+  const mine = (await events(o.instance, lane)).filter((e) => e.cursor > at);
+  assert.equal(mine.filter((e) => e.type === 'user' && e.data.text.includes('[p9] W2 ended its turn: echo:hello')).length, 1);
+  assert.deepEqual(mine.filter((e) => e.type === 'unheld' && e.data.why === 'session-ended'), []);
+  // The worker's own words, waiting there when the agent lock comes on, are not sent: as before.
+  const next = await busy();
+  assert.equal((await worker.tool('send_chat', { chat: o.id, text: 'my own words' })).sent, 'to its back lane');
+  await waits('my own words', next);
+  await call(o.instance, '/agent-lock', 'POST', { on: true });
+  free();
+  await until(o.instance, (e) => e.conversation === lane && e.type === 'unheld' && e.data.why === 'session-ended', next);
+  assert.ok(!(await events(o.instance, lane)).some((e) => e.type === 'user' && e.data.text.includes('my own words')));
+});

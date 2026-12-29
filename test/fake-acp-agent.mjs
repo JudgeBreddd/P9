@@ -6,7 +6,7 @@
 // object P9 cannot render, "slow" waits for cancel, "crash" exits, "auth-required" fails the turn signed out, "detach" starts a setsid sleeper and replies with its
 // pid, "leave-job" leaves a nohup sleeper whose shell exited, "env" replies with its environment's names (never values), "mcp" with the MCP servers P9 handed it, "config" with its model and settings, "probe <port> <host> <script>" runs the phase 10 credential probe, anything else is echoed. A file named slow-init in
 // the working directory stalls initialize for 10 s, hang-init never answers it; slow-close stalls session/close for 2 s.
-// "tools <n>" runs n tool calls of 3 s each (10 s with a slow-tools file, 40 s with slower-tools too; a cancel ends them), "tool-open" one that never completes before the turn ends, "tool-last" one
+// "tools <n>" runs n tool calls of 3 s each (10 s with a slow-tools file, 40 s with slower-tools too, and on for as long as a hold-tools file is there; a cancel ends them), "tool-open" one that never completes before the turn ends, "tool-last" one
 // that completes as the turn ends, "mem-runaway <cap>" one that grows past a memory cap of <cap> bytes. Each steer is appended to steers.log; as Codex, one past the turn starts a turn of its
 // own (startedNewTurn) that answers "got:<text>" and reports no end. "limits <n>" ends the turn, then reports context and plan use at n% a second later.
 import { Readable, Writable } from 'node:stream';
@@ -979,7 +979,8 @@ const connection = acp.connectAgent(stream, {
     // 'late gate' is 'late' held until a file named late-go is in the chat's folder: for a test that must do several
     // daemon round trips while the turn still runs, on a runner of any speed. It writes late-waiting first: the turn has
     // reached the agent, so everything the daemon sets up before it sends a prompt is in place.
-    if (text === 'late gate') { writeFileSync(path.join(folder, 'late-waiting'), ''); while (!existsSync(path.join(folder, 'late-go'))) await new Promise((resolve) => setTimeout(resolve, 20)); await say('late reply'); return { stopReason: 'end_turn' }; }
+    // Also as a front chat's worker's brief, which has P9's words before it.
+    if (text === 'late gate' || (text.startsWith('Your brief.') && text.endsWith('\nlate gate'))) { writeFileSync(path.join(folder, 'late-waiting'), ''); while (!existsSync(path.join(folder, 'late-go'))) await new Promise((resolve) => setTimeout(resolve, 20)); await say('late reply'); return { stopReason: 'end_turn' }; }
     // Works until a file named go is in its folder, then ends on its own: messages queued meanwhile go when it ends.
     // Also with P9's line before it that the instructions sent earlier no longer hold: a go file taken away again ends them.
     if (text === 'gate' || text.endsWith(' no longer hold.]\n\ngate')) { await say('gating'); while (!existsSync('go')) await new Promise((resolve) => setTimeout(resolve, 20)); await say('gated'); return { stopReason: 'end_turn' }; }
@@ -1451,7 +1452,7 @@ const connection = acp.connectAgent(stream, {
       for (let i = 1; i <= n; i++) {
         await connection.sessionUpdate({ sessionId, update: { sessionUpdate: 'tool_call', toolCallId: 'tool-' + i, title: 'Run tool ' + i, kind: 'execute', status: 'in_progress' } });
         // The monotonic clock: a wall clock set back mid-tool would make the tool outlast what a test waits for.
-        for (const end = performance.now() + ms; performance.now() < end && !cancelled.has(sessionId);) await new Promise((resolve) => setTimeout(resolve, 20));
+        for (const end = performance.now() + ms; (performance.now() < end || existsSync('hold-tools')) && !cancelled.has(sessionId);) await new Promise((resolve) => setTimeout(resolve, 20));
         if (cancelled.has(sessionId)) return { stopReason: 'cancelled' };
         if (text === 'tool-open') break;
         await connection.sessionUpdate({ sessionId, update: { sessionUpdate: 'tool_call_update', toolCallId: 'tool-' + i, status: 'completed' } });

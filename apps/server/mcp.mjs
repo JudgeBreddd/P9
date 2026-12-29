@@ -1069,6 +1069,19 @@ export function createMcp({ workspace, recovery, state, settingsFile, settings: 
             const acceptedTier = providerTier();
             authorized.afterBriefAccepted = () => inherited?.() !== false && !chat.lock().on
               && Boolean(chat.info(conversation)) && providerTier() >= acceptedTier;
+            // The /goal P9 sends when that brief's turn ends (delegate.mjs) goes by the same check, and not after a Stop of the
+            // calling chat. why: what stands in its way, for the note, or null.
+            // A Stop that came just before the call, in a turn that is still ending, counts too.
+            const callers = [...new Set([conversation, as])], cuts = callers.map((id) => chat.cuts(id)), cutting = callers.some((id) => chat.cutting(id));
+            const stopped = () => cutting || callers.some((id, i) => chat.cuts(id) !== cuts[i]);
+            const why = () => (chat.lock().on ? 'the agent lock is on'
+              : callers.some((id) => !chat.info(id) || chat.info(id).archived) ? 'this chat is archived or gone'
+                : stopped() ? 'you were stopped'
+                  : providerTier() < acceptedTier ? 'your mode is narrower than when you started it, or a setting is still being applied' : inherited?.() === false ? 'session-ended' : null);
+            const afterBriefEnded = () => why() === null;
+            // A setting of the caller's that is still being applied reads as the narrowest mode: settled waits for it.
+            const settled = () => Promise.all(callers.map((id) => chat.actionParent(id)));
+            authorized.afterBriefEnded = Object.assign(afterBriefEnded, { afterBriefAccepted: afterBriefEnded, why, stopped, settled });
           }
           const invoke = () => {
             if (args.space === undefined || !SPACE_TOOLS.has(params.name)) return call();
