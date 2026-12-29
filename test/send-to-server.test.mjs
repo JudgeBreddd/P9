@@ -511,6 +511,16 @@ test('Send to server with the chat folder: the edited file goes over P9\'s tunne
   assert.equal((await listed(server, id)).state, 'stopped');
 });
 
+test('Send to remote: a chat that cannot leave says why before its files are listed or the remote is reached', { skip, timeout: 60000 }, async (t) => {
+  const { laptop, directory, ssh, local, sshCalls } = await pair(t);
+  const project = (await call(laptop, '/projects', 'POST', { name: 'Notes', work: { kind: 'p9' } })).project.id;
+  const id = (await call(laptop, '/chat', 'POST', { provider: 'claude', project })).conversation;
+  await turn(laptop, id, 'hello');
+  const got = await planFolder({ local: laptop.state, host: 'test-host', folder: (await listed(laptop, id)).folder, chat: id, userData: path.join(directory, 'user-data'), ssh, runtime: local });
+  assert.match(got.message, /files P9 keeps on this computer, so it cannot move/);
+  assert.equal(await sshCalls(), 0, 'the remote was reached');
+});
+
 // U4: a chat with an approved outside folder can Send to remote. The same full
 // path on the remote when it is there and usable, else the window's remote picker gives one (planFolder's pick-folder); its
 // folder's files go by the same rules as a workspace chat's, relative to the two folders. The window's half is remote.test.mjs.
@@ -572,8 +582,8 @@ test('Send to remote from outside the workspace: no usable same folder, the pick
   assert.ok((await said(server, id)).some((text) => text.includes('here it is ' + picked + '.')), JSON.stringify(await said(server, id)));
   await turn(server, id, 'cwd');
   assert.ok((await said(server, id)).some((text) => text.startsWith('cwd:') && text.endsWith(picked)), JSON.stringify(await said(server, id)));
-  // Sent again later: the record for this pair of folders knows notes.md went, so nothing is asked.
-  const again = await planFolder({ local: laptop.state, host: 'test-host', folder: outside, to: picked, chat: id, confirmFolders: async () => true, userData, ssh, runtime: local });
+  // Another chat of that folder, sent later: the record for this pair of folders knows notes.md went, so nothing is asked.
+  const again = await planFolder({ local: laptop.state, host: 'test-host', folder: outside, to: picked, chat: await outsideChat(laptop, outside), confirmFolders: async () => true, userData, ssh, runtime: local });
   assert.deepEqual([again.plan.first.length, again.plan.conflicts.length, again.plan.same.length], [0, 0, 1]);
 });
 
