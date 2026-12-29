@@ -2096,7 +2096,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
       // A project's own folder goes by the project's yes, for every chat in it; any other by the chat's.
       const yes = await projects.folderYes(conversation);
       if (yes?.taken) throw new Error('unsafe-path');
-      const grant = yes ?? outsideOf(conversation.id);
+      const grant = yes ?? outsideOf(api.laneOf(conversation.id) ?? conversation.id); // nobody can be asked in a back lane: its front chat's yes counts
       const target = grant?.folder === conversation.folder && await outsideCheck(conversation.folder, grant.identity).catch(() => null);
       if (target) return { root: target.folder, workspace, wide: target.wide };
       // An imported chat not yet begun starts from its text when the folder it has a yes for is gone or replaced. With no yes
@@ -3434,6 +3434,21 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
   // ponytail: in memory only. P9 restarted while one waits: Settings offers the reload again.
   let reload = null;
   const restarted = (id) => (reload?.id === id ? reload.work : undefined);
+  // A back lane goes where its front chat went, at its next event: only when it can start in the front chat's project and is
+  // at rest, so its project and its agent's folder change together. Else it stays as it was, handles the event there, and
+  // this is tried again at the event after. Checked here and not when the front chat moves: a lane being made then follows too.
+  async function laneFollows(id) {
+    const front = ID.test(id ?? '') && row(api.laneOf(id)), lane = front && row(id);
+    if (!lane || lane.project === front.project) return;
+    const to = await startOf({ ...lane, project: front.project }).catch(() => null);
+    if (!to || row(id)?.state === 'turn') return;
+    if (live.has(id)) {
+      if (!api.idleLive().includes(id)) return;
+      if (live.get(id).cwd !== to) await api.stopIdle(id, { by: 'project' });
+      if (row(id)?.state === 'cleanup-failed') return;
+    }
+    await projects.chats.move(id, { project: front.project });
+  }
   const promptHash = (text) => createHash('sha256').update(text).digest('hex').slice(0, 12);
   const frontTold = (id) => db.prepare('SELECT value FROM prefs WHERE key = ?').get('front-told:' + id)?.value;
   // Keeps which prompt the front chat's agent was given. True: another one than it had (or a reload, where that is not known).
@@ -4291,6 +4306,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
       if (idling.has(id)) await stops.get(id)?.catch(() => {});
       await restarted(id);
       if (idleFailed.delete(id) && row(id)?.state === 'cleanup-failed') await stopConversation(id, { quiet: true }).catch(() => {});
+      await laneFollows(id);
       const release = lifecycle.begin();
       if (!release) return refused(503, lifecycle.refusal());
       let conversation = ID.test(id) && row(id);
@@ -4621,6 +4637,11 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
         // A message that asks for the mode the resume was refused goes in the session's. Said after the model is set, so the
         // window ends its pick; a later pick is asked for again.
         if (want && want === refusedMode) { want = session.mode; tellMode(session, conversation.provider, refusedMode, true); }
+        // An event for a back lane was sent in its front chat's mode, which may be narrower by now: the lane may have waited or
+        // started since. By tier: the front chat may run another agent. No mode that narrow offered: the agent refuses the
+        // no-write one, and nothing is sent.
+        const front = row(api.laneOf(id)), now = front && ownMode(front.id);
+        if (now?.value && now.tier < (tierOf(conversation.provider, want ?? session.mode) ?? 4)) want = MODES[conversation.provider][modeUnder(conversation.provider, now.tier, offered)] ?? NARROW[conversation.provider];
         if (want && (want !== session.mode || session.setWaits)) {
           // A solo's set is quiet: the window's pill and a later resume keep the chat's own mode.
           try { await setMode(session, conversation.provider, want, !solo, 5000); }
