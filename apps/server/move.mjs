@@ -12,6 +12,8 @@ import { appendFile, chmod, copyFile, mkdir, open, readdir, readFile, realpath, 
 import os from 'node:os';
 import path from 'node:path';
 import { listDirectory } from '../../packages/files/index.mjs';
+import { IN_P9 } from './projects.mjs';
+import { WORKER } from './worker-folders.mjs';
 import { NOTE_MAX } from './ledger.mjs';
 import { stillAuthorized } from './authority.mjs';
 
@@ -156,6 +158,9 @@ export function createMove({ db, ledger, chatNotes, workspace, ownership, row, e
   // Why a chat cannot leave now, or null.
   async function stays(conversation) {
     if (!AGENT[conversation.provider]) return refused(409, 'move-unavailable', { message: 'Only a Claude Code or Codex chat without a provider profile can move.' });
+    // Its files are not sent along, and the marker it has for a folder names nothing on the other machine.
+    if (conversation.folder === IN_P9) return refused(409, 'move-unavailable', { message: 'This chat was started in a project whose files P9 keeps on this computer, so it cannot move.' });
+    if (conversation.folder === WORKER) return refused(409, 'move-unavailable', { message: 'This chat works in its own worktree on this computer, so it cannot move.' });
     // Switched to another agent and not messaged since: what that agent is owed of the chat is kept on this computer.
     if (owed(conversation.id)) return refused(409, 'move-unavailable', { message: 'This chat was switched to another agent and has had no message since. Send it a message first.' });
     if (!ID.test(conversation.session ?? '')) return refused(409, 'move-unavailable', { message: 'This chat has no ' + AGENT[conversation.provider] + ' session yet. Send it a message first.' });

@@ -152,6 +152,9 @@ export async function planFolder({ local, host, folder, to, chat, confirmFolders
   const outside = isFull(folder);
   const here = outside ? { root: folder, folder: '' } : { folder };
   const laptopCall = (method, route, body) => tagSide('local', daemonRequest(local, method, route, body, undefined, LONG));
+  // A chat that cannot leave says why before anything is listed or reached. No answer, or an older daemon: sendAway says it later.
+  const stays = chat && (await laptopCall('GET', '/chat/' + chat + '/move').catch(() => null))?.body?.no;
+  if (stays) return { error: 'move-unavailable', message: stays };
   const localReview = outside ? await laptopCall('POST', '/xfer/root', { root: folder, chat }) : null;
   if (localReview && localReview.status !== 200)
     return { error: localReview.body?.error, message: 'Choose an existing folder on this computer.' };

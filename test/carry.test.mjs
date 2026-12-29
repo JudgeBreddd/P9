@@ -2,12 +2,14 @@
 // piece by piece (apps/web/src/next/carry.mjs). Two real daemons, and never two live copies whatever is lost on the way.
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { appendFile, copyFile, mkdir, readFile, readdir, truncate, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { chromium } from '@playwright/test';
 import { enrollDevice, ledgerPath, passkeyDevice, remoteDaemon, remoteSession, root } from './helpers.mjs';
+import { agent } from './delegate-helpers.mjs';
 import { sticksOut } from './next-live-shared.mjs';
 import { moveRoutes as routes } from '../apps/desktop/move-routes.mjs';
 import { carry, keepHere } from '../apps/web/src/next/carry.mjs';
@@ -212,6 +214,27 @@ test('a chat that cannot go is refused before it is paused, and missing files ar
   assert.match(refused.message, /Finish or stop the turn first/);
   assert.equal((await listed(here, busy)).state, 'turn', 'the turn runs on');
   await here.desk(`/chat/${busy}/cancel`, 'POST');
+  // A chat in a project whose files P9 keeps: those files do not travel, so it is told that before anything is paused.
+  const project = (await here.desk('/projects', 'POST', { name: 'Notes', work: { kind: 'p9' } })).body.project.id;
+  const kept = (await here.desk('/chat', 'POST', { provider: 'claude', project })).body.conversation;
+  await turn(here, kept, 'hello');
+  const stays = await move(kept);
+  assert.equal(stays.refused, true, JSON.stringify(stays));
+  assert.match(stays.message, /files P9 keeps on this computer/);
+  assert.doesNotMatch(stays.message, /project-files/);
+  assert.ok(!(await events(here, kept)).some((e) => ['stopped', 'moving'].includes(e.type)), 'it was stopped or paused');
+  // The same for a worker in a worktree P9 made for it.
+  const repo = path.join(here.workspace, 'repo'), git = (...args) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.com', ...args], { cwd: repo });
+  await mkdir(repo); git('init', '-q', '-b', 'main'); git('commit', '-q', '--allow-empty', '-m', 'a');
+  await here.desk('/delegation', 'POST', { start: 'agent' });
+  const lead = await agent(t, here, { mode: 'Auto' }), worker = await lead.tool('open_chat', { text: 'hello', folder: 'repo', worktree: true, key: 'item-1' });
+  assert.ok(worker.chat, JSON.stringify(worker));
+  await lead.done(worker.chat);
+  assert.equal((await listed(here, worker.chat)).folder, ':worker-folder');
+  const own = await move(worker.chat);
+  assert.equal(own.refused, true, JSON.stringify(own));
+  assert.match(own.message, /works in its own worktree on this computer/);
+  assert.ok(!(await events(here, worker.chat)).some((e) => ['stopped', 'moving'].includes(e.type)), 'the worker was stopped or paused');
   // A machine that never answers, or is too old to know the question: nothing is paused.
   const plain = await newChat(here, 'hello');
   for (const [answer, says] of [[LOST, /Could not reach Studio Rig/], [{ status: 404, body: {} }, /Update P9 on Studio Rig/], [{ status: 401, body: {} }, /did not let this page in/]]) {
