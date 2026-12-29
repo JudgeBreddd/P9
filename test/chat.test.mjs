@@ -11,6 +11,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import path from 'node:path';
 import { tmpdir } from 'node:os';
 import { daemon, restart, http, authenticated, root } from './helpers.mjs';
+import { daemonRequest } from '../apps/server/daemon-client.mjs';
 import { formSpec, PATH_NOTE, ASKS_NOTE } from '../apps/server/chat.mjs';
 import { linkOrCopy } from '../apps/server/pieces.mjs';
 import { Client } from '../node_modules/.pnpm/node_modules/@modelcontextprotocol/sdk/dist/esm/client/index.js';
@@ -1551,6 +1552,55 @@ test('a long poll open at shutdown is answered saying P9 is going down, so a scr
   const page = await poll;
   assert.deepEqual([page.status, page.body.closing], [200, true], JSON.stringify(page.body));
   await once(instance.child, 'exit');
+});
+
+// A window asks again as soon as it is answered (live-store.mjs), on the connection it kept, also after a closing
+// answer. That second poll held the stop until the 10 s forced exit. Asked here through the window's own client; a failed
+// poll waits a second, as the window does. Returns every answer, and end() to stop asking.
+function asksAgain(instance, after) {
+  const answers = []; let on = true;
+  const done = (async () => {
+    while (on) {
+      const r = await daemonRequest(instance.state, 'GET', `/chat/events?after=${after}&wait=8000`).catch((error) => ({ error }));
+      answers.push(r); after = r.body?.cursor ?? after;
+      if (r.error && on) await new Promise((resolve) => setTimeout(resolve, 1000));
+    }
+  })();
+  return { answers, closing: () => answers.filter((r) => r.body?.closing).length, end: () => { on = false; return done; } };
+}
+
+test('a stop with windows that ask again at once exits 0 inside 2 s, and each is told P9 is going down', async (t) => {
+  const instance = await start(t);
+  const latest = (await json(call(instance, '/chat/events?after=0'))).body.cursor;
+  const windows = [asksAgain(instance, latest), asksAgain(instance, latest)];
+  await new Promise((resolve) => setTimeout(resolve, 300));
+  const began = Date.now();
+  instance.child.kill('SIGTERM');
+  const [code] = await once(instance.child, 'exit'), took = Date.now() - began;
+  await Promise.all(windows.map((w) => w.end()));
+  assert.equal(code, 0, `a clean stop, not the forced one (${took} ms)`);
+  assert.ok(took < 2000, `the stop took ${took} ms`);
+  for (const w of windows) assert.ok(w.closing() >= 1, 'told that P9 is going down');
+});
+
+test('a stop that waits for its agent still does, and a window that asks again meanwhile does not go round and round', async (t) => {
+  const instance = await start(t);
+  const id = await create(instance);
+  await call(instance, `/chat/${id}/prompt`, 'POST', { text: 'hello' });
+  await until(instance, (event) => event.type === 'turn-end');
+  await writeFile(path.join(instance.workspace, 'slow-close'), ''); // the agent takes 2 s to close its session
+  const latest = (await json(call(instance, '/chat/events?after=0'))).body.cursor;
+  const window = asksAgain(instance, latest);
+  await new Promise((resolve) => setTimeout(resolve, 300));
+  const began = Date.now(), before = window.answers.length;
+  instance.child.kill('SIGTERM');
+  const [code] = await once(instance.child, 'exit'), took = Date.now() - began;
+  const asked = window.answers.length - before;
+  await window.end();
+  assert.equal(code, 0, `a clean stop, not the forced one (${took} ms)`);
+  assert.ok(took >= 1500, `the stop did not wait for its agent: ${took} ms`);
+  assert.ok(window.closing() >= 1, 'told that P9 is going down');
+  assert.ok(asked <= 8, `the window asked ${asked} times in ${took} ms`);
 });
 
 // A daemon killed outright with a setsid child still running in its agent's scope.
