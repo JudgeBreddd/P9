@@ -1525,7 +1525,11 @@ sprint. A worker is an ordinary chat: you can open it, type in it and stop it.
   chat as a collapsed row (what the lane was sent and its reply); the agent is never sent it. The ledger (`ledger`, Prime
   only) keeps each worker's line and the choices made for you, in P9's own database; it is deleted with the chat, and
   so is the lane. Each lane turn runs in Prime's own mode (its last one when Prime is stopped). The lane's own approvals
-  are refused at once (nobody sees its window). A tool of the lane's that asks you first (`run_script` and
+  are refused at once (nobody sees its window). The lines P9 writes itself about a worker (its end, a failure, what it waits
+  on) go to the lane whether or not the turn that started the worker is still running; what a worker sends itself keeps the
+  check of its own call. A new worker's goal goes when its brief's turn ends, also after the turn that opened it ended, but
+  not with the agent lock on, once Prime is archived, its mode is narrower than at the start or it was stopped since: Prime
+  is told why instead. A tool of the lane's that asks you first (`run_script` and
   the like) asks in Prime's chat; with Prime stopped it is refused (`prime-stopped`), never
   run unasked. Bypass skips chat-mode approvals. Separate owner approvals still apply.
 - **The worker cap.** One chat may have at most 20 workers running at

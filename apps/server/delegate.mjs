@@ -694,7 +694,7 @@ export function createDelegate({ chat, allowed, tier = () => 1, usage, macros = 
     const brief = args.item ? `Item: ${args.item}\nDone means: ${args.done_means}\nChecks:\n${args.checks.map((c) => '- ' + c).join('\n')}\n\n${args.text}` : args.text;
     // The /goal goes when the brief turn ends (chat.settled, below), however long that takes; open_chat does not wait.
     for (const id of briefing.keys()) if (!chat.info(id)) briefing.delete(id); // a worker deleted during its brief
-    if (goal) briefing.set(made.conversation, { goal, caller });
+    if (goal) briefing.set(made.conversation, { goal, caller, may: authority.getStore()?.afterBriefEnded });
     const sent = await chat.prompt(made.conversation, { text: goal ? GOAL_BRIEF + brief : brief, mode: picked.mode, ...(model && { model }), ...(effort && effortId && { config: { [effortId]: effort } }) }, undefined, caller);
     if (sent.status !== 202) {
       briefing.delete(made.conversation);
@@ -2266,7 +2266,7 @@ export function createDelegate({ chat, allowed, tier = () => 1, usage, macros = 
   const endGen = new Map(); // chat -> number of its latest end
   const limitTold = new Map(); // worker -> when the limit its parent was last told of came
   const limitSaid = new Map(); // worker -> its endGen when its parent was last told of a change to its wait
-  const briefing = new Map(); // The front chat worker -> { goal, caller } while its brief turn runs (openChat): that end sends the /goal
+  const briefing = new Map(); // The front chat worker -> { goal, caller, may } while its brief turn runs (openChat): that end sends the /goal, if may() (mcp.mjs) still holds
   const dropAim = (id) => { briefing.delete(id); limitResume?.dropGoal(id); }; // one held over a usage limit is on the wait's row
   // O84: a worker that starts waiting on an approval or a question tells its parent at once (O197: by default a message that
   // starts its turn; a note when Settings > Notices says so), with
@@ -2304,10 +2304,17 @@ export function createDelegate({ chat, allowed, tier = () => 1, usage, macros = 
     if (since !== null) { if (aim && !aim.sent) { briefing.delete(id); limitResume.holdGoal(id, aim); } } else if (!aim && (aim = limitResume?.goal(id))) { limitResume.dropGoal(id); briefing.set(id, aim); }
     if (aim && !aim.sent && since === null) {
       if (!ok) briefing.delete(id);
-      else return void (aim.sent = true, turnEnd(id)).then(() => chat.command(id, '/goal ' + aim.goal, aim.caller)).then((r) => {
+      // This runs in the open_chat call that sent the brief, whose own check ends with the caller's turn: the /goal goes by may.
+      else return void (aim.sent = true, turnEnd(id)).then(() => (aim.may ? authority.run(aim.may, () => chat.command(id, '/goal ' + aim.goal, aim.caller)) : chat.command(id, '/goal ' + aim.goal, aim.caller)))
+        .catch((error) => ({ error: error.message })).then((r) => {
         briefing.delete(id);
         const child = chat.info(id);
-        if (r.status !== 202 && child && !child.archived && up(aim.caller)) notify(aim.caller, 'ended', `[p9] ${child.title} read its brief, but its /goal was not sent (${r.error ?? r.status}), so it has no goal: archive_chat it and open_chat again.`, id);
+        if (r.status === 202 || !child || child.archived || !up(aim.caller)) return;
+        const line = `[p9] ${child.title} read its brief, but its /goal was not sent (${(r.error === 'session-ended' && aim.may?.why()) || (r.error ?? r.status)}), so it has no goal: worker_goal { chat, goal } gives it one.`;
+        if (!aim.may?.stopped()) return void notify(aim.caller, 'ended', line, id);
+        // After a Stop it starts no lane turn, which could give the goal itself: it waits for the front chat's next message.
+        onLedger(aim.caller, 'ended', line, id);
+        authority.exit(() => chat.note(aim.caller, line, 'p9').catch(() => {}));
       }).catch(() => briefing.delete(id));
     }
     const at = chat.info(id)?.parent, waited = Boolean(at && waiting.has(at + ':' + id)), live = Boolean(at && up(at)), gen = (endGen.get(id) ?? 0) + 1; endGen.set(id, gen);
@@ -2361,7 +2368,10 @@ export function createDelegate({ chat, allowed, tier = () => 1, usage, macros = 
   // O197: a notice goes as a message (wake: it starts or joins the parent's turn) when Settings > Notices says so for its kind and
   // the parent is open and not stopped, as for wake; otherwise, and by default for all but approvals and questions, as a note.
   // key: a newer message with the same key replaces one still waiting (a worker's newest of that kind, as for wake).
-  function notify(at, kind, text, key) {
+  // P9 writes these lines itself, after a worker's turn: they have no caller. Outside the store of the tool call that started
+  // that turn, or they were refused, or dropped while they waited, once the caller's turn was over.
+  function notify(at, kind, text, key) { authority.exit(() => told(at, kind, text, key)); }
+  function told(at, kind, text, key) {
     if (chat.front(at) && !shelved(at)) return void lane(at, kind, text, key);
     const parent = chat.info(at);
     if (chat.notices?.()[kind] === 'message' && parent && !shelved(at) && ['running', 'turn'].includes(parent.state)) return void wake(parent, key, text);
@@ -2369,18 +2379,16 @@ export function createDelegate({ chat, allowed, tier = () => 1, usage, macros = 
   }
   // A line that starts the parent's turn: steered into a running one, else queued after it.
   // FIX1 (O125 point 2): the first send carries replaces too, and the held ID is kept from either path (steer held while a tool runs, or the 409 queue).
-  function wake(parent, id, line) {
+  function wake(parent, id, line) { authority.exit(() => woke(parent, id, line)); }
+  function woke(parent, id, line) {
     if (chat.front(parent.id)) return void lane(parent.id, / failed; /.test(line) ? 'failed' : 'stopped', line, id);
     // A parent at its own usage limit reads the line when it goes on: a turn now would fail on the limit and end its wait.
     const own = limitResume?.view(parent.id);
     if (own && (own.waiting || own.resetsAt > Date.now())) return void chat.note(parent.id, line, 'p9').catch(() => {});
     const replacing = waitingNote.has(id) ? { replaces: waitingNote.get(id) } : {};
-    // The daemon generates this notice after the worker's turn. It has no tool request to carry into the parent's turn.
-    authority.exit(() => {
-      chat.prompt(parent.id, { text: line, ...(parent.state === 'turn' && { when: 'steer' }), ...replacing }, undefined, 'p9')
-        .then((sent) => (sent.status === 409 ? chat.prompt(parent.id, { text: line, when: 'queue', ...replacing }, undefined, 'p9') : sent))
-        .then((sent) => { if (id === undefined) return; if (sent.held) waitingNote.set(id, sent.held); else waitingNote.delete(id); }).catch(() => {});
-    }); // no key: nothing to replace later
+    chat.prompt(parent.id, { text: line, ...(parent.state === 'turn' && { when: 'steer' }), ...replacing }, undefined, 'p9')
+      .then((sent) => (sent.status === 409 ? chat.prompt(parent.id, { text: line, when: 'queue', ...replacing }, undefined, 'p9') : sent))
+      .then((sent) => { if (id === undefined) return; if (sent.held) waitingNote.set(id, sent.held); else waitingNote.delete(id); }).catch(() => {}); // no key: nothing to replace later
   }
 
   // The front chat's two lanes. Each worker event of a front chat goes to its back lane, a hidden chat (no
@@ -2406,7 +2414,8 @@ export function createDelegate({ chat, allowed, tier = () => 1, usage, macros = 
     }
     return making.get(front);
   };
-  async function toLane(front, kind, line, key) {
+  // The worker's line in the front chat's ledger, from an event about it.
+  function onLedger(front, kind, line, key) {
     const worker = String(key ?? '').split(':')[0];
     const it = chat.info(worker) ?? far?.workerOf(worker); // one on a linked machine is known by its row
     if (STATUS[kind] && ID.test(worker)) chat.ledger(front, (l) => {
@@ -2415,6 +2424,9 @@ export function createDelegate({ chat, allowed, tier = () => 1, usage, macros = 
       const own = `[p9] ${it?.title}${chat.info(worker) || !it ? '' : ` (on ${far.nameOf(it.machine)})`} `, said = line.startsWith(own) ? line.slice(own.length) : line;
       w.status = kind !== 'ended' ? STATUS[kind] : said.startsWith('ended its turn: ') ? 'ended: ' + said.slice(16, 316) : said.slice(0, 300); w.at = Date.now();
     });
+  }
+  async function toLane(front, kind, line, key) {
+    onLedger(front, kind, line, key);
     return laneTurn(front, () => laneSend(front, line)); // two at once: the second met a lane still starting, and was refused
   }
   async function laneSend(front, line) {

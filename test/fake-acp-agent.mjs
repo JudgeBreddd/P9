@@ -979,7 +979,8 @@ const connection = acp.connectAgent(stream, {
     // 'late gate' is 'late' held until a file named late-go is in the chat's folder: for a test that must do several
     // daemon round trips while the turn still runs, on a runner of any speed. It writes late-waiting first: the turn has
     // reached the agent, so everything the daemon sets up before it sends a prompt is in place.
-    if (text === 'late gate') { writeFileSync(path.join(folder, 'late-waiting'), ''); while (!existsSync(path.join(folder, 'late-go'))) await new Promise((resolve) => setTimeout(resolve, 20)); await say('late reply'); return { stopReason: 'end_turn' }; }
+    // Also as a front chat's worker's brief, which has P9's words before it.
+    if (text === 'late gate' || (text.startsWith('Your brief.') && text.endsWith('\nlate gate'))) { writeFileSync(path.join(folder, 'late-waiting'), ''); while (!existsSync(path.join(folder, 'late-go'))) await new Promise((resolve) => setTimeout(resolve, 20)); await say('late reply'); return { stopReason: 'end_turn' }; }
     // Works until a file named go is in its folder, then ends on its own: messages queued meanwhile go when it ends.
     // Also with P9's line before it that the instructions sent earlier no longer hold: a go file taken away again ends them.
     if (text === 'gate' || text.endsWith(' no longer hold.]\n\ngate')) { await say('gating'); while (!existsSync('go')) await new Promise((resolve) => setTimeout(resolve, 20)); await say('gated'); return { stopReason: 'end_turn' }; }

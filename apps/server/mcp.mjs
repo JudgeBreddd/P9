@@ -1069,6 +1069,15 @@ export function createMcp({ workspace, recovery, state, settingsFile, settings: 
             const acceptedTier = providerTier();
             authorized.afterBriefAccepted = () => inherited?.() !== false && !chat.lock().on
               && Boolean(chat.info(conversation)) && providerTier() >= acceptedTier;
+            // The /goal P9 sends when that brief's turn ends (delegate.mjs) goes by the same check, and not after a Stop of the
+            // calling chat. why: what stands in its way, for the note, or null.
+            const callers = [...new Set([conversation, as])], cuts = callers.map((id) => chat.cuts(id));
+            const why = () => (chat.lock().on ? 'the agent lock is on'
+              : callers.some((id) => !chat.info(id) || chat.info(id).archived) ? 'this chat is archived or gone'
+                : callers.some((id, i) => chat.cuts(id) !== cuts[i]) ? 'you were stopped after you started it'
+                  : providerTier() < acceptedTier ? 'your mode is narrower than when you started it' : inherited?.() === false ? 'session-ended' : null);
+            const afterBriefEnded = () => why() === null;
+            authorized.afterBriefEnded = Object.assign(afterBriefEnded, { afterBriefAccepted: afterBriefEnded, why, stopped: () => callers.some((id, i) => chat.cuts(id) !== cuts[i]) });
           }
           const invoke = () => {
             if (args.space === undefined || !SPACE_TOOLS.has(params.name)) return call();
