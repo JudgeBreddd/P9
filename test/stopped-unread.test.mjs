@@ -106,6 +106,32 @@ test('Stopped unread: changed instructions that go again still say that they rep
   assert.deepEqual(lines().slice(2), ['011', '011', '000']);
 });
 
+test('Stopped unread: after a slash command the cut line is about an earlier turn, whether the command was stopped or ended', { timeout: 120000 }, async (t) => {
+  const k = await kit(t), a = await agent(t, k.instance, { mode: 'Auto' });
+  for (const command of ['/review long quiet', '/compact']) {
+    const id = await cutChat(k, a), from = k.prompts().length;
+    if (command === '/compact') await k.say(id, command); else await k.stopped(id, command);
+    await k.say(id, 'and now'); await k.say(id, 'and then');
+    assert.deepEqual(k.prompts().slice(from).map((p) => /\[P9: (.*?) was cut short by stop_chat/.exec(p)?.[1]), [undefined, 'an earlier turn', undefined], command);
+  }
+});
+
+test('Stopped unread: late words of the turn before are no answer to a message that had not left P9 yet', { timeout: 120000 }, async (t) => {
+  const k = await kit(t, { P9_SHELL_START_MS: '3000' }), id = await k.open();
+  for (const left of [true, false]) {
+    const NEW = 'Write shortly, ' + left; await k.say(id, 'later slowly'); // its last word comes 1.5 s after its end, and a message leaves 3 s after it was sent
+    await k.post('/work-memory', { text: NEW });
+    const from = k.prompts().length, after = await k.last(id);
+    assert.equal((await k.post(`/chat/${id}/prompt`, { text: UNREAD })).status, 202);
+    const { hit: asked } = await until(k.instance, (e) => e.conversation === id && e.type === 'user' && e.data.text === UNREAD, after);
+    await until(k.instance, (e) => e.conversation === id && e.data?.content?.text === 'done', asked.cursor);
+    if (left) await wait(() => k.prompts().length > from, 'the agent has the message');
+    assert.equal((await k.post(`/chat/${id}/cancel`)).status, 200); await k.ended(id, asked.cursor);
+    await k.say(id, 'and now'); await k.say(id, 'and then');
+    assert.deepEqual(k.prompts().slice(from).map((p) => p.split(NEW).length - 1), left ? [1, 1, 0] : [1, 0], left ? 'it had left' : 'it never left');
+  }
+});
+
 test('Stopped unread: a note from another chat, however often its message is stopped', { timeout: 120000 }, async (t) => {
   const k = await kit(t), a = await agent(t, k.instance, { mode: 'Auto' });
   const noted = async () => {

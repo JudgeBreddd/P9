@@ -1054,9 +1054,9 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
   const relayed = new WeakSet(); // an Ask's answer the front chat gave: sent as the user's answer is, but not the user's word (links.word)
   const steerOnly = new WeakSet(); // P9's line for the running turn or nothing: refused, never kept, when the agent takes none
   const linkNotes = new WeakSet(); // a parked note about a link (aside): a steer of the user's takes it along
-  // A typed /goal whose context already went as a P9 turn of its own (prompt()), and what makes one due.
-  const contexted = new WeakSet();
-  const goalContextDue = async (id, conversation) => waitingFor(id).length > 0 || Boolean(movedNote(db, id) || failedMoveNote(db, id))
+  // A typed /goal whose context was sent ahead as a P9 turn of its own (prompt()): whether that turn started. And what makes one due.
+  const contexted = new WeakMap();
+  const goalContextDue = async (id, conversation) => waitingFor(id).length > 0 || moveNotesDue(id).some(Boolean)
     || keptPref('cut-by:' + id) !== null || handoverDue(id) || await projects.note(conversation).then((p) => Boolean(p?.text && (p.hash !== lastNoteOf(id) || pages.again(id))), () => false) || Boolean((await pages.due(id)).text);
   // A sprint script's note or prompt (script, below): P9 as its sender and the script's first line. Both ride in every copy
   // of a message (a turn's queue, a pause, a restart's records, a parked note), so it needs no mark of its own.
@@ -1748,6 +1748,9 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
   const keptPref = (key) => { try { return JSON.parse(db.prepare('SELECT value FROM prefs WHERE key = ?').get(key)?.value ?? 'null'); } catch { return null; } };
   // O231: what cut a chat's last turn, if not the user (CUT above); taken by its next prompt.
   const cutBy = (id, by) => db.prepare('INSERT INTO prefs (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value').run('cut-by:' + id, JSON.stringify(by));
+  // What the agent is still to be told of a move: [moved here, a move that failed]. Both notes end with the next message's
+  // event, so the pref keeps them until a prompt took them.
+  const moveNotesDue = (id) => { const moved = movedNote(db, id), kept = keptPref('move-notes:' + id) ?? []; return [moved ?? kept[0] ?? null, failedMoveNote(db, id) ?? kept[1] ?? null]; };
   // A switched chat's handover (api.switch), owed to its new agent: the first message that can carry it takes it, and
   // puts it back if it fails, as the cut line is. The text is the switch's own event's, so what the agent got is on record.
   const handoverDue = (id) => keptPref('handover:' + id) !== null;
@@ -2359,9 +2362,9 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
   const keptForks = (id) => db.prepare('SELECT value FROM prefs WHERE key = ?').get('forks:' + id)?.value;
   // Whether a chat got a message, a reply or a tool call after event `through`.
   const wentOn = (id, through) => !!db.prepare("SELECT 1 FROM events WHERE conversation = ? AND cursor > ? AND (type = 'user' OR (type = 'update' AND data ->> '$.sessionUpdate' IN ('agent_message_chunk', 'tool_call'))) LIMIT 1").get(id, through ?? 0);
-  // Whether the agent answered the message at event `through` with anything: a reply, a thought or a tool call of its own.
+  // Whether the agent answered a message with anything: a reply, a thought or a tool call of its own.
   // None means it may not have read it. Some agents say that they took a prompt; that does not count, as a repeat costs less
-  // than a loss. Late words of the turn before do count as an answer: nothing tells them apart.
+  // than a loss. `through`: the last event as the prompt left. Late words of the turn before that come after it count as an answer: nothing tells them apart.
   const heardBack = (id, through) => { flushChunks(id); return !!db.prepare(`SELECT 1 FROM events WHERE conversation = ? AND cursor > ? AND type = 'update' AND (data ->> '$.sessionUpdate' = 'agent_thought_chunk'
     OR (data ->> '$.sessionUpdate' = 'agent_message_chunk' AND data ->> '$.content.text' NOT LIKE '${WARN}%') OR (data ->> '$.sessionUpdate' = 'tool_call' AND data ->> '$.toolCallId' NOT LIKE 'p9-shell-%')) LIMIT 1`).get(id, through ?? 0); };
   // Where a chat can be forked at the reply holding event `at` (any piece of it; a long reply is stored in several): the
@@ -3703,6 +3706,8 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
     if (from.length > 1 || mixed.has(send[0].body)) mixed.set(body, from.length > 1 ? from : mixed.get(send[0].body));
     else if (from[0]) titles.set(body, titles.get(send[0].body) ?? null); // O73 FIX1: one sender's queued messages keep its send-time title
     if (repeats.has(send[0].body)) repeats.add(body);
+    // A /goal is never joined with another message (above). Its context turn started once: were that one to fail and be due again, it would repeat without end.
+    if (contexted.get(send[0].body)) contexted.set(body, true);
     const result = await authority.run(allowed, () => api.prompt(id, body, send.flatMap((item) => [item.id, ...(item.was ?? [])]), from.length > 1 ? undefined : from[0], solos.get(send[0].body), from.length > 1 ? send : undefined)).catch(() => refused(403, 'session-ended'));
     // O246 round 3: a full held list refuses only this batch (another chat's or P9's); the owner's message behind it may run.
     // So does an archived chat refusing a script's prompt (archivedFor).
@@ -3728,7 +3733,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
       links.drop(id)();
       // Not deleted by the user: "Remove imported chats" takes it, or the cleanup of old chats (retention.mjs).
       const byP9 = importsLeaving.has(id) || Boolean(db.prepare('SELECT 1 FROM prefs WHERE key = ?').get('purging:' + id));
-      db.prepare('DELETE FROM prefs WHERE key IN (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)').run('sessions:' + id, 'handover:' + id, 'prime:' + id, 'repo:' + id, 'profile:' + id, 'rules:' + id, 'slot:' + id, 'askable:' + id, 'pr-wake-off:' + id, 'pinned:' + id, 'sprint:' + id, 'start:' + id, 'parked:' + id, 'taken:' + id, 'cut-by:' + id, 'purging:' + id, 'skills:' + id, 'handsoff:' + id, 'came-back:' + id, 'front-told:' + id, 'repo-told:' + id); // every pref keyed by the chat, so none outlives it
+      db.prepare('DELETE FROM prefs WHERE key IN (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)').run('sessions:' + id, 'handover:' + id, 'prime:' + id, 'repo:' + id, 'profile:' + id, 'rules:' + id, 'slot:' + id, 'askable:' + id, 'pr-wake-off:' + id, 'pinned:' + id, 'sprint:' + id, 'start:' + id, 'parked:' + id, 'taken:' + id, 'cut-by:' + id, 'purging:' + id, 'skills:' + id, 'handsoff:' + id, 'came-back:' + id, 'front-told:' + id, 'repo-told:' + id, 'move-notes:' + id); // every pref keyed by the chat, so none outlives it
       const lane = api.backLane(id); // a deleted front chat's back lane goes with it, after this delete
       if (lane) Promise.resolve().then(() => projects.chats.delete(lane)).catch(() => {});
       // And its hidden copies, at once, with what they hold: those askers are told they got no answer.
@@ -4412,8 +4417,8 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
       // ponytail: in a paused sprint that leaves the context in front of the /goal, so the goal line misses that goal.
       if (goalLine && !contexted.has(body) && await goalContextDue(id, conversation)) {
         release();
-        contexted.add(body);
         const first = await api.prompt(id, { text: GOAL_CONTEXT, when: 'idle' }, undefined, 'p9');
+        contexted.set(body, first.status < 300);
         if (first.status >= 300 && first.error !== 'turn-running' && first.error !== 'sprint-paused') return first;
         return api.prompt(id, body, held, from, solo, parts);
       }
@@ -4430,7 +4435,8 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
       bump(id, 'turn'); // U11 hooks: a settle asked before this prompt claimed the chat never starts (#648 r1b 2)
       const claim = randomUUID(); claims.set(id, claim);
       // O10: and the failed Send to remote's note, which a command does not carry or use up (its user event says command).
-      const note = [movedNote(db, id), bare ? null : failedMoveNote(db, id)].filter(Boolean).join('') || null; // read before this message's own user event
+      const moveNotes = moveNotesDue(id), typedCommand = !fromFor(body, id) && TYPED_COMMAND.test(body.text.trimStart()); // nothing P9 owes goes in front of a typed command
+      const note = (!bare && !typedCommand && moveNotes.join('')) || null; // read before this message's own user event
       // N1: the project's instructions and added files, when this chat has not been sent this exact text since its last
       // message named a project note (first message, moved in, or changed). projectNote names what was current. A steered
       // message (steer) carries none and is skipped, or one steer would resend the whole note (step 1c).
@@ -4450,7 +4456,6 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
       if (stills.get(body)?.() === false) { setState(id, conversation.state); release(); return refused(409, 'cancelled'); }
       // 'gone': that message said the instructions no longer hold; said again only when it failed, or the agent lost its context (pages.again).
       const heldNote = project && lastNoteOf(id), lastNote = !heldNote || heldNote === project.blank || (heldNote === 'gone' && !pages.again(id)) ? null : heldNote;
-      const typedCommand = !fromFor(body, id) && TYPED_COMMAND.test(body.text.trimStart()); // nothing P9 owes again goes in front of one
       // A typed command has nothing in front of it, or no agent reads it as one: its event keeps what was sent last.
       const sentNote = typedCommand ? lastNote : project?.hash || (project && lastNote && 'gone'), changedNote = !!lastNote && !!project && project.hash !== lastNote;
       let projectText = typedCommand || !project ? null : !project.text ? (changedNote ? NOTE_GONE : null) : changedNote || (pages.again(id) && hadOtherNote(id, project)) ? NOTE_NEW + project.text : project.hash !== lastNote || pages.again(id) ? project.text : null;
@@ -4461,6 +4466,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
       const permitted = acceptedWorker || captureAuthority();
       const authorityLost = acceptedWorker ? 'The parent chat can no longer send this brief.' : 'This device was signed out; nothing was sent.';
       // note: the moved note goes in with this message (movedNote), so the history shows what the agent was told.
+      if (moveNotes.some(Boolean)) setPref('move-notes:' + id, moveNotes);
       emit(id, 'user', { text: body.text, ...shown(images), ...(held && { held }), ...(note && { note }), ...(sentNote && { projectNote: sentNote }), ...(rules && { rules: rules.hash }), ...(body.typed && { typed: body.typed }), ...sender(body), ...(solo && { ask: true }), ...(repeats.has(body) && { repeat: true }), ...(bare && { command: true }), ...(typeof body.macro === 'string' && { macro: body.macro, ...(typeof body.macroProject === 'string' && { macroProject: body.macroProject }) }) }, // hash and type only: events stay small; macroProject: whose Last run it marks
         // U11 (#645 R2-7): a prompt macro is its project's last-run one in the same write as its message, never when only held.
         typeof body.macro === 'string' && typeof body.macroProject === 'string' ? () => db.prepare('INSERT INTO prefs (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value').run('macro-last:' + body.macroProject, body.macro) : undefined);
@@ -4638,7 +4644,9 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
       session.typedCompact = /^\/compact(\s|$)/.test(body.text.trimStart());
       let told = solo || bare || (!fromFor(body, id) && /^\/[\w-]+(\s|$)/.test(body.text.trimStart())) ? [] : waitingFor(id).splice(0);
       if (told.length) keepWaiting(id);
-      const cutLine = bare || typedCommand ? null : takeCut(id);
+      const cut = takeCut(id), cutLine = bare || typedCommand ? null : cut;
+      if (cut && !cutLine) cutBy(id, { by: cut.by, earlier: true }); // it waits, and the command's turn comes between
+      if (note) db.prepare('DELETE FROM prefs WHERE key = ?').run('move-notes:' + id);
       // Not in front of a command (an adapter reads one only from the first text): the chat's next message carries it.
       const handedTo = agentKey(conversation.provider, profileOf(id));
       let handedOver = null;
@@ -4651,7 +4659,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
       // account pool of the address it started with, and the profile's model), so Cost prices it by that, not by a later edit.
       // A hidden copy's turn is its chat's to pay: a usage line there, as an unprompted run's or a keep-warm message's is
       // (the usage totals count it; Cost's per-turn rows leave all three out), and none on its own turn end.
-      const done = (result) => { ended = result; untake(id); if (result.stopReason === 'cancelled' && !heardBack(id, sentAt)) putBack(true); else if (rules?.started) startSent(id); if (session.turn === turn) { const all = counted(result), copied = copyOf(id), owner = copied && row(copied) ? copied : null; if (owner && (all ?? result.usage)) emit(owner, 'usage', { usage: all ?? result.usage, origin: 'copy', _meta: { 'p9/ledger': true } }); emit(id, 'turn-end', { stopReason: result.stopReason, ...(session.cut === turn && session.cutWhy && { reason: session.cutWhy }), ...(!owner && result.usage && { usage: result.usage }), ...(!owner && all && { counted: all }), ...(session.profile && { origin: { pool: session.account, model: session.profile.model } }) }); if (result.stopReason !== 'cancelled') replyLimited(id, session); for (const hook of turnEndedHooks) { try { hook(id, turn, Boolean(solo), result.usage, result.stopReason); } catch {} } } };
+      const done = (result) => { ended = result; untake(id); if (result.stopReason === 'cancelled' && !(leftAt !== null && heardBack(id, leftAt))) putBack(true); else if (rules?.started) startSent(id); if (session.turn === turn) { const all = counted(result), copied = copyOf(id), owner = copied && row(copied) ? copied : null; if (owner && (all ?? result.usage)) emit(owner, 'usage', { usage: all ?? result.usage, origin: 'copy', _meta: { 'p9/ledger': true } }); emit(id, 'turn-end', { stopReason: result.stopReason, ...(session.cut === turn && session.cutWhy && { reason: session.cutWhy }), ...(!owner && result.usage && { usage: result.usage }), ...(!owner && all && { counted: all }), ...(session.profile && { origin: { pool: session.account, model: session.profile.model } }) }); if (result.stopReason !== 'cancelled') replyLimited(id, session); for (const hook of turnEndedHooks) { try { hook(id, turn, Boolean(solo), result.usage, result.stopReason); } catch {} } } };
       // new Promise: a synchronous throw is a failed prompt too, so the start block is freed, not held as on its way.
       // MC-15: the files the turn changed outside its edit calls, as one finished edit call, before its turn-end (or error).
       const shellEdits = () => shellFrom.then((from) => shellEnd(from, session.cwd, edits.named, [...edits.runs.values()])).then((content) => {
@@ -4680,11 +4688,13 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
         if (message || images?.length) emit(id, 'error', { message: (message ?? 'Nothing was sent.') + (images?.length ? ' Attach its files again.' : ''), ends: true });
         throw Object.assign(new Error(message ?? 'stopping'), { told: true, ...(ends && { stopped: true }), ...(ends && !message && !images?.length && { ends: true }) });
       };
+      let leftAt = null; // the chat's last event as the prompt left P9
       let tmpNoteSent = null; // #633: the temp-folder note this prompt carried, put back if it fails
       // What P9 put in front of a message the agent may not have read (it failed, or was stopped before any answer): the next
-      // prompt carries it. A failure puts a note back once; a stop is the user's and does not count.
+      // prompt carries it, at every such end. Another chat's note goes back after one failure only (a stop does not count).
       const putBack = (stopped) => {
         if (cutLine && !keptPref('cut-by:' + id)) cutBy(id, stopped || cutLine.earlier ? { by: cutLine.by, earlier: true } : cutLine.by);
+        if (note && !keptPref('move-notes:' + id)) setPref('move-notes:' + id, moveNotes);
         if (handedOver && !handoverDue(id) && agentKey(row(id)?.provider, profileOf(id)) === handedTo) oweHandover(id); // unless the chat was switched again
         if (pageSent || projectText) pages.lost(id); // the message's event says the instructions went, even when it never left
         if (tmpNoteSent && !session.tmpNote) session.tmpNote = tmpNoteSent;
@@ -4728,6 +4738,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
         const notes = command ? [] : [tmpNote, repo?.text].filter(Boolean); // what holds now last: a note kept through an update may name an older folder
         const onWay = repo && !command && { dir: repo.dir, said: turn }, sentTo = session.sessionId;
         if (onWay) repoTold(id, onWay); // on its way: not known until the prompt succeeded; one the user cancelled may never have been read
+        flushChunks(id); leftAt = db.prepare('SELECT max(cursor) AS last FROM events WHERE conversation = ?').get(id).last;
         const prompted = session.agent.prompt({ sessionId: session.sessionId, prompt: notes.length ? [{ type: 'text', text: notes.join('\n') + '\n\n' }, ...prompt] : prompt });
         if (onWay) prompted.then((r) => { if (r?.stopReason !== 'cancelled' && keptPref('repo-told:' + id)?.said === turn) repoTold(id, { ...onWay, session: sentTo }); }).catch(() => {});
         steeringReady.resolve();
@@ -4740,8 +4751,8 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
         (result) => shellEdits().then(() => result), (error) => shellEdits().then(() => { throw error; }),
       ).then(
         done,
-        // A prompt that failed may not have been read: its notes wait again, once (said twice is better than never;
-        // a second failure drops them, so a note no prompt can carry does not fail every prompt after it).
+        // A prompt that failed may not have been read: what it carried waits again (said twice is better than never; see putBack).
+        // Another chat's note does so once: a second failure drops it, so a note no prompt can carry does not fail every prompt after it.
         (error) => {
           // phone-1: after "No, keep planning" on the plan approval, Claude's adapter can fail the prompt with
           // this diagnostic instead of ending it as cancelled (seen twice on adapter 0.106.0, not reproduced outside P9).
