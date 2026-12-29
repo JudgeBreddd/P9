@@ -81,6 +81,7 @@ type AtName = { id: string; title: string; agent?: string }
 type ChatThread = {
   /** Its wait after a usage limit stopped it (limit-line.tsx). */
   limit?: Limit
+  compacting?: boolean // P9 is compacting it while idle
   id: string
   title: string
   asks?: number // its open Asks (the live store's row)

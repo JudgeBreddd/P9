@@ -404,6 +404,20 @@ test('a phone\'s Settings has every page but Dev Focus, with what a phone can us
   for (let i = 0; i < 50 && (await server.desk('/next-message')).body.on; i++) await new Promise((r) => setTimeout(r, 200));
   assert.equal((await server.desk('/next-message')).body.on, false, 'the phone turned it off');
   await win.getByText('Suggest my next message', { exact: true }).scrollIntoViewIfNeeded();
+  // Compact long idle chats: off until turned on, through the phone's own route.
+  const compact = win.getByRole('checkbox', { name: 'Compact long idle chats' });
+  assert.equal(await compact.isChecked(), false, 'off by default');
+  await compact.scrollIntoViewIfNeeded();
+  await compact.click();
+  for (let i = 0; i < 50 && !(await server.desk('/idle-compact')).body.on; i++) await new Promise((r) => setTimeout(r, 200));
+  assert.equal((await server.desk('/idle-compact')).body.on, true, 'the phone turned it on');
+  for (const look of ['light', 'dark']) {
+    await page.evaluate((d) => document.documentElement.classList.toggle('dark', d), look === 'dark');
+    await shot(page, `phone-next-settings-idle-compact-${look}`);
+  }
+  await compact.click();
+  for (let i = 0; i < 50 && (await server.desk('/idle-compact')).body.on; i++) await new Promise((r) => setTimeout(r, 200));
+  assert.equal((await server.desk('/idle-compact')).body.on, false, 'and off again');
   // Codex's own switch: off until turned on, and neither changes the other.
   const codex = win.getByRole('checkbox', { name: 'Suggest my next message in Codex chats' });
   assert.equal(await codex.isChecked(), false, 'off by default');

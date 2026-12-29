@@ -712,8 +712,19 @@ const connection = acp.connectAgent(stream, {
     }
     // daemon-10: both adapters run a slash command only from the prompt's first text block (claude-agent-acp
     // promptToClaude, codex-acp parseCommand). "/compact" alone compacts: context 600 -> 10. Behind a label it is words.
+    // For P9's own compaction of an idle chat, a file in the chat's folder picks how it goes: compact-slow (held until 'go'),
+    // compact-fail, or compact-more (once done, a call from before it again, then a new one, and cancel-seen when that was cancelled).
     if (params.prompt.length === 1 && params.prompt[0].type === 'text' && params.prompt[0].text.trim() === '/compact') {
+      appendFileSync(path.join(folder, 'compact.log'), sessionId + '\n');
+      while (existsSync(path.join(folder, 'compact-slow')) && !existsSync(path.join(folder, 'go'))) await new Promise((resolve) => setTimeout(resolve, 20));
+      if (existsSync(path.join(folder, 'compact-fail'))) { await connection.sessionUpdate({ sessionId, update: { sessionUpdate: 'tool_call', toolCallId: 'compact-cmd', title: 'Compact conversation', kind: 'think', status: 'failed' } }); return { stopReason: 'end_turn' }; }
       await connection.sessionUpdate({ sessionId, update: { sessionUpdate: 'tool_call', toolCallId: 'compact-cmd', title: 'Compact conversation', kind: 'think', status: 'completed' } });
+      if (existsSync(path.join(folder, 'compact-more'))) {
+        cancelled.delete(sessionId);
+        for (const toolCallId of ['seen-1', 'new-1']) await connection.sessionUpdate({ sessionId, update: { sessionUpdate: 'tool_call', toolCallId, title: 'Terminal', kind: 'execute', status: 'pending' } });
+        for (let i = 0; i < 150 && !cancelled.has(sessionId); i += 1) await new Promise((resolve) => setTimeout(resolve, 20));
+        if (cancelled.delete(sessionId)) writeFileSync(path.join(folder, 'cancel-seen'), '');
+      }
       await connection.sessionUpdate({ sessionId, update: { sessionUpdate: 'usage_update', used: 10, size: 1000 } });
       return { stopReason: 'end_turn' };
     }

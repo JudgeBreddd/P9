@@ -86,7 +86,7 @@ export const scopeJobOf = (chat, slice = chatSlice, proc = '/proc', within = Inf
 // except: a chat that stays. stop(id, by): what is done with each; the memory guard also asks only for the names.
 export function idleStop({ chat, db, now = Date.now(), only, oldest, list, job = scopeJobOf(chat), except = null, stop = chat.stopIdle, kept = () => false }) {
   const minutes = oldest ? 0 : chat.stopAfter();
-  const ids = chat.idleLive();
+  const ids = chat.idleLive(!!oldest); // the memory guard may also stop a chat P9 is compacting
   if (!ids.length) return [];
   // Never: only an archived chat can stop, so with none running there is no list to read.
   if (!minutes && !oldest) { let any = true; try { const one = db.prepare('SELECT 1 FROM conversations WHERE id = ? AND archived = 1'); any = ids.some((id) => one.get(id)); } catch { /* no table: read the list */ } if (!any) return []; }

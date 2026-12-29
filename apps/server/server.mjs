@@ -1184,6 +1184,12 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
   api.post('/asks/setting', async (c) => { const body = await json(c).catch(() => null); return asked(c, mcp.ownerAsks?.setOn(body?.on, body?.warm)); });
   api.post('/asks/:id/answer', async (c) => asked(c, await mcp.ownerAsks?.answer(c.req.param('id'), await json(c).catch(() => null))));
   api.post('/asks/:id/withdraw', (c) => asked(c, mcp.ownerAsks?.withdraw(c.req.param('id'), 'user')));
+  // Compacting long idle chats (keep-warm.mjs): the Settings switch. No agent has a way in here.
+  const compacts = () => (mcp.ownerAsks ? { on: mcp.ownerAsks.warm.compacts() } : { error: 'idle-compact-unavailable' });
+  api.get('/idle-compact', (c) => planned(c, compacts()));
+  api.post('/idle-compact', async (c) => { const on = only(await json(c).catch(() => null), 'on');
+    if (typeof on === 'boolean') mcp.ownerAsks?.warm.setCompacts(on);
+    return planned(c, typeof on === 'boolean' ? compacts() : { error: 'request-refused' }); });
   // A chat a usage limit stopped (limit-resume.mjs): the Settings switch, and each chat's own row and buttons, on the
   // desktop and a signed-in phone. No MCP tool.
   const only = (body, key) => body && typeof body === 'object' && Object.keys(body).join() === key ? body[key] : undefined;
@@ -1670,8 +1676,8 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
   archiveTimers.push(setTimeout(deleteArchived, 300_000), setInterval(deleteArchived, 24 * 3600_000));
   // #646: the idle-chats stop, every 5 minutes; saving its setting runs it too (/idle-stop).
   archiveTimers.push(setInterval(() => { try { idleStop(); } catch { /* the next check tries again */ } }, P9_IDLE_CHECK_MS));
-  // the keep-warm message to a long chat waiting on an Ask, when its cache hour is nearly up.
-  archiveTimers.push(setInterval(() => { mcp.ownerAsks?.warm.tick(subagentAtWork).catch(() => { /* the next check tries again */ }); }, P9_KEEP_WARM_MS));
+  // a long idle chat's cache hour is nearly up: the keep-warm message, or its compaction (keep-warm.mjs).
+  archiveTimers.push(setInterval(() => { mcp.ownerAsks?.warm.tick(subagentAtWork, scopeJobOf(chat)).catch(() => { /* the next check tries again */ }); }, P9_KEEP_WARM_MS));
   // A PR's news wakes its chat (pr-wake.mjs). A failed read is not news: the next one tries again.
   archiveTimers.push(setInterval(() => { prWake.tick().catch(() => { /* the next read */ }); }, PR_EVERY_MS));
   // The chats a usage limit stopped, whose usage has reset.

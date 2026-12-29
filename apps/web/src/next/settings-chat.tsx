@@ -97,28 +97,37 @@ function Asks() {
   </>
 }
 
-// A PR's news wakes its chat (server pr-wake.mjs). Its words stay in this chunk: delegation.mjs loads at startup.
-const WAKE = {
-  title: 'Wake a chat when its PR has news',
-  note: 'News is checks finishing, a merge conflict, or a review or comment from someone with write access. P9 then sends the chat a message and it carries on, idle or stopped for sitting idle. Each wake is a turn on your usage, and costs more when the chat has been quiet for over an hour. At most 6 a day for one pull request without a message from you. A chat\'s menu turns it off for that chat.',
-  none: 'Wake on PR news: the P9 this window is on does not have it yet.',
-  failed: 'Wake on PR news: P9 did not answer. Open Settings again to retry.',
-}
-const wakeCall = (on?: boolean): Promise<any> => ownCall("prWake", on === undefined ? {} : { on })
-function PrWake() {
+// One on/off setting the daemon keeps on a route of its own (action: its GET and POST). Its words stay in this chunk:
+// delegation.mjs loads at startup.
+function Switch({ action, title, note: help }: { action: string; title: string; note: string }) {
   const [on, setOn] = React.useState<boolean | null>(null)
   const [note, setNote] = React.useState("")
   React.useEffect(() => {
-    wakeCall().then((r: any) => { if (r?.status === 200) setOn(r.body.on === true); else setNote(r?.status === 404 ? WAKE.none : WAKE.failed) }, () => setNote(WAKE.failed))
+    const failed = title + ": P9 did not answer. Open Settings again to retry."
+    ownCall(action).then((r: any) => { if (r?.status === 200) setOn(r.body.on === true); else setNote(r?.status === 404 ? title + ": the P9 this window is on does not have it yet." : failed) }, () => setNote(failed))
   }, [])
   const change = async (want: boolean) => {
-    const r = await wakeCall(want).catch(() => null)
+    const r: any = await ownCall(action, { on: want }).catch(() => null)
     if (r?.status === 200) { setOn(r.body.on); setNote("") } else setNote(CHATS.notSaved)
   }
   return <>
-    <Box title={WAKE.title} note={WAKE.note} on={on === true} busy={on === null} change={change} />
+    <Box title={title} note={help} on={on === true} busy={on === null} change={change} />
     {note && <Note alert={note === CHATS.notSaved}>{note}</Note>}
   </>
+}
+// A PR's news wakes its chat (server pr-wake.mjs); a chat a usage limit stopped goes on by itself (limit-resume.mjs); a long
+// idle chat is compacted before its cache ends (keep-warm.mjs).
+const WAKE = {
+  title: 'Wake a chat when its PR has news',
+  note: 'News is checks finishing, a merge conflict, or a review or comment from someone with write access. P9 then sends the chat a message and it carries on, idle or stopped for sitting idle. Each wake is a turn on your usage, and costs more when the chat has been quiet for over an hour. At most 6 a day for one pull request without a message from you. A chat\'s menu turns it off for that chat.',
+}
+const LIMIT = {
+  title: "Resume chats when usage resets",
+  note: "When a usage limit stops a chat, it carries on by itself after the limit resets. You can still resume or cancel each chat.",
+}
+const COMPACT = {
+  title: "Compact long idle chats",
+  note: "Claude chats only. Before a long idle chat's cache runs out, P9 shortens what the agent remembers, so coming back costs less.",
 }
 
 // The agent's guess at the next message in the empty box. codex: Codex's own switch, hidden on a P9 without it.
@@ -137,29 +146,6 @@ function NextMessage() {
   return <>
     <Box title="Suggest my next message" note={CHATS.guess} on={set?.on === true} busy={set === null} change={(on) => change({ on })} />
     {typeof set?.codex === "boolean" && <Box title="Suggest my next message in Codex chats" note={CHATS.guessCodex} on={set.codex} busy={false} change={(codex) => change({ codex })} />}
-    {note && <Note alert={note === CHATS.notSaved}>{note}</Note>}
-  </>
-}
-
-// Whether chats a usage limit stopped go on by themselves (the daemon's GET and POST /limit-resume).
-const LIMIT = {
-  note: "When a usage limit stops a chat, it carries on by itself after the limit resets. You can still resume or cancel each chat.",
-  none: "Resume chats when usage resets: the P9 this window is on does not have it yet.",
-  failed: "Resume chats when usage resets: P9 did not answer. Open Settings again to retry.",
-}
-const limitCall = (body: { on?: boolean } = {}): Promise<any> => ownCall("limitResume", body)
-function LimitResume() {
-  const [on, setOn] = React.useState<boolean | null>(null)
-  const [note, setNote] = React.useState("")
-  React.useEffect(() => {
-    limitCall().then((r: any) => { if (r?.status === 200) setOn(r.body.on); else setNote(r?.status === 404 ? LIMIT.none : LIMIT.failed) }, () => setNote(LIMIT.failed))
-  }, [])
-  const change = async (want: boolean) => {
-    const r = await limitCall({ on: want }).catch(() => null)
-    if (r?.status === 200) { setOn(r.body.on); setNote("") } else setNote(CHATS.notSaved)
-  }
-  return <>
-    <Box title="Resume chats when usage resets" note={LIMIT.note} on={on === true} busy={on === null} change={change} />
     {note && <Note alert={note === CHATS.notSaved}>{note}</Note>}
   </>
 }
@@ -398,12 +384,13 @@ function Chats({ lib }: { lib?: Lib }) {
         <Pick label="Stop idle chats after" value={String(idle?.minutes ?? 61)} off={!idle}
           choices={(idle?.choices ?? [61]).map((m) => [String(m), minutesText(m)] as [string, string])} change={(v) => minutes(Number(v))} />
       </Row>
-      <PrWake />
+      <Switch action="idleCompact" {...COMPACT} />
+      <Switch action="prWake" {...WAKE} />
       <Row title="Memory P9 may use" note={limit?.kind === "none" ? fixed : fixed ? `${CHATS.memory} ${fixed}` : CHATS.memory}>
         <Pick label="Memory P9 may use" value={String(limit && !fixed ? limit.percent : 0)} off={!limit || !!fixed}
           choices={limitChoices(limit)} change={(v) => memory(Number(v))} />
       </Row>
-      <LimitResume />
+      <Switch action="limitResume" {...LIMIT} />
       <NextMessage />
       <KeepNotes changed={lib?.bump} />
       {lib && <LearnHow lib={lib} />}
