@@ -166,6 +166,32 @@ test('a second stop that did not reach the agent takes nothing from the one that
   }
 });
 
+test('a Stop that did not reach the agent leaves a send now that did: the turn is cut for it, and a message is not told that P9 is stopping', { timeout: 60000 }, async (t) => {
+  const s = await stopSetup(t);
+  await s.turn();
+  const held = await s.chat.prompt(s.id, { text: 'waits', when: 'queue' }), sendNow = Promise.withResolvers();
+  s.answers.push(sendNow.promise, s.fail());
+  const now = s.chat.unhold(s.id, { held: held.held, now: true });
+  await assert.rejects(s.chat.cancel(s.id, undefined, undefined, 'stop-button'), /EPIPE/);
+  sendNow.resolve(true);
+  assert.equal((await now).status, 200);
+  assert.equal(s.chat.cutting(s.id), true);
+  assert.equal((await s.chat.prompt(s.id, { text: 'ordinary' })).error, 'turn-running');
+  await s.go();
+  assert.equal((await s.wait((e) => e.type === 'turn-end', 'the end')).data.reason, 'send-now');
+});
+
+test('a stop that did not reach the agent puts back the line on an earlier cut that still waited', { timeout: 60000 }, async (t) => {
+  const s = await stopSetup(t), old = { by: 'Old', earlier: true };
+  await s.turn();
+  s.ledger.db.prepare('INSERT INTO prefs (key, value) VALUES (?, ?)').run('cut-by:' + s.id, JSON.stringify(old));
+  s.answers.push(s.fail());
+  await assert.rejects(s.chat.cancel(s.id, 'One', undefined, 'first'), /EPIPE/);
+  assert.deepEqual(s.cutBy(), old);
+  await s.go();
+  await s.wait((e) => e.type === 'turn-end', 'the end');
+});
+
 test('a stop that fails after its turn has ended takes nothing from the next turn\'s own stop', { timeout: 60000 }, async (t) => {
   const s = await stopSetup(t);
   await s.turn();
@@ -187,29 +213,44 @@ test('a stop that fails after its turn has ended takes nothing from the next tur
   assert.equal(s.ends()[1].data.reason, 'own');
 });
 
+// A worker whose start waits in its last check of the parent, until checked is resolved.
+async function startingWorker(t) {
+  const s = await stopSetup(t), made = await s.chat.create({ provider: 'claude' }, undefined, { parent: s.id, key: 'kid' }), worker = made.conversation;
+  assert.ok(worker, JSON.stringify(made));
+  await writeFile(path.join(s.dir, 'log-prompts'), '');
+  let started = false;
+  const checking = Promise.withResolvers(), checked = Promise.withResolvers(), parent = s.chat.actionParent;
+  t.mock.method(s.chat, 'actionParent', async (...args) => {
+    if (started) { checking.resolve(); await checked.promise; }
+    return parent(...args);
+  });
+  const sent = await s.chat.prompt(worker, { text: 'gate', mode: 'Plan' });
+  started = true; // the start now takes its snapshot of the folder, and checks the parent once more after it
+  assert.equal(sent.status, 202, JSON.stringify(sent));
+  await checking.promise;
+  const unsent = async () => assert.ok(!existsSync(path.join(s.dir, 'prompts.log')), 'the agent got ' + (await readFile(path.join(s.dir, 'prompts.log'), 'utf8').catch(() => '')));
+  return { ...s, worker, checked, unsent };
+}
+
 test('a Stop while a worker\'s start still checks its parent sends no prompt, also when the agent could not be told', { timeout: 60000 }, async (t) => {
   for (const reached of [true, false]) {
-    const s = await stopSetup(t);
-    const made = await s.chat.create({ provider: 'claude' }, undefined, { parent: s.id, key: 'kid' }), worker = made.conversation;
-    assert.ok(worker, JSON.stringify(made));
-    await writeFile(path.join(s.dir, 'log-prompts'), '');
-    let started = false;
-    const checking = Promise.withResolvers(), checked = Promise.withResolvers(), parent = s.chat.actionParent;
-    t.mock.method(s.chat, 'actionParent', async (...args) => {
-      if (started) { checking.resolve(); await checked.promise; }
-      return parent(...args);
-    });
-    const sent = await s.chat.prompt(worker, { text: 'gate', mode: 'Plan' });
-    started = true; // the start now takes its snapshot of the folder, and checks the parent once more after it
-    assert.equal(sent.status, 202, JSON.stringify(sent));
-    await checking.promise;
+    const s = await startingWorker(t);
     if (!reached) s.answers.push(s.fail());
-    const stop = await s.chat.cancel(worker, undefined, undefined, 'stop-button').catch((error) => error.message);
+    const stop = await s.chat.cancel(s.worker, undefined, undefined, 'stop-button').catch((error) => error.message);
     assert.deepEqual(stop, reached ? { status: 200, ok: true } : 'EPIPE');
-    assert.equal(s.chat.cutting(worker), true);
-    checked.resolve();
-    const end = await s.wait((e) => e.conversation === worker && e.type === 'turn-end', 'the start ends');
+    assert.equal(s.chat.cutting(s.worker), true);
+    s.checked.resolve();
+    const end = await s.wait((e) => e.conversation === s.worker && e.type === 'turn-end', 'the start ends');
     assert.deepEqual([end.data.stopReason, end.data.reason], ['cancelled', 'stop-button']);
-    assert.ok(!existsSync(path.join(s.dir, 'prompts.log')), 'the agent got ' + (await readFile(path.join(s.dir, 'prompts.log'), 'utf8').catch(() => '')));
+    await s.unsent();
   }
+});
+
+test('a worker\'s chat closed while its start still checks its parent hands the message back', { timeout: 60000 }, async (t) => {
+  const s = await startingWorker(t), closed = s.chat.stop(s.worker);
+  s.checked.resolve();
+  await closed;
+  const back = await s.wait((e) => e.conversation === s.worker && e.type === 'unheld', 'the message is handed back');
+  assert.deepEqual([back.data.text, back.data.why], ['gate', 'stopped']);
+  await s.unsent();
 });

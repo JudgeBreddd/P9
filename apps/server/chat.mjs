@@ -4817,14 +4817,14 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
         // O275: the barrier again, for a set added during the snapshot (a lock pressed meanwhile); then admit(), with no
         // await from it to the prompt, so a toggle is either seen here or reaches the agent after the prompt.
         if (session.setWaits) await settled(session);
+        // The last wait: from here to the prompt nothing waits, so a stop or a close is either seen below or finds the prompt sent.
+        const parentRefusal = conversation.parent || far?.childOf(id) ? await parentIssue() : null;
         // A Stop while the agent the chat left wrote its handover: the message reached no agent, so it goes back to its
         // box with its notes, and the turn ends here (the chat lives on, so no exit ends Working for it).
-        const cutNow = () => { if (session.cut === turn && handing && waited === true && !gone()) handBack(null, 'stopped', true); return session.cut === turn; };
-        if (cutNow()) return { stopReason: 'cancelled' };
+        if (session.cut === turn && handing && waited === true && !gone()) handBack(null, 'stopped', true);
+        if (session.cut === turn) return { stopReason: 'cancelled' };
         // A stop meanwhile: the message is handed back, not lost. At shutdown it is not (the restart's cut line says it).
         if (gone()) { if (closing) throw new Error('stopping'); handBack(null); }
-        const parentRefusal = conversation.parent || far?.childOf(id) ? await parentIssue() : null;
-        if (cutNow()) return { stopReason: 'cancelled' }; // again: a Stop during that check; from here to the prompt nothing waits
         if (parentRefusal) handBack(parentRefusal.message);
         const why = admit(session, want);
         if (why) handBack(why === 'unsettled' ? 'A setting has not answered; nothing was sent.' : locked ? 'The agent lock is not confirmed; nothing was sent.' : 'The mode changed before it went; nothing was sent.');
