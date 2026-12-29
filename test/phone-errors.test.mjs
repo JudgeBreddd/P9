@@ -222,13 +222,13 @@ test('a phone coming back to /next writes one return line, for a short absence, 
   await shown('echo:words after many');
   const long = await next('500 events or more'); whole(long, 'long');
   assert.ok(!long.dropped && long.missed >= 500, JSON.stringify(long));
-  // The first request on return fails: the next one is the second try.
+  // The first requests on return fail, the open chat's own and the live poll's: the next poll is the second try.
   await away(); await say('words behind a failure'); await page.waitForTimeout(1000);
   await context.unroute('**/chat/events**');
-  let failed = 0; await context.route('**/chat/events**', (route) => failed++ ? route.fallback() : route.abort());
+  const failed = new Set(); await context.route('**/chat/events**', (route) => { const own = route.request().url().includes('only='); if (failed.has(own)) return route.fallback(); failed.add(own); return route.abort(); });
   await hidden(false);
   await shown('echo:words behind a failure');
-  const second = await next('a failed first request'); whole(second, 'failed');
+  const second = await next('failed first requests'); whole(second, 'failed');
   assert.ok(second.tries >= 2 && second.answerMs >= 500, JSON.stringify(second));
   await context.unroute('**/chat/events**');
   await hidden(true); await say('words before the reopen'); await page.reload();
