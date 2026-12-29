@@ -50,7 +50,7 @@ import { cn } from "@/lib/utils"
 import { AskCard } from "@/components/ui/ask-card"
 import type { Artifact } from "./artifact-view"
 import type { SideTab, SideTabs } from "./side-panel"
-import type { Att, AtName, Back, Change, ChatMessage, ChatThread, Draft, FileNode, Kept, Quote } from "./chat-types"
+import type { Att, Back, Change, ChatMessage, ChatThread, Draft, FileNode, Kept, Quote } from "./chat-types"
 import { composerIn, copyOf, GitHubText, HeldEdit, keepBoxFocus, markBox, Markdown, named, NearView, NO_NAMES, QueuedLine, QuoteBox, replyNodes, sawPaths, sentBody, type HeldEdits } from "./message-text"
 const QuestionForm = lazy(() => import("./question-form"), "QuestionForm")
 const QUEUED_HINT = "A message sent now waits on this phone and goes once you answer this."
@@ -82,12 +82,11 @@ import {
 import { CHAT_DRAG, LIBRARY, SidebarFooter, SidebarNav, type SidebarFooterAction, type UpdateArrow } from "@/components/ui/sidebar-nav"
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible"
 import { Tag } from "@/components/ui/tag"
-import { StepGroup, type Step } from "@/components/ui/tool-steps"
+import { StepGroup } from "@/components/ui/tool-steps"
 import { KeepPlace, LaneLine } from "./lane-line"
 import { TooltipProvider } from "@/components/ui/tooltip"
 import { UsagePace } from "@/components/ui/usage-pace"
 import { WorkspacePanel, type WorkspaceInfo, type WorkspaceSection } from "@/components/ui/workspace-panel"
-import type { WorkerSprint } from "./workers"
 const WorkersSection = lazy(() => import("./workers"), "WorkersSection")
 import {
   ContextMenu,
