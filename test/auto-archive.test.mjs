@@ -11,7 +11,7 @@ import { start, call, pause, events, rows, agent, connect, until } from './deleg
 
 // A worker's end line reaches its lead END_HOLD_MS after the worker's turn ends (delegate.mjs), and it counts as use of the
 // lead. A lead made old before it lands would be in use again: wait for it first.
-const endLine = (instance, lead) => until(instance, (e) => e.conversation === lead && ['note', 'user'].includes(e.type) && e.data?.from === 'p9' && /ended its turn/.test(e.data.text ?? ''));
+const endLine = (instance, lead, after) => until(instance, (e) => e.conversation === lead && ['note', 'user'].includes(e.type) && e.data?.from === 'p9' && /ended its turn/.test(e.data.text ?? ''), after);
 
 test('O302: a save archives the chats unused for the set hours and leaves the ones in use, waiting, with a worker listed, under a chat in use or just brought back', { timeout: 120000 }, async (t) => {
   const instance = await start(t);
@@ -196,11 +196,13 @@ test('O625: a chat with an open Ask, a worker or not, is not archived as unused;
   assert.equal((await call(instance, '/auto-archive', 'POST', { hours: 72 })).status, 200);
   assert.deepEqual(await archived(...ids), [true, false, false, false], 'plain, own, worker, lead');
   assert.equal((await call(instance, '/asks')).body.asks.length, 2, 'an open Ask went with the check');
+  const at = (await call(instance, '/chat/events?after=0&wait=0')).body.cursor;
   for (const { askId } of [mine, its]) assert.equal((await call(instance, `/asks/${askId}/withdraw`, 'POST', {})).status, 200);
-  // Each dismissal is a note to its chat, an event of now: wait for it, then make it old too.
-  for (const id of [own.conversation, chat]) { let told = false;
-    for (let i = 0; i < 100 && !told; i += 1) { if (i) await pause(100); told = (await events(instance, id)).some((e) => /dismissed your Ask/.test(e.data?.text ?? '')); }
-    assert.ok(told, 'not told of the dismissal'); }
+  // Each dismissal starts its chat's turn, which is use: wait for its end, and for the worker's line to its lead, then make them old too.
+  for (const id of [own.conversation, chat]) {
+    const { cursor } = await until(instance, (e) => e.conversation === id && e.type === 'user' && /dismissed your Ask/.test(e.data.text ?? ''), at);
+    await until(instance, (e) => e.conversation === id && e.type === 'turn-end', cursor); }
+  await endLine(instance, lead.conversation, at);
   age();
   await call(instance, '/auto-archive', 'POST', { hours: 72 });
   assert.deepEqual(await archived(own.conversation, chat), [true, true], 'own, worker');

@@ -18,11 +18,12 @@ export const NONE = 'None of these'; // the Ask's always-there answer (ask-block
 const kept = (r, text) => text.trim() === r.chosen;
 const words = (value, max) => typeof value === 'string' && value.trim().length > 0 && value.length <= max;
 
-// chat: chat.mjs's api (db, info, lastMode, halted, prompt, create, note, askChanged).
-// told(kind, ask): 'answered' after the user's answer is delivered (not the front chat's own, via capcom); 'changed' when an
-// Ask is withdrawn, open again after a failed delivery, or shows what its agent went with.
+// chat: chat.mjs's api (db, info, lastMode, halted, prompt, steerIn, create, remark, askChanged).
+// told(kind, ask): 'answered' after the user's answer is delivered (not the front chat's own, via capcom); 'dismissed'
+// when the user closed an agent's Ask with no answer; 'changed' when an Ask is otherwise withdrawn, open again after a
+// failed delivery, or shows what its agent went with.
 // asleep(chat): why nothing may wake that chat now (a closed sprint; again: true, ask again in a minute), else null.
-// wake(chat): { error } while P9 itself may not start a turn there (agent lock, paused sprint, no worker place free), else a
+// wake(chat): { error } while P9 itself may not start a turn there (agent lock, paused sprint, usage limit, no worker place free), else a
 // place held for it, with release().
 // acts: what an answer to P9's own question does (raise), by its act's kind: (act, text or null when dismissed, row) =>
 // { error, status } (open again), { chat } (done), or the text its chat gets as the user's message.
@@ -72,6 +73,17 @@ export function createAsks({ chat, now = () => Date.now(), told = () => {}, asle
   // takes) or null. Keep-warm only asks, and gives the place straight back.
   const gate = (id, forWake) => { const place = wake(id); if (asleep(id) || chat.halted?.(id, forWake) || place?.error) { place?.release?.(); return null; } return { release: () => place?.release?.() }; };
   const warm = createKeepWarm({ chat, now, asksOn: on, held: (id) => { const place = gate(id); place?.release(); return !place; } });
+  // P9's own message to an Ask's chat, never the user's: may it go now? never: nobody there, or the chat was stopped on
+  // purpose, which P9 must not undo. {}: not now (a paused sprint, the agent lock, a usage limit, no worker place, an approval open).
+  // Else tell(line), called at once, as it holds a worker's place: into the running turn, or refused there (late: then it
+  // waits for the turn's end); with none, it starts one.
+  const room = (id) => {
+    const at = chat.info(id), stop = asleep(id);
+    if (!at || at.archived || at.state === 'moved' || (stop && !stop.again) || chat.halted?.(id)) return { never: true };
+    if (at.state === 'moving' || stop || at.asks?.length) return {};
+    const place = wake(id);
+    return place?.error ? {} : { tell: (line, late) => (at.state === 'turn' && !late && chat.steerIn ? chat.steerIn(id, line) : chat.prompt(id, { text: line, ...(at.state === 'turn' && { when: 'steer' }) }, undefined, 'p9')).catch(() => ({ status: 500 })).finally(() => place?.release?.()) };
+  };
   const answered = []; // told the chat once its answer is delivered (server.mjs: pr-wake.mjs's held news goes along)
 
   // perms (internal, hands_off): the key whose permissions list this Ask's answer becomes. held: a front chat worker's Ask,
@@ -147,9 +159,17 @@ export function createAsks({ chat, now = () => Date.now(), told = () => {}, asle
     if (by === 'agent' && r.chat !== caller && chat.lock?.(caller).on) return { status: 409, error: 'agent-lock-on' };
     if (!close(id, "state = 'withdrawn', withdrawnBy = ?", [by])) return taken(id);
     push(id);
-    told('changed', get(id));
+    told(by === 'user' && r.act === null ? 'dismissed' : 'changed', get(id));
     if (r.act !== null) { const act = JSON.parse(r.act); acts[act.kind]?.(act, null, r); }
-    else if (by === 'user' && chat.info(r.chat)) chat.note(r.chat, 'The user dismissed your Ask without answering it: ' + r.question, 'p9').catch(() => {});
+    else if (by === 'user' && chat.info(r.chat)) {
+      const line = '[p9] The user dismissed your Ask without answering it: ' + r.question + '\n\nThat is not an answer: not a yes and not a no, and none will come. Do nothing that needed a yes; go on with the rest.';
+      // It may have ended its turn to wait, or be about to, so it is told in its running turn, else in one P9 starts (after
+      // this turn, for an agent that takes nothing in the middle of one). Where P9 may start none (room), or the agent went on
+      // with its choice and waits for nothing, it is a remark: in the running turn, else with the chat's next message.
+      const { tell } = r.chosen === null ? room(r.chat) : {};
+      // P9's own line, not the request's that dismissed it: a phone signed out before it goes must not stop it.
+      authority.exit(async () => { if (!((await tell?.(line, true))?.status < 300)) await chat.remark?.(r.chat, line); }).catch(() => {});
+    }
     // Starts no turn: the chat above it may archive or stop it next.
     else if (by === 'agent' && r.chat !== caller) chat.remark?.(r.chat, 'A chat above yours withdrew your Ask, so no answer comes: ' + r.question).catch(() => {});
     return { ask: shown(get(id)) };
@@ -190,19 +210,15 @@ export function createAsks({ chat, now = () => Date.now(), told = () => {}, asle
     try {
       const next = db.prepare("SELECT * FROM asks WHERE state = 'open' AND due <= ? ORDER BY due LIMIT 1"), cutoff = now();
       for (let r = next.get(cutoff); r; r = next.get(cutoff)) {
-        const at = chat.info(r.chat), stop = asleep(r.chat), due = (when) => db.prepare('UPDATE asks SET due = ? WHERE id = ?').run(when, r.id);
-        // Nobody there to go on with it (the user's answer opens a chat in its place, deliver), or the chat was stopped on
-        // purpose, which a timer must not undo: it waits for the user.
-        if (!at || at.archived || at.state === 'moved' || (stop && !stop.again) || chat.halted?.(r.chat)) { due(null); push(r.id); continue; }
+        const { never, tell } = room(r.chat), due = (when) => db.prepare('UPDATE asks SET due = ? WHERE id = ?').run(when, r.id);
+        // It waits for the user, whose answer opens a chat in the place of one that is gone (deliver).
+        if (never) { due(null); push(r.id); continue; }
         due(now() + MINUTE);
-        if (at.state === 'moving' || stop || at.asks?.length) continue;
-        const place = wake(r.chat);
-        if (place?.error) continue;
+        if (!tell) continue;
         const fresh = r.chosen === null;
         if (fresh) db.prepare("UPDATE asks SET chosen = fallback, chosenAt = ?, chosenBy = 'timer' WHERE id = ?").run(now(), r.id);
-        // P9's own message, never the user's: into the running turn, else it starts one.
         const line = `[p9] No answer yet to your Ask: ${r.question}\n\nGo on with: ${r.chosen ?? r.fallback}\n\nThis is P9's timer (your ifNoAnswer), not the user's answer or approval. The Ask stays open and the user can still change it.`;
-        const sent = await (at.state === 'turn' && chat.steerIn ? chat.steerIn(at.id, line) : chat.prompt(at.id, { text: line, ...(at.state === 'turn' && { when: 'steer' }) }, undefined, 'p9')).catch(() => ({ status: 500 })).finally(() => place?.release?.());
+        const sent = await tell(line);
         if (sent.status < 300) due(null);
         else if (fresh) db.prepare("UPDATE asks SET chosen = NULL, chosenAt = NULL, chosenBy = NULL WHERE id = ? AND state = 'open' AND chosenBy = 'timer'").run(r.id);
         if (sent.status < 300 && get(r.id).state === 'open') { push(r.id); told('changed', get(r.id)); }

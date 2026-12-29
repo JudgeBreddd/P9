@@ -77,6 +77,13 @@ function GitHubText({ text }: { text: string }) {
   const v = React.useSyncExternalStore(subscribeColours, repliesVersion)
   return React.useMemo(() => <span dangerouslySetInnerHTML={{ __html: pathAsk.links(esc(text), undefined, true) }} />, [text, v])
 }
+// One line of an agent's words outside a message (an Ask's texts, a tick box's label): a message's own inline Markdown and
+// links, by the same rules, for the chat that wrote it. No chat: its paths stay text. The inner span keeps [data-md]'s block spacing off it.
+function ReplyLine({ text, chat, github }: { text: string; chat?: string; github?: boolean }) {
+  const v = React.useSyncExternalStore(subscribeColours, repliesVersion)
+  const html = React.useMemo(() => pathAsk.links(mdReply.parseInline(text) as string, chat, github), [text, chat, github, v])
+  return <span data-md><span dangerouslySetInnerHTML={{ __html: html }} /></span>
+}
 const mdCache = new Map<string, any[]>()
 function parseMarkdown(text: string, colours: string) {
   const key = colours + "\0" + text
@@ -208,5 +215,5 @@ function QuoteBox({ trigger, start, onAdd, onOpenChange, box = composerIn }: {
   )
 }
 
-export { composerIn, copyOf, GitHubText, HeldEdit, keepBoxFocus, markBox, Markdown, named, NearView, NO_NAMES, QueuedLine, QuoteBox, replyNodes, sawPaths, sentBody }
+export { composerIn, copyOf, HeldEdit, keepBoxFocus, markBox, Markdown, named, NearView, NO_NAMES, QueuedLine, QuoteBox, ReplyLine, replyNodes, sawPaths, sentBody }
 export type { HeldEdits }

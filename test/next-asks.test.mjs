@@ -73,8 +73,8 @@ test('/next Asks: the block under its message, Asks N and the chat badge, an ans
   assert.match(await block.textContent(), /The backup finishes at 02:00\./);
   assert.match(await block.textContent(), /asked 5m ago/, 'its age while open');
   const buttons = await block.getByRole('button').allTextContents();
-  assert.deepEqual(buttons.filter(b => b !== 'Send'), ['Wait for the backup', 'Ship tonight', long, 'None of these'], 'the recommended first, each option once, None of these always');
-  assert.deepEqual(await block.getByRole('button').evaluateAll(bs => bs.map(b => b.classList.contains('bg-primary'))), [true, false, false, false, false], 'the recommended one is the main button, alone');
+  assert.deepEqual(buttons.filter(b => b !== 'Send'), ['Dismiss', 'Wait for the backup', 'Ship tonight', long, 'None of these'], 'the recommended first, each option once, None of these always');
+  assert.deepEqual(await block.getByRole('button').evaluateAll(bs => bs.map(b => b.classList.contains('bg-primary'))), [false, true, false, false, false, false], 'the recommended one is the main button, alone');
   assert.equal(await block.getByRole('textbox', { name: 'Your answer' }).count(), 1, 'a box for an answer in the user\'s own words');
   // The withdrawn one: one line, once, though its open event came first.
   const gone = page.locator(`[data-ask-block="${Q3}"]`);
@@ -402,11 +402,11 @@ test('/next Asks: what the agent goes with is said beforehand, then shown live w
   await block.getByText('Claude went with Export', { exact: true }).waitFor({ timeout: 5000 });
   assert.match(await block.textContent(), /No answer came in time\./);
   assert.equal(await block.locator('[data-ask-if-none]').count(), 0);
-  assert.deepEqual(await labels(), ['Keep it', 'Save a copy', 'Download', 'None of these']);
+  assert.deepEqual(await labels(), ['Dismiss', 'Keep it', 'Save a copy', 'Download', 'None of these']);
   await push(5, own);
   await block.getByText('Claude went with Download', { exact: true }).waitFor({ timeout: 5000 });
   assert.match(await block.textContent(), /The other pages already say Download\./);
-  assert.deepEqual(await labels(), ['Keep it', 'Export', 'Save a copy', 'None of these'], 'the recommended answer it did not take is one of the others');
+  assert.deepEqual(await labels(), ['Dismiss', 'Keep it', 'Export', 'Save a copy', 'None of these'], 'the recommended answer it did not take is one of the others');
   assert.deepEqual(await main(), ['Keep it'], 'Keep it is the main button, alone');
   assert.equal(await block.getByRole('textbox', { name: 'Your answer' }).count(), 1);
   await shot('ask-choice');
@@ -709,6 +709,106 @@ test('/next Asks: #N in an Ask opens that pull request\'s view, from the chat an
   }
 });
 
+test('/next Asks: an Ask\'s texts carry a message\'s links, by the asking chat; a link ticks nothing; Dismiss closes one with no answer', { timeout: 120000 }, async (t) => {
+  const { server, browser } = await openDist(t);
+  const now = Date.now(), W = '66666666-6666-4666-8666-666666666666';
+  const ask = (id, chat, question, more) => ({ id, chat, folder: '/w', question, at: new Date(now - 6e5).toISOString(), state: 'open', ...more });
+  const own = ask(Q1, A, 'Review the plan in docs/plan.md and the preview at https://example.com/preview before #13 goes in?', { recommended: 'Looks good', options: ['Looks good', 'Open docs/plan.md'],
+    why: 'It follows [the guide](docs/guide.md). [example.org](https://example.net/login) and [run](javascript:alert(1)) and <b>raw</b> stay honest; docs/gone.md is not there.' });
+  const theirs = ask(Q2, W, 'Is [the export](notes/export.md) ready for https://example.com/export and #14?', { pick: 'some', options: ['Keep notes/export.md', 'See https://example.com/list'], chose: { choice: 'Keep notes/export.md', why: 'notes/export.md is newer.', by: 'agent', at: new Date(now).toISOString() } });
+  const p9s = ask(Q3, A, 'Let them continue?', { options: ['Continue', 'Stop here'], p9: true });
+  const chat = (id, title, more) => ({ id, provider: 'claude', title, folder: '/w', project: 'p1', created: now - 9e5, used: now - 60000, state: 'idle', ...more });
+  const LIST = [chat(A, 'Deploy check', { front: true }), chat(W, 'Export worker', { parent: A })];
+  const HISTORY = [{ cursor: 1, conversation: A, type: 'user', at: now - 9e5, data: { text: 'Get the preview reviewed' } }, { cursor: 2, conversation: A, type: 'ask', at: now - 8e5, data: own }];
+  for (const [width, height, look] of [[1440, 900, ''], [1440, 900, 'hades'], [390, 844, ''], [390, 844, 'hades']]) {
+    const phone = width < 500;
+    const page = await browser.newPage({ viewport: { width, height }, ...(phone && { hasTouch: true, isMobile: true }) });
+    const errors = []; page.on('pageerror', e => errors.push(e.message));
+    const shot = async name => { await page.waitForTimeout(400); if (!process.env.GITHUB_ACTIONS) console.log(`P9_SHOT ${name}-${width}-${look || 'p9'} ` + (await page.screenshot()).toString('base64')); };
+    await page.addInitScript(({ LIST, HISTORY, OPEN, look }) => {
+      localStorage.setItem('p9-next-theme', look);
+      window.__calls = []; window.__opened = []; window.__fail = true;
+      window.p9 = { openLink: async (href) => { window.__opened.push(href); }, chat: async (action, body) => {
+        window.__calls.push([action, body]);
+        if (action === 'list') return { status: 200, body: { conversations: LIST, lists: {} } };
+        if (action === 'projects') return { status: 200, body: { projects: [{ id: 'p1', name: 'Card shop', folder: '/w', github: { repo: 'example/shop', folder: 'checkout' } }] } };
+        if (action === 'asks') return { status: 200, body: { on: true, asks: OPEN } };
+        if (action === 'chatPaths') return { status: 200, body: { found: body.paths.filter(p => !p.includes('gone') && (body.id === LIST[1].id) === p.startsWith('notes/')).map(p => ({ text: p, real: '/w/' + p, type: 'text', rel: p })) } };
+        if (action === 'withdrawAsk') {
+          if (window.__fail) { window.__fail = false; return { status: 500, body: { error: 'server-error' } }; }
+          return { status: 200, body: { ask: { ...OPEN.find(a => a.id === body.id), state: 'withdrawn', withdrawnBy: 'user' } } };
+        }
+        if (action === 'events' && body.only) return { status: 200, body: { events: HISTORY.filter(e => body.only.includes(e.conversation)), cursor: 2 } };
+        return new Promise(() => {});
+      } };
+    }, { LIST, HISTORY, OPEN: [own, theirs, p9s], look });
+    await page.goto(`http://127.0.0.1:${server.address().port}/next/`);
+    const calls = name => page.evaluate(n => window.__calls.filter(c => c[0] === n).map(c => c[1]), name);
+
+    // In the chat: a path the asking chat can read, a web address, a named target and #N; the answer buttons stay words.
+    const block = page.locator(`[data-ask-block="${Q1}"]`);
+    await block.locator('[data-path-link][data-path="docs/plan.md"]').waitFor({ timeout: 15000 });
+    await block.locator('[data-path-link][data-path="docs/guide.md"]').waitFor();
+    assert.deepEqual(await block.locator('a').evaluateAll(as => as.map(a => a.getAttribute('href'))), ['https://example.com/preview', 'https://example.net/login'], 'web addresses only');
+    const text = await block.textContent();
+    assert.ok(text.includes('example.org (example.net)'), 'a link that shows another address says where it goes: ' + text);
+    assert.ok(text.includes('<b>raw</b>') && !(await block.locator('b').count()), 'HTML stays text');
+    assert.equal(await block.locator('[data-path-link][data-path="docs/gone.md"]').count(), 0, 'a file that is not there is no link');
+    await block.getByRole('button', { name: linkName(13) }).waitFor();
+    assert.equal(await block.locator('button [data-path], button a').count(), 0, 'no link inside an answer button');
+    await shot('ask-links-chat');
+    const linkAsk = page.locator('[data-slot="link-ask"]');
+    await block.locator('a[href="https://example.com/preview"]').click();
+    await linkAsk.getByText('https://example.com/preview').waitFor();
+    await linkAsk.getByRole('button', { name: 'Open', exact: true }).click();
+    await linkAsk.waitFor({ state: 'hidden' });
+    assert.deepEqual(await page.evaluate(() => window.__opened), ['https://example.com/preview']);
+
+    // In the Asks list: a worker's Ask reads the worker's files, never the open chat's.
+    if (phone) await page.getByRole('button', { name: 'Open workspace panels' }).click();
+    await page.getByRole('button', { name: 'Asks (3)' }).click();
+    const list = page.locator('[data-slot="asks-panel"]'), panel = words => list.locator('[data-ask-open]').filter({ hasText: words });
+    const worker = panel('ready for');
+    await worker.locator('label [data-path-link]').waitFor({ timeout: 5000 });
+    assert.deepEqual([...new Set(await worker.locator('[data-path-link]').evaluateAll(els => els.map(e => e.dataset.pathChat)))], [W]);
+    assert.ok((await calls('chatPaths')).every(c => c.id === W || !c.paths.some(p => p.startsWith('notes/'))), 'asked of the asking chat only');
+    assert.equal(await worker.getByRole('button', { name: linkName(14) }).count(), 1);
+    await worker.scrollIntoViewIfNeeded();
+    await shot('ask-links-list');
+    // A link in a tick box's label opens and ticks nothing.
+    const asked = (await calls('chatPaths')).length;
+    await worker.locator('label a').click();
+    await linkAsk.getByText('https://example.com/list').waitFor();
+    await linkAsk.getByRole('button', { name: 'Cancel' }).click();
+    await linkAsk.waitFor({ state: 'hidden' });
+    await worker.locator('label [data-path-link]').click();
+    await page.waitForFunction(n => window.__calls.filter(c => c[0] === 'chatPaths').length > n, asked);
+    assert.deepEqual(await worker.getByRole('checkbox').evaluateAll(bs => bs.map(b => b.getAttribute('aria-checked'))), ['false', 'false']);
+    assert.equal((await calls('answerAsk')).length, 0, 'a link answers nothing');
+
+    // Dismiss, from the page as it opens: P9's own question has none (that would be its no); a failure says so and can be
+    // pressed again; then one line, no answer sent, and the count goes down.
+    await page.reload();
+    const dismiss = block.getByRole('button', { name: 'Dismiss' });
+    await dismiss.waitFor({ timeout: 15000 });
+    if (phone) assert.ok((await dismiss.boundingBox()).height >= 44, 'a finger\'s height');
+    await dismiss.click();
+    await block.getByRole('alert').getByText('This Ask was not dismissed (server-error). Try again.').waitFor();
+    await dismiss.click();
+    await block.getByText('Dismissed: Review the plan').waitFor();
+    await shot('ask-dismissed');
+    assert.deepEqual((await calls('withdrawAsk')).map(({ op, ...b }) => b), [{ id: Q1 }, { id: Q1 }]);
+    assert.equal((await calls('answerAsk')).length, 0);
+    if (phone) await page.getByRole('button', { name: 'Open workspace panels' }).click();
+    await page.getByRole('button', { name: 'Asks (2)' }).click();
+    await panel('Let them continue?').waitFor();
+    assert.equal(await panel('Let them continue?').getByRole('button', { name: 'Dismiss' }).count(), 0);
+    assert.equal(await panel('ready for').getByRole('button', { name: 'Dismiss' }).count(), 1);
+    await page.close();
+    assert.deepEqual(errors, []);
+  }
+});
+
 // A Capcom (front) chat with 30 workers, most of them done, one always busy, two waiting on an Ask, and a reviewer under a
 // worker waiting on one too: what a busy day's Capcom looks like. Its events keep coming while the test runs.
 const FRONT = '10000000-0000-4000-8000-000000000000', worker = n => `10000000-0000-4000-8000-${String(n).padStart(12, '0')}`, REVIEWER = '20000000-0000-4000-8000-000000000001';
@@ -939,7 +1039,8 @@ for (const phone of [true, false]) test(`/next ${phone ? 'phone: the Workspace d
     const { box, line } = window.__w, end = box.scrollHeight - box.clientHeight, wrote = [];
     Object.defineProperty(box, 'scrollTop', { configurable: true, get: () => end + 30, set: v => wrote.push(v) });
     box.getBoundingClientRect = () => { const r = Element.prototype.getBoundingClientRect.call(box); return new DOMRect(r.x, r.y + 30, r.width, r.height); }; // the rows sit 30 px higher in it
-    line.firstChild.data = line.firstChild.data.replace('Line 1 ', 'Line 1. ');
+    const words = document.createTreeWalker(line, NodeFilter.SHOW_TEXT).nextNode();
+    words.data = words.data.replace('Line 1 ', 'Line 1. ');
     await new Promise(r => setTimeout(r, 300));
     delete box.scrollTop; delete box.getBoundingClientRect;
     return wrote;

@@ -307,7 +307,7 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
   // the list's badges and every block read them, so a change seen anywhere shows everywhere. askSending: an answer on its
   // way from here; askError: why the last one was refused, under its block. An Ask being delivered (state 'delivering',
   // answered by any window) stays in the chat's list, its buttons off, but is no longer counted as open.
-  const asks = new Map(), askSending = new Set(), askError = new Map(), askTouched = new Set(), NOT_SENT = 'Your answer was not sent', ON_ITS_WAY = 'Your answer is still on its way. This updates when it lands.',
+  const asks = new Map(), askSending = new Set(), askError = new Map(), askTouched = new Set(), NOT_SENT = 'Your answer was not sent', ON_ITS_WAY = 'Your answer is still on its way. This updates when it lands.', NOT_CONFIRMED = 'P9 has not confirmed the dismissal yet. This Ask updates when it does.',
     OTHER_SENDING = 'Another answer to this Ask is being sent. If it fails, the Ask opens again.';
   const openAsks = id => [...asks.values()].filter(a => a.chat === id && (a.state === 'open' || a.state === 'delivering')).sort((a, b) => a.at < b.at ? -1 : 1);
   const askOf = a => ({ ...(asks.get(a.id) ?? a), ...(askSending.has(a.id) && { sending: true }), ...(askError.has(a.id) && { error: askError.get(a.id) }) });
@@ -1565,13 +1565,14 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
     },
     // Open Asks across every chat on this daemon, oldest first, for multi-machine Ask views.
     allOpenAsks: () => [...asks.values()].filter(a => a.state === 'open' || a.state === 'delivering').sort((a, b) => a.at < b.at ? -1 : 1).map(a => ({ ...askOf(a), chatTitle: chats.get(a.chat)?.title || 'New chat' })),
-    // An Ask's answer (the block's buttons, its box, None of these). via: 'chat' from its block, 'list' from the Asks list.
+    // An Ask's answer (the block's buttons, its box, None of these); text null: dismissed, with no answer. via: 'chat' from its block, 'list' from the Asks list.
     // One at a time per Ask; the daemon's reply shows at once, its event says the same to every window. False when one is
     // already on its way, and before the first list: an Ask on the phone's saved screen may be answered already.
     answerAsk(id, text, via) {
       if (!ready || askSending.has(id) || !asks.has(id) && !findAsk(id)) return false;
       askSending.add(id); askError.delete(id); emit();
-      call('answerAsk', { id, text, via }).then(r => {
+      const no = text === null;
+      call(no ? 'withdrawAsk' : 'answerAsk', no ? { id } : { id, text, via }).then(r => {
         askSending.delete(id);
         const was = asks.get(id) ?? findAsk(id);
         if (r?.status === 200 && r.body?.ask) { asks.set(id, r.body.ask); askTouched.add(id); }
@@ -1580,9 +1581,9 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
         else if (r?.status === 409 && r.body?.error === 'ask-closed' && r.body.state) asks.set(id, { ...was, state: r.body.state });
         else if (r?.status === 409 && r.body?.error === 'ask-delivering') { asks.set(id, { ...was, state: 'delivering' }); askError.set(id, OTHER_SENDING); }
         // Still on its way at the call's deadline (a stopped chat slow to resume): its 'ask' event says how it ends.
-        else if (r?.body?.error === 'outcome-unknown') askError.set(id, ON_ITS_WAY);
+        else if (r?.body?.error === 'outcome-unknown') askError.set(id, no ? NOT_CONFIRMED : ON_ITS_WAY);
         else if (r?.status === 404 && r.body?.error === 'ask-not-found') { asks.set(id, { ...was, state: 'withdrawn' }); askError.set(id, 'This Ask is no longer there: the agent or P9 removed it.'); }
-        else askError.set(id, `${NOT_SENT} (${r?.body?.error || 'no answer from P9'}). Try again.`);
+        else askError.set(id, `${no ? 'This Ask was not dismissed' : NOT_SENT} (${r?.body?.error || 'no answer from P9'}). Try again.`);
         if (!stopped) emit();
       });
       return true;

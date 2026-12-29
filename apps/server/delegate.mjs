@@ -1391,11 +1391,14 @@ export function createDelegate({ chat, allowed, tier = () => 1, usage, macros = 
   }
   const NO_SCHEDULES = { error: 'schedules-unavailable' };
   // Asks (asks.mjs): no database, none, as for schedules.
+  // At its usage limit: a turn now would fail on it, and end the wait for the reset (limitResume is made below).
+  const atLimit = (id) => { const limit = limitResume?.view(id); return Boolean(limit && (limit.waiting || limit.resetsAt > Date.now())); };
   // A front chat worker's Ask and the user's answer to it are events for the front chat's back lane (the answer itself goes to the worker).
   const frontOf = (id) => { const at = chat.info(id)?.parent; return at && chat.front?.(at) && !shelved(at) ? at : null; };
-  const userAsks = chat.db ? createAsks({ chat, asleep, leads: (caller, id) => below(chat.family(), caller).includes(id), acts: { loop: pairAnswer, wake: wakeAnswer }, wake: (id) => (onHold(id) ? { error: 'paused' } : mayStart(id)), told: (kind, r) => { const front = frontOf(r.chat); if (!front) return;
+  const userAsks = chat.db ? createAsks({ chat, asleep, leads: (caller, id) => below(chat.family(), caller).includes(id), acts: { loop: pairAnswer, wake: wakeAnswer }, wake: (id) => (onHold(id) ? { error: 'paused' } : atLimit(id) ? { error: 'usage-limit' } : mayStart(id)), told: (kind, r) => { const front = frontOf(r.chat); if (!front) return;
     chat.planBar(front);
-    if (kind === 'answered') notify(front, 'answered', `[p9] The user answered ${chat.info(r.chat)?.title ?? r.chat}'s Ask "${r.question.slice(0, 200)}": ${String(r.answer ?? '').slice(0, 600)}`, r.chat + ':answered:' + r.id); } }) : null, NO_ASKS = { error: 'asks-unavailable' };
+    if (kind === 'answered') notify(front, 'answered', `[p9] The user answered ${chat.info(r.chat)?.title ?? r.chat}'s Ask "${r.question.slice(0, 200)}": ${String(r.answer ?? '').slice(0, 600)}`, r.chat + ':answered:' + r.id);
+    if (kind === 'dismissed') notify(front, 'dismissed', `[p9] The user dismissed ${chat.info(r.chat)?.title ?? r.chat}'s Ask "${r.question.slice(0, 200)}" without answering it: neither a yes nor a no. The worker is told; do nothing that needed a yes.`, r.chat + ':answered:' + r.id); } }) : null, NO_ASKS = { error: 'asks-unavailable' };
   const limitResume = chat.db && usage ? createLimitResume({ chat, usage, gate: (id) => {
     const shut = asleep(id);
     if (shut) return shut.again ? { hold: shut.error } : { drop: 'closed' };
@@ -2390,9 +2393,8 @@ export function createDelegate({ chat, allowed, tier = () => 1, usage, macros = 
   function wake(parent, id, line) { authority.exit(() => woke(parent, id, line)); }
   function woke(parent, id, line) {
     if (chat.front(parent.id)) return void lane(parent.id, / failed; /.test(line) ? 'failed' : 'stopped', line, id);
-    // A parent at its own usage limit reads the line when it goes on: a turn now would fail on the limit and end its wait.
-    const own = limitResume?.view(parent.id);
-    if (own && (own.waiting || own.resetsAt > Date.now())) return void chat.note(parent.id, line, 'p9').catch(() => {});
+    // A parent at its own usage limit reads the line when it goes on.
+    if (atLimit(parent.id)) return void chat.note(parent.id, line, 'p9').catch(() => {});
     const replacing = waitingNote.has(id) ? { replaces: waitingNote.get(id) } : {};
     chat.prompt(parent.id, { text: line, ...(parent.state === 'turn' && { when: 'steer' }), ...replacing }, undefined, 'p9')
       .then((sent) => (sent.status === 409 ? chat.prompt(parent.id, { text: line, when: 'queue', ...replacing }, undefined, 'p9') : sent))
@@ -2404,7 +2406,7 @@ export function createDelegate({ chat, allowed, tier = () => 1, usage, macros = 
   // lane is made on the first event, on the front chat's provider and folder (ponytail: not its Claude profile). Each event sets
   // the worker's ledger line first, so a lane that fails still leaves it right. A lane turn's end is a row on the front chat.
   const up = (id) => chat.front(id) || ['running', 'turn'].includes(chat.info(id)?.state); // a parent that takes events now
-  const STATUS = { ended: 'ended its turn', failed: 'failed', stopped: 'stopped', approval: 'waiting on an approval', question: 'waiting on a question', compacting: 'compacting', ready: 'ready', asked: 'asked a question', answered: 'got the user\'s answer', merged: 'its PR was merged', goal: 'its goal check keeps failing' };
+  const STATUS = { ended: 'ended its turn', failed: 'failed', stopped: 'stopped', approval: 'waiting on an approval', question: 'waiting on a question', compacting: 'compacting', ready: 'ready', asked: 'asked a question', answered: 'got the user\'s answer', dismissed: 'its Ask was dismissed', merged: 'its PR was merged', goal: 'its goal check keeps failing' };
   // lane -> the event lines sent since its last row (a queued line joins the batch: settled fires once it is drained); front -> its lane being made
   const laneIn = new Map(), making = new Map(), laneTurn = oneByOne();
   // An event no lane could take (one could not be made, or its turn was refused) is a note on the front chat, never lost.

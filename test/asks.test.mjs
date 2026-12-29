@@ -48,7 +48,7 @@ test('ask_user: off refuses, on returns at once; withdraw only by the asker; an 
   const dismissed = await a.tool('ask_user', { question: 'Dismiss me', ifNoAnswer: 'wait' });
   const gone = await call(instance, `/asks/${dismissed.askId}/withdraw`, 'POST', {});
   assert.equal(gone.body.ask.withdrawnBy, 'user');
-  await until(instance, (e) => e.conversation === a.conversation && ['user', 'note'].includes(e.type) && e.data?.text?.includes('dismissed your Ask without answering it: Dismiss me'));
+  await said(instance, a.conversation, 'dismissed your Ask without answering it: Dismiss me');
   assert.deepEqual((await call(instance, '/asks')).body.asks, [], 'answered and withdrawn are not open');
   assert.equal((await call(instance, '/asks?state=all')).body.asks.length, 3);
 });
@@ -414,6 +414,39 @@ test('asks store: P9\'s timer message steers a running turn and never waits in a
   assert.deepEqual([w.sent.length, w.one(id).state, w.one(id).chose], [quiet, 'open', undefined]);
 });
 
+const dismissal = (q) => `[p9] The user dismissed your Ask without answering it: ${q}\n\nThat is not an answer: not a yes and not a no, and none will come. Do nothing that needed a yes; go on with the rest.`;
+test('asks store: a dismissed Ask is no answer: its timer never fires, a permissions list stays as it was, and its agent is told once, in no turn when it already went on or P9 may start none', async (t) => {
+  const remarks = [], w = choosing({ remark: async (id, text) => { remarks.push(text); return { status: 202 }; } });
+  t.after(() => w.asks.stop());
+  const settled = () => new Promise((r) => setTimeout(r, 20));
+  const make = (question) => w.asks.ask('c1', { question, recommended: 'Yes', ifNoAnswer: { minutes: 10 } }).askId;
+  const dismiss = async (id) => { w.sent.length = remarks.length = 0; const out = w.asks.withdraw(id, 'user'); await settled(); return { ...out, sent: w.sent.map(({ by, text }) => [by, text]), remarks: [...remarks] }; };
+  const waits = make('Merge it?'), out = await dismiss(waits);
+  assert.equal(out.ask.answer, undefined, 'dismissing stores no answer');
+  assert.deepEqual([out.sent, out.remarks], [[['p9', dismissal('Merge it?')]], []], 'an agent that may have stopped to wait is told in a turn from P9');
+  assert.equal(w.asks.withdraw(waits, 'user').error, 'ask-closed', 'a second press');
+  assert.equal((await w.asks.answer(waits, { text: 'Yes', via: 'list' })).error, 'ask-closed');
+  // Told with no turn: one that went on with its choice, and each hold the timer keeps too.
+  const quiet = async (why, set, before = () => {}) => { const id = make(why); before(id); const was = { at: w.at, asleep: w.asleep, wake: w.wake, fail: w.fail }; set(); const got = await dismiss(id); Object.assign(w, was); return got; };
+  for (const [why, set, before] of [['went on', () => {}, (id) => w.asks.chose('c1', { askId: id, choice: 'Yes' })],
+    ['an approval is open', () => { w.at = { ...w.at, asks: [{}] }; }], ['its sprint closed', () => { w.asleep = { error: 'sprint-closed' }; }],
+    ['agent lock, paused sprint, usage limit, worker limit', () => { w.wake = { error: 'agent-lock-on' }; }], ['archived', () => { w.at = { ...w.at, archived: true }; }]]) {
+    const got = await quiet(why, set, before);
+    assert.deepEqual([got.sent, got.remarks], [[], [dismissal(why)]], why);
+  }
+  const refused = await quiet('refused', () => { w.fail = { status: 409, error: 'folder-unavailable' }; });
+  assert.deepEqual([refused.sent.length, refused.remarks], [1, [dismissal('refused')]], 'a refused message is kept for the next one');
+
+  const list = (options) => w.asks.ask('c1', { question: 'Which?', options, ifNoAnswer: 'wait' }, 'p1').askId;
+  await w.asks.answer(list(['Push', 'Install']), { text: 'Push', via: 'list' });
+  w.asks.withdraw(list(['Push', 'Install']), 'user');
+  assert.deepEqual(w.asks.perms('p1'), ['Push'], 'nothing allowed, nothing taken away');
+
+  await settled(); w.sent.length = 0; w.clock += 60 * 60_000; w.restart();
+  await new Promise((r) => setTimeout(r, 50));
+  assert.deepEqual(w.sent, [], 'no timer goes on with a choice for a dismissed Ask');
+});
+
 test('asks store: a timer armed by a phone\'s request still runs once that phone is signed out', async (t) => {
   const got = [], w = choosing({ prompt: async (id, body) => { stillAuthorized(); got.push(body.text); return { status: 202 }; } }); t.after(() => w.asks.stop());
   const id = w.asks.ask('c1', { question: 'Q', recommended: 'Blue', ifNoAnswer: { minutes: 1 } }).askId;
@@ -584,6 +617,102 @@ test('an Ask\'s timer waits for the turn to end where the agent takes no steerin
   assert.ok(!(await events(instance, a.conversation)).some((e) => e.type === 'held' && e.data.text?.includes('No answer yet')), 'kept for the turn\'s end');
   assert.equal((await call(instance, `/asks/${askId}/answer`, 'POST', { text: 'Large', via: 'list' })).status, 200);
   assert.equal(await told(a.conversation, 'Which size?'), 0);
+});
+
+// A dismissal in the real daemon: how(chat, question) is every event that told the agent, [type, steered into a turn].
+async function dismissing(t, env, mode) {
+  const x = await timing(t, env, mode);
+  const how = async (chat, question) => (await events(x.instance, chat)).filter((e) => ['user', 'note', 'held'].includes(e.type) && e.data.text?.includes(dismissal(question))).map((e) => [e.type, Boolean(e.data.steered)]);
+  const dismiss = async (askId) => assert.equal((await call(x.instance, `/asks/${askId}/withdraw`, 'POST', {})).status, 200);
+  const state = async (chat) => (await rows(x.instance)).find((c) => c.id === chat).state;
+  const idle = async (chat) => { for (let i = 0; i < 200 && await state(chat) === 'turn'; i++) await new Promise((r) => setTimeout(r, 50)); assert.notEqual(await state(chat), 'turn'); };
+  const still = () => new Promise((r) => setTimeout(r, 1500)); // long enough for a turn that should not start
+  const wait = async (who, question) => (await who.tool('ask_user', { question, ifNoAnswer: 'wait' })).askId;
+  return { ...x, how, dismiss, state, idle, still, wait };
+}
+
+test('a dismissed Ask starts the turn of an agent that stopped to wait, joins a running one, and starts none in a chat the user stopped; told once each time', { timeout: 120000 }, async (t) => {
+  const { instance, a, how, dismiss, idle, still, wait } = await dismissing(t);
+  const first = await wait(a, 'Which colour?');
+  await idle(a.conversation);
+  await dismiss(first);
+  await said(instance, a.conversation, 'echo:' + dismissal('Which colour?'));
+  await idle(a.conversation);
+  assert.deepEqual(await how(a.conversation, 'Which colour?'), [['user', false]]);
+
+  const at = (await call(instance, '/chat/events?after=0&wait=0')).body.cursor;
+  await call(instance, `/chat/${a.conversation}/prompt`, 'POST', { text: 'slow' });
+  await until(instance, (e) => e.conversation === a.conversation && e.data?.content?.text === 'working', at);
+  await dismiss(await wait(a, 'Which font?'));
+  await until(instance, (e) => e.conversation === a.conversation && e.type === 'user' && e.data.steered && e.data.text.includes('Which font?'), at);
+  const later = await wait(a, 'Which size?');
+  assert.equal((await call(instance, `/chat/${a.conversation}/cancel`, 'POST', {})).status, 200);
+  await until(instance, (e) => e.conversation === a.conversation && e.type === 'turn-end' && e.data.stopReason === 'cancelled', at);
+  await dismiss(later);
+  await until(instance, (e) => e.conversation === a.conversation && e.type === 'note' && e.data.text.includes('Which size?'), at);
+  await still();
+  assert.deepEqual([await how(a.conversation, 'Which font?'), await how(a.conversation, 'Which size?')], [[['user', true]], [['note', false]]]);
+  await call(instance, `/chat/${a.conversation}/prompt`, 'POST', { text: 'go on' });
+  await said(instance, a.conversation, 'go on');
+});
+
+test('a dismissed Ask declines no open approval, and starts no worker in a paused sprint', { timeout: 120000 }, async (t) => {
+  const { instance, a, how, dismiss, idle, still, wait } = await dismissing(t, {}, 'Auto');
+  const { chat } = await a.tool('open_chat', { text: 'mcp', key: 'w' }), w = await connect(t, instance, chat);
+  await a.done(chat);
+  const paused = await wait(w, 'Which colour?');
+  assert.deepEqual(await a.tool('pause_sprint'), { paused: true });
+  await dismiss(paused);
+  await still();
+  assert.deepEqual(await how(chat, 'Which colour?'), [['note', false]]);
+  const b = await agent(t, instance);
+  await idle(b.conversation);
+  const asked = await wait(b, 'Which font?');
+  await call(instance, `/chat/${b.conversation}/prompt`, 'POST', { text: 'permission' });
+  const { hit } = await until(instance, (e) => e.conversation === b.conversation && e.type === 'approval');
+  await dismiss(asked);
+  await still();
+  assert.equal((await how(b.conversation, 'Which font?')).length, 1);
+  assert.ok(!(await events(instance, b.conversation)).some((e) => e.type === 'answered'), 'the approval was declined');
+  assert.equal((await call(instance, `/chat/${b.conversation}/answer`, 'POST', { request: hit.data.request, answer: { optionId: 'allow' } })).status, 200);
+});
+
+test('at its usage limit a chat gets no turn from a dismissed Ask or a timer, and still waits for the reset', { timeout: 120000 }, async (t) => {
+  const { instance, a, how, dismiss, idle, still, wait, later, told } = await dismissing(t);
+  await call(instance, '/limit-resume', 'POST', { on: true });
+  const asked = await wait(a, 'Which colour?'), { askId } = await a.tool('ask_user', { question: 'Which font?', recommended: 'Mono', ifNoAnswer: {} });
+  await idle(a.conversation);
+  await call(instance, `/chat/${a.conversation}/prompt`, 'POST', { text: 'limit-error Your usage limit is reached, try again in 2 hours.' });
+  await until(instance, (e) => e.conversation === a.conversation && e.type === 'limited');
+  await idle(a.conversation);
+  const limit = async () => (await call(instance, `/chat/${a.conversation}/limit`)).body.limit, before = await limit();
+  assert.equal(before.waiting, true);
+  await dismiss(asked);
+  await later(askId);
+  await still();
+  assert.deepEqual([await how(a.conversation, 'Which colour?'), await told(a.conversation, 'Which font?'), await limit()], [[['note', false]], 0, before]);
+});
+
+test('asks store: a dismissal pressed on a phone reaches the agent once that phone is signed out', async (t) => {
+  const got = [], w = choosing({ prompt: async (id, body) => { await pause(10); stillAuthorized(); got.push(body.text); return { status: 202 }; }, remark: async () => { got.push('remark'); } }); t.after(() => w.asks.stop());
+  const id = w.asks.ask('c1', { question: 'Q', ifNoAnswer: 'wait' }).askId;
+  let signedIn = true;
+  authority.run(() => signedIn, () => w.asks.withdraw(id, 'user'));
+  signedIn = false;
+  await pause(50);
+  assert.deepEqual(got, [dismissal('Q')]);
+});
+
+test('a dismissed Ask reaches an agent that takes no steering in a turn of its own, once the running one ends', { timeout: 120000 }, async (t) => {
+  const { instance, how, dismiss, wait } = await dismissing(t);
+  fs.writeFileSync(path.join(instance.workspace, 'no-steering'), ''); // read as its agent starts
+  const a = await agent(t, instance);
+  const at = (await call(instance, '/chat/events?after=0&wait=0')).body.cursor;
+  await call(instance, `/chat/${a.conversation}/prompt`, 'POST', { text: 'slow 1\n' + 'x'.repeat(50) });
+  await until(instance, (e) => e.conversation === a.conversation && /^x+$/.test(e.data?.content?.text ?? ''), at);
+  await dismiss(await wait(a, 'Which size?'));
+  await said(instance, a.conversation, 'echo:' + dismissal('Which size?'));
+  assert.deepEqual((await how(a.conversation, 'Which size?')).filter(([type]) => type !== 'held'), [['user', false]]);
 });
 
 test('asks store: an Ask to merge a pull request closes once it is merged, starting no turn; one that only names it, or merges another, stays open', async () => {
