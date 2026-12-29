@@ -467,9 +467,10 @@ test('/next Asks: the keep-warm switch under the Asks switch, greyed when Asks a
   const errors = []; page.on('pageerror', e => errors.push(e.message)); page.on('console', m => m.type() === 'error' && errors.push('console: ' + m.text()));
   const shot = async name => { if (process.env.GITHUB_ACTIONS) return; for (const look of ['light', 'dark']) { await page.evaluate(d => document.documentElement.classList.toggle('dark', d), look === 'dark'); await page.waitForTimeout(300); console.log(`P9_SHOT ${name}-${look} ` + (await page.screenshot({ animations: 'disabled' })).toString('base64')); } };
   const now = Date.now(), at = ms => now - ms * 60000;
-  const IDLE = '99999999-9999-4999-8999-999999999999';
+  const IDLE = '99999999-9999-4999-8999-999999999999', BUSY = 'bbbbbbbb-9999-4999-8999-999999999999';
   const LIST = [{ id: A, provider: 'claude', title: 'Deploy check', folder: '/w', project: 'p1', created: at(200), used: at(130), state: 'idle' },
-    { id: IDLE, provider: 'claude', title: 'Tidy the docs', folder: '/w', project: 'p1', created: at(400), used: at(260), state: 'idle' }];
+    { id: IDLE, provider: 'claude', title: 'Tidy the docs', folder: '/w', project: 'p1', created: at(400), used: at(260), state: 'idle' },
+    { id: BUSY, provider: 'claude', title: 'Sort the photos', folder: '/w', project: 'p1', created: at(410), used: at(270), state: 'idle' }];
   const q = { id: Q1, chat: A, folder: '/w', question: 'Ship tonight?', options: ['Yes', 'No'], at: new Date(at(130)).toISOString(), state: 'open' };
   const HISTORY = [{ cursor: 1, conversation: A, type: 'user', at: at(131), data: { text: 'Plan the migration' } },
     { cursor: 2, conversation: A, type: 'ask', at: at(130), data: q },
@@ -481,7 +482,10 @@ test('/next Asks: the keep-warm switch under the Asks switch, greyed when Asks a
     { cursor: 8, conversation: IDLE, type: 'update', at: at(261), data: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'Done: the docs are tidy.' }, messageId: 'm2' } },
     { cursor: 9, conversation: IDLE, type: 'turn-end', at: at(260), data: { stopReason: 'end_turn' } },
     ...[1, 2, 3].map(n => ({ cursor: 9 + n, conversation: IDLE, type: 'warm', at: at(260 - 53 * n), data: { n, idle: true } })),
-    { cursor: 13, conversation: IDLE, type: 'idle-compact', at: at(48), data: { from: 412345, to: 12400 } }];
+    { cursor: 13, conversation: IDLE, type: 'idle-compact', at: at(48), data: { from: 412345, to: 12400 } },
+    { cursor: 14, conversation: BUSY, type: 'user', at: at(54), data: { text: 'Sort the photos' } },
+    { cursor: 15, conversation: BUSY, type: 'turn-end', at: at(53), data: { stopReason: 'end_turn' } },
+    { cursor: 16, conversation: BUSY, type: 'held', at: at(0), data: { id: 'h1', text: 'Then name the albums', when: 'queue', compacting: true } }];
   await page.addInitScript(({ LIST, HISTORY, q }) => {
     window.__asks = { on: true }; window.__compact = false;
     window.p9 = { chat: async (action, body) => {
@@ -490,7 +494,7 @@ test('/next Asks: the keep-warm switch under the Asks switch, greyed when Asks a
       if (action === 'asks') return { status: 200, body: { ...window.__asks, asks: [q] } };
       if (action === 'asksSetting') { Object.assign(window.__asks, body); if (window.__asks.warm === true) delete window.__asks.warm; return { status: 200, body: body }; }
       if (action === 'idleCompact') { if (body?.on !== undefined) window.__compact = body.on; return { status: 200, body: { on: window.__compact } }; }
-      if (action === 'events' && body.only) return { status: 200, body: { events: HISTORY.filter(e => body.only.includes(e.conversation)), cursor: 13 } };
+      if (action === 'events' && body.only) return { status: 200, body: { events: HISTORY.filter(e => body.only.includes(e.conversation)), cursor: 16 } };
       return new Promise(() => {});
     } };
   }, { LIST, HISTORY, q });
@@ -504,6 +508,14 @@ test('/next Asks: the keep-warm switch under the Asks switch, greyed when Asks a
   await page.getByText(/^Compacted while idle, 412k to 12k · \d/).waitFor({ timeout: 15000 });
   assert.equal(await page.getByText(/Kept warm/).count(), 0, 'one line, not two');
   await shot('idle-compact-line');
+  // A message sent while P9 is compacting the chat.
+  await page.getByText('Sort the photos').first().click();
+  await page.getByText('Waiting for the compaction to end').waitFor({ timeout: 15000 });
+  await shot('idle-compact-waiting');
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.getByText('Waiting for the compaction to end').waitFor();
+  await shot('idle-compact-waiting-phone');
+  await page.setViewportSize({ width: 1440, height: 900 });
 
   await page.getByRole('button', { name: 'Settings', exact: true }).first().click();
   const win = page.locator('[data-slot="settings-window"]');

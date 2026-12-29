@@ -2999,7 +2999,11 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
           emit(conversation.id, 'update', trim({ ...raw, size: session.window ? Math.min(raw.size, session.window) : raw.size, _meta: { ...raw._meta, 'p9/ledger': true } }));
           return;
         }
-        if (squeeze?.compacted && WARM_SAID.has(raw?.sessionUpdate)) return; // earlier calls the adapter sends again after it
+        // An earlier call the adapter sends again after it. A new one is as any the agent makes here: recorded and cancelled, below.
+        if (squeeze?.compacted && raw?.toolCallId && WARM_SAID.has(raw.sessionUpdate)) {
+          squeeze.calls ??= new Set(db.prepare(`SELECT DISTINCT json_extract(data, '$.toolCallId') AS call FROM events WHERE conversation = ? AND type = 'update' AND instr(data, '"toolCallId"') > 0`).all(conversation.id).map((e) => e.call));
+          if (squeeze.calls.has(raw.toolCallId)) return;
+        }
         // the reply to P9's keep-warm message (ping) is not part of the chat, and it may use no tool.
         if (session.warm && WARM_SAID.has(raw?.sessionUpdate)) {
           if (raw.sessionUpdate === 'tool_call') { session.warm.tool = true; session.agent.cancel({ sessionId: session.sessionId }).catch(() => {}); }
@@ -3584,7 +3588,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
       } catch (error) { db.exec('ROLLBACK'); throw error; }
     }
     if (old) unheld(id, [old], 'replaced');
-    emit(id, 'held', { id: item.id, text: body.text, ...shown(images), when: mode, ...sender(body), ...(was.length && { again: true }), ...(commands.has(body) && { command: true }), ...(old && { replaces: old.id }), ...(notes.has(body) && { info: true }), ...(!editable(body) && { fixed: true }) }); // info: a note, which has no send-now; fixed: no pencil (editable)
+    emit(id, 'held', { id: item.id, text: body.text, ...shown(images), when: mode, ...sender(body), ...(was.length && { again: true }), ...(commands.has(body) && { command: true }), ...(old && { replaces: old.id }), ...(notes.has(body) && { info: true }), ...(!editable(body) && { fixed: true }), ...(session.warm?.compact && { compacting: true }) }); // info: a note, which has no send-now; fixed: no pencil (editable)
     if (kept) crashAt('held-event');
     crashHook(body);
     if (kept) crashAt('hold-write');
@@ -3650,7 +3654,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
     if (!list || (session.turn && session.halt === session.turn) || notes.has(list.find((x) => x.id === at).body)) return refused(409, 'not-held');
     const [item] = list.splice(list.findIndex((x) => x.id === at), 1);
     nows.add(item.body); session.queued.unshift(item); markKept(id, item.id, { now: true }); // a restart sends it first (resumeLeft)
-    if (!session.turn) { if (row(id)?.state !== 'turn') drain(id, session); return { status: 200, ok: true }; } // starting: first at its end
+    if (!session.turn) { if (row(id)?.state !== 'turn' && !session.warm?.compact) drain(id, session); return { status: 200, ok: true }; } // starting, or P9 is compacting it (ping): first at its end
     try { await api.cancel(id, undefined, true, 'send-now'); } catch { nows.delete(item.body); markKept(id, item.id, { now: undefined }); return refused(502, 'cancel-failed'); }
     return { status: 200, ok: true };
   }
@@ -5729,7 +5733,8 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
       return ids; },
     // #646: a delegate call starting a worker the idle stop is stopping waits for that stop, so it takes a place like any stopped worker.
     idleDone: (id) => restarted(id) ?? (idling.has(id) ? stops.get(id)?.catch(() => {}) : undefined),
-    idleLive: () => [...live].filter(([, s]) => !s.turn && !s.stopping && !s.compacting && !s.quiet && !s.ghost && !s.tasks?.size && !s.held.length && !s.queued.length && !s.pending.size && !s.warm).map(([id]) => id),
+    // compacting: with those P9 is compacting now (ping), which only the memory guard may stop.
+    idleLive: (compacting = false) => [...live].filter(([, s]) => !s.turn && !s.stopping && !s.compacting && !s.quiet && !s.ghost && !s.tasks?.size && !s.held.length && !s.queued.length && !s.pending.size && (!s.warm || (compacting && s.warm.compact))).map(([id]) => id),
     // one small message to a live idle chat, outside the turn path, so nothing of it shows and the
     // chat stays as it was; only its tokens are counted. null: not sent. Else, once it ended, { tool, usage, error, compacted }.
     // compact: text is the agent's own compact command. compacted: it did, and the chat has its one line.

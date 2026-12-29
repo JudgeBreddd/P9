@@ -164,11 +164,12 @@ export function applyEvent(s, ev, into, on = {}) {
       if (Array.isArray(d.held)) s.held = s.held?.filter(h => !d.held.includes(h.id)); if (typeof d.macro === 'string') on.macroList?.(s, d.macroProject); break; // a macro's message recorded marks the last run
     // A message the daemon holds for this turn (composer.mjs), and its going back: taken back with its x or by a
     // cancel (loadChat puts the text back in the box), or not sent at all.
-    case 'held': if (mine(d) && !d.again) s.said = Math.max(s.said || 0, ev.at); (s.held ||= []).push({ id: d.id, text: d.text, when: d.when, at: ev.at, ...(d.info && { info: true }), ...(d.fixed && { fixed: true }), ...(d.from && { from: d.from, fromTitle: d.fromTitle }) }); break;
+    case 'held': if (mine(d) && !d.again) s.said = Math.max(s.said || 0, ev.at); (s.held ||= []).push({ id: d.id, text: d.text, when: d.when, at: ev.at, ...(d.info && { info: true }), ...(d.fixed && { fixed: true }), ...(d.compacting && { compacting: true }), ...(d.from && { from: d.from, fromTitle: d.fromTitle }) }); break;
     case 'macro': if (d?.run?.id) { mergeRun(s, d.run); if (d.run.state === 'running') on.macroList?.(s); } break; // a macro run's start and its end (the card's rows); running marks the last run
     case 'held-text': for (const h of s.held || []) if (h.id === d.id) { h.text = d.text; if (d.when) h.when = d.when; } break;
     // P9 kept an idle chat's cache warm (its hour starts again), or compacted the chat: one line, updated in place.
     case 'warm': case 'idle-compact': {
+      if (ev.type === 'idle-compact') for (const h of s.held || []) delete h.compacting; // over: what waits goes now
       if (d.off) break; // it did not work: nothing to show
       s.lastEnd = ev.at;
       const k = n => Math.round(n / 1000) + 'k';

@@ -1342,7 +1342,8 @@ sprint. A worker is an ordinary chat: you can open it, type in it and stop it.
   chats warm while they wait on you" on (the default, while Asks are on), a long chat waiting on an Ask gets a tiny message
   about once an hour, for up to 8 hours. With the user's "Compact long idle chats" on (`POST /idle-compact`, off by default) any
   Claude chat of 150,000 tokens or more gets up to three of those and then the agent's own `/compact`, or the `/compact` alone
-  when another chat started it. That shortens what the agent remembers and can't be undone; the chat's history in P9 stays whole.
+  when another chat started it, if Claude Code's own transcript shows the chat's cache lasts an hour (P9 reads the end of that
+  file). That shortens what the agent remembers and can't be undone; the chat's history in P9 stays whole.
   No tool turns either on or changes their limits. The message is marked as P9's and says it is no answer or approval. During
   either one a permission request is refused and a P9 tool does nothing, and a tool call the agent starts cancels it and ends
   both until the chat's next message; the call may have run before the cancel reached it. P9 starts no agent for this and sends

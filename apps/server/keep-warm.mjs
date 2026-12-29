@@ -6,6 +6,9 @@
 // P9 starts these with nobody there: it obeys the agent lock and every hold a turn P9 starts obeys (held, from asks.mjs),
 // never starts an agent, never answers or changes an Ask, and only the user's settings (POST /asks/setting and
 // /idle-compact, no agent tool) turn it on or off.
+import { closeSync, fstatSync, openSync, readdirSync, readSync } from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import { HOUR_CACHE } from './agents.mjs';
 
 const MINUTE = 60_000;
@@ -16,20 +19,48 @@ export const COMPACT_CONTEXT = 150_000, EARLY = 53 * MINUTE, TIMES = 3;
 export const KEEP_WARM_TEXT = "[p9] Keeping this chat's cache warm while your Ask waits. This is not an answer or approval. Reply only: ok. Use no tools.";
 export const IDLE_WARM_TEXT = "[p9] Keeping this chat's cache warm while it is idle. This is not a message from the user or an approval. Reply only: ok. Use no tools.";
 
-export function createKeepWarm({ chat, now, asksOn, held }) {
+// Whether the chat's cache lasts an hour: a plan's included usage gets that, an API key or usage past the plan 5 minutes. Read
+// from what the API answered the chat's newest request that wrote to the cache, in Claude Code's own transcript of the
+// session. Not known (no file, no such request near its end): no.
+export function hourCache(session, home = process.env.P9_TEST_HOME || os.homedir()) {
+  if (!/^[\w-]+$/.test(session ?? '')) return false;
+  const projects = path.join(home, '.claude', 'projects');
+  let folders = [];
+  try { folders = readdirSync(projects); } catch { return false; }
+  for (const folder of folders) {
+    let fd;
+    try { fd = openSync(path.join(projects, folder, session + '.jsonl'), 'r'); } catch { continue; }
+    try {
+      const size = fstatSync(fd).size, n = Math.min(size, 256 * 1024), end = Buffer.alloc(n);
+      readSync(fd, end, 0, n, size - n);
+      for (const line of end.toString('utf8').split('\n').reverse()) {
+        let wrote;
+        try { const e = JSON.parse(line); wrote = !e.isSidechain && e.message?.usage?.cache_creation; } catch { continue; }
+        if (wrote?.ephemeral_1h_input_tokens > 0) return true;
+        if (wrote?.ephemeral_5m_input_tokens > 0) return false;
+      }
+    } catch { /* unreadable: not known */ } finally { closeSync(fd); }
+    return false;
+  }
+  return false;
+}
+
+export function createKeepWarm({ chat, now, asksOn, held, hour = hourCache }) {
   const { db } = chat;
   const pref = (key) => db.prepare('SELECT value FROM prefs WHERE key = ?').get(key)?.value;
   const on = () => pref('keep-warm') !== 'off', compacts = () => pref('idle-compact') === 'on';
   // The chat's Ask still waiting: nothing chosen, not P9's own question (act), not held for the front chat (state).
   const waiting = db.prepare(`SELECT max(at) AS newest, min(due) AS due FROM asks
     WHERE state = 'open' AND chosen IS NULL AND act IS NULL AND warmOff IS NULL AND chat = ? GROUP BY chat`);
+  const sessionOf = (id) => db.prepare('SELECT session FROM conversations WHERE id = ?').get(id)?.session;
   // What is due for that chat before its cache ends: { compact, ask, after }, or null. A goal's own check could set the
-  // agent working, so it gets none.
+  // agent working, so it gets none. Compacting on counts only for a chat whose cache is known to last the hour.
   const plan = (id) => {
-    const open = waiting.get(id), ask = open && asksOn() && on() ? open : null, early = compacts();
-    if (!ask && !early) return null;
+    const open = waiting.get(id), ask = open && asksOn() && on() ? open : null;
+    if (!ask && !compacts()) return null;
     const info = chat.info(id), context = chat.contextUsed(id);
     if (!HOUR_CACHE[info?.provider] || info.profile || info.archived || info.goal || context < MIN_CONTEXT || held(id) || chat.overLimit(id)) return null;
+    const early = compacts() && hour(sessionOf(id));
     if (ask && now() - ask.newest < ASK_AGE) return { ask, due: open.due, after: early ? EARLY : SEND_AFTER };
     if (!early || context < COMPACT_CONTEXT || chat.hidden(id)) return null;
     const { warmed, over } = chat.idleSpell(id);
@@ -49,7 +80,6 @@ export function createKeepWarm({ chat, now, asksOn, held }) {
     if (!compact && compacts()) chat.idleOver(id, why);
     console.error(JSON.stringify({ event: compact ? 'P9_IDLE_COMPACT_FAILED' : 'P9_KEEP_WARM_OFF', conversation: id, why, cached, input, ...(error && { error }) }));
   }
-  const sessionOf = (id) => db.prepare('SELECT session FROM conversations WHERE id = ?').get(id)?.session;
   return {
     on, compacts,
     setCompacts(value) { db.prepare("INSERT INTO prefs (key, value) VALUES ('idle-compact', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").run(value ? 'on' : 'off'); },

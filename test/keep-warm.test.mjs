@@ -7,11 +7,13 @@ import os from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { DatabaseSync } from 'node:sqlite';
-import { createKeepWarm, IDLE_WARM_TEXT, KEEP_WARM_TEXT } from '../apps/server/keep-warm.mjs';
+import { createKeepWarm, hourCache, IDLE_WARM_TEXT, KEEP_WARM_TEXT } from '../apps/server/keep-warm.mjs';
 import { createAsks } from '../apps/server/asks.mjs';
 import { applyEvent } from '../apps/web/src/chat-events.mjs';
 import { ENV } from '../apps/server/agents.mjs';
-import { adapterEntry } from '../apps/server/chat.mjs';
+import { adapterEntry, createChat } from '../apps/server/chat.mjs';
+import { openLedger } from '../apps/server/ledger.mjs';
+import { createLifecycle } from '../apps/server/lifecycle.mjs';
 import { idleStop } from '../apps/server/idle-stop.mjs';
 import { start, call, pause, events, rows, agent, until } from './delegate-helpers.mjs';
 import { daemon, restart, root, ledgerPath } from './helpers.mjs';
@@ -20,14 +22,14 @@ const MIN = 60_000;
 function fake(t) {
   const db = new DatabaseSync(':memory:'); t.after(() => db.close());
   db.exec('CREATE TABLE prefs (key TEXT PRIMARY KEY, value TEXT); CREATE TABLE conversations (id TEXT, session TEXT); CREATE TABLE asks (id TEXT, chat TEXT, at INTEGER, state TEXT, chosen TEXT, act TEXT, due INTEGER, warmOff TEXT)');
-  const s = { now: 1_000_000_000, asked: 0, info: { provider: 'claude' }, context: 120_000, live: true, over: false, held: false, asksOn: true, subagent: false, sent: [], lines: 0, warmed: 0, spellOver: false, job: false, hidden: false,
+  const s = { now: 1_000_000_000, asked: 0, info: { provider: 'claude' }, context: 120_000, live: true, over: false, held: false, asksOn: true, subagent: false, sent: [], lines: 0, warmed: 0, spellOver: false, job: false, hidden: false, hour: true,
     reply: { usage: { inputTokens: 100, cachedReadTokens: 119_000, cachedWriteTokens: 0 } } };
   s.asked = s.now;
   const chat = { db, info: () => s.info, contextUsed: () => s.context, overLimit: () => s.over, lastRequest: () => s.last, idleLive: () => (s.live ? ['c'] : []),
     ping: (id, text, compact) => { if (!s.live) return null; s.sent.push(text); s.last = s.now; if (compact) s.spellOver = true; return Promise.resolve(compact ? s.compacting : s.reply); }, warmed: () => { s.lines += 1; s.warmed += 1; },
     hidden: () => s.hidden, idleSpell: () => ({ warmed: s.warmed, over: s.spellOver }), idleOver: () => { s.spellOver = true; } };
   s.last = s.now;
-  s.warm = createKeepWarm({ chat, now: () => s.now, asksOn: () => s.asksOn, held: () => s.held });
+  s.warm = createKeepWarm({ chat, now: () => s.now, asksOn: () => s.asksOn, held: () => s.held, hour: () => s.hour });
   s.ask = (more = {}) => { const a = { id: 'a', chat: 'c', at: s.asked, state: 'open', chosen: null, act: null, due: null, ...more };
     db.prepare('DELETE FROM asks').run(); db.prepare('INSERT INTO asks VALUES (?, ?, ?, ?, ?, ?, ?, NULL)').run(a.id, a.chat, a.at, a.state, a.chosen, a.act, a.due); };
   s.after = async (minutes) => { s.now += minutes * MIN; await s.warm.tick(() => s.subagent, () => s.job); return s.sent.length; };
@@ -120,6 +122,23 @@ test('compacting on: a chat waiting on an Ask is kept warm for 8 hours, then com
   const short = idle(t, (s) => { s.context = 149_999; s.ask(); });
   for (let i = 0; i < 12; i += 1) await short.after(53);
   assert.deepEqual(short.sent, Array(9).fill(KEEP_WARM_TEXT), 'under 150,000: kept warm for its Ask, never compacted');
+  const five = idle(t, (s) => { s.hour = false; s.ask(); });
+  assert.equal(await five.after(53), 0);
+  assert.equal(await five.after(2), 1, 'no hour cache known: its Ask is treated as with the setting off');
+});
+
+// The transcript Claude Code keeps of a session, each line a request: what it wrote to the 1-hour and the 5-minute cache.
+const transcript = (home, session, writes) => {
+  const dir = path.join(home, '.claude', 'projects', '-w');
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(path.join(dir, session + '.jsonl'), writes.map(([hour, five, more]) => JSON.stringify({ type: 'assistant', ...more, message: { usage: { cache_creation: { ephemeral_1h_input_tokens: hour, ephemeral_5m_input_tokens: five } } } })).join('\n') + '\n');
+};
+test('whether a chat has the 1-hour cache: its newest request that wrote to the cache says; not known is no', (t) => {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'p9-hour-')); t.after(() => fs.rmSync(home, { recursive: true, force: true }));
+  assert.equal(hourCache('s', home), false, 'no transcripts at all');
+  for (const [want, name, writes] of [[true, 'plan', [[900, 0]]], [true, 'a read since', [[900, 0], [0, 0]]], [false, 'API key', [[0, 900]]], [false, 'past the plan since', [[900, 0], [0, 50]]], [false, 'only reads', [[0, 0]]],
+    [false, "only a subagent's", [[900, 0, { isSidechain: true }]]], [false, 'empty', []]]) { transcript(home, 's', writes); assert.equal(hourCache('s', home), want, name); }
+  for (const session of [null, undefined, 'other', '../-w/s']) assert.equal(hourCache(session, home), false);
 });
 
 test('compacting on: nothing is sent to a chat that must be left alone', async (t) => {
@@ -127,7 +146,7 @@ test('compacting on: nothing is sent to a chat that must be left alone', async (
     'setting off': (s) => s.warm.setCompacts(false), short: (s) => { s.context = 149_999; }, 'past the hour': (s) => { s.last -= 7 * MIN; },
     'mid-turn, queued, asking, background task, stopped': (s) => { s.live = false; }, 'a subagent mid-work': (s) => { s.subagent = true; }, 'a command left running': (s) => { s.job = true; },
     archived: (s) => { s.info = { ...s.info, archived: true }; }, 'lock, paused or closed sprint': (s) => { s.held = true; }, goal: (s) => { s.info = { ...s.info, goal: { condition: 'x' } }; },
-    profile: (s) => { s.info = { ...s.info, profile: 'x' }; }, 'usage limit': (s) => { s.over = true; }, codex: (s) => { s.info = { ...s.info, provider: 'codex' }; }, "P9's own helper chat": (s) => { s.hidden = true; },
+    profile: (s) => { s.info = { ...s.info, profile: 'x' }; }, 'usage limit': (s) => { s.over = true; }, codex: (s) => { s.info = { ...s.info, provider: 'codex' }; }, "P9's own helper chat": (s) => { s.hidden = true; }, 'a 5-minute cache, or one not known': (s) => { s.hour = false; },
     "an Ask's timer due in 10 min": (s) => { s.ask({ due: s.now + 60 * MIN }); },
   };
   for (const [name, change] of Object.entries(cases)) for (const who of [() => {}, worker]) {
@@ -194,8 +213,9 @@ async function tools(t, instance) {
     return a;
   };
   const sends = (a, log = 'warm.log') => { try { return fs.readFileSync(path.join(a.folder, log), 'utf8').split('\n').filter(Boolean).length; } catch { return 0; } };
+  const cache = (id, ...writes) => transcript(instance.directory, db.prepare('SELECT session FROM conversations WHERE id = ?').get(id).session, writes);
   const off = (a) => db.prepare('SELECT warmOff FROM asks WHERE id = ?').get(a.ask).warmOff;
-  return { db, prompt, age, count, settle, waiting, sends, off };
+  return { db, prompt, age, count, settle, waiting, sends, off, cache };
 }
 
 test('in the daemon: sent unseen, the chat unmoved, tokens counted; a tool call ends it; an answer sent meanwhile arrives; no agent can turn it on', { timeout: 180000 }, async (t) => {
@@ -269,7 +289,7 @@ test('in the daemon: sent unseen, the chat unmoved, tokens counted; a tool call 
 
 test('in the daemon, compacting on: 3 times warm, one compaction, the chat unmoved, then stopped; off for a new user', { timeout: 180000 }, async (t) => {
   const instance = await start(t, { P9_KEEP_WARM_MS: '200' });
-  const { db, age, count, settle, waiting, sends, prompt } = await tools(t, instance);
+  const { db, age, count, settle, waiting, sends, prompt, cache } = await tools(t, instance);
   const a = await waiting('long context', false), id = a.conversation, row = async () => (await rows(instance)).find((c) => c.id === id);
   assert.deepEqual((await call(instance, '/idle-compact')).body, { on: false });
   await prompt(id, 'env', 'env:');
@@ -283,8 +303,11 @@ test('in the daemon, compacting on: 3 times warm, one compaction, the chat unmov
   assert.deepEqual((await call(instance, '/idle-compact', 'POST', { on: true })).body, { on: true });
   await pause(1000);
   assert.equal(sends(a), 0, 'locked: nothing');
-  const before = await row(), ends = await count(id, 'turn-end'), said = await count(id, 'user');
   await call(instance, '/agent-lock', 'POST', { on: false });
+  await pause(1000);
+  assert.equal(sends(a), 0, 'nothing says its cache lasts an hour: nothing');
+  const before = await row(), ends = await count(id, 'turn-end'), said = await count(id, 'user');
+  cache(id, [900, 0]);
   for (const n of [1, 2, 3]) { assert.ok(await settle(async () => (await count(id, 'warm')) === n), 'warm ' + n); age(id); }
   assert.ok(await settle(async () => (await count(id, 'idle-compact')) === 1), 'compacted');
   const all = await events(instance, id), now = await row();
@@ -304,15 +327,20 @@ test('in the daemon, compacting on: 3 times warm, one compaction, the chat unmov
 
 test('in the daemon, compacting on: a worker is compacted at once, its starter is not told, a message sent meanwhile goes right after; a failed one is not tried again', { timeout: 180000 }, async (t) => {
   const instance = await start(t, { P9_KEEP_WARM_MS: '200' });
-  const { age, count, settle, waiting, sends, prompt } = await tools(t, instance);
+  const { age, count, settle, waiting, sends, prompt, cache } = await tools(t, instance);
   const { folder } = await waiting('long context', false), lead = { ...await agent(t, instance, { mode: 'Auto' }), folder };
   await call(instance, '/idle-compact', 'POST', { on: true });
-  const worker = async (key) => { const made = await lead.tool('open_chat', { text: 'cwd', key }), { chat } = made; assert.ok(chat, JSON.stringify(made)); await until(instance, (e) => e.conversation === chat && e.type === 'turn-end'); await prompt(chat, 'long context', 'long'); await settle(async () => (await count(chat, 'turn-end')) === 2); await pause(500); return chat; };
+  const worker = async (key) => { const made = await lead.tool('open_chat', { text: 'cwd', key }), { chat } = made; assert.ok(chat, JSON.stringify(made)); await until(instance, (e) => e.conversation === chat && e.type === 'turn-end'); await prompt(chat, 'long context', 'long'); await settle(async () => (await count(chat, 'turn-end')) === 2); await pause(500); cache(chat, [900, 0]); return chat; };
+  const five = await worker('w0');
+  cache(five, [0, 900]);
+  age(five);
+  await pause(1000);
+  assert.equal(await count(five, 'idle-compact'), 0, 'a 5-minute cache is long gone: nothing');
   const file = (name) => path.join(lead.folder, name), told = async () => (await events(instance, lead.conversation)).map((e) => e.type + ' ' + JSON.stringify(e.data).slice(0, 200));
-  // What the starter hears of the worker's own turns can come a little after them: read once nothing new has come for a second.
-  const quiet = async () => { for (let was = await told(); ;) { await pause(1000); const now = await told(); if (now.length === was.length) return now; was = now; } };
+  // What the starter hears of its workers' own turns comes some seconds after them: read once each one's has, and nothing new for a second.
+  const quiet = async (workers) => { assert.ok(await settle(async () => (await told()).filter((e) => e.includes('ended its turn: long')).length >= workers), 'told of each'); for (let was = await told(); ;) { await pause(1000); const now = await told(); if (now.length === was.length) return now; was = now; } };
 
-  const failing = await worker('w1'), heard = await quiet();
+  const failing = await worker('w1'), heard = await quiet(2);
   fs.writeFileSync(file('compact-fail'), '');
   age(failing);
   assert.ok(await settle(async () => (await count(failing, 'idle-compact')) === 1));
@@ -323,7 +351,7 @@ test('in the daemon, compacting on: a worker is compacted at once, its starter i
   assert.deepEqual(await told(), heard, 'the chat that started it hears nothing');
   fs.rmSync(file('compact-fail'));
 
-  const slow = await worker('w2'), hears = await quiet();
+  const slow = await worker('w2'), hears = await quiet(3);
   fs.writeFileSync(file('compact-slow'), '');
   age(slow);
   assert.ok(await settle(() => sends(lead, 'compact.log') === 2));
@@ -424,6 +452,7 @@ test('an update: a message in flight ends first, and the plan limit is still kno
 test('an update in the middle of it: the next P9 goes on with the count, then compacts', LINUX, async (t) => {
   const { first, swap } = await updating(t);
   const one = await tools(t, first), a = await one.waiting('long context', false), id = a.conversation;
+  one.cache(id, [900, 0]);
   await call(first, '/idle-compact', 'POST', { on: true });
   for (const n of [1, 2]) { one.age(id); assert.ok(await one.settle(async () => (await one.count(id, 'warm')) === n)); }
   const second = await swap(), type = async (name) => (await events(second, id)).filter((e) => e.type === name);
@@ -433,6 +462,114 @@ test('an update in the middle of it: the next P9 goes on with the count, then co
   one.age(id);
   assert.ok(await one.settle(async () => (await type('idle-compact')).length === 1));
   assert.equal((await type('warm')).length, 3);
+});
+
+// Chats another chat started, which P9 is compacting now (held until the file 'go').
+async function compacting(t) {
+  const instance = await start(t, { P9_KEEP_WARM_MS: '200' }), one = await tools(t, instance);
+  const chat = async () => {
+    const a = await one.waiting('long context', false), id = a.conversation;
+    one.db.prepare('UPDATE conversations SET parent = ? WHERE id = ?').run('00000000-0000-4000-8000-0000000000aa', id);
+    fs.writeFileSync(path.join(a.folder, 'compact-slow'), '');
+    one.cache(id, [900, 0]);
+    one.age(id);
+    assert.ok(await one.settle(() => one.sends(a, 'compact.log') === 1));
+    one.db.prepare('UPDATE conversations SET parent = NULL WHERE id = ?').run(id); // no such chat: its messages would be refused
+    return { id, go: () => fs.writeFileSync(path.join(a.folder, 'go'), ''), send: async (text) => { const r = await call(instance, `/chat/${id}/prompt`, 'POST', { text }); assert.equal(r.status, 202); return r.body.held; } };
+  };
+  await call(instance, '/idle-compact', 'POST', { on: true });
+  return { instance, one, chat };
+}
+const saidIn = async (instance, id) => (await events(instance, id)).filter((e) => e.type === 'user' && /^(first|second)$/.test(e.data.text)).map((e) => e.data.text);
+
+test('a message sent now during a compaction goes first, with one row; a Stop then hands back what waits', { timeout: 180000 }, async (t) => {
+  const { instance, one, chat } = await compacting(t), a = await chat();
+  await a.send('first');
+  const second = await a.send('second');
+  assert.equal((await call(instance, `/chat/${a.id}/unhold`, 'POST', { held: second, now: true })).status, 200);
+  const window = async () => { const s = { id: a.id, agent: 'claude', state: 'running', events: [], held: [] }; for (const e of await events(instance, a.id)) applyEvent(s, e); return s.held; };
+  assert.deepEqual((await window()).map((h) => [h.text, h.compacting]), [['first', true], ['second', true]], 'one row each, waiting for the compaction');
+  assert.equal(await one.count(a.id, 'idle-compact'), 0, 'it goes on');
+  a.go();
+  await one.settle(async () => (await saidIn(instance, a.id)).length === 2);
+  assert.deepEqual(await saidIn(instance, a.id), ['second', 'first']);
+  assert.ok((await events(instance, a.id)).find((e) => e.type === 'idle-compact').data.to);
+  assert.deepEqual(await window(), []);
+
+  const b = await chat();
+  await b.send('first');
+  assert.equal((await call(instance, `/chat/${b.id}/stop`, 'POST', {})).status, 200);
+  await one.settle(async () => (await one.count(b.id, 'unheld')) === 1);
+  assert.deepEqual((await events(instance, b.id)).filter((e) => e.type === 'unheld').map((e) => e.data.text), ['first']);
+  await pause(500);
+  assert.deepEqual(await saidIn(instance, b.id), [], 'handed back, not sent');
+});
+
+test('a P9 restart during a compaction sends the message that waited, once', { timeout: 180000 }, async (t) => {
+  const { instance, one, chat } = await compacting(t), a = await chat();
+  await a.send('first');
+  const exited = new Promise((r) => instance.child.once('exit', r));
+  instance.child.kill('SIGTERM');
+  await exited;
+  a.go();
+  const second = await restart(t, instance, 'state-2');
+  assert.ok(await one.settle(async () => (await saidIn(second, a.id)).length === 1), 'sent');
+  await pause(1500);
+  assert.deepEqual(await saidIn(second, a.id), ['first'], 'once');
+});
+
+// The daemon's own chats, with the stand-in agent, called with no HTTP between.
+async function inside(t) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'p9-squeeze-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const ledger = openLedger(path.join(dir, 'ledger.db')), db = ledger.db;
+  const chat = createChat({ ledger, workspace: dir, adapterOverride: path.join(root, 'test', 'fake-acp-agent.mjs'), instance: 'squeeze-' + process.pid, lifecycle: createLifecycle() });
+  t.after(() => chat.shutdown());
+  const all = (id) => db.prepare('SELECT type, data FROM events WHERE conversation = ? ORDER BY cursor').all(id).map((e) => ({ type: e.type, data: JSON.parse(e.data) }));
+  const settle = async (check) => { for (let i = 0; i < 200 && !check(); i += 1) await pause(50); return check(); };
+  const long = async () => { const id = (await chat.create({ provider: 'claude' })).conversation; assert.equal((await chat.prompt(id, { text: 'long context' })).status, 202);
+    assert.ok(await settle(() => all(id).some((e) => e.type === 'turn-end') && chat.idleLive().includes(id)));
+    db.prepare('UPDATE events SET at = at - ? WHERE conversation = ?').run(70 * MIN, id); db.prepare('UPDATE conversations SET created = created - ? WHERE id = ?').run(70 * MIN, id); return id; };
+  const file = (name) => path.join(dir, name), stop = (more) => idleStop({ chat, db, job: () => false, ...more });
+  const said = (id, text) => all(id).filter((e) => e.type === 'user' && e.data.text === text).length;
+  return { chat, db, all, settle, long, file, stop, said };
+}
+
+test('nothing is started beside a message on its way in', { timeout: 60000 }, async (t) => {
+  const { chat, long, settle, said } = await inside(t), id = await long();
+  const sent = chat.prompt(id, { text: 'first' });
+  assert.equal(chat.ping(id, '/compact', true), null);
+  assert.equal((await sent).status, 202);
+  assert.ok(await settle(() => said(id, 'first') === 1));
+});
+
+test('a call the agent makes after its compaction is recorded and cancelled; one from before it, sent again, is not', { timeout: 60000 }, async (t) => {
+  const { chat, db, all, long, file } = await inside(t), id = await long();
+  db.prepare('INSERT INTO events (conversation, type, data, at) VALUES (?, ?, ?, ?)').run(id, 'update', JSON.stringify({ sessionUpdate: 'tool_call', toolCallId: 'seen-1', title: 'Terminal', status: 'completed' }), Date.now());
+  fs.writeFileSync(file('compact-more'), '');
+  const reply = await chat.ping(id, '/compact', true), calls = all(id).filter((e) => e.data?.toolCallId);
+  assert.deepEqual([reply.tool, reply.compacted], [true, true]);
+  assert.deepEqual(calls.map((e) => [e.data.toolCallId, e.data._meta?.['p9/ledger'] ?? false]), [['seen-1', false], ['new-1', true]]);
+  assert.ok(fs.existsSync(file('cancel-seen')));
+});
+
+test('during a compaction the memory guard may stop the chat, the idle stop never does; a message is not lost', { timeout: 60000 }, async (t) => {
+  const { chat, long, settle, file, stop, said } = await inside(t), [a, b] = [await long(), await long()];
+  fs.writeFileSync(file('compact-slow'), '');
+  const first = chat.ping(a, '/compact', true), second = chat.ping(b, '/compact', true);
+  assert.deepEqual(stop({}), [], 'the idle stop');
+  // One waits behind b's compaction: b is in use now, so the guard takes only a.
+  assert.equal((await chat.prompt(b, { text: 'first' })).status, 202);
+  assert.deepEqual(stop({ oldest: 2 }), [a], 'the memory guard');
+  // One sent to a as it stops goes once it has stopped.
+  const sent = chat.prompt(a, { text: 'second' });
+  assert.ok((await first).error || (await first).compacted === undefined);
+  fs.writeFileSync(file('go'), '');
+  assert.equal((await sent).status, 202);
+  await second;
+  assert.ok(await settle(() => said(a, 'second') === 1 && said(b, 'first') === 1), 'both sent');
+  await pause(500);
+  assert.deepEqual([said(a, 'second'), said(b, 'first')], [1, 1], 'once');
 });
 
 test('a chat P9 compacted shows one line, in place of how often it was kept warm', () => {
