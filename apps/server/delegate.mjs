@@ -271,6 +271,24 @@ const ghPr = (repo, number) => exec('gh', ['api', `repos/${repo}/pulls/${number}
   .then((r) => r.stdout.trim(), () => null);
 // P9_PR_EVERY_MS is honoured only under the test home, as P9_WAKE_AFTER_MS is.
 export const PR_EVERY_MS = process.env.P9_TEST_HOME && Number(process.env.P9_PR_EVERY_MS) > 0 ? Number(process.env.P9_PR_EVERY_MS) : 2 * 60_000;
+// Runs the work of one key in the order it came, each piece after the one before was accepted or refused. One that has not
+// answered in limit ms no longer holds up those behind it, so they may then go first. The limit is past a chat's start limit
+// (45 s) and past the lane's tries (50 s), each on its own, not both together.
+// An error with behind: true also refuses, with it, what was already waiting when it came: a lane that cannot start, or refused every try.
+export function oneByOne(limit = 60_000) {
+  const last = new Map(), failed = new Map();
+  let count = 0;
+  return (key, run) => {
+    const came = ++count, before = last.get(key) ?? Promise.resolve();
+    const work = before.then(() => { if (failed.get(key)?.at >= came) throw failed.get(key).error; return run(); });
+    work.catch((error) => { if (error?.behind && !(failed.get(key)?.at >= came)) failed.set(key, { at: count, error }); });
+    let timer;
+    const done = before.then(() => Promise.race([work.catch(() => {}), new Promise((resolve) => { timer = setTimeout(resolve, limit); timer.unref(); })]))
+      .then(() => { clearTimeout(timer); if (last.get(key) === done) { last.delete(key); failed.delete(key); } });
+    last.set(key, done);
+    return work;
+  };
+}
 export function createDelegate({ chat, allowed, tier = () => 1, usage, macros = null, github = null, links = null, prState = async (repo, number) => await github?.state(repo, number) ?? ghPr(repo, number) }) {
   const readyTurns = new Map();
   let far = null; // child chats on linked machines (link-chats.mjs), made last: it uses what is below
@@ -2370,7 +2388,7 @@ export function createDelegate({ chat, allowed, tier = () => 1, usage, macros = 
   const up = (id) => chat.front(id) || ['running', 'turn'].includes(chat.info(id)?.state); // a parent that takes events now
   const STATUS = { ended: 'ended its turn', failed: 'failed', stopped: 'stopped', approval: 'waiting on an approval', question: 'waiting on a question', compacting: 'compacting', ready: 'ready', asked: 'asked a question', answered: 'got the user\'s answer', merged: 'its PR was merged', goal: 'its goal check keeps failing' };
   // lane -> the event lines sent since its last row (a queued line joins the batch: settled fires once it is drained); front -> its lane being made
-  const laneIn = new Map(), making = new Map();
+  const laneIn = new Map(), making = new Map(), laneTurn = oneByOne();
   // An event no lane could take (one could not be made, or its turn was refused) is a note on the front chat, never lost.
   const lane = (front, kind, line, key) => void toLane(front, kind, line, key).catch(() => chat.note(front, line, 'p9').catch(() => {}));
   const laneFor = (front) => {
@@ -2395,16 +2413,30 @@ export function createDelegate({ chat, allowed, tier = () => 1, usage, macros = 
       const own = `[p9] ${it?.title}${chat.info(worker) || !it ? '' : ` (on ${far.nameOf(it.machine)})`} `, said = line.startsWith(own) ? line.slice(own.length) : line;
       w.status = kind !== 'ended' ? STATUS[kind] : said.startsWith('ended its turn: ') ? 'ended: ' + said.slice(16, 316) : said.slice(0, 300); w.at = Date.now();
     });
-    const lane = await laneFor(front), mode = chat.info(front)?.mode ?? chat.lastMode?.(front) ?? undefined; // never wider than its front chat
-    const taken = line.slice(0, 1000);
-    laneIn.set(lane, [...laneIn.get(lane) ?? [], taken]); // before the prompt: its turn may end before the prompt returns
+    return laneTurn(front, () => laneSend(front, line)); // two at once: the second met a lane still starting, and was refused
+  }
+  async function laneSend(front, line) {
+    const lane = await laneFor(front), taken = { line: line.slice(0, 1000) };
     // The user's edit of the lane's prompt (the front chat's settings) reaches a lane made before it with its next event, once.
     const prompt = chat.capcomPrompt?.('lane'), seen = hashOf(prompt ?? ''), saw = chat.db?.prepare('SELECT value FROM prefs WHERE key = ?').get('laneprompt:' + lane)?.value ?? hashOf(chat.capcomPrompt?.('lane', true) ?? '');
     const changed = prompt && saw !== seen ? `[P9: the user changed your instructions. They now read, in place of your system prompt's:\n${prompt}]\n\n` : '';
     const text = changed + line + '\n' + PROVIDER_RULE; // every event, so the rule outlives a compaction (the row keeps the event alone)
-    let sent = await chat.prompt(lane, { text, ...(mode && { mode }) }, undefined, 'p9');
-    if (sent.status === 409) sent = await chat.prompt(lane, { text, when: 'queue', ...(mode && { mode }) }, undefined, 'p9');
-    if (!(sent.status < 300)) { laneIn.set(lane, (laneIn.get(lane) ?? []).filter((x) => x !== taken)); throw new Error(sent.error ?? 'lane-refused'); }
+    const send = async (when) => {
+      const mode = chat.info(front)?.mode ?? chat.lastMode?.(front) ?? undefined; // never wider than its front chat, which may have changed since the last try
+      laneIn.set(lane, [...laneIn.get(lane) ?? [], taken]); // before the prompt: its turn may end before the prompt returns
+      let sent;
+      try { sent = await chat.prompt(lane, { text, ...(when && { when }), ...(mode && { mode }) }, undefined, 'p9'); }
+      finally { if (!(sent?.status < 300)) laneIn.set(lane, (laneIn.get(lane) ?? []).filter((x) => x !== taken)); } // not on the row of a turn that never had it
+      return sent;
+    };
+    let sent = await send();
+    if (sent.status === 409) sent = await send('queue');
+    // Still turn-running: the lane is starting a turn (P9 sends it what waited), with none yet to wait behind.
+    for (const until = Date.now() + 50_000; sent.error === 'turn-running' && Date.now() < until;) {
+      await new Promise((resolve) => setTimeout(resolve, 200));
+      sent = await send('queue');
+    }
+    if (!(sent.status < 300)) throw Object.assign(new Error(sent.error ?? 'lane-refused'), { behind: sent.status !== 409 || sent.error === 'turn-running' });
     if (prompt && chat.db) chat.db.prepare('INSERT INTO prefs (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value').run('laneprompt:' + lane, seen);
   }
   // A front chat worker's /goal check that found it not met 3 more times since the lane last heard: the lane may clear or
@@ -2444,7 +2476,7 @@ export function createDelegate({ chat, allowed, tier = () => 1, usage, macros = 
   }
   if (chat.db) setInterval(() => void prWatch().catch(() => {}), PR_EVERY_MS).unref?.();
   function laneEnded(front, lane) {
-    const events = laneIn.get(lane) ?? [];
+    const events = (laneIn.get(lane) ?? []).map((x) => x.line);
     laneIn.delete(lane);
     // An Ask the lane's turn left held (it failed, ended without pass_ask, or answered another way) goes to the user.
     const left = events.map((e) => /^\[p9\] .*? asks \(ask ([^)\s]+)\):/.exec(e)?.[1]).filter((id) => id && userAsks?.held(id));
