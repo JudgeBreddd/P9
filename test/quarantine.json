@@ -16,11 +16,5 @@
     "name": "Server mode macro preview in the window: the saved address through the proxy, a port-less address, a close, a reload and a switch while it opens",
     "row": "O614",
     "since": "2026-12-24"
-  },
-  {
-    "file": "test/self-update.test.mjs",
-    "name": "update, laptop: the done event carries the whole setup list from the report beside the result",
-    "row": "O854",
-    "since": "2026-12-29"
   }
 ]
