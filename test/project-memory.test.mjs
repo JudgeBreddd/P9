@@ -553,6 +553,21 @@ test('A new idea on a topic shows once the chat whose idea was removed there is 
   assert.deepEqual([P, Q].map((at) => memory.list(at, 'idea').map((l) => l.words)), [['a bell'], []]);
 });
 
+test('A chat whose removed idea stays behind changes nothing where it goes: the idea there stays listed, and the chats another idea was sent to stay with that one', () => {
+  const { db, memory, clock, say } = setup(), later = (act) => { clock.at += 1000; return act(); }, note = (chat, project, text) => later(() => memory.take(chat, project, text));
+  note(C, Q, decided('Siren (2026-01-05): a blue siren')); note(C, Q, ideas('Siren (2026-01-03): a bell'));
+  note(A, P, ideas('Siren (2026-01-04): a red siren')); later(() => memory.setLine(memory.list(P, 'idea')[0].id, null));
+  later(() => say(B, 'a horn')); note(B, P, ideas('Siren (2026-01-05): "a horn"')); memory.sendIdea(memory.list(P, 'idea')[0].id, C, 'Three');
+  later(() => say(B, 'a drum')); note(B, P, decided('Siren (2026-01-05): "a drum"')); assert.deepEqual(held(memory, P), []);
+  later(() => memory.move(A, Q));
+  assert.deepEqual(held(memory, Q), ['a bell|']); assert.deepEqual(db.prepare('SELECT project, chat FROM idea_chats').all().map((r) => [r.project, r.chat]), [[P, C]]);
+});
+
+removals('A removed line that held a secret stays removed when its chat goes and the agent notes it again', ({ note, gone, move, shown }) => {
+  const words = 'the key is ghp_' + 'a1B2c3D4e5F6g7H8i9J0k1L2m3N4o5P6q7R8';
+  note(A, P, words, 'Siren', ''); gone(); move(A, Q); note(A, Q, words); shown(Q, [], 'noted again');
+});
+
 test('A guess in place of the user’s own words does not lose them', () => {
   const { memory, say } = setup();
   say(A, 'Use Postgres'); memory.take(A, P, decided('Database (2026-01-05): "Use Postgres"'));
