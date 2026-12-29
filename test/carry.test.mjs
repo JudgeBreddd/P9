@@ -212,6 +212,15 @@ test('a chat that cannot go is refused before it is paused, and missing files ar
   assert.match(refused.message, /Finish or stop the turn first/);
   assert.equal((await listed(here, busy)).state, 'turn', 'the turn runs on');
   await here.desk(`/chat/${busy}/cancel`, 'POST');
+  // A chat in a project whose files P9 keeps: those files do not travel, so it is told that before anything is paused.
+  const project = (await here.desk('/projects', 'POST', { name: 'Notes', work: { kind: 'p9' } })).body.project.id;
+  const kept = (await here.desk('/chat', 'POST', { provider: 'claude', project })).body.conversation;
+  await turn(here, kept, 'hello');
+  const stays = await move(kept);
+  assert.equal(stays.refused, true, JSON.stringify(stays));
+  assert.match(stays.message, /files P9 keeps on this computer/);
+  assert.doesNotMatch(stays.message, /project-files/);
+  assert.ok(!(await events(here, kept)).some((e) => ['stopped', 'moving'].includes(e.type)), 'it was stopped or paused');
   // A machine that never answers, or is too old to know the question: nothing is paused.
   const plain = await newChat(here, 'hello');
   for (const [answer, says] of [[LOST, /Could not reach Studio Rig/], [{ status: 404, body: {} }, /Update P9 on Studio Rig/], [{ status: 401, body: {} }, /did not let this page in/]]) {

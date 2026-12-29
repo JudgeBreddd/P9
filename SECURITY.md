@@ -1388,7 +1388,8 @@ sprint. A worker is an ordinary chat: you can open it, type in it and stop it.
 - **Folders.** A worker's folder passes the same check as a folder the parent asks for itself:
   inside the workspace or the project's exact approved start folder. A new outside folder needs the owner's approval
   below Bypass. Auto remembers a yes for the exact folder. The chat's own approval grants access to that folder
-  and is inherited only when that chat is copied, forked or opens its back lane in the same folder.
+  and is inherited only when that chat is copied, forked or opens its back lane in the same folder. A back lane goes by
+  its front chat's approval as it is now, since nobody can be asked in it.
 - **Tokens.** Each worker gets its own token the way every chat does. Tokens live in memory
   only; Delegate saves nothing that grants access. What it adds to the ledger is which chat
   started which, and the name the parent gave it.
@@ -1478,7 +1479,8 @@ sprint. A worker is an ordinary chat: you can open it, type in it and stop it.
 - **Prime and its back lane.** A chat started as Prime (the crown beside New chat, set at create only) starts
   workers in any project without the start question and has no sprint tools. Its workers' events (an end, a failure,
   an approval or question they wait on, a compaction, a message to it) never reach the chat you talk in: each goes to its
-  back lane, a chat P9 makes for it on its first event, on its provider and folder, shown in no chat list. The lane's
+  back lane, a chat P9 makes for it on its first event, on its provider and folder, shown in no chat list. When Prime goes
+  to another project, the lane is in that project from its next turn on, and starts in its files if P9 keeps them. The lane's
   tools act as that Prime chat and nothing wider: its mode, its workers, its Asks (an `ask_user` from the lane is an Ask
   on Prime's chat) and its ledger, under the same agent lock, modes and worker cap. Each lane turn's end shows on Prime's
   chat as a collapsed row (what the lane was sent and its reply); the agent is never sent it. The ledger (`ledger`, Prime
