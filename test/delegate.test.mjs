@@ -2365,6 +2365,25 @@ test('chat safety: a parent lowering its mode stops a worker whose provider did 
   assert.deepEqual([gone.status, gone.body.error], [409, 'mode-escalation']);
 });
 
+test('chat safety: a parent lowering its mode takes back what P9 asked the user in a worker that runs on, so a late Allow starts nothing', { timeout: 35000 }, async (t) => {
+  const box = await start(t);
+  const lead = await agent(t, box, { mode: 'Auto' });
+  const child = await lead.tool('open_chat', { mode: 'Manual', text: 'mcp' });
+  assert.ok(child.chat, JSON.stringify(child));
+  const worker = await connect(t, box, child.chat);
+  await lead.done(child.chat);
+  const pending = worker.tool('open_chat', { mode: 'Manual', text: 'hi' });
+  const { hit } = await until(box, (e) => e.conversation === child.chat && e.type === 'approval');
+  assert.equal((await reviewPrompt(box, lead.conversation, 'mode', 'Manual')).status, 202);
+  await until(box, (e) => e.conversation === lead.conversation && e.data?.content?.text === 'mode:default', lead.cursor);
+  const late = await call(box, `/chat/${child.chat}/answer`, 'POST', { request: hit.data.request, answer: { optionId: 'allow' } });
+  assert.deepEqual([late.status, late.body.error], [404, 'no-such-request']);
+  assert.equal((await pending).error, 'not-allowed');
+  const all = await rows(box);
+  assert.equal(all.length, 2, 'the late Allow started a chat');
+  assert.notEqual(all.find(({ id }) => id === child.chat).state, 'stopped', 'the worker is no wider than its parent, so it runs on');
+});
+
 test('chat safety: a message from an Auto worker to its Bypass parent stops nobody in Auto', { timeout: 35000 }, async (t) => {
   const box = await start(t);
   const project = (await call(box, '/projects', 'POST', { name: 'Up', work: { kind: 'new', parent: '', name: 'up' } })).body.project.id;
