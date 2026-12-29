@@ -2308,26 +2308,18 @@ export function createDelegate({ chat, allowed, tier = () => 1, usage, macros = 
       else {
         aim.sent = true;
         const { may, caller } = aim, send = () => chat.command(id, '/goal ' + aim.goal, caller);
-        const unsent = (error) => {
+        // why: the caller's side is the reason, not the error itself (one of the worker's own, say).
+        const unsent = (error, why = error === 'session-ended' || may?.stopped()) => {
           const child = chat.info(id);
           if (!child || child.archived || !up(caller)) return;
-          const line = `[p9] ${child.title} read its brief, but its /goal was not sent (${may?.why() ?? error}), so it has no goal: worker_goal { chat, goal } gives it one.`;
+          const line = `[p9] ${child.title} read its brief, but its /goal was not sent (${(why && may?.why()) || error}), so it has no goal: worker_goal { chat, goal } gives it one.`;
           if (!may?.stopped()) return void notify(caller, 'ended', line, id);
           // After a Stop it starts no lane turn, which could give the goal itself: it waits for the front chat's next message.
           onLedger(caller, 'ended', line, id);
           authority.exit(() => chat.note(caller, line, 'p9').catch(() => {}));
         };
-        if (may) may.back = unsent; // the check stopped holding after the /goal was taken, before the agent got it
-        // This runs in the open_chat call that sent the brief, whose own check ends with the caller's turn: the /goal goes by may.
-        const go = async () => {
-          await turnEnd(id);
-          if (!may) return send();
-          await may.settled();
-          const sent = await authority.run(may, send);
-          // The next of several settings came in between, before the /goal was written: once more when they are done.
-          return sent.error === 'session-ended' && !sent.saved && (await may.settled(), may()) ? go() : sent;
-        };
-        return void go().catch((error) => ({ error: error.message })).then((r) => {
+        if (may) may.back = (message) => unsent(message, true); // the check stopped holding after the /goal was taken, before the agent got it
+        return void turnEnd(id).then(() => may?.settled()).then(() => (may ? authority.run(may, send) : send())).catch((error) => ({ error: error.message })).then((r) => {
           briefing.delete(id);
           if (r.status !== 202) unsent(r.error ?? r.status);
         }).catch(() => briefing.delete(id));

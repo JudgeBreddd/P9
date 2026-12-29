@@ -1077,7 +1077,7 @@ export function createMcp({ workspace, recovery, state, settingsFile, settings: 
             const why = () => (chat.lock().on ? 'the agent lock is on'
               : callers.some((id) => !chat.info(id) || chat.info(id).archived) ? 'this chat is archived or gone'
                 : stopped() ? 'you were stopped'
-                  : providerTier() < acceptedTier ? 'your mode is narrower than when you started it' : inherited?.() === false ? 'session-ended' : null);
+                  : providerTier() < acceptedTier ? 'your mode is narrower than when you started it, or a setting is still being applied' : inherited?.() === false ? 'session-ended' : null);
             const afterBriefEnded = () => why() === null;
             // A setting of the caller's that is still being applied reads as the narrowest mode: settled waits for it.
             const settled = () => Promise.all(callers.map((id) => chat.actionParent(id)));

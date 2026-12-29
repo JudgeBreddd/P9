@@ -718,22 +718,23 @@ for (const [what, change, why] of [
   assert.match((await o.front.tool('ledger')).workers[made].status, /its \/goal was not sent/);
 });
 
-for (const [what, stopped] of [['gets its /goal once they are', false], ['gets none after a Stop in that time', true]]) test(`Capcom lanes: a worker whose brief ends while settings of Capcom are being applied ${what}`, { timeout: 180000 }, async (t) => {
+for (const [what, stopped, busy] of [['gets its /goal once they are'], ['gets none after a Stop in that time', true], ['gets none when the user prompts it in that time, and the note names that, not Capcom\'s mode', false, true]]) test(`Capcom lanes: a worker whose brief ends while settings of Capcom are being applied ${what}`, { timeout: 180000 }, async (t) => {
   const o = await outlived(t);
   const { made } = await o.during(() => o.open({ text: 'late gate', goal: 'ship it', title: 'W', mode: 'Plan' })), at = await o.cursor();
   // Two settings, one after the other, each 1.5 s.
   fs.writeFileSync(o.file('slow-config'), '1500');
-  const wide = call(o.instance, `/chat/${o.id}/prompt`, 'POST', { text: 'hello', mode: 'Bypass permissions', config: { effort: 'high' } });
+  const wide = call(o.instance, `/chat/${o.id}/prompt`, 'POST', { text: 'hello', mode: busy ? 'Plan' : 'Bypass permissions', config: { effort: 'high' } });
   for (let i = 0; !fs.existsSync(o.file('config-started')); i += 1) { assert.ok(i < 600, 'no setting was started'); await pause(20); }
   await o.letGo();
   await o.ended(made, at);
   // There is no turn to end yet, so the Stop itself is refused; that it was pressed counts.
   if (stopped) assert.equal((await call(o.instance, `/chat/${o.id}/cancel`, 'POST', { reason: 'stop-button' })).body.error, 'no-turn');
+  if (busy) await o.prompt(made, { text: 'slow' });
   assert.equal((await wide).status, 202, (await wide).text);
   fs.rmSync(o.file('slow-config'), { force: true });
   const { hit } = await o.arrives('[p9] W ', at);
-  if (stopped) assert.match(linesOf(hit)[0], /its \/goal was not sent \(you were stopped/); else assert.deepEqual(linesOf(hit), ['[p9] W ended its turn: goal sent']);
-  assert.deepEqual(await o.goals(made), stopped ? [] : ['/goal ship it']);
+  if (stopped || busy) assert.match(linesOf(hit)[0], stopped ? /its \/goal was not sent \(you were stopped/ : /its \/goal was not sent \(turn-running\)/); else assert.deepEqual(linesOf(hit), ['[p9] W ended its turn: goal sent']);
+  assert.deepEqual(await o.goals(made), stopped || busy ? [] : ['/goal ship it']);
 });
 
 // What becomes of a worker's end is the same whoever started its turn: the user, or Capcom in a turn that is over by then.
