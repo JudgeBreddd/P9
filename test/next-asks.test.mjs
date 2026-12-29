@@ -402,11 +402,11 @@ test('/next Asks: what the agent goes with is said beforehand, then shown live w
   await block.getByText('Claude went with Export', { exact: true }).waitFor({ timeout: 5000 });
   assert.match(await block.textContent(), /No answer came in time\./);
   assert.equal(await block.locator('[data-ask-if-none]').count(), 0);
-  assert.deepEqual(await labels(), ['Keep it', 'Save a copy', 'Download', 'None of these']);
+  assert.deepEqual(await labels(), ['Dismiss', 'Keep it', 'Save a copy', 'Download', 'None of these']);
   await push(5, own);
   await block.getByText('Claude went with Download', { exact: true }).waitFor({ timeout: 5000 });
   assert.match(await block.textContent(), /The other pages already say Download\./);
-  assert.deepEqual(await labels(), ['Keep it', 'Export', 'Save a copy', 'None of these'], 'the recommended answer it did not take is one of the others');
+  assert.deepEqual(await labels(), ['Dismiss', 'Keep it', 'Export', 'Save a copy', 'None of these'], 'the recommended answer it did not take is one of the others');
   assert.deepEqual(await main(), ['Keep it'], 'Keep it is the main button, alone');
   assert.equal(await block.getByRole('textbox', { name: 'Your answer' }).count(), 1);
   await shot('ask-choice');
@@ -1039,7 +1039,8 @@ for (const phone of [true, false]) test(`/next ${phone ? 'phone: the Workspace d
     const { box, line } = window.__w, end = box.scrollHeight - box.clientHeight, wrote = [];
     Object.defineProperty(box, 'scrollTop', { configurable: true, get: () => end + 30, set: v => wrote.push(v) });
     box.getBoundingClientRect = () => { const r = Element.prototype.getBoundingClientRect.call(box); return new DOMRect(r.x, r.y + 30, r.width, r.height); }; // the rows sit 30 px higher in it
-    line.firstChild.data = line.firstChild.data.replace('Line 1 ', 'Line 1. ');
+    const words = document.createTreeWalker(line, NodeFilter.SHOW_TEXT).nextNode();
+    words.data = words.data.replace('Line 1 ', 'Line 1. ');
     await new Promise(r => setTimeout(r, 300));
     delete box.scrollTop; delete box.getBoundingClientRect;
     return wrote;
