@@ -497,12 +497,13 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
   // The page shown again or back online asks again at once: it ends every wait, and every read out (orWoke), which a sleep may have cut.
   let era = 0;
   const wakes = new Set(), WOKE = {}, wake = () => { for (const w of [...wakes]) w(WOKE); }, onWake = () => { if (!globalThis.document?.hidden) wake(); };
-  // Each return to P9 on this phone, timed for its log. ponytail: this page's own P9 only, not a linked machine's open chat.
+  // Each return to P9 on this phone, timed for its log. ponytail: this page's own P9 only; with a linked machine's chat drawn there is no line.
   const timed = !peer && isRemotePhone() ? phoneReturn() : null;
-  const allDrawn = () => { const s = chats.get(active); if (!s || s.loaded && !s.stale && !s.reading) timed?.drawn(); };
-  const onShown = () => { if (document.hidden) timed?.hide(cursor); else timed?.show(cursor); if ([...clocks].filter(c => c.again()).length) emit(); onWake(); };
-  const orWoke = async (p, ms) => {
-    timed?.asked();
+  const allDrawn = () => { if (!isDrawn()) timed?.skip(); const s = chats.get(active); if (!s || s.loaded && !s.stale && !s.reading) timed?.drawn(); };
+  const onShown = () => { if (!document.hidden) timed?.show(cursor); if (!isDrawn()) timed?.skip(); if (document.hidden) timed?.hide(cursor); if ([...clocks].filter(c => c.again()).length) emit(); onWake(); };
+  // side: a chat's own read, asked beside the live poll, so it is no further try.
+  const orWoke = async (p, ms, side) => {
+    if (!side) timed?.asked();
     let w, late; const woke = new Promise(res => { wakes.add(w = res); if (ms) late = setTimeout(res, ms, {}); });
     try { const r = await Promise.race([p, woke]); if (r?.status === 200) timed?.answered(); return r; } finally { wakes.delete(w); clearTimeout(late); }
   };
@@ -1015,7 +1016,7 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
     const pageTail = isRemotePhone() ? PHONE_TAIL : TAIL;
     let r;
     for (;;) {
-      r = await orWoke(call('events', { after: 0, only: [s.id], until, tail: pageTail }), READ_CAP);
+      r = await orWoke(call('events', { after: 0, only: [s.id], until, tail: pageTail }), READ_CAP, true);
       if (chats.get(s.id) !== s || stopped) return;
       if (r === WOKE) continue;
       if (r?.status === 200 && Array.isArray(r.body?.events)) break;

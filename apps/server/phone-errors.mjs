@@ -23,7 +23,7 @@ export function createPhoneErrors(log = (line) => console.error(line), now = Dat
     const slot = seen && t - seen.start < 60000 ? seen : { start: t, count: 0 };
     minutes.set(slotKey, slot);
     if (++slot.count > PER_MINUTE) {
-      if (slot.count === PER_MINUTE + 1) log('P9_PHONE_ERRORS_DROPPED ' + JSON.stringify({ device, until: new Date(slot.start + 60000).toISOString() }));
+      if (!back && slot.count === PER_MINUTE + 1) log('P9_PHONE_ERRORS_DROPPED ' + JSON.stringify({ device, until: new Date(slot.start + 60000).toISOString() }));
       return { status: 429, body: { error: 'too-many' } };
     }
     if (back) {

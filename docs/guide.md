@@ -635,13 +635,13 @@ P9_PHONE_RETURN {"away":64,"dropped":false,"answerMs":412,"drawnMs":655,"tries":
 | Number | Means |
 |---|---|
 | `away` | seconds since the phone left P9 |
-| `dropped` | `true`: the system had closed the page, so it loaded again and the times count from its start. With `away` near 0 it was a reload |
+| `dropped` | `true`: the page had been closed, by the system or by you, so it loaded again and the times count from its start. With `away` near 0 it was a reload |
 | `answerMs` | milliseconds until P9's first good answer |
 | `drawnMs` | milliseconds until the open chat showed all it missed |
-| `tries` | requests made until that first answer; more than 1 means some failed or were given up |
-| `missed` | events in all chats since the phone last read them; P9 reads the chat list again from 500 |
+| `tries` | requests for news or the chat list made until that first answer; more than 1 means some failed or were given up |
+| `missed` | about how many events all chats had since the phone last read them; from about 500, P9 reads the chat list again. `null` with a `drawnMs`: the phone had not read any before it left |
 
-`null` means it had not happened when the phone left P9 again; that line comes with the next one. No chat, device or text is in the line. A chat open from a linked machine is not timed.
+`null` means it had not happened when the phone left P9 again; that line comes with the next one. No chat, device or text is in the line. While a chat from a linked machine is open, no line is written.
 
 ## Develop and test
 

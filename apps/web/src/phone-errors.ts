@@ -56,8 +56,9 @@ function frames(stack: string, name: string, message: string) {
   return out;
 }
 // One left again before it was drawn is kept: it goes with the next report, not as the page is put to sleep.
+// None is added behind 10 waiting: returns made offline never push out an error, nor pass the daemon's 10 a minute.
 export function reportReturn(numbers: Return) {
-  keep([...queued(), { kind: 'return', ...numbers }]);
+  if (queued().length < 10) keep([...queued(), { kind: 'return', ...numbers }]);
   if (!document.hidden) void flush();
 }
 export function reportError(kind: string, error: unknown, file = '') {

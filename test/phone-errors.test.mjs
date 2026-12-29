@@ -155,6 +155,7 @@ test('a return to P9 is one line of numbers: nothing else a phone sends is writt
   assert.equal(lines.filter((l) => l.startsWith('P9_PHONE_RETURN ')).length, 8, '10 in the minute');
   assert.equal(report('phone-1', JSON.stringify(good)).status, 429);
   assert.equal(report('phone-1', JSON.stringify({ kind: 'error', name: 'Error' })).status, 204, 'an error still has its place');
+  assert.ok(!lines.some((l) => l.startsWith('P9_PHONE_ERRORS_DROPPED')), 'no error was dropped, and no device is named');
 });
 
 test('the return timer: one line each, counted from the return or the dropped page\'s start; left before it was drawn gives null; no storage gives none', (t) => {
@@ -234,5 +235,14 @@ test('a phone coming back to /next writes one return line, for a short absence, 
   await shown('echo:words before the reopen');
   const anew = await next('a page opened anew'); whole(anew, 'dropped');
   assert.equal(anew.dropped, true);
+  // Offline: an error waits on the phone, and 25 returns left before they were drawn do not push it out.
+  await context.route('**/phone-error', (route) => route.abort());
+  await page.evaluate(() => { setTimeout(() => { const e = new Error('words'); e.name = 'WaitingCheck'; throw e; }); });
+  const waiting = () => page.evaluate(() => JSON.parse(localStorage.getItem('p9-phone-errors') ?? '[]').map((r) => r.name ?? r.kind));
+  for (let i = 0; i < 100 && !(await waiting()).length; i++) await page.waitForTimeout(50);
+  for (let i = 0; i < 25; i++) { await hidden(true); await hidden(false); }
+  await page.waitForTimeout(500);
+  const left = await waiting();
+  assert.ok(left.includes('WaitingCheck') && left.length === 10, JSON.stringify(left));
   assert.doesNotMatch(journal, /words|return-phone/, 'no text and no device name');
 });
