@@ -92,7 +92,7 @@ async function turn(id, params) {
     return update(sessionId, { sessionUpdate: 'state_update', state: 'idle', usage });
   }
   // perm2 { told, call, options, title, description }: told is the tool call as announced first (none: not announced), call what the
-  // request names of it, as codex-acp 2.18.0 splits an edit and a tool call over the two.
+  // request names of it (codex-acp 2.18.0: of an edit only its files, of a tool call only the id).
   if (said.includes('perm2 {')) {
     const { told, call, ...rest } = JSON.parse(said.slice(said.indexOf('perm2 {') + 6));
     if (told) update(sessionId, { sessionUpdate: 'tool_call_update', status: 'in_progress', ...told });

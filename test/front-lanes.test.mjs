@@ -62,7 +62,7 @@ test('Capcom lanes: the back lane answers a worker\'s question as Capcom and log
   assert.ok((await l.list()).includes('ledger'), 'the lane does not have Capcom\'s tools');
   await call(instance, `/chat/${made.chat}/prompt`, 'POST', { text: 'ask' });
   const asked = await laneRow(instance, p.conversation, mine.cursor);
-  assert.match(asked.hit.data.events[0], /^\[p9\] W2 is waiting on a question\. .*: "Pick a colour"\. answer_chat request /);
+  assert.match(asked.hit.data.events[0], /^\[p9\] The worker chat named "W2" is waiting on a question\. .*: "Pick a colour"\. answer_chat request /);
   assert.equal((await p.tool('ledger')).workers[made.chat].status, 'waiting on a question');
   const request = JSON.parse(asked.hit.data.events[0].match(/answer_chat request ("[^"]+")/)[1]);
   assert.deepEqual(await l.tool('answer_chat', { chat: made.chat, request, answer: { action: 'accept', content: { colour: 'red' } } }), { chat: made.chat, action: 'answered' });

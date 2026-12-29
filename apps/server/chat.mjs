@@ -377,41 +377,36 @@ export function askText(call, reason) {
 // Never cut here: one longer than LEAD_READS (delegate.mjs) that chat may not say yes to.
 export function askWhole(request) {
   const call = request.toolCall ?? {}, raw = call.rawInput, reason = askReason(request), title = String(call.title ?? ''), name = String(call.name ?? '');
-  // A new file whose whole text is in the input is not said twice.
-  const again = (c) => isDiff(c) && c._meta?.added !== false && !c.oldText && typeof raw?.content === 'string' && c.path === raw.file_path && raw.content === (c._meta?.hunks ? c._meta.hunks.flatMap((h) => h.rows).map(([kind, text]) => (kind === 'add' ? text + '\n' : '\0')).join('') : c.newText);
   return [title, title.includes(name) ? '' : name, reason, raw === undefined || raw === null ? '' : typeof raw === 'string' ? raw : JSON.stringify(raw, null, 2),
-    ...[Array.isArray(call.content) ? call.content.filter((c) => !again(c)) : [], call.locations].map((list) => Array.isArray(list) && list.length ? JSON.stringify(list) : '')].filter(Boolean).join('\n\n');
+    ...[call.content, call.locations].map((list) => Array.isArray(list) && list.length ? JSON.stringify(list) : '')].filter(Boolean).join('\n\n');
 }
 const isDiff = (c) => c?.type === 'diff';
-// A request may name only its tool call and leave out what the agent told of it before (Codex: an edit's diff, a tool's
-// input). told: that call as last heard (toolStep). The request's own fields win.
-export function askJoined(request, told) {
-  const call = request.toolCall;
-  if (!call || !told) return request;
-  const own = Array.isArray(call.content) ? call.content : [], before = (told.content ?? []).filter((c) => c?.type !== 'terminal');
-  const content = own.some(isDiff) || (own.length && !before.some(isDiff)) ? own : [...own, ...before];
-  const rawInput = isObject(call.rawInput) && isObject(told.rawInput) ? { ...told.rawInput, ...call.rawInput } : call.rawInput ?? (isObject(told.rawInput) && !Object.keys(told.rawInput).length ? undefined : told.rawInput); // an empty one is an input not told yet
-  return { ...request, toolCall: { ...call, kind: call.kind ?? told.kind, name: call.name ?? told.name, ...(rawInput !== undefined && { rawInput }),
-    ...(content.length && { content }), ...(!call.locations?.length && told.locations?.length && { locations: told.locations }) } };
-}
-// Whether a joined request holds all of what a yes would let run: a command, an edit with the change to every file it names,
-// or a tool call the agent announced with its input. Anything else, a new kind of request included, is not known.
-const EDITS = new Set(['edit', 'delete', 'move']), TEXTS = ['content', 'file_text', 'file_content', 'new_string', 'new_source', 'edits'];
-export function askKnown(request, told) {
-  const { kind, content, locations, rawInput: raw } = request.toolCall ?? {};
-  if (commandOf(raw)) return true;
-  const diffs = Array.isArray(content) ? content.filter(isDiff) : [];
-  if (EDITS.has(kind) || diffs.length) {
-    const shown = (c) => Array.isArray(c._meta?.hunks) ? !c._meta.binary && Boolean(c._meta.hunks.length || c._meta.added || c._meta.deleted || c._meta.from || c._meta.mode) : Boolean(c.newText || c.oldText);
-    const files = new Set(diffs.flatMap((c) => [c.path, c._meta?.from])), named = [...(locations ?? []).map((l) => l?.path), raw?.file_path, raw?.notebook_path].filter(Boolean);
-    return diffs.length ? diffs.every(shown) && named.every((p) => files.has(p)) : TEXTS.some((key) => raw?.[key] !== undefined);
+// A request that would change a file. Claude's names only the file and leaves the kind out; its Read names one too.
+const EDITS = new Set(['edit', 'delete', 'move']);
+const isEdit = ({ toolCall: call, _meta }) => EDITS.has(call?.kind) || (Array.isArray(call?.content) && call.content.some(isDiff)) || call?.rawInput?.notebook_path !== undefined
+  || (call?.rawInput?.file_path !== undefined && _meta?.claudeCode?.toolName !== 'Read');
+// Whether the request itself brings all of what a yes would let run: the change to every file it names (a notebook's: its new
+// cell), a command, or a tool's input. Not known: one that only names a call told of before, and any new kind.
+export function askKnown(request) {
+  const { content, locations, rawInput: raw } = request.toolCall ?? {};
+  if (isEdit(request)) {
+    const diffs = (Array.isArray(content) ? content : []).filter(isDiff), files = new Set(diffs.flatMap((c) => [c.path, c._meta?.from]));
+    const shown = ({ _meta: m, newText, oldText }) => Array.isArray(m?.hunks) ? !m.binary && Boolean(m.hunks.length || m.added || m.deleted || m.from || m.mode) : Boolean(newText || oldText);
+    return diffs.length ? diffs.every(shown) && [...(locations ?? []).map((l) => l?.path), raw?.file_path, raw?.notebook_path].every((p) => !p || files.has(p)) : typeof raw?.new_source === 'string';
   }
-  const says = (v) => (isObject(v) ? Object.keys(v).some((key) => key !== 'cwd') : typeof v === 'string' && v.trim() !== '');
-  return Boolean(told) && (says(raw) || (isObject(raw) && !Object.keys(raw).length));
+  // serverName: Codex's question about a tool call, without its arguments. The other fields say where or why, not what.
+  return commandOf(raw) !== null || (typeof raw === 'string' ? raw.trim() !== '' : isObject(raw) && raw.serverName === undefined && Object.keys(raw).some((key) => !['cwd', 'url', 'additionalPermissions', 'description'].includes(key)));
 }
 // The command a request would run, or null (Codex may send it as a list).
-export const commandOf = (raw) => (typeof raw?.command === 'string' && raw.command.trim() ? raw.command
+const commandOf = (raw) => (typeof raw?.command === 'string' && raw.command.trim() ? raw.command
   : Array.isArray(raw?.command) && raw.command.length && raw.command.every((x) => typeof x === 'string') ? raw.command.join(' ') : null);
+// The words of a request that is no edit, for the check for the user's own commands: every text in its input, but not a
+// command's description, which only says why.
+const askWords = (request) => {
+  const raw = request.toolCall?.rawInput, texts = [];
+  if (!isEdit(request)) JSON.stringify(commandOf(raw) === null ? raw : { ...raw, description: undefined }, (key, v) => { if (typeof v === 'string') texts.push(v); return v; });
+  return texts.join(' ');
+};
 
 // Why the agent asked, when it said: Claude's adapter puts Claude Code's reason (a hook's, a safety check's) on the
 // request's AIR meta, the Codex translator puts the request's description on the tool call's.
@@ -3005,11 +3000,9 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
       if (kind === 'approval' && (locked || session.solo || api.hidden(conversation.id))) { emit(conversation.id, 'lock-rejected', { toolCall: trim(request.toolCall), ...(!locked && { ask: true }) }); return resolve(reject(request)); }
       // Nor can anybody answer a hidden copy's question: cancelled at once, so its turn ends and the asker gets its answer.
       if (kind === 'question' && session.copy) return resolve({ action: 'cancel' });
-      const told = kind === 'approval' ? session.calls?.get(request.toolCall?.toolCallId) : undefined;
-      if (kind === 'approval') request = askJoined(request, told);
       const id = randomUUID(), form = kind === 'question' ? formSpec(request.requestedSchema) : undefined;
       const withdraw = () => { if (!session.pending.has(id)) return; session.pending.get(id).resolve(null); emit(conversation.id, 'answered', { request: id, answer: { outcome: { outcome: 'cancelled' } } }); };
-      session.pending.set(id, { kind, request, known: kind === 'approval' && askKnown(request, told), form, withdraw, resolve: (answer) => {
+      session.pending.set(id, { kind, request, known: kind === 'approval' && askKnown(request), form, withdraw, resolve: (answer) => {
         session.pending.delete(id);
         signal?.removeEventListener('abort', withdraw);
         resolve(answer ?? (kind === 'approval' ? { outcome: { outcome: 'cancelled' } } : { action: 'cancel' }));
@@ -3630,11 +3623,6 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
   // O188: each chat's count of turns and tool calls started (delegate.mjs: a worker's late wake is cancelled by either).
   const acts = new Map(), act = (id) => acts.set(id, (acts.get(id) ?? 0) + 1);
   function toolStep(id, session, update) {
-    // Each open call as told so far, for an approval that leaves its contents out (askJoined). Output of a running call is not kept.
-    const calls = session.calls ??= new Map(), told = calls.get(update.toolCallId);
-    if (update.status === 'completed' || update.status === 'failed') calls.delete(update.toolCallId);
-    else if (told || update.sessionUpdate === 'tool_call') calls.set(update.toolCallId, { ...told, ...Object.fromEntries(['kind', 'name', 'rawInput', 'locations'].filter((key) => update[key] !== undefined).map((key) => [key, update[key]])),
-      ...(Array.isArray(update.content) && (!told || update.content.some(isDiff)) && { content: update.content }) });
     // MC-15: when each of the turn's tool calls ran, so its Shell edits claim only what changed while one did.
     const runs = session.turnEdits?.runs;
     if (runs && update.toolCallId) {
@@ -4830,7 +4818,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
         session.turn = null; session.turnEdits = null;
         if (!solo && sprintOf(id).task && !sprintOf(id).ready) setSprint(id, { idleSince: Date.now() });
         if (!solo) dropCopy(id); // the chat takes its next question itself, or a copy from this turn does
-        session.tools.clear(); session.toolKinds?.clear(); session.calls?.clear();
+        session.tools.clear(); session.toolKinds?.clear();
         if (live.get(id) === session) setState(id, 'running');
         // A7: not when more work waits (drain sends it next), nor on a cancel or a stop: someone ended it on purpose.
         const more = session.held.length + session.queued.length > 0;
@@ -4861,13 +4849,12 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
       return { status: 202, turn };
     },
     // The whole of an approval a chat waits on, handed to reader: that chat may then say yes to it (readAsk). known: nothing of
-    // it is missing (askKnown). runs: its command, or for one that is no command and no edit, all of it.
+    // it is missing (askKnown). words: what the check for the user's own commands reads.
     handAsk(id, request, reader) {
       const pending = live.get(id)?.pending.get(request);
       if (pending?.kind !== 'approval') return null;
       (pending.readers ??= new Set()).add(reader);
-      const whole = askWhole(pending.request), { kind: does, rawInput } = pending.request.toolCall ?? {};
-      return { whole, known: pending.known, runs: commandOf(rawInput) ?? (EDITS.has(does) ? '' : whole) };
+      return { whole: askWhole(pending.request), known: pending.known, words: askWords(pending.request) };
     },
     readAsk: (id, request, reader) => live.get(id)?.pending.get(request)?.readers?.has(reader) === true,
     // The parent chat leaves an approval to the user: the same card again under the same request, opening with its sentence.
@@ -5199,7 +5186,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
       const asks = session && !session.stopping ? [...session.pending].map(([request, p], _, __, full = String(p.kind === 'approval' ? p.request.toolCall?.title ?? '' : p.request.message ?? '')) => ({ kind: p.kind, request,
         text: full.slice(0, 2000), ...(full.length > 2000 && { cut: true }), ...(p.form && { form: p.form }), ...(p.request.userOnly && { userOnly: true }),
         // daemon-9: an approval's answer is one of its options' optionId; without them a parent chat cannot answer it.
-        ...(p.kind === 'approval' && p.request.toolCall?.kind === 'switch_mode' && { switchesMode: true }),
+        ...(p.kind === 'approval' && (p.request.toolCall?.kind === 'switch_mode' || p.request._meta?.claudeCode?.toolName === 'ExitPlanMode') && { switchesMode: true }), // Claude's request leaves the kind out
         ...(p.kind === 'approval' && { options: (p.request.options ?? []).map((o) => ({ optionId: o.optionId, name: o.name, kind: o.kind })) }) })) : [];
       return { id: c.id, provider: c.provider, title: c.title, state: c.state, archived: c.archived === 1, folder: c.folder, project: c.project, parent: c.parent, key: c.key, ...(!c.parent && far?.childOf(c.id) && { far: true }), // far: its parent is on a linked machine
         // session.back: during and after a turn that answered another chat, the chat's own mode is the one it returns to.
