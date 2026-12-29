@@ -11,7 +11,7 @@ import { createSeededFakeStore } from '../apps/web/src/next/demo-store.mjs';
 import { publicAgents } from '../apps/server/agents.mjs';
 import { MAX_TEXT, quoted, modes } from '../apps/web/src/helpers.mjs';
 import { storeContract } from './next-store-contract.mjs';
-import { A, B, C, HISTORY, LIST, LONG, N0, T0, bridge, chunk, ev, fadesWhole, mine, openDist, opened, putAway, root, sends, sticksOut, swapBridge, until, waitFor } from './next-live-shared.mjs';
+import { A, B, C, atOnce, HISTORY, LIST, LONG, N0, T0, bridge, chunk, ev, fadesWhole, jump, mine, openDist, opened, putAway, root, sends, sticksOut, swapBridge, until, waitFor } from './next-live-shared.mjs';
 
 test('live store: during an agent change the old chat stays open and the new one stays out of the list until the box has moved', async (t) => {
   const E = 'chat-s6';
@@ -422,7 +422,7 @@ test('/next on a phone: every agent and provider profile in the model menu can b
 test('/next: a click on an agent\'s or a provider profile\'s name moves an empty chat there, and the message goes to the one shown', { timeout: 120000 }, async (t) => {
   const { server, browser } = await openDist(t);
   const to = { Claude: ['claude', null], Codex: ['codex', null], Router: ['claude', 'pr1'] };
-  for (const [label, width] of [['desktop', 1440], ['phone', 390]]) for (const path of [['Codex'], ['Router'], ['Codex', 'Router', 'Claude'], ['Router', 'Codex']]) {
+  await atOnce([['desktop', 1440], ['phone', 390]].flatMap((size) => [['Codex'], ['Router'], ['Codex', 'Router', 'Claude'], ['Router', 'Codex']].map((x) => [...size, x])), async ([label, width, path]) => {
     const phone = width === 390, context = await browser.newContext({ viewport: { width, height: phone ? 844 : 900 }, ...(phone && { hasTouch: true, isMobile: true }) });
     const page = await context.newPage(), at = `${label}, ${path.join(' then ')}`;
     await page.addInitScript(() => {
@@ -474,7 +474,7 @@ test('/next: a click on an agent\'s or a provider profile\'s name moves an empty
     const went = await page.evaluate(() => { const of = (x) => window.calls.filter(([a]) => a === x).map(([, b]) => b), made = of('create'); return of('prompt').map((p) => made[p.id.slice(5) - 1]).map((c) => [c.provider, c.profile ?? null]); });
     assert.deepEqual(went, [to[path.at(-1)]], `${at}: the message goes to ${path.at(-1)}`);
     await context.close();
-  }
+  });
 });
 
 // While the change is out the chat shown is still the old one, which is then deleted: a Reasoning, Speed or Permission pick would be lost with it.
@@ -1264,7 +1264,7 @@ test('/next live: a long code line wraps by default on desktop and phone, Wrap l
 // it stays open as more arrives. A finished one is drawn folded from the start, and a new width counts its rows again.
 test('/next live: a streaming code block never gets shorter as it folds, stays open once opened, and a finished one does not flash', { timeout: 150000 }, async (t) => {
   const { server, browser } = await openDist(t);
-  for (const [say, viewport] of [['desktop', { width: 1100, height: 700 }], ['phone', { width: 390, height: 844 }]]) for (const kind of ['one long line', 'many short lines']) {
+  await atOnce([['desktop', { width: 1100, height: 700 }], ['phone', { width: 390, height: 844 }]].flatMap((size) => ['one long line', 'many short lines'].map((kind) => [...size, kind])), async ([say, viewport, kind]) => {
     const is = `${say}, ${kind}`, piece = kind === 'one long line' ? '"mug",'.repeat(10) : 'const a = 1;\n', count = 40;
     const page = await browser.newPage({ viewport });
     const errors = []; page.on('pageerror', (e) => errors.push(e.message));
@@ -1341,7 +1341,7 @@ test('/next live: a streaming code block never gets shorter as it folds, stays o
     }
     assert.deepEqual(errors, []);
     await page.close();
-  }
+  });
 });
 
 test('/next quotes a reply or the part selected, with a comment, and sends it as quoted lines', { timeout: 60000 }, async (t) => {
@@ -2732,7 +2732,7 @@ test('/next live: a stored chat replayed through the desktop app draws every tur
   const chat = JSON.parse(await readFile(path.join(root, 'test/fixtures/replay/codex-short.json'), 'utf8'));
   const instance = await daemon(t, undefined, false, async paths => {
     const launcher = path.join(paths.directory, 'replay-agent.mjs');
-    await writeFile(launcher, `process.env.P9_REPLAY_FIXTURE = 'codex-short';\nawait import(${JSON.stringify(new URL('./ledger-replay-agent.mjs', import.meta.url).href)});\n`);
+    await writeFile(launcher, `process.env.P9_REPLAY_FIXTURE = 'codex-short'; process.env.P9_REPLAY_SPEED = '4';\nawait import(${JSON.stringify(new URL('./ledger-replay-agent.mjs', import.meta.url).href)});\n`);
     return { args: ['--acp-override', launcher] };
   });
   const call = (route, method = 'GET', body) => ask({ socketPath: path.join(instance.state, 'daemon.sock'), route, method,
@@ -3264,6 +3264,7 @@ test('/next status bar: chats live, the running count, the daemon or remote line
         },
       };
     }, { LIST, HISTORY, status, down });
+    await page.clock.install();
     await page.goto(`http://127.0.0.1:${server.address().port}/next/`);
     if (!down) await page.getByText('Reading it now.', { exact: true }).waitFor({ timeout: 15000 });
     return page;
@@ -3278,13 +3279,14 @@ test('/next status bar: chats live, the running count, the daemon or remote line
   assert.match(await bar(page).innerText(), /Chat live\s+0 running/);
   assert.equal(await page.getByRole('button', { name: 'Disconnect' }).count(), 0);
   await page.evaluate(() => { window.__status = { status: 'ok' }; });
+  await jump(page, 5000);
   await line(page).getByText('Daemon connected', { exact: true }).waitFor({ timeout: 8000 });
   const asked = await page.evaluate(() => window.__asks);
   // A sent message runs: the count follows the live list.
   const box = page.locator('[data-slot="chat-dock"] textarea').first();
   await box.fill('go'); await box.press('Enter');
   await page.waitForFunction(() => document.querySelector('[data-slot="run-count"]')?.textContent === '1 running');
-  await page.waitForTimeout(5500);
+  await jump(page, 5500);
   assert.equal(await page.evaluate(() => window.__asks), asked, 'connected on this computer: not asked again');
   await page.close();
 
@@ -3298,6 +3300,7 @@ test('/next status bar: chats live, the running count, the daemon or remote line
   assert.equal(await off.getAttribute('title'), 'Back to this computer, and turns P9 off on box.');
   const before = await page.evaluate(() => window.__asks);
   await page.evaluate(() => { window.__status = { status: 'unavailable', mode: 'server', host: 'box', error: 'server-dropped' }; });
+  await jump(page, 5000);
   await page.waitForFunction(n => window.__asks > n, before, { timeout: 8000 });
   assert.equal(await line(page).innerText(), 'Connected to box', 'a slow poll keeps the line');
   await off.click();
@@ -3398,11 +3401,13 @@ async function remotePages(t) {
       };
       window.__down = down; window.__hold = hold;
     }, { LIST, HISTORY, status, down, hold });
+    await page.clock.install();
     await page.goto(`http://127.0.0.1:${server.address().port}/next/`);
     if (!down) await page.getByText('Reading it now.', { exact: true }).waitFor({ timeout: 15000 });
     return { page, scripts };
   };
-  const set = (page, s) => page.evaluate(s => { window.__status = s; }, s);
+  // The window asks for the status every 5 s while connected, every 1 s until then: the next ask is now.
+  const set = async (page, s) => { await page.evaluate(s => { window.__status = s; }, s); await jump(page, 5000); };
   const calls = page => page.evaluate(() => window.__calls);
   const box = { mode: 'server', host: 'box' };
   return { errors, open, set, calls, box };
@@ -3495,7 +3500,7 @@ test('/next remote connect: the connecting layer, the ssh and admin password win
   const sshField = ssh.getByLabel('me@box password');
   await sshField.fill('hunter2'); await sshField.press('Enter');
   await ssh.waitFor({ state: 'detached' });
-  await page.waitForTimeout(2500);
+  for (let i = 0; i < 2; i++) await jump(page, 1100);
   assert.equal(await ssh.count(), 0, 'one window for one ask');
   // A wrong password asks again with an empty field and says so; Esc sends null (the login stops).
   await set(page, { status: 'unavailable', ...box, error: 'ssh-login-needed', sshAsk: { id: 2, prompt: 'me@box password:', again: true } });
@@ -3530,7 +3535,7 @@ test('/next remote connect: the connecting layer, the ssh and admin password win
   await admin.getByLabel('Admin password for your account on box').fill('s3cret');
   await admin.getByRole('button', { name: 'Install' }).click();
   await admin.waitFor({ state: 'detached' });
-  await page.waitForTimeout(1500);
+  await jump(page, 1100);
   assert.equal(await admin.count(), 0, 'the same stop opens it once');
   assert.deepEqual((await calls(page)).filter(c => c[0] === 'remoteAdmin'), [['remoteAdmin', 's3cret']]);
   // Continue opens it again, empty.
@@ -3541,7 +3546,7 @@ test('/next remote connect: the connecting layer, the ssh and admin password win
   assert.equal((await calls(page)).filter(c => c[0] === 'remoteAdmin').length, 1, 'Cancel sends nothing');
 
   // Installing: the step and the time so far; a failed install shows its last lines and Try again.
-  await set(page, { status: 'unavailable', ...box, error: 'server-no-p9', install: { phase: 'running', line: 'P9_INSTALL x\nFetching Node', started: Date.now() - 65000 } });
+  await set(page, { status: 'unavailable', ...box, error: 'server-no-p9', install: { phase: 'running', line: 'P9_INSTALL x\nFetching Node', started: await page.evaluate(() => Date.now()) - 60000 } });
   await layer.locator('[data-slot="conn-progress"]').getByText('Fetching Node', { exact: true }).waitFor();
   assert.match(await layer.locator('[data-slot="conn-progress"]').innerText(), /1:0\d/);
   await set(page, { status: 'unavailable', ...box, error: 'server-no-p9', install: { phase: 'failed', error: 'install-failed', tail: 'P9_INSTALL y\nnpm ERR! boom', started: 1 } });
@@ -3567,11 +3572,11 @@ test('/next remote connect: the connecting layer, the ssh and admin password win
   if (!process.env.GITHUB_ACTIONS) { await page.waitForTimeout(800); console.log('P9_SHOT remote-note ' + (await page.screenshot()).toString('base64')); }
   const after = (await calls(page)).filter(c => ['remoteKeep', 'sshKey'].includes(c[0])).map(c => JSON.stringify(c)).sort();
   assert.deepEqual(after, [['remoteKeep', true, false], ['sshKey', true, false]].map(c => JSON.stringify(c)).sort());
-  await page.waitForTimeout(5500);
+  await jump(page, 5500);
   assert.equal(await keep.count(), 0, 'asked once');
   // After connecting, a remote that stops answering (slow or gone) brings no layer back over the work: the chat store retries.
   await set(page, { status: 'unavailable', ...box, error: 'server-unreachable' });
-  await page.waitForTimeout(3000);
+  for (let i = 0; i < 2; i++) await jump(page, 1100);
   assert.equal(await layer.count(), 0, 'no layer after connecting');
   await page.close();
   // Each question on its own: the key offer alone, then Temporary or Always on alone.
@@ -3665,6 +3670,7 @@ test('/next send to remote: the button, the files ask, the move drawn with Cance
         },
       };
     }, { LIST: list, HISTORY, A, plan, after, late });
+    if (!sky) await page.clock.install();
     await page.goto(`http://127.0.0.1:${server.address().port}/next/`);
     if (!late) await page.getByText('Reading it now.', { exact: true }).waitFor({ timeout: 15000 });
     return { page, scripts };
@@ -3813,6 +3819,7 @@ test('/next send to remote: the button, the files ask, the move drawn with Cance
   ({ page, scripts } = await open([...LIST, { id: D, provider: 'claude', title: 'Half moved', folder: '/w', project: null, created: T0, used: T0 + 100, state: 'moving' },
     { id: 'e5555555-5555-4555-8555-555555555555', provider: 'claude', title: 'Gone away', folder: '/w', project: null, created: T0, used: T0 + 90, state: 'moved' }]));
   const finish = page.locator('[data-slot="move-ask"]');
+  await jump(page, 6000);
   await finish.getByText('Finish the move?', { exact: true }).waitFor({ timeout: 10000 });
   assert.ok(await finish.getByText('"Half moved" was moving to box when the window closed.', { exact: false }).isVisible());
   await finish.getByRole('button', { name: 'Not now' }).click();
@@ -3979,6 +3986,7 @@ test('/next: the git row commits, pushes after its confirmation and pulls, and s
       return new Promise(() => {});
     } };
   }, { LIST, HISTORY });
+  await page.clock.install();
   await page.goto(`http://127.0.0.1:${server.address().port}/next/`);
   const go = page.locator('[data-slot="git-go"]'), said = page.locator('[data-slot="toast-title"]');
   await go.filter({ hasText: 'Commit' }).waitFor({ timeout: 15000 });
@@ -4005,9 +4013,11 @@ test('/next: the git row commits, pushes after its confirmation and pulls, and s
   // Over an open dialog, as the old toasts rise above one: the pointer reaches it (hover fails on a covered element).
   if (!process.env.GITHUB_ACTIONS) { await page.waitForTimeout(800); console.log('P9_SHOT notice ' + (await page.screenshot()).toString('base64')); } // after the dialog's own fade-in
   await notice.hover({ timeout: 3000 });
-  await page.waitForTimeout(6500);
+  await jump(page, 6500);
+  await page.waitForTimeout(1000); // one that timed out has faded and gone by now
   assert.equal(await notice.count(), 1, 'hovering holds it past its 6 s');
   await page.mouse.move(5, 5);
+  await jump(page, 9000);
   await notice.waitFor({ state: 'detached', timeout: 9000 });
   assert.equal(await dlg.locator('label', { hasText: 'b.txt' }).getByRole('checkbox').getAttribute('aria-checked'), 'false', 'and its ticks');
   // The status read again while the form is open (here on the window's focus) changes nothing it commits.
@@ -4192,7 +4202,7 @@ test('/next: with a linked machine off, words typed with no chat open wait for N
 // The box with no chat open is the new chat's once it opens: words typed before or after New chat is pressed stay in it.
 test('/next: words typed with no chat open go along to the new chat, however late it opens, and stay when it cannot start', { timeout: 120000 }, async (t) => {
   const { server, browser } = await openDist(t);
-  for (const [label, width] of [['desktop', 1440], ['phone', 390]]) for (const way of ['typed', 'refused', 'another chat', 'its own row', 'made elsewhere']) {
+  await atOnce([['desktop', 1440], ['phone', 390]].flatMap((size) => ['typed', 'refused', 'another chat', 'its own row', 'made elsewhere'].map((x) => [...size, x])), async ([label, width, way]) => {
     const phone = width === 390, context = await browser.newContext({ viewport: { width, height: phone ? 844 : 900 }, ...(phone && { hasTouch: true, isMobile: true }) });
     const page = await context.newPage(), at = `${label}, ${way}`;
     await page.addInitScript(() => {
@@ -4287,13 +4297,13 @@ test('/next: words typed with no chat open go along to the new chat, however lat
     assert.deepEqual(await page.evaluate(() => window.calls.filter(([a]) => a === 'prompt').map(([, b]) => [b.id, b.text])), [['new-1', want]], `${at}: they are sent to the new chat, once`);
     if (way === 'another chat' || way === 'made elsewhere') { await open('Other chat'); assert.equal(await box.inputValue(), '', `${at}: the other chat's box stayed empty`); }
     await context.close();
-  }
+  });
 });
 
 // Send with no chat open starts one and sends the words to it, once. The daemon answers as the test tells it to.
 test('/next: Send with no chat open starts a chat and sends the words once; when it cannot start they stay and it says why', { timeout: 180000 }, async (t) => {
   const { server, browser } = await openDist(t);
-  for (const [label, width] of [['desktop', 1440], ['phone', 390]]) for (const way of ['answer', 'row first', 'typed on', 'changed', 'twice', 'refused', ...(width === 1440 ? ['read again', 'out already', 'machine gone'] : [])]) {
+  await atOnce([['desktop', 1440], ['phone', 390]].flatMap(([label, width]) => ['answer', 'row first', 'typed on', 'changed', 'twice', 'refused', ...(width === 1440 ? ['read again', 'out already', 'machine gone'] : [])].map((way) => [label, width, way])), async ([label, width, way]) => {
     const phone = width === 390, context = await browser.newContext({ viewport: { width, height: phone ? 844 : 900 }, ...(phone && { hasTouch: true, isMobile: true }) });
     const page = await context.newPage(), at = `${label}, ${way}`;
     await page.addInitScript(() => {
@@ -4395,5 +4405,5 @@ test('/next: Send with no chat open starts a chat and sends the words once; when
     assert.equal(await count('create'), way === 'refused' || way === 'machine gone' ? 2 : 1, `${at}: one chat`);
     if (way === 'answer') await shot('send-no-chat-sent');
     await context.close();
-  }
+  });
 });
