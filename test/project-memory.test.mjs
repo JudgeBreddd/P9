@@ -469,6 +469,105 @@ test('An idea moved to a project with one of the same topic: both stay, each wit
   assert.deepEqual([memory.setLine(colour, 'blue', Q), memory.setLine(memory.list(Q, 'idea')[0].id, null, P), memory.sendIdea(colour, A, 'x')].map((r) => r.error), ['request-refused', 'request-refused', 'unknown-line']);
 });
 
+// What the user removed, for a decision and an idea alike. gone: they remove the newest line; shown: the words listed in a project.
+const removals = (name, fn) => {
+  for (const kind of ['decision', 'idea']) test(`${name} (${kind})`, () => {
+    const s = setup(), later = (act) => { s.clock.at += still ? 0 : 1000; return act(); }, change = (project, words) => later(() => s.memory.setLine(s.memory.list(project, kind)[0].id, words));
+    let still = false;
+    fn({ ...s, kind, atOnce: (act) => { s.clock.at += 1000; still = true; act(); still = false; }, note: (chat, project, words, topic = 'Siren', quote = '"') => later(() => s.memory.take(chat, project, (kind === 'idea' ? ideas : decided)(`${topic} (2026-01-05): ${quote}${words}${quote}`))),
+      say: (chat, words) => later(() => s.say(chat, words)), gone: (project = P) => change(project, null), edit: (words) => change(P, words), move: (chat, project) => later(() => s.memory.move(chat, project)),
+      shown: (project, words, why) => assert.deepEqual(s.memory.list(project, kind).map((l) => l.words).sort(), words, why) });
+  });
+};
+
+removals('What the user removed stays removed when its chat goes to another project, to none, and back', ({ say, note, gone, move, shown }) => {
+  say(A, 'a red siren'); note(A, P, 'a red siren'); gone();
+  for (const to of [Q, null, P]) { move(A, to); note(A, to, 'a red siren'); for (const at of [P, Q, null]) shown(at, [], 'listed nowhere'); }
+});
+
+removals('An edited line that is removed stays removed when its chat goes, also after a second edit; one only edited goes along as before', ({ say, note, gone, edit, move, shown }) => {
+  say(A, 'a red siren'); note(A, P, 'a red siren'); edit('a blue siren'); edit('a green siren'); gone(); move(A, Q);
+  shown(Q, [], 'removed after two edits');
+  say(B, 'a loud horn'); note(B, P, 'a loud horn', 'Horn'); edit('a soft horn'); move(B, Q);
+  shown(P, ['a soft horn'], 'the edit stays'); shown(Q, ['a loud horn'], 'the chat takes its wording along');
+});
+
+removals('Removed words two chats noted stay removed when either goes; other words on the topic go along', ({ say, note, gone, move, shown }) => {
+  const D = chatNo(6);
+  say(D, 'a bell'); note(D, P, 'a bell'); say(A, 'a red siren'); note(A, P, 'a red siren'); say(B, 'a red siren'); note(B, P, 'a red siren'); gone();
+  for (const chat of [A, B, D]) move(chat, Q);
+  shown(Q, ['a bell'], 'only what was not removed'); shown(P, [], 'still removed');
+});
+
+removals('What an agent notes in other words on a topic after a removal is listed, noted after its chat goes or before; the removed words are not, until it quotes them again after that', ({ say, note, gone, move, shown }) => {
+  say(A, 'a red siren'); note(A, P, 'a red siren'); gone(); move(A, Q); note(A, Q, 'a red siren', 'Siren', ''); shown(Q, [], 'the same words, without quote marks');
+  note(A, Q, 'red, on a pole', 'Siren', ''); shown(Q, ['red, on a pole'], 'noted after'); note(A, Q, 'a red siren'); shown(Q, ['a red siren'], 'quoted again: a limit, as before');
+  note(B, P, 'a horn', 'Horn', ''); gone(); note(B, P, 'one on the roof', 'Horn', ''); shown(P, [], 'hidden where it was removed'); move(B, null); shown(null, ['one on the roof'], 'noted before');
+  const D = chatNo(6), E = chatNo(7);
+  note(D, P, 'a drum', 'Drum', ''); gone(); move(D, C); note(D, C, 'two drums', 'Drum', ''); shown(C, ['two drums'], 'a reading after a reading');
+  say(E, 'a bell'); note(E, P, 'a bell', 'Bell'); gone(); say(E, 'a soft bell'); note(E, P, 'a soft bell', 'Bell', ''); move(E, A);
+  shown(A, ['a soft bell'], 'said since, first noted without quote marks'); note(E, A, 'a soft bell', 'Bell'); shown(A, ['a soft bell'], 'and then with them');
+});
+
+removals('A removal stored by an earlier version, with whole-number times only, holds too when its chat goes; a line that another one replaced goes along', ({ db, clock, say, note, move, shown, kind }) => {
+  const at = clock.at + 60_000, row = (chat, words, state, when, said, mark = null) => db.prepare('INSERT INTO project_memory (id, kind, project, chat, topic, key, words, checked, mark, said, state, at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)').run(`${chat}${state}${when}`, kind, P, chat, 'Siren', 'siren', words, 1, mark, said, state, when);
+  say(B, 'a blue siren'); say(A, 'a red siren'); row(B, 'a blue siren', 'replaced', at - 5000, T0 + 1000); row(A, 'a red siren', 'replaced', at, T0 + 2000);
+  if (kind === 'idea') row(null, 'a red siren', 'replaced', at, T0 + 2000);
+  row(null, '', 'removed', T0 + 2000, at, 'removed'); clock.at = at;
+  note(A, P, 'a red siren', 'Siren', ''); move(A, Q); note(A, Q, 'a red siren'); shown(Q, [], 'removed'); move(B, Q); shown(Q, ['a blue siren'], 'only replaced');
+});
+
+removals('Words that only met a removal go on with their chat, also when the same ones were removed in both projects or in the same millisecond', ({ say, note, gone, move, shown, memory, kind, atOnce }) => {
+  say(A, 'a red siren'); note(A, P, 'a red siren'); say(B, 'a horn'); note(B, Q, 'a horn'); gone(Q); move(A, Q); shown(Q, [], 'hidden by the removal there'); move(A, null); shown(null, ['a red siren'], 'never removed');
+  move(A, P); say(B, 'a red siren'); note(B, Q, 'a red siren'); atOnce(() => { gone(Q); move(A, Q); }); move(A, P); shown(P, ['a red siren'], 'removed only there');
+  const D = chatNo(6), E = chatNo(7);
+  say(D, 'a bell'); note(D, null, 'a bell', 'Bell'); say(E, 'two bells'); atOnce(() => { note(E, null, 'two bells', 'Bell'); gone(null); }); move(D, Q);
+  assert.ok(memory.list(Q, kind).some((l) => l.words === 'a bell'), 'hidden by another line as that one was removed');
+  note(E, P, 'a drum', 'Drum'); atOnce(() => { gone(); note(D, P, 'a big drum', 'Drum'); }); move(D, Q);
+  assert.ok(memory.list(Q, kind).some((l) => l.words === 'a big drum'), 'first noted as another was removed');
+});
+
+removals('What the user says again after a removal goes along with its chat, and so do other words of theirs; a "go ahead" about something else brings nothing back', ({ say, note, gone, edit, move, shown, atOnce }) => {
+  say(A, 'a red siren'); note(A, P, 'a red siren'); gone(); say(A, 'a red siren'); move(A, Q); shown(Q, ['a red siren'], 'said again before the move');
+  say(B, 'a bell'); say(B, 'a horn'); note(B, P, 'a horn', 'Horn'); gone(); move(B, null); shown(null, [], 'removed');
+  note(B, null, 'a bell', 'Horn'); shown(null, ['a bell'], 'other words, said before the removal');
+  const [D, E, F, G, R] = [6, 7, 8, 9, 10].map(chatNo);
+  say(D, 'a drum'); note(D, P, 'a drum', 'Drum'); gone(); move(D, R); say(D, 'a drum'); note(D, R, 'a drum', 'Drum', ''); shown(R, ['a drum'], 'said again after the move');
+  note(E, P, 'go ahead', 'Merge'); gone(); say(E, 'go ahead'); move(E, F); shown(F, [], 'said of something else'); note(E, F, 'go ahead', 'Merge', ''); shown(F, [], 'and noted again');
+  say(G, 'a flute'); note(G, P, 'a flute', 'Flute'); say(B, 'a lute'); note(B, Q, 'a lute', 'Flute'); atOnce(() => { edit('a big flute'); gone(Q); }); move(G, F); shown(F, ['a flute'], 'a removal in another project at that time');
+});
+
+removals('Removed words stay removed when their chat goes, also when another chat noted newer ones only after the removal or the edit', ({ say, note, gone, edit, move, shown }) => {
+  for (const [topic, change] of [['Siren', () => gone()], ['Horn', () => { edit('a green one'); }]]) {
+    say(A, 'a red one'); note(A, P, 'a red one', topic); say(B, 'a blue one'); change(); note(B, P, 'a blue one', topic);
+    if (topic === 'Horn') gone();
+    move(A, Q); shown(Q, [], topic); move(A, P); note(B, P, 'nothing', 'Other', '');
+  }
+});
+
+test('A new idea on a topic shows once the chat whose idea was removed there is gone, also when a decision on it was removed after that idea', () => {
+  const { memory, clock } = setup(), later = (act) => { clock.at += 1000; return act(); }, remove = (kind) => later(() => memory.setLine(memory.list(P, kind)[0].id, null));
+  later(() => memory.take(B, P, decided('Siren (2026-01-04): a blue siren'))); later(() => memory.take(A, P, ideas('Siren (2026-01-03): a red siren')));
+  remove('idea'); remove('decision'); later(() => memory.move(A, Q));
+  later(() => memory.take(B, P, ideas('Siren (2026-01-05): a bell')));
+  assert.deepEqual([P, Q].map((at) => memory.list(at, 'idea').map((l) => l.words)), [['a bell'], []]);
+});
+
+test('A chat whose removed idea stays behind changes nothing where it goes: the idea there stays listed, and the chats another idea was sent to stay with that one', () => {
+  const { db, memory, clock, say } = setup(), later = (act) => { clock.at += 1000; return act(); }, note = (chat, project, text) => later(() => memory.take(chat, project, text));
+  note(C, Q, decided('Siren (2026-01-05): a blue siren')); note(C, Q, ideas('Siren (2026-01-03): a bell'));
+  note(A, P, ideas('Siren (2026-01-04): a red siren')); later(() => memory.setLine(memory.list(P, 'idea')[0].id, null));
+  later(() => say(B, 'a horn')); note(B, P, ideas('Siren (2026-01-05): "a horn"')); memory.sendIdea(memory.list(P, 'idea')[0].id, C, 'Three');
+  later(() => say(B, 'a drum')); note(B, P, decided('Siren (2026-01-05): "a drum"')); assert.deepEqual(held(memory, P), []);
+  later(() => memory.move(A, Q));
+  assert.deepEqual(held(memory, Q), ['a bell|']); assert.deepEqual(db.prepare('SELECT project, chat FROM idea_chats').all().map((r) => [r.project, r.chat]), [[P, C]]);
+});
+
+removals('A removed line that held a secret stays removed when its chat goes and the agent notes it again', ({ note, gone, move, shown }) => {
+  const words = 'the key is ghp_' + 'a1B2c3D4e5F6g7H8i9J0k1L2m3N4o5P6q7R8';
+  note(A, P, words, 'Siren', ''); gone(); move(A, Q); note(A, Q, words); shown(Q, [], 'noted again');
+});
+
 test('A guess in place of the user’s own words does not lose them', () => {
   const { memory, say } = setup();
   say(A, 'Use Postgres'); memory.take(A, P, decided('Database (2026-01-05): "Use Postgres"'));
