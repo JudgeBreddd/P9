@@ -13,7 +13,7 @@ test('/next: an approval left to the user opens with the lead\'s sentence, and t
   const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
   const errors = []; page.on('pageerror', e => errors.push(e.message));
   const list = [...LIST, { id: W, provider: 'claude', title: 'Example worker', folder: '/w', project: 'p1', created: T0, used: T0, state: 'turn', waiting: true, parent: A }];
-  const history = [...HISTORY, ev(9, W, 'user', { text: 'Load the new settings' }), ev(10, W, 'approval', card), ev(11, W, 'approval', { ...card, said: { by: 'Lead', text: SENTENCE } })];
+  const history = [...HISTORY, ev(9, W, 'user', { text: 'Load the new settings' }), ev(10, W, 'approval', card), ev(11, W, 'approval', { ...card, said: { by: 'Lead', text: SENTENCE, missing: true } })];
   await page.addInitScript(({ list, history }) => {
     let queue = [], wake = null;
     window.push = (...e) => { queue.push(...e); history.push(...e); wake?.(); };
@@ -36,6 +36,7 @@ test('/next: an approval left to the user opens with the lead\'s sentence, and t
   const shot = async (name) => { await page.waitForTimeout(500); if (!process.env.GITHUB_ACTIONS) console.log(`P9_SHOT ${name} ` + (await page.screenshot()).toString('base64')); };
   assert.equal(await ask.count(), 1, 'the two events are one card');
   assert.equal(await ask.locator('[data-slot="ask-card"] p.whitespace-pre-wrap').first().innerText(), SENTENCE);
+  assert.ok(await ask.getByText('P9 was not given all of what this would do.').isVisible());
   assert.match(await command.innerText(), /In the words of “Lead”\. Show command/);
   assert.equal(await command.locator('pre').isVisible(), false);
   await ask.scrollIntoViewIfNeeded();

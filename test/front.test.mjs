@@ -162,6 +162,12 @@ test('Capcom: the name comes from one constant', () => {
   const got = JSON.parse(run.stdout.trim().split('\n').at(-1));
   assert.match(got.front, /^P9 Standin: /);
   for (const [k, v] of Object.entries(got)) { assert.match(v, /Standin/, k + ' does not read the name'); assert.doesNotMatch(v, new RegExp(FRONT_NAME + '|Prime'), k + ' writes a name of its own'); }
+  // Both send a question about deleting to the user, and say that the approval rule wins over the project's list.
+  for (const text of [got.front, got.lane]) {
+    assert.match(text, /question[^.]* not about money, merges, sudo, logins, hardware or deleting/);
+    assert.match(text, /For a question about money, merges, sudo, logins, hardware or deleting, ask the user/);
+    assert.match(text, /wins over the (project's )?list/);
+  }
   // Source only (the dev space's copy has no .git): what's-new is release text, kept as it was written.
   const written = fs.readdirSync(path.join(root, 'apps'), { recursive: true }).filter((f) => /\.(mjs|cjs|js|ts|tsx|html|css)$/.test(f) && !/(^|\/)(node_modules|dist|out|build)\//.test(f) && f !== 'web/src/whats-new.mjs')
     .filter((f) => fs.readFileSync(path.join(root, 'apps', f), 'utf8').includes(FRONT_NAME)).map((f) => 'apps/' + f);

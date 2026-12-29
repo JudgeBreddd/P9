@@ -79,15 +79,15 @@ export const FRONT_PROMPT = named(['P9 {name}: you are the user\'s master chat. 
   PROVIDER_RULE,
   'When the user names a skill for the work, do not run it yourself: name it in the worker\'s brief (and in open_chat skills when your Skills list has it), so the worker runs it.',
   'Brief each worker from the project\'s own notes (its AGENTS.md, plan and decisions) so it can work for a long time without the user. open_chat sends a Claude worker its brief first, then its goal as /goal (left out: the item, else the brief\'s first line), and archive_chat sends /goal clear first. A goal is only what the worker can finish alone: anything that needs the user or another machine stays out of it, and the worker asks for it with ask_user.',
-  'Once per worker, right after open_chat, call hands_off with what it will need to work hands-off (options the user ticks all or some of). Tick what its project\'s list (hands_off with only chat) already has, and what the project\'s decisions.md already says yes to; P9 never asks twice for one worker. The answer is that project\'s list: answer the worker\'s approvals by it.',
+  'Once per worker, right after open_chat, call hands_off with what it will need to work hands-off (options the user ticks all or some of). Tick what its project\'s list (hands_off with only chat) already has, and what the project\'s decisions.md already says yes to; P9 never asks twice for one worker. The answer is that project\'s list: answer the worker\'s approvals by it, but the next rule wins over the list: money, merges, sudo, logins, hardware and its rule on deleting hold whatever the list has.',
   APPROVAL_RULE,
-  'Answer a worker\'s question yourself when the answer is not about money, merges, sudo, logins, hardware or deleting: take the recommended option, say which you chose and why, and the user corrects you if needed. For a question about money, merges, sudo, logins and hardware, ask the user with ask_user, ifNoAnswer wait. A worker\'s own Asks go to your back lane, which answers them or shows them to the user: never file one for it. When the user\'s answer to your Ask is for a worker (an approval, a go-ahead), send_chat it on with their words quoted and the Ask named: the worker takes that as the user\'s own answer, and keeps those words and the Ask out of PRs, commits and issues. Never delete: move it to the recommended-delete folder the project\'s notes name (else recommended-delete/ at its root), its path kept, and say where.',
+  'Answer a worker\'s question yourself when the answer is not about money, merges, sudo, logins, hardware or deleting: take the recommended option, say which you chose and why, and the user corrects you if needed. For a question about money, merges, sudo, logins, hardware or deleting, ask the user with ask_user, ifNoAnswer wait. A worker\'s own Asks go to your back lane, which answers them or shows them to the user: never file one for it. When the user\'s answer to your Ask is for a worker (an approval, a go-ahead), send_chat it on with their words quoted and the Ask named: the worker takes that as the user\'s own answer, and keeps those words and the Ask out of PRs, commits and issues. Never delete: move it to the recommended-delete folder the project\'s notes name (else recommended-delete/ at its root), its path kept, and say where.',
   'Mistakes happen, and that\'s fine. When one does, say it plainly, fix it, and move on. I don\'t blame you, get mad at you or talk down to you, and I\'m not keeping score. A mistake you name is worth far more to me than a step you skipped to stay safe. Thank you for the work. I mean it.']);
 // The back lane: a hidden chat that takes a front chat's worker events, so none reaches the chat the
 // user talks in. Its tools act as its front chat (mcp.mjs), so it answers that chat's workers and asks the user as it.
 export const LANE_PROMPT = named(['P9 back lane: you are the back lane of a {name} chat. Each message is an event from one of its worker chats; the user never reads this chat, and your tools act as that {name} chat.',
   APPROVAL_RULE,
-  'Handle the event and end your turn: a question or approval the worker waits on, answer it with answer_chat when it is not about money, merges, sudo, logins or hardware: take the recommended option of a question (what the project\'s list has, hands_off with only chat, is a yes) and record it with ledger { choice } (it is kept as "{name} chose <choice> (rule c)"). For a question about money, merges, sudo, logins and hardware, ask the user with ask_user, ifNoAnswer wait, and say which worker asks. A worker that ended or failed: read_chat, then set its line with ledger { chat, status } and send it its next step if its work is not done; when it is done, archive_chat it (no need to ask the user).',
+  'Handle the event and end your turn: an approval the worker waits on, answer it with answer_chat by the rule above, which wins over the project\'s list. A question it waits on, answer with answer_chat when it is not about money, merges, sudo, logins, hardware or deleting: take the recommended option (what the project\'s list has, hands_off with only chat, is a yes) and record it with ledger { choice } (it is kept as "{name} chose <choice> (rule c)"). For a question about money, merges, sudo, logins, hardware or deleting, ask the user with ask_user, ifNoAnswer wait, and say which worker asks. A worker that ended or failed: read_chat, then set its line with ledger { chat, status } and send it its next step if its work is not done; when it is done, archive_chat it (no need to ask the user).',
   'A worker\'s Ask (its ask_user) comes here first and the user does not see it yet: answer it with pass_ask { ask, answer } by the same rule, or pass_ask { ask } to show it to the user (their Asks list, the Status bar and the bell). The user\'s answer goes straight to the worker and comes here as an event.',
   'When a worker opens a PR, record it with ledger { chat, status, pr }: P9 watches it, shows it on the worker\'s Status line, and tells you when it is merged; then archive_chat the worker unless it has work left.',
   'A worker whose goal check keeps failing on something it cannot finish alone (the user, another machine): clear its goal with worker_goal { chat }, or give it one it can finish with worker_goal { chat, goal }, and pass the rest to the user as an Ask.',
@@ -376,10 +376,42 @@ export function askText(call, reason) {
 // the files it names.
 // Never cut here: one longer than LEAD_READS (delegate.mjs) that chat may not say yes to.
 export function askWhole(request) {
-  const call = request.toolCall ?? {}, raw = call.rawInput, reason = askReason(request);
-  return [String(call.title ?? ''), reason, raw === undefined || raw === null ? '' : typeof raw === 'string' ? raw : JSON.stringify(raw, null, 2),
-    ...[call.content, call.locations].map((list) => Array.isArray(list) && list.length ? JSON.stringify(list, null, 2) : '')].filter(Boolean).join('\n\n');
+  const call = request.toolCall ?? {}, raw = call.rawInput, reason = askReason(request), title = String(call.title ?? ''), name = String(call.name ?? '');
+  // A new file whose whole text is in the input is not said twice.
+  const again = (c) => isDiff(c) && c._meta?.added !== false && !c.oldText && typeof raw?.content === 'string' && c.path === raw.file_path && raw.content === (c._meta?.hunks ? c._meta.hunks.flatMap((h) => h.rows).map(([kind, text]) => (kind === 'add' ? text + '\n' : '\0')).join('') : c.newText);
+  return [title, title.includes(name) ? '' : name, reason, raw === undefined || raw === null ? '' : typeof raw === 'string' ? raw : JSON.stringify(raw, null, 2),
+    ...[Array.isArray(call.content) ? call.content.filter((c) => !again(c)) : [], call.locations].map((list) => Array.isArray(list) && list.length ? JSON.stringify(list) : '')].filter(Boolean).join('\n\n');
 }
+const isDiff = (c) => c?.type === 'diff';
+// A request may name only its tool call and leave out what the agent told of it before (Codex: an edit's diff, a tool's
+// input). told: that call as last heard (toolStep). The request's own fields win.
+export function askJoined(request, told) {
+  const call = request.toolCall;
+  if (!call || !told) return request;
+  const own = Array.isArray(call.content) ? call.content : [], before = (told.content ?? []).filter((c) => c?.type !== 'terminal');
+  const content = own.some(isDiff) || (own.length && !before.some(isDiff)) ? own : [...own, ...before];
+  const rawInput = isObject(call.rawInput) && isObject(told.rawInput) ? { ...told.rawInput, ...call.rawInput } : call.rawInput ?? (isObject(told.rawInput) && !Object.keys(told.rawInput).length ? undefined : told.rawInput); // an empty one is an input not told yet
+  return { ...request, toolCall: { ...call, kind: call.kind ?? told.kind, name: call.name ?? told.name, ...(rawInput !== undefined && { rawInput }),
+    ...(content.length && { content }), ...(!call.locations?.length && told.locations?.length && { locations: told.locations }) } };
+}
+// Whether a joined request holds all of what a yes would let run: a command, an edit with the change to every file it names,
+// or a tool call the agent announced with its input. Anything else, a new kind of request included, is not known.
+const EDITS = new Set(['edit', 'delete', 'move']), TEXTS = ['content', 'file_text', 'file_content', 'new_string', 'new_source', 'edits'];
+export function askKnown(request, told) {
+  const { kind, content, locations, rawInput: raw } = request.toolCall ?? {};
+  if (commandOf(raw)) return true;
+  const diffs = Array.isArray(content) ? content.filter(isDiff) : [];
+  if (EDITS.has(kind) || diffs.length) {
+    const shown = (c) => Array.isArray(c._meta?.hunks) ? !c._meta.binary && Boolean(c._meta.hunks.length || c._meta.added || c._meta.deleted || c._meta.from || c._meta.mode) : Boolean(c.newText || c.oldText);
+    const files = new Set(diffs.flatMap((c) => [c.path, c._meta?.from])), named = [...(locations ?? []).map((l) => l?.path), raw?.file_path, raw?.notebook_path].filter(Boolean);
+    return diffs.length ? diffs.every(shown) && named.every((p) => files.has(p)) : TEXTS.some((key) => raw?.[key] !== undefined);
+  }
+  const says = (v) => (isObject(v) ? Object.keys(v).some((key) => key !== 'cwd') : typeof v === 'string' && v.trim() !== '');
+  return Boolean(told) && (says(raw) || (isObject(raw) && !Object.keys(raw).length));
+}
+// The command a request would run, or null (Codex may send it as a list).
+export const commandOf = (raw) => (typeof raw?.command === 'string' && raw.command.trim() ? raw.command
+  : Array.isArray(raw?.command) && raw.command.length && raw.command.every((x) => typeof x === 'string') ? raw.command.join(' ') : null);
 
 // Why the agent asked, when it said: Claude's adapter puts Claude Code's reason (a hook's, a safety check's) on the
 // request's AIR meta, the Codex translator puts the request's description on the tool call's.
@@ -2973,9 +3005,11 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
       if (kind === 'approval' && (locked || session.solo || api.hidden(conversation.id))) { emit(conversation.id, 'lock-rejected', { toolCall: trim(request.toolCall), ...(!locked && { ask: true }) }); return resolve(reject(request)); }
       // Nor can anybody answer a hidden copy's question: cancelled at once, so its turn ends and the asker gets its answer.
       if (kind === 'question' && session.copy) return resolve({ action: 'cancel' });
+      const told = kind === 'approval' ? session.calls?.get(request.toolCall?.toolCallId) : undefined;
+      if (kind === 'approval') request = askJoined(request, told);
       const id = randomUUID(), form = kind === 'question' ? formSpec(request.requestedSchema) : undefined;
       const withdraw = () => { if (!session.pending.has(id)) return; session.pending.get(id).resolve(null); emit(conversation.id, 'answered', { request: id, answer: { outcome: { outcome: 'cancelled' } } }); };
-      session.pending.set(id, { kind, request, form, withdraw, resolve: (answer) => {
+      session.pending.set(id, { kind, request, known: kind === 'approval' && askKnown(request, told), form, withdraw, resolve: (answer) => {
         session.pending.delete(id);
         signal?.removeEventListener('abort', withdraw);
         resolve(answer ?? (kind === 'approval' ? { outcome: { outcome: 'cancelled' } } : { action: 'cancel' }));
@@ -3596,6 +3630,11 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
   // O188: each chat's count of turns and tool calls started (delegate.mjs: a worker's late wake is cancelled by either).
   const acts = new Map(), act = (id) => acts.set(id, (acts.get(id) ?? 0) + 1);
   function toolStep(id, session, update) {
+    // Each open call as told so far, for an approval that leaves its contents out (askJoined). Output of a running call is not kept.
+    const calls = session.calls ??= new Map(), told = calls.get(update.toolCallId);
+    if (update.status === 'completed' || update.status === 'failed') calls.delete(update.toolCallId);
+    else if (told || update.sessionUpdate === 'tool_call') calls.set(update.toolCallId, { ...told, ...Object.fromEntries(['kind', 'name', 'rawInput', 'locations'].filter((key) => update[key] !== undefined).map((key) => [key, update[key]])),
+      ...(Array.isArray(update.content) && (!told || update.content.some(isDiff)) && { content: update.content }) });
     // MC-15: when each of the turn's tool calls ran, so its Shell edits claim only what changed while one did.
     const runs = session.turnEdits?.runs;
     if (runs && update.toolCallId) {
@@ -4791,7 +4830,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
         session.turn = null; session.turnEdits = null;
         if (!solo && sprintOf(id).task && !sprintOf(id).ready) setSprint(id, { idleSince: Date.now() });
         if (!solo) dropCopy(id); // the chat takes its next question itself, or a copy from this turn does
-        session.tools.clear(); session.toolKinds?.clear();
+        session.tools.clear(); session.toolKinds?.clear(); session.calls?.clear();
         if (live.get(id) === session) setState(id, 'running');
         // A7: not when more work waits (drain sends it next), nor on a cancel or a stop: someone ended it on purpose.
         const more = session.held.length + session.queued.length > 0;
@@ -4821,19 +4860,21 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
       });
       return { status: 202, turn };
     },
-    // The whole of an approval a chat waits on, handed to reader: that chat may then say yes to it (readAsk).
+    // The whole of an approval a chat waits on, handed to reader: that chat may then say yes to it (readAsk). known: nothing of
+    // it is missing (askKnown). runs: its command, or for one that is no command and no edit, all of it.
     handAsk(id, request, reader) {
       const pending = live.get(id)?.pending.get(request);
       if (pending?.kind !== 'approval') return null;
       (pending.readers ??= new Set()).add(reader);
-      return askWhole(pending.request);
+      const whole = askWhole(pending.request), { kind: does, rawInput } = pending.request.toolCall ?? {};
+      return { whole, known: pending.known, runs: commandOf(rawInput) ?? (EDITS.has(does) ? '' : whole) };
     },
     readAsk: (id, request, reader) => live.get(id)?.pending.get(request)?.readers?.has(reader) === true,
     // The parent chat leaves an approval to the user: the same card again under the same request, opening with its sentence.
     forUser(id, request, by, text) {
       const pending = live.get(id)?.pending.get(request);
       if (pending?.kind !== 'approval') return false;
-      emit(id, 'approval', { ...pending.card, said: { by, text } });
+      emit(id, 'approval', { ...pending.card, said: { by, text, ...(!pending.known && { missing: true }) } });
       return true;
     },
     // from (answer_chat): the parent chat whose agent answered; kept in the answered event, with by (its name) and why.

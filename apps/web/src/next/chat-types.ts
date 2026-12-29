@@ -57,7 +57,7 @@ type ChatMessage = {
     sending?: boolean // its answer is on its way: the card takes no other
     chosen?: string
     from?: string // a worker's ask drawn in the chat that started it: the worker's title (the answer goes to the worker)
-    said?: { by: string; text: string } // the chat that started this one left the approval to the user, with its one sentence
+    said?: { by: string; text: string; missing?: boolean } // the chat that started this one left the approval to the user, with its one sentence; missing: P9 was not told all of what it would do
     plan?: string // Claude's plan-mode plan an approval asks about, Markdown (Open plan)
     at?: number // when it was asked (the card's Waiting on you says how long)
   }

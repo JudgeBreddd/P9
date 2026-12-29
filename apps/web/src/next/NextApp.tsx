@@ -3619,6 +3619,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
                                   : (choice: string) => activeChat && store.answerApproval(activeChat.id, msg.id, choice)
                               }
                             >
+                              {msg.ask.said?.missing && <p className="mt-1.5 text-xs text-warning">P9 was not given all of what this would do.</p>}
                               {msg.ask.said && (
                                 <details data-ask-command className="mt-1.5 text-xs text-muted-foreground">
                                   <summary>In the words of “{msg.ask.said.by}”. Show command</summary>

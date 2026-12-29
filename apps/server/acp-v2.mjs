@@ -12,7 +12,7 @@
 //   MCP servers      each names its transport type                  -> 'stdio' added where v1 leaves it off
 //   tool calls       only tool_call_update; the first one creates   -> the first one per id becomes tool_call
 //   diffs            a git patch                                    -> one diff per file: its hunks and whether it is new (O222: no text copy)
-//   permission       title + subject                                -> toolCall
+//   permission       title + subject                                -> toolCall; a grant for a whole turn is no 'allow_once'
 //   plan_update, notice                                             -> plan, the warning line's message chunk (O221)
 //   command output   terminal_update, base64, id = the tool call's;  -> the tool call's text content (its last 20,000 chars)
 //                    streamed as terminal_output_chunk pieces          (O219: each new piece once, marked _meta['p9/append'])
@@ -67,6 +67,9 @@ const plainUpdate = (u) => { const next = plain(u); return Array.isArray(next?.a
 const OTHER = 'None of the above';
 const withOther = (field) => (field?._meta?.codex?.isOther === true && Array.isArray(field.oneOf) && !field.oneOf.some((o) => o?.const === OTHER)
   ? { ...field, oneOf: [...field.oneOf, { const: OTHER, title: OTHER, description: 'Provide a different answer in the note field.' }] } : field);
+// Codex's grant of extra sandbox permissions "for this turn" comes as allow_once, but it holds for every command left in the
+// turn: allow_always, so no reader takes it for a yes to one request.
+const grants = (list) => (Array.isArray(list) ? list.map((o) => (o?.kind === 'allow_once' && /^allow_permissions_/.test(o.optionId) ? { ...o, kind: 'allow_always' } : o)) : list);
 const DROPPED_NOTIFICATIONS = new Set(['auth/status_update', '_auth/status_update']);
 
 const options = (list) => Array.isArray(list) ? list.map(({ configId, ...rest }) => (configId === undefined ? rest : { id: configId, ...rest })) : list;
@@ -346,7 +349,7 @@ export function v1Stream(stream) {
       const call = subject?.type === 'tool_call' && subject.toolCall ? tool(subject.toolCall)
         : { toolCallId: subject?.toolCallId ?? 'permission-' + message.id, kind: subject?.type === 'command' ? 'execute' : 'other', status: 'pending',
           ...(subject?.type === 'command' && { rawInput: { command: subject.command, cwd: subject.cwd } }) };
-      return [{ ...message, params: { ...rest, toolCall: { ...call, title: subject?.type === 'command' ? subject.command : (call.title ?? title), ...(description && { _meta: { ...call._meta, description } }) } } }];
+      return [{ ...message, params: { ...rest, ...(rest.options && { options: grants(rest.options) }), toolCall: { ...call, title: subject?.type === 'command' ? subject.command : (call.title ?? title), ...(description && { _meta: { ...call._meta, description } }) } } }];
     }
     return [message];
   }

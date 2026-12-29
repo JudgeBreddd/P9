@@ -62,7 +62,7 @@ test('Capcom lanes: the back lane answers a worker\'s question as Capcom and log
   assert.ok((await l.list()).includes('ledger'), 'the lane does not have Capcom\'s tools');
   await call(instance, `/chat/${made.chat}/prompt`, 'POST', { text: 'ask' });
   const asked = await laneRow(instance, p.conversation, mine.cursor);
-  assert.match(asked.hit.data.events[0], /^\[p9\] W2 is waiting on a question: Pick a colour\. answer_chat request /);
+  assert.match(asked.hit.data.events[0], /^\[p9\] W2 is waiting on a question\. .*: "Pick a colour"\. answer_chat request /);
   assert.equal((await p.tool('ledger')).workers[made.chat].status, 'waiting on a question');
   const request = JSON.parse(asked.hit.data.events[0].match(/answer_chat request ("[^"]+")/)[1]);
   assert.deepEqual(await l.tool('answer_chat', { chat: made.chat, request, answer: { action: 'accept', content: { colour: 'red' } } }), { chat: made.chat, action: 'answered' });
@@ -308,12 +308,12 @@ test('Capcom lanes: Capcom stopped, its lane still sends workers their next step
   await said(instance, made.chat, 'echo:hello again');
   // The worker waits on an approval: the lane answers it as Capcom, in Capcom's own Auto, once it has read it whole.
   const at = (await call(instance, '/chat/events?after=0')).body.cursor;
-  assert.ok(!(await l.tool('send_chat', { chat: made.chat, text: 'permission' })).error);
+  assert.ok(!(await l.tool('send_chat', { chat: made.chat, text: 'perm-json {"title":"ls","rawInput":{"command":"ls"}}' })).error);
   const waits = await laneRow(instance, p.conversation, at);
   const line = waits.hit.data.events.find((x) => /waiting on an approval/.test(x));
   assert.ok(line, JSON.stringify(waits.hit.data.events));
   const request = JSON.parse(line.match(/answer_chat request ("[^"]+")/)[1]);
-  const yes = { chat: made.chat, request, answer: { optionId: 'allow' }, why: 'in the task' };
+  const yes = { chat: made.chat, request, answer: { optionId: 'allow-once' }, why: 'in the task' };
   assert.equal((await l.tool('answer_chat', yes)).error, 'read-it-first');
   const asked = await l.tool('answer_chat', yes);
   assert.equal(asked.action, 'answered', JSON.stringify(asked));
