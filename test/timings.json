@@ -383,6 +383,7 @@
   "start-defaults.test.mjs": 2,
   "start-failed.test.mjs": 1,
   "startup.test.mjs": 18,
+  "stopped-unread.test.mjs": 28,
   "surface2.test.mjs": 1,
   "switch-telemetry.test.mjs": 1,
   "switch-usage.test.mjs": 1,
