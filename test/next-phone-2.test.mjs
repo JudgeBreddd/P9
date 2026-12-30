@@ -686,7 +686,6 @@ const beforeTheList = async (t, name) => {
   const { page, server, errors, chat: OTHER } = await phoneWithChat(t, name, { serviceWorkers: 'block' });
   const LAST = (await server.desk('/chat', 'POST', { provider: 'claude' })).body.conversation;
   assert.equal((await server.desk('/chat/' + LAST + '/prompt', 'POST', { text: 'hello from the last chat' })).status, 202);
-  await page.getByText('Chat live').first().waitFor({ state: 'attached' }).catch(() => {}); await page.waitForTimeout(1000);
   await page.addInitScript(HOLD); await page.addInitScript(() => localStorage.removeItem('p9-phone-cache-v1'));
   const box = page.locator('[data-slot="chat-dock"] textarea').first(); let gate = Promise.withResolvers();
   await page.route((u) => u.pathname === '/chat', async (r) => { if (r.request().method() === 'GET') await gate.promise; await r.continue().catch(() => {}); });
@@ -761,19 +760,23 @@ test('a phone\'s /next: New chat pressed before the chat list takes the words ty
   assert.deepEqual(errors, []);
 });
 
-test('a phone\'s /next keeps the files kept for a chat beside one attached there before the kept boxes are read', { timeout: 120000 }, async (t) => {
-  const { page, errors, box, value, load, list, read, LAST } = await beforeTheList(t, 'next-files-early');
-  const put = async (name) => { const [chooser] = await Promise.all([page.waitForEvent('filechooser', { timeout: 5000 }), page.getByRole('button', { name: 'Attach file' }).first().click({ timeout: 5000 })]); await chooser.setFiles({ name, mimeType: 'text/plain', buffer: Buffer.from(name) }); };
-  const keep = (files) => page.evaluate(([id, all]) => new Promise((resolve) => { const open = indexedDB.open('p9-next-drafts', 2); open.onsuccess = () => { const db = open.result, tx = db.transaction('files', 'readwrite'); tx.objectStore('files').put(all, id); tx.oncomplete = () => { db.close(); resolve(); }; }; }), [LAST, files]);
-  await load({ [LAST]: 'its own draft' }); // once to have the page's origin: the files are kept, then it is loaded again
-  await keep([{ name: 'kept.txt', data: Buffer.from('kept').toString('base64'), mimeType: 'text/plain', file: true }]);
-  await page.reload(); await box.waitFor(); await page.waitForFunction(() => window.reading);
-  await box.fill('typed early');
-  await list(); await put('before-the-read.txt'); await page.waitForTimeout(500);
-  await read(); await value('its own draft\ntyped early', 'the words');
-  await storedUntil(page, { words: { [LAST]: 'its own draft\ntyped early' }, files: { [LAST]: ['kept.txt', 'before-the-read.txt'] }, sent: {} }, 'the files');
-  assert.deepEqual(errors, []);
-});
+const PNG = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
+for (const [what, ext, mimeType, bytes] of [['files', 'txt', 'text/plain', Buffer.from('some text').toString('base64')], ['pictures', 'png', 'image/png', PNG]])
+  test(`a phone's /next keeps the ${what} kept for a chat beside one attached there before the kept boxes are read`, { timeout: 120000 }, async (t) => {
+    const { page, errors, box, value, load, list, read, LAST } = await beforeTheList(t, 'next-early-' + what);
+    const files = (put) => page.evaluate(([id, all]) => new Promise((resolve) => { const open = indexedDB.open('p9-next-drafts', 2); open.onsuccess = () => { const db = open.result, tx = db.transaction('files', 'readwrite'), at = tx.objectStore('files'); if (all) at.put(all, id); const r = at.get(id); tx.oncomplete = () => { db.close(); resolve(r.result); }; }; }), [LAST, put]);
+    const kept = { name: 'kept.' + ext, data: bytes, mimeType, ...(ext === 'txt' && { file: true }) };
+    await load({ [LAST]: 'its own draft' }); await files([kept]); // the files need the page's origin first; then it is loaded again
+    await page.reload(); await box.waitFor(); await page.waitForFunction(() => window.reading);
+    await box.fill('typed early'); await list();
+    const [chooser] = await Promise.all([page.waitForEvent('filechooser'), page.getByRole('button', { name: 'Attach file' }).first().click()]);
+    await chooser.setFiles({ name: 'early.' + ext, mimeType, buffer: Buffer.from(bytes, 'base64') });
+    await page.getByText('early.' + ext).or(page.getByAltText('early.' + ext)).or(page.getByRole('button', { name: new RegExp('early\\.' + ext) })).first().waitFor();
+    await read(); await value('its own draft\ntyped early', 'the words');
+    await storedUntil(page, { words: { [LAST]: 'its own draft\ntyped early' }, files: { [LAST]: ['kept.' + ext, 'early.' + ext] }, sent: {} }, 'both are kept');
+    const got = await files(); assert.deepEqual(got[0], kept, 'the kept one is as it was'); assert.ok(got[1].data.length > 10 && got[1].mimeType === mimeType, 'the new one is whole');
+    assert.deepEqual(errors, []);
+  });
 
 // A phone keyboard puts a word together before it is in the box for good: older words that came in then would cut it off.
 test('a phone\'s /next puts a kept draft before the words being typed only once the keyboard has finished its word', { timeout: 120000 }, async (t) => {
