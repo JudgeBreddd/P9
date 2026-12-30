@@ -1,6 +1,6 @@
 // The Files editor (next/code-editor.tsx) as a reader and a typist meet it: at a line of a long file, coloured while typing, at a
 // phone's speed, read-only, with Find open, and with the file's own line ends. The panels it opens from are next-live-4's.
-import test, { describe } from 'node:test';
+import test from 'node:test';
 import assert from 'node:assert/strict';
 import { A, LIST, chunk, ev, fadesWhole, openDist, putAway } from './next-live-shared.mjs';
 import { fileReadOnly, fileText, fileTextIs } from './file-text.mjs';
@@ -87,7 +87,6 @@ const keyTimes = (text) => text.evaluate(async () => {
   return Math.round(out.sort((a, b) => a - b)[10]);
 });
 
-describe('the Files editor', { concurrency: 2 }, () => {
 test('/next Files editor: a 5,000-line file opens at its line and types and scrolls at a phone\'s speed, coloured, drawing only what is near the screen', { timeout: 90000 }, async (t) => {
   const { page, link, ed, text, errors, context, settled, shot, close } = await open(t, { width: 390, height: 844, touch: true });
   await (await context.newCDPSession(page)).send('Emulation.setCPUThrottlingRate', { rate: 4 });
@@ -777,5 +776,4 @@ test('/next Files: one Files panel at every width as the window is resized both 
   await filesPane(page);
   assert.equal(await search.inputValue(), '');
   assert.deepEqual(errors, []);
-});
 });

@@ -546,11 +546,12 @@ test('a P9 restart during a compaction sends the message that waited, once', { t
 });
 
 // The daemon's own chats, with the stand-in agent, called with no HTTP between.
+// Each has its own instance name: a shutdown stops every agent left under its name, so a shared one stops a neighbour's.
 async function inside(t) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'p9-squeeze-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const ledger = openLedger(path.join(dir, 'ledger.db')), db = ledger.db;
-  const chat = createChat({ ledger, workspace: dir, adapterOverride: path.join(root, 'test', 'fake-acp-agent.mjs'), instance: 'squeeze-' + process.pid, lifecycle: createLifecycle() });
+  const chat = createChat({ ledger, workspace: dir, adapterOverride: path.join(root, 'test', 'fake-acp-agent.mjs'), instance: path.basename(dir), lifecycle: createLifecycle() });
   t.after(() => chat.shutdown());
   const all = (id) => db.prepare('SELECT type, data FROM events WHERE conversation = ? ORDER BY cursor').all(id).map((e) => ({ type: e.type, data: JSON.parse(e.data) }));
   const settle = async (check) => { for (let i = 0; i < 200 && !check(); i += 1) await pause(50); return check(); };
