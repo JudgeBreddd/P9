@@ -677,6 +677,23 @@ test('a phone\'s /next does not bring 0.1.8\'s words back once they are sent, af
   assert.deepEqual(errors, []);
 });
 
+// Every read a signed-out phone still makes is refused. The login page's answer is held by the test, as on a slow network.
+test('a phone\'s /next asks for the login page once, however many requests are refused while it loads', { timeout: 120000 }, async (t) => {
+  const { page } = await phoneWithChat(t, 'next-login-once', { serviceWorkers: 'block' });
+  let asks = 0, refused = 0, open;
+  const held = new Promise((r) => { open = r; });
+  await page.route((u) => u.pathname === '/login', async (r) => { asks++; await held; await r.continue().catch(() => {}); });
+  page.on('response', (r) => { if (r.status() === 401 && asks) refused++; });
+  await page.context().clearCookies();
+  for (const end = Date.now() + 60000; refused < 12; await page.waitForTimeout(100)) assert.ok(Date.now() < end, 'refused only ' + refused + ' times');
+  assert.equal(asks, 1, 'the load was started over');
+  // The browser brought this page back (Back, from memory): the next refusal leaves again.
+  await page.evaluate(() => window.dispatchEvent(new PageTransitionEvent('pageshow', { persisted: true })));
+  for (const end = Date.now() + 20000; asks < 2; await page.waitForTimeout(100)) assert.ok(Date.now() < end, 'stayed on the page');
+  open();
+  await page.waitForURL(/\/login/, { timeout: 30000 });
+});
+
 // The send box: one tap sends and keeps the box, an empty box sends nothing, text typed mid-turn turns Stop back into
 // Send and goes as one steer with no cancel, text the box got with no input event goes on the Stop tap, and a Stop from
 // another device leaves the box sending to this chat.
