@@ -1,4 +1,4 @@
-import test from 'node:test';
+import test, { describe } from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
 import { readFile, stat } from 'node:fs/promises';
@@ -34,6 +34,7 @@ async function startStaticDist(t) {
   return server.address().port;
 }
 
+describe('the chat layout', { concurrency: 2 }, () => {
 test('/next v4 chat layout: floating overlay clearance, model menu, project switcher, state groups, round stop, and 390px bounds', { timeout: 60000 }, async (t) => {
   const port = await startStaticDist(t);
   const browser = await chromium.launch();
@@ -1271,4 +1272,5 @@ test('the model menu names each agent as text in its rail, on desktop and on a p
     assert.equal(await page.locator('[data-slot="model-menu-popover"]').getByTitle('Model Review', { exact: true }).count(), 1, `${size}: a model name has its tooltip`);
     await context.close();
   }
+});
 });

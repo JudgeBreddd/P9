@@ -1,6 +1,6 @@
 // O304: the chat list's `said` is when the owner last wrote in a chat. A message an agent sent (a worker's task, a notice
 // from P9) and the agent's own work do not count; the desktop's list orders by it (panel.mjs) and by raised, below.
-import test from 'node:test';
+import test, { describe } from 'node:test';
 import assert from 'node:assert/strict';
 import os from 'node:os';
 import path from 'node:path';
@@ -10,6 +10,7 @@ import { openLedger } from '../apps/server/ledger.mjs';
 import { createChat } from '../apps/server/chat.mjs';
 import { createLifecycle } from '../apps/server/lifecycle.mjs';
 
+describe('the chat list\'s order', { concurrency: 4 }, () => {
 test('O304: said is the owner\'s newest message; an agent\'s message to a worker and the agent\'s work do not set it', { timeout: 120000 }, async (t) => {
   const instance = await start(t);
   const row = async (id) => (await rows(instance)).find((c) => c.id === id);
@@ -164,4 +165,5 @@ test('chat.stop with a busy check: a chat it names is not stopped, nor the chat 
   assert.deepEqual([state(c2), state(c1), state(top)], ['stopped', 'idle', 'idle'], 'only the chat before the named one was stopped');
   assert.equal((await chat.stop(top)).status, 200, 'with no check, the same stop goes through');
   assert.deepEqual([state(c2), state(c1), state(top)], ['stopped', 'stopped', 'stopped']);
+});
 });

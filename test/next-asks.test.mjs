@@ -1,7 +1,7 @@
 // /next's Asks (asks.mjs's questions an agent puts without stopping): the block under the message that asked, Asks (N) in
 // the card, the chat list's count, an answer sent from the block, live changes from the daemon's 'ask' event, and the
 // block on a narrow screen. The page runs on the built /next with the window's bridge answering as the daemon does.
-import test from 'node:test';
+import test, { describe } from 'node:test';
 import assert from 'node:assert/strict';
 import { openDist, putAway, refView } from './next-live-shared.mjs';
 import { readFileSync } from 'node:fs';
@@ -12,6 +12,7 @@ import { kitCss } from '../apps/web/src/k9/kit.mjs';
 const A = '11111111-1111-4111-8111-111111111111', B = '22222222-2222-4222-8222-222222222222';
 const Q1 = 'aaaaaaaa-0000-4000-8000-000000000001', Q2 = 'aaaaaaaa-0000-4000-8000-000000000002', Q3 = 'aaaaaaaa-0000-4000-8000-000000000003', Q4 = 'aaaaaaaa-0000-4000-8000-000000000004';
 
+describe('Asks on /next', { concurrency: 2 }, () => {
 test('/next Asks: the block under its message, Asks N and the chat badge, an answer sent and shrunk, live from the push, and a narrow screen', { timeout: 90000 }, async (t) => {
   const { server, browser } = await openDist(t);
   const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
@@ -954,7 +955,9 @@ test('/next card: an Asks list opened with no Ask comes into view under many wor
   assert.equal((await folder.boundingBox()).y, top, 'the card stays where it was read');
   assert.deepEqual(errors, []);
 });
+});
 
+// These two follow a scroll as it happens, so they run alone.
 for (const phone of [true, false]) test(`/next ${phone ? 'phone: the Workspace drawer' : 'desktop: the side cards'}: the line being read in an Ask stays where it is while workers and Asks above it change`, { timeout: 120000 }, async (t) => {
   // An iPhone's browser keeps no place by itself; Chromium, the desktop app's, does (overflow-anchor).
   const { page, errors, ASKS } = await capcom(t, true, phone, phone);

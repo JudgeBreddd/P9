@@ -4,7 +4,7 @@
 // start ..." (every step, each failure and fix, Skip into the bell, the usage ping, Settings → Setup, the chunk that does
 // not load and Try again) and agent-setup.test.mjs (the pick on a real daemon, Codex's code, the admin screen). The old
 // wizard's Mission files step, its tour and its petdex link have no /next counterpart (Mission's screen goes at the flip).
-import test from 'node:test';
+import test, { describe } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
@@ -42,6 +42,11 @@ async function launchNext(t, instance, { first = false, env = {} } = {}) {
   return { app, page, errors, shot, home, wiz: page.locator('[data-slot="setup-wizard"]') };
 }
 
+// The page's own clock goes on second by second, so the 10 s refresh comes without waiting for it; the daemon's clock is real.
+const later = async (page, seconds) => { for (let i = 0; i < seconds; i++) { await page.clock.runFor(1000); await page.waitForTimeout(40); } };
+const reads = async (count, more, what) => { for (let i = 0; i < 100; i++) { if (await count() >= more) return; await wait(100); } assert.fail(what); };
+
+describe('/next setup wizard on a real daemon', { concurrency: 2 }, () => {
 // BL5, threat model rows 17 and 31: the wizard reads /setup every 10 s while a check fails and stops once all pass. Claude's
 // own sign-in runs on the daemon: the page learns only that a sign-in page exists, a refresh keeps the code being typed, an
 // end without a login says so with Retry, and the credentials file showing up is seen within a refresh and never read.
@@ -57,6 +62,7 @@ test('/next wizard on a real daemon: Claude signs in through its own CLI, the 10
     ipcMain._invokeHandlers.set('p9:chat', (event, action, ...rest) => { if (action === 'setup') globalThis.setupChecks++; return handler(event, action, ...rest); });
   });
   const checks = () => app.evaluate(() => globalThis.setupChecks);
+  await page.clock.install(); await page.reload(); // the wizard opened itself with the window, its timer on the real clock
   await wiz.waitFor({ timeout: 30000 });
   // The wizard opens on its first step and moves on once the setup read answers; read the step after that.
   await wiz.and(page.locator('[data-step="pick"], [data-step="agents"]')).waitFor({ timeout: 15000 });
@@ -70,7 +76,10 @@ test('/next wizard on a real daemon: Claude signs in through its own CLI, the 10
   await claude.getByText('Waiting for the browser…').waitFor({ timeout: 15000 });
   const box = claude.getByLabel('Sign-in code');
   await box.fill('abc 123');
-  await page.waitForTimeout(10500);
+  const typed = await checks();
+  await later(page, 11);
+  await reads(checks, typed + 1, 'a refresh came while the code was typed');
+  await page.waitForTimeout(500); // its answer is drawn
   assert.equal(await box.inputValue(), 'abc 123', 'a 10 s refresh keeps what is typed');
   await claude.getByRole('button', { name: 'Send', exact: true }).click();
   let sent = '';
@@ -88,23 +97,27 @@ test('/next wizard on a real daemon: Claude signs in through its own CLI, the 10
   await box.fill('done');
   await claude.getByRole('button', { name: 'Send', exact: true }).click();
   for (let i = 0; i < 60; i++) { const s = await call(instance, '/setup/login'); if (s.claude && !s.claude.running && s.claude.exit !== null) break; await wait(500); }
+  await later(page, 11);
   await claude.getByText('Claude sign-in ended without signing in. Retry starts it again; finish in the browser before closing it.').waitFor({ timeout: 12000 });
   await claude.getByRole('button', { name: 'Retry the Claude sign-in' }).waitFor();
   // About one read per 10 s while the check fails.
   const before = await checks();
-  await page.waitForTimeout(25000);
+  await later(page, 25);
+  await page.waitForTimeout(500);
   const failing = (await checks()) - before;
   assert.ok(failing >= 1 && failing <= 3, 'about one check per 10 s while sign-in is missing, got ' + failing + ' in 25 s');
   // The credentials file appears: shown within a refresh, never read; then the refresh stops.
   const marker = 'P9-CREDENTIAL-MARKER-' + Date.now();
   await mkdir(path.join(instance.directory, '.claude'), { recursive: true });
   await writeFile(path.join(instance.directory, '.claude', '.credentials.json'), JSON.stringify({ token: marker }));
+  await later(page, 11);
   await claude.getByText('✓ Signed in').waitFor({ timeout: 12000 });
   assert.ok(!(await page.content()).includes(marker));
   assert.equal(await wiz.getByRole('button', { name: 'Next', exact: true }).isEnabled(), true);
   await shot('next-bl5-signed-in');
   const done = await checks();
-  await page.waitForTimeout(22000);
+  await later(page, 22);
+  await page.waitForTimeout(500);
   assert.equal((await checks()) - done, 0, 'no checks once setup is done');
   assert.equal(await wiz.count(), 1, 'the wizard is still open');
   await page.keyboard.press('Escape');
@@ -129,13 +142,17 @@ test('/next wizard on a real daemon: a done setup reads the agents again after f
     ipcMain._invokeHandlers.set('p9:chat', async (event, action, ...rest) => action !== 'agents' ? handler(event, action, ...rest)
       : (globalThis.agentReads++, !globalThis.agentsUp) ? { status: 503, body: { error: 'daemon-unavailable' } } : old(await handler(event, action, ...rest)));
   });
-  await page.getByRole('button', { name: 'Settings', exact: true }).first().click({ timeout: 30000 });
+  await page.getByRole('button', { name: 'Settings', exact: true }).first().waitFor({ timeout: 30000 });
+  await page.clock.install(); // before the wizard opens, so its timer is on this clock
+  await page.getByRole('button', { name: 'Settings', exact: true }).first().click();
   await page.getByRole('button', { name: 'Setup', exact: true }).click();
   await wiz.waitFor({ timeout: 10000 });
   await page.waitForTimeout(1500); // the opening reads have failed
-  assert.ok(await app.evaluate(() => globalThis.agentReads) >= 1);
+  const failed = await app.evaluate(() => globalThis.agentReads);
+  assert.ok(failed >= 1);
   await app.evaluate(() => { globalThis.agentsUp = true; });
-  await page.waitForTimeout(12000); // one 10 s refresh
+  await later(page, 12); // one 10 s refresh
+  await reads(() => app.evaluate(() => globalThis.agentReads), failed + 1, 'the refresh read the agents again');
   for (let i = 0; i < 4 && await wiz.getAttribute('data-step') !== 'pick'; i++) {
     const step = await wiz.getAttribute('data-step');
     await wiz.getByRole('button', { name: /^(Set up this computer|Next|Continue)$/ }).last().click();
@@ -147,4 +164,5 @@ test('/next wizard on a real daemon: a done setup reads the agents again after f
   assert.ok(await app.evaluate(() => globalThis.agentReads) >= 2);
   await shot('next-cat1e-pick');
   assert.deepEqual(errors, []);
+});
 });
