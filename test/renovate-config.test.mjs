@@ -36,9 +36,12 @@ test('editor patch and minor updates come as one PR', () => {
 });
 
 test('a workflow names every outside action by its full commit, with the version Renovate reads beside it', async () => {
+  // A step on lines of its own, or on one line in braces.
+  const step = /(?:^|[{,])[ \t]*(?:-[ \t]+)?["']?uses["']?[ \t]*:[ \t]*(.*)$/gm;
+  for (const line of ['- uses: a/b@v7', '    -   uses: a/b@v7', '      uses: a/b@v7', '- "uses" : a/b@v7', '- { uses: a/b@v7 }', '- { name: x, uses: a/b@v7 }']) assert.match([...line.matchAll(step)][0]?.[1] ?? '', /^a\/b@v7/, line);
   const dir = path.join(root, '.github/workflows'), used = [];
   for (const file of await readdir(dir)) {
-    for (const [, name] of (await readFile(path.join(dir, file), 'utf8')).matchAll(/^\s*(?:- )?["']?uses["']?\s*:\s*(.*)$/gm)) used.push([file, name]);
+    for (const [, name] of (await readFile(path.join(dir, file), 'utf8')).matchAll(step)) used.push([file, name]);
   }
   const outside = used.filter(([, name]) => !name.startsWith('./'));
   assert.ok(outside.length > 50, `found ${outside.length}`);
