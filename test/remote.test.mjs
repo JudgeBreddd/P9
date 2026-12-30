@@ -855,8 +855,10 @@ test('Remote mode connecting: a turning black hole and one line while P9 is set 
   await page.locator('[data-slot="conn-progress"]', { hasText: "Installing the web app's packages" }).waitFor({ timeout: 20000 });
   assert.equal(await page.locator('[data-slot="connecting"] [data-slot="dialog-description"]').textContent(), 'Setting up P9 on test-host. The first time takes a few minutes.');
   assert.deepEqual(await page.locator('[data-slot="connecting"] button:visible').allTextContents(), ['Use this computer instead'], 'no button but the way out');
-  await page.waitForTimeout(1200);
-  assert.match(await page.locator('[data-slot="conn-progress"] .tabular-nums').textContent(), /^0:0[1-9]$/);
+  // Its clock runs: a time, then a later one. How far it is by now depends on the machine.
+  const clock = async () => { const at = await page.locator('[data-slot="conn-progress"] .tabular-nums').textContent(); assert.match(at, /^\d+:[0-5]\d$/); const [m, s] = at.split(':').map(Number); return m * 60 + s; };
+  const first = await clock();
+  for (const end = Date.now() + 10000; await clock() <= first; await page.waitForTimeout(200)) assert.ok(Date.now() < end, 'the set-up clock stands still');
   await evidence(page, 'u6-connecting');
   await page.reload();
   await progress.waitFor({ timeout: 10000 });
