@@ -13,7 +13,7 @@ import { PROJECT_COLORS, PROJECT_ICONS, ProjectIcon } from "./project-icon"
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogTitle } from "@/components/ui/dialog"
 import { Textarea } from "@/components/ui/textarea"
 import { ERR } from "../project-rules.mjs"
-import { touchScreen } from "../helpers.mjs"
+import { refusal, touchScreen } from "../helpers.mjs"
 import { pickFiles } from "../pick-files.mjs"
 import { useEnterLeaves } from "./enter-leaves"
 import type { Skill, SkillsApi } from "./project-skills"
@@ -247,7 +247,7 @@ export function ProjectPage({ id, read, update, remove, addFile, removeFile, ski
   // it was sent, and would put back instructions (or a name) saved since.
   const adoptKey = (project: Project, k: "name" | "about" | "instructions" | "needsLabel" | "prMerge") => setGot((g) => (g?.id === project.id && g.project ? { ...g, project: { ...g.project, [k]: project[k] } } : g))
   const said = (r: Read) => { const plain = (ERR as Record<string, string>)[r?.body?.error ?? ""]
-    return plain ? `Not saved. ${plain}` : r?.body?.detail ? `Not saved. ${r.body.detail}` : `Not saved: ${r?.body?.error ?? (r?.status ? "P9 answered " + r.status : "no answer from P9")}.` }
+    return plain ? `Not saved. ${plain}` : r?.body?.detail ? `Not saved. ${r.body.detail}` : `Not saved: ${refusal(r)}.` }
 
   // Saves of each field still out: a value put back while one is out is sent too, or that save (or its retry, live-store
   // updateProject) would land after it.
@@ -344,8 +344,8 @@ export function ProjectPage({ id, read, update, remove, addFile, removeFile, ski
   // waiting to be sent go first, as the old page's kept().
   const [naming, setNaming] = React.useState<string | null>(null)
   // A refusal shows beside the button that was pressed (the dialog, the settings), not in the header scrolled away.
-  const [mkErr, setMkErr] = React.useState(""), [spErr, setSpErr] = React.useState("")
-  const refused = (r: Read) => (ERR as Record<string, string>)[r?.body?.error ?? ""] ?? r?.body?.detail ?? `That did not work (${r?.body?.error ?? r?.status ?? "no answer from P9"}).`
+  const [mkErr, setMkErr] = React.useState(""), [delErr, setDelErr] = React.useState(""), [spErr, setSpErr] = React.useState("")
+  const refused = (r: Read) => (ERR as Record<string, string>)[r?.body?.error ?? ""] ?? r?.body?.detail ?? `That did not work: ${refusal(r)}.`
   const [taking, setTaking] = React.useState(false)
   const allow = async (folder: string | null) => {
     setTaking(false); setBusy(true)
@@ -396,7 +396,7 @@ export function ProjectPage({ id, read, update, remove, addFile, removeFile, ski
   }
   // Added files: read here and sent as base64, one at a time; the daemon never replaces a name already there.
   const takeFiles = (files?: Project["files"]) => { if (files) setGot((g) => (g?.id === id && g.project ? { ...g, project: { ...g.project, files } } : g)) }
-  const fileErr = (r: Read) => FILE_ERR[r?.body?.error ?? ""] ?? r?.body?.detail?.replace(/\.$/, "") ?? r?.body?.error ?? (r?.status ? "P9 answered " + r.status : "no answer from P9")
+  const fileErr = (r: Read) => FILE_ERR[r?.body?.error ?? ""] ?? refusal(r)
   const addFiles = async (list: File[]) => {
     if (!p) return
     const why: string[] = []
@@ -427,9 +427,9 @@ export function ProjectPage({ id, read, update, remove, addFile, removeFile, ski
     if (!p) return
     setBusy(true)
     const r = await remove(p.id)
-    setBusy(false); setAsking(false)
-    if (r?.status === 200) { drafts.delete(p.id); for (const key in TYPED) typed.delete(typedAt(p.id, key)); setGot({ id, deleted: { name: p.name, moved: r.body?.moved?.length ?? 0 } }) }
-    else setNote(r?.body?.detail ? `Not deleted. ${r.body.detail}` : `Not deleted: ${r?.body?.error ?? (r?.status ? "P9 answered " + r.status : "no answer from P9")}.`)
+    setBusy(false)
+    if (r?.status === 200) { setAsking(false); drafts.delete(p.id); for (const key in TYPED) typed.delete(typedAt(p.id, key)); setGot({ id, deleted: { name: p.name, moved: r.body?.moved?.length ?? 0 } }) }
+    else setDelErr(`Not deleted. ${refusal(r)}.`)
   }
   const kids = chats.filter((c) => c.projectId === id && !c.archived)
   const lines = (p?.instructions ?? "").split("\n")
@@ -438,11 +438,11 @@ export function ProjectPage({ id, read, update, remove, addFile, removeFile, ski
   return (
     <div data-slot="project-page" className="mt-6 flex flex-col gap-6" onDragOver={(e) => e.stopPropagation()} onDrop={(e) => { e.preventDefault(); e.stopPropagation() }}>
       <div className="flex flex-wrap items-start gap-x-3 gap-y-1">
-        {p && <fieldset disabled={!!away} className="contents"><IconPicker icon={p.icon} color={p.color} onPick={(body) => void pick(body)} /></fieldset>}
+        {p && <Shut when={!!away}><IconPicker icon={p.icon} color={p.color} onPick={(body) => void pick(body)} /></Shut>}
         <div className="min-w-0 flex-1">
           {p ? (
             <h1 className="text-lg font-medium text-foreground">
-              <fieldset disabled={!!away} className="contents"><Field label="Project name" max={120} {...field(p, "name")} className="truncate text-lg md:text-lg" /></fieldset>
+              <Field label="Project name" max={120} {...field(p, "name")} className="truncate text-lg md:text-lg" />
             </h1>
           ) : (
             <h1 className="truncate text-lg font-medium text-foreground">{got?.id === id && got.deleted ? got.deleted.name : got?.id === id && got.gone ? "Project not found" : "Project"}</h1>
@@ -456,14 +456,14 @@ export function ProjectPage({ id, read, update, remove, addFile, removeFile, ski
         <Button type="button" variant="ghost" size="sm" onClick={onClose}>Done</Button>
         {(p || note) && (
           <div className="basis-full md:pl-11">
-            {p && <fieldset disabled={!!away} className="contents"><Field label="What it is about" wrap max={4000} {...field(p, "about")} placeholder="What it's for" className="min-h-0 resize-none text-sm text-muted-foreground placeholder:text-muted-foreground/60" /></fieldset>}
+            {p && <Field label="What it is about" wrap max={4000} {...field(p, "about")} placeholder="What it's for" className="min-h-0 resize-none text-sm text-muted-foreground placeholder:text-muted-foreground/60" />}
             {note && <p role="status" className="mt-1 text-xs text-destructive">{note}</p>}
             {unsaved("name", "about")}
           </div>
         )}
       </div>
 
-      {away && !got?.deleted && <p role="status" data-slot="project-away" className="text-sm text-foreground">{away}{p && !away.endsWith("…") && " What was last read stays here. Nothing can be changed until its machine is back."}</p>}
+      {away && !got?.deleted && <p role="status" data-slot="project-away" className="text-sm text-foreground">{away}{p && " What was last read stays here. Nothing can be saved until its machine is back."}</p>}
 
       {got?.id !== id ? (
         <p role="status" className="text-sm text-muted-foreground">Reading the project…</p>
@@ -480,7 +480,7 @@ export function ProjectPage({ id, read, update, remove, addFile, removeFile, ski
         </p>
       ) : p && (
         <>
-          <fieldset disabled={!!away} className="contents">
+          <Shut when={!!away}>
           {p.found ? (
             <>
             <div data-slot="project-folder" className="flex items-center gap-2 text-sm text-muted-foreground">
@@ -533,6 +533,7 @@ export function ProjectPage({ id, read, update, remove, addFile, removeFile, ski
             </div>
           )}
 
+          </Shut>
           {(projectGithub || p.github) && (
             <section aria-labelledby="pj-github" className="flex flex-col gap-1.5">
               <h2 id="pj-github" className="text-xs font-medium tracking-wide text-muted-foreground uppercase">GitHub</h2>
@@ -547,19 +548,21 @@ export function ProjectPage({ id, read, update, remove, addFile, removeFile, ski
                   </div>
                   {unsaved("needsLabel")}
                   <p className="text-xs text-muted-foreground">A pull request with this label is under Needs me on the GitHub page.</p>
+                  <Shut when={!!away}>
                   <div role="radiogroup" aria-label="When I approve a pull request" className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
                     <span>When I approve a pull request</span>
                     {MERGE_NAMES.map(([k, name]) => <Button key={k} type="button" role="radio" size="xs" aria-checked={(p.prMerge ?? "me") === k} variant={(p.prMerge ?? "me") === k ? "default" : "outline"} className="pointer-coarse:h-11" onClick={() => void saveField("prMerge", k).then((why) => { if (why) setNote(why) })}>{name}</Button>)}
                   </div>
+                  </Shut>
                   <p className="text-xs text-muted-foreground">You can change it for one pull request when you approve it.</p>
                 </>
               ) : <p className="text-sm text-muted-foreground">The Git panel uses each chat’s repository.</p>}
-              {projectGithub && <div className="flex flex-wrap gap-2">
+              {projectGithub && <Shut when={!!away}><div className="flex flex-wrap gap-2">
                 <Button type="button" variant="outline" size="sm" disabled={githubBusy} onClick={() => void changeGithub(false)}>
                   {p.github ? "Change checkout…" : "Link GitHub checkout…"}
                 </Button>
                 {p.github && <Button type="button" variant="ghost" size="sm" disabled={githubBusy} onClick={() => void changeGithub(true)}>Unlink</Button>}
-              </div>}
+              </div></Shut>}
               {githubError && <p role="alert" className="text-xs text-destructive">{githubError}</p>}
             </section>
           )}
@@ -568,7 +571,7 @@ export function ProjectPage({ id, read, update, remove, addFile, removeFile, ski
             <div className="flex items-center gap-2">
               <h2 id="pj-instr" className="text-xs font-medium tracking-wide text-muted-foreground uppercase">Instructions</h2>
               {saved && <span role="status" className="text-xs text-muted-foreground">Saved</span>}
-              <Button type="button" variant="ghost" size="xs" className="ml-auto text-muted-foreground" onClick={edit}>{editing ? "Save" : "Edit"}</Button>
+              <Button type="button" variant="ghost" size="xs" className="ml-auto text-muted-foreground" disabled={!!away && !editing} onClick={edit}>{editing ? "Save" : "Edit"}</Button>
             </div>
             {/* Text whose save was refused after the page closed (the leave-save, or a timer save) is kept in drafts for the next visit: say so, as the page that showed the refusal is gone. */}
             {!editing && drafts.has(p.id) && drafts.get(p.id) !== (p.instructions ?? "") && (
@@ -593,6 +596,7 @@ export function ProjectPage({ id, read, update, remove, addFile, removeFile, ski
             )}
           </section>
 
+          <Shut when={!!away}>
           <section aria-labelledby="pj-files" data-slot="project-files" data-over={over || undefined}
             className="-mx-2 flex flex-col gap-1 rounded-lg px-2 py-1 data-[over]:bg-muted"
             onDragOver={(e) => { if (e.dataTransfer?.types?.includes("Files")) { e.preventDefault(); e.stopPropagation(); setOver(true) } }}
@@ -620,8 +624,9 @@ export function ProjectPage({ id, read, update, remove, addFile, removeFile, ski
             )}
           </section>
 
-          {skills && <React.Suspense fallback={null}><ProjectSkills id={id} api={skills} initial={p.skills} scope="this project" /></React.Suspense>}
-          </fieldset>
+          </Shut>
+
+          {skills && <React.Suspense fallback={null}><ProjectSkills id={id} api={skills} initial={p.skills} scope="this project" away={!!away} /></React.Suspense>}
 
           {lib && <React.Suspense fallback={null}><ProjectItems lib={lib} project={p} away={!!away} tab="decisions" /><ProjectItems lib={lib} project={p} away={!!away} tab="pageIdeas" /><ProjectItems lib={lib} project={p} away={!!away} tab="schedules" /><ProjectItems lib={lib} project={p} away={!!away} tab="macros" /></React.Suspense>}
 
@@ -641,16 +646,16 @@ export function ProjectPage({ id, read, update, remove, addFile, removeFile, ski
             )}
           </section>
 
-          <fieldset disabled={!!away} className="contents">
           {(!!p.sprints?.length || (!!newSprint && !!p.sprint)) && (
             <section aria-labelledby="pj-sprints" className="flex flex-col gap-1">
               <div className="flex items-center gap-2">
                 <h2 id="pj-sprints" className="text-xs font-medium tracking-wide text-muted-foreground uppercase">
                   Sprints {!!p.sprints?.length && <span className="ml-1 font-normal">{p.sprints.length}</span>}
                 </h2>
-                {newSprint && p.sprint && <Button type="button" variant="outline" size="xs" className="ml-auto" onClick={() => setNaming("")}><PlusIcon />New sprint</Button>}
+                {newSprint && p.sprint && <Button type="button" variant="outline" size="xs" className="ml-auto" disabled={!!away} onClick={() => setNaming("")}><PlusIcon />New sprint</Button>}
               </div>
               {newSprint && p.sprint && !p.sprints?.length && <p className="px-2 text-xs text-muted-foreground">No sprint yet. New sprint makes one to prepare; nothing starts until you press Start sprint on its page.</p>}
+              <Shut when={!!away}>
               {(p.sprints ?? []).map((sp) => {
                 const inner = <>
                   <span className="min-w-0 flex-1 truncate text-sm text-foreground">{sp.title}</span>
@@ -667,6 +672,7 @@ export function ProjectPage({ id, read, update, remove, addFile, removeFile, ski
                   </div>
                 )
               })}
+              </Shut>
               {sprintSettings && set && (
                 <form data-slot="project-sprint-settings" className="mt-2 flex flex-col gap-2 border-t border-border px-2 pt-2" onSubmit={(e) => { e.preventDefault(); void saveSprintSet() }}>
                   <div className="flex items-center gap-2">
@@ -704,11 +710,12 @@ export function ProjectPage({ id, read, update, remove, addFile, removeFile, ski
             </DialogContent>
           </Dialog>
 
+          <Shut when={!!away}>
           <div>
             {onArchive && p && <Button type="button" variant="ghost" size="xs" className="mr-4 px-0 text-muted-foreground" title="Leaves the panel with its chats; Archived projects in the sidebar puts it back" onClick={() => onArchive({ id: p.id, name: p.name })}>Archive project</Button>}
-            <Button type="button" variant="ghost" size="xs" className="px-0 text-muted-foreground hover:text-destructive" onClick={() => setAsking(true)}>Delete project…</Button>
+            <Button type="button" variant="ghost" size="xs" className="px-0 text-muted-foreground hover:text-destructive" onClick={() => { setDelErr(""); setAsking(true) }}>Delete project…</Button>
           </div>
-          </fieldset>
+          </Shut>
           <Dialog open={asking} onOpenChange={(o) => { if (!busy) setAsking(o) }}>
             <DialogContent className="sm:max-w-md">
               <DialogTitle>Delete “{p.name}”?</DialogTitle>
@@ -718,6 +725,7 @@ export function ProjectPage({ id, read, update, remove, addFile, removeFile, ski
                   : `Deletes P9's notes and added files for this project. Your folder${p.work.folder ? " at " + p.work.folder : ""} is not touched.`}
                 {kidsAll.length > 0 && ` Its ${kidsAll.length} chat${kidsAll.length > 1 ? "s move" : " moves"} out of the project and ${kidsAll.length > 1 ? "are" : "is"} kept.`}
               </DialogDescription>
+              {delErr && <p role="alert" className="text-xs text-destructive">{delErr}</p>}
               <DialogFooter>
                 <Button type="button" variant="outline" disabled={busy} onClick={() => setAsking(false)}>Cancel</Button>
                 <Button type="button" variant="destructive" disabled={busy} onClick={del}>Delete project</Button>
@@ -729,6 +737,10 @@ export function ProjectPage({ id, read, update, remove, addFile, removeFile, ski
     </div>
   )
 }
+
+// The page's actions go off while its machine is lost. A box to type in never does: that would take the cursor and what is
+// typed next, and a save there is refused with its reason and keeps the words.
+function Shut({ when, children }: { when: boolean; children: React.ReactNode }) { return <fieldset disabled={when} className="contents">{children}</fieldset> }
 
 // The project's icon and colour, beside its name: one press picks and saves, and the popover stays open for the other.
 function IconPicker({ icon, color, onPick }: { icon?: string; color?: string; onPick: (body: { icon: string } | { color: string }) => void }) {

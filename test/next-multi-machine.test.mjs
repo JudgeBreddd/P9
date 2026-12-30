@@ -1229,7 +1229,7 @@ function threeMachines(t) {
   const store = (name) => { lives[name] = { ready: true, offline: false }; let say = () => {}; const to = (r) => (...a) => { sent.push([name, ...a]); return r; };
     return made[name] = { start() { return this; }, stop() {}, subscribe: (fn) => { say = fn; return () => {}; }, say: () => say(made[name].getState()), allOpenAsks: () => [], selectChat: () => true, heardAt: () => Date.now(),
       getState: () => ({ chats: [{ id: 'c-' + name, projectId: 'p-of-chat-' + name }], activeChatId: 'c-' + name, projects: lists[name].map((id) => ({ id })), archivedProjects: [], openAsks: [], live: lives[name] }),
-      addChat: to(null), startable: to([{ id: 'claude' }]), pickDir: to('/picked'), createProject: to({ status: 201, body: { project: { id: 'p-made' } } }), ...Object.fromEntries(Object.keys(PROJECT_CALLS).map((k) => [k, to({ status: 200 })])) }; };
+      addChat: to(null), startable: to([{ id: 'claude' }]), onNoList: to({ status: 200 }), pickDir: to('/picked'), createProject: to({ status: 201, body: { project: { id: 'p-made' } } }), ...Object.fromEntries(Object.keys(PROJECT_CALLS).map((k) => [k, to({ status: 200 })])) }; };
   const all = ['here', 'far', 'third'].map((id) => ({ id, name: id[0].toUpperCase() + id.slice(1), local: id === 'here', status: 'connected', error: null })), order = ['far', 'third']; let machines = [...all];
   const multi = createMultiStore(store('here'), { primary: () => all[0], list: () => machines, get: (id) => machines.find((m) => m.id === id) ?? null, transportOf: () => () => {}, subscribe: (fn) => { changed = fn; return () => {}; }, connectable: () => machines, picked: () => null, pick() {} },
     { createStore: () => store(order.shift() ?? 'far') });
@@ -1247,7 +1247,7 @@ function threeMachines(t) {
 }
 
 for (const open of ['here', 'third']) test(`a project's calls go to its own machine or nowhere, while that machine is silent or unlinked and after, with a chat of ${open === 'here' ? 'this machine' : 'a third machine'} open`, async (t) => {
-  const { multi, land, silent, back, unlink } = threeMachines(t); multi.selectChat('c-' + open);
+  const { multi, land, silent, back, unlink, sent } = threeMachines(t); multi.selectChat('c-' + open);
   assert.deepEqual([await land('p-far'), multi.projectAway('p-far')], ['far', null]);
   silent();
   assert.deepEqual([await land('p-far'), multi.projectAway('p-far'), multi.skillsHere('p-far')], ['refused', "Far can't be reached.", false]);
@@ -1255,8 +1255,11 @@ for (const open of ['here', 'third']) test(`a project's calls go to its own mach
   assert.equal(await land('p-of-chat-far'), 'refused', 'a project known only from its chat');
   assert.equal((await multi.skills('far')).body.error, 'machine-away', "the silent machine's own skills, in Settings");
   assert.deepEqual([await land('p-here'), await land('p-third')], ['here', 'third'], 'the others go on');
+  sent.length = 0; await multi.onNoList('p-here'); await multi.onNoList('p-third'); assert.equal((await multi.onNoList('p-far')).body.error, 'machine-away');
+  assert.deepEqual(sent.map(([n]) => n), ['here', 'third'], 'a call this test and the store do not list goes by the project');
   back(); assert.deepEqual([await land('p-far'), multi.projectAway('p-far')], ['far', null], 'back');
   unlink(); assert.deepEqual([await land('p-far'), multi.projectAway('p-far')], ['refused', 'The machine this project is on is no longer linked.']);
+  assert.equal((await multi.skills('far')).body.detail, 'This machine is no longer linked.');
   back(); assert.deepEqual([await land('p-far'), multi.projectAway('p-far')], ['far', null], 'linked again');
 });
 

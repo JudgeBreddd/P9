@@ -6,6 +6,7 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogTitle } f
 import { Textarea } from "@/components/ui/textarea"
 import { Pick, Row } from "./settings"
 import { Rows, machineOf, useItems, useWindows, type Lib, type LibStore, type Machine } from "./library-rows"
+import { refusal } from "../helpers.mjs"
 
 type Chat = { id: string; title: string }
 export type Sent = Chat & { at: number; here?: boolean } // a chat an idea was put in, the newest first; here: the idea's own P9 has it
@@ -102,20 +103,23 @@ export function WordsWindow({ at, lib, close }: { at: Words; lib: Lib; close: (s
   const [old, setOld] = React.useState(() => { const d = saved(at.keep); return d && d.from !== at.start ? d.t : null })
   const [text, setText] = React.useState(() => (old === null ? saved(at.keep)?.t : null) ?? at.start), [project, setProject] = React.useState(at.project ?? "")
   const [busy, setBusy] = React.useState(false), [err, setErr] = React.useState("")
+  // Its project stays under its own name also while its machine is away and lists none.
+  const offered = [...lib.projects, ...lib.archived.filter((p) => p.id === at.project)].filter((p) => (at.machine ? machineOf(lib, p.id).id === at.machine.id : !machineOf(lib, p.id).down))
+  const now = offered.find((p) => p.id === project), known = React.useRef(now); if (now) known.current = now
   const type = (t: string) => { setText(t); setErr(""); store(at.keep, t === at.start ? null : t, at.start) }
   const over = text.length > at.max, dirty = text !== at.start || (!!at.machine && project !== at.project)
   const save = async () => {
     setBusy(true); setErr("")
     const r = await at.save(at.own ? text : text.trim(), project).catch((): Answer => ({}))
     setBusy(false)
-    if (r.status === 200) { store(at.keep, null); close(true) } else setErr(`Not saved: ${r.body?.reason ?? r.body?.error ?? "P9 did not answer"}.`)
+    if (r.status === 200) { store(at.keep, null); close(true) } else setErr(`Not saved: ${refusal(r)}.`)
   }
   return (
     <Dialog open onOpenChange={(o) => { if (!o && !busy) close(false) }}>
       <DialogContent data-slot="memory-words" className="flex max-h-[calc(100%-2rem)] flex-col sm:max-w-xl">
         <DialogTitle>{at.title}</DialogTitle>
         <DialogDescription>{at.note}</DialogDescription>
-        {at.project !== undefined && <Row title="Project"><Pick label="Project of this idea" value={project} off={busy} change={setProject} choices={[["", "No project"], ...[...lib.projects, ...lib.archived.filter((p) => p.id === at.project)].filter((p) => (at.machine ? machineOf(lib, p.id).id === at.machine.id : !machineOf(lib, p.id).down)).map((p) => [p.id, p.name] as [string, string])]} /></Row>}
+        {at.project !== undefined && <Row title="Project"><Pick label="Project of this idea" value={project} off={busy} change={setProject} choices={[["", "No project"], ...[...(project && !now ? [{ id: project, name: known.current?.name ?? "Its machine is away" }] : []), ...offered].map((p) => [p.id, p.name] as [string, string])]} /></Row>}
         <Textarea autoFocus aria-label={at.title} rows={at.own ? 14 : 4} value={text} disabled={busy} onChange={(e) => type(e.currentTarget.value)} className="min-h-24 text-sm" />
         <p role={over ? "alert" : undefined} data-slot="memory-size" className={"text-xs " + (over ? "text-destructive" : "text-muted-foreground")}>
           {over ? `${count(text.length)}: ${(text.length - at.max).toLocaleString()} too many.` : at.own ? count(text.length) + (text.length > HEAVY ? ". Every chat pays to read all of it, so shorter is cheaper." : "") : `${count(text.length)} of ${at.max.toLocaleString()}`}

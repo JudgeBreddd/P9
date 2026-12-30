@@ -13,6 +13,7 @@ import JobForm, { type Job, type JobStore } from "./jobs"
 import { ORDER, type Macro, type MacroProject } from "./macro-form"
 import { Said, WordsWindow, ideaText, memoActs, newIdea, readMemory, type Memo } from "./memory"
 import { AddSkill, SkillWindow, why as skillWhy, type Skill, type SkillsApi } from "./project-skills"
+import { refusal } from "../helpers.mjs"
 
 type Answer = { status?: number; body?: any }
 type Prompt = { id: string; text: string; paused: boolean; nextRun: string; everyMinutes?: number; last?: string; by: "you" | "agent"; chat: string; home: string; title: string; project: string | null; start?: { provider: string } }
@@ -64,7 +65,7 @@ type Got = { items?: Item[]; bad?: string }
 type Source = { key: string; what: string; machine: Machine; read: () => Promise<Got> }
 
 const one = (s: string) => s.replace(/\s+/g, " ").trim()
-const words = (r: Answer) => r.body?.detail ?? r.body?.reason ?? r.body?.error ?? (r.status ? `P9 answered ${r.status}` : "P9 did not answer")
+const words = refusal
 const item = (x: Kind & Omit<Item, "hay" | "kind" | "raw">, text = ""): Item => ({ ...x, hay: `${x.name}\n${x.where}\n${x.machine.name}\n${text}`.toLowerCase() }) as Item
 const failed = (last?: string) => (last && /^\S+ not sent/.test(last) ? one(last.replace(/^\S+ /, "")) : undefined)
 const projectOf = (lib: Lib, id?: string | null) => lib.projects.find((p) => p.id === id) ?? lib.archived.find((p) => p.id === id)
@@ -193,7 +194,7 @@ export function useWindows(lib: Lib) {
   // An archived project is offered only for its own job, or from its own page.
   const own = at && "job" in at ? at.job?.start?.project ?? at.job?.script?.project ?? at.project : null
   const node = (<>
-    {at && "job" in at && <JobForm job={at.job} project={at.project} macro={at.macro} close={(saved) => { close(); if (saved) lib.bump() }}
+    {at && "job" in at && <JobForm job={at.job} project={at.project} macro={at.macro} home={at.job && at.machine && !at.machine.down ? at.machine.store : null} close={(saved) => { close(); if (saved) lib.bump() }}
       projects={[...lib.projects, ...lib.archived.filter((p) => p.id === own)].flatMap((p) => { const m = machineOf(lib, p.id); return m.store && (at.machine ? m.id === at.machine.id : !m.down) ? [{ id: p.id, name: p.name + (lib.machines.length > 1 ? " · " + m.name : ""), store: m.store }] : [] })} />}
     {at && ("run" in at || "idea" in at) && (
       <Dialog open onOpenChange={(o) => { if (!o) close() }}>
@@ -285,7 +286,7 @@ const Row = React.memo(function Row({ x, at, many, down }: { x: Item; at: React.
     const r = await p.catch((): Answer => ({}))
     setBusy(false)
     if (r === OPEN) return setOpen(true)
-    if (r.status !== 200) setErr(r.body?.error === "outcome-unknown" ? "No answer yet: it may still go through." : `${a.fail}: ${words(r).replace(/\.$/, "")}.`)
+    if (r.status !== 200) setErr(r.body?.error === "outcome-unknown" ? "No answer yet: it may still go through." : `${a.fail}: ${words(r)}.`)
     else at.current!.w.setDid(a.done ?? "")
     // The row is about to go: the keyboard goes on from the one after it.
     if (r.status === 200 && a.gone) ((li.current?.nextElementSibling ?? li.current?.previousElementSibling)?.querySelector("button"))?.focus()

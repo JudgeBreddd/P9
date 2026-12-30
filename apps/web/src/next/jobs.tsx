@@ -12,7 +12,7 @@ import { CLOCK, DAYS, EVERY, EVERY_MAX, REPEATS, STOP_AFTER, STOP_MAX, TEXT_MAX,
 import { outsideFiles } from "../../../../packages/protocol/index.mjs"
 import { ArgFields, ORDER, type Macro, type MacroArg } from "./macro-form"
 import { Pick } from "./settings"
-import { modes, LOOSE } from "../helpers.mjs"
+import { modes, refusal, LOOSE } from "../helpers.mjs"
 import { defaultMode } from "../security.mjs"
 import { lastModels, lastPickers, listMark, pickerKind } from "../model-lists.mjs"
 
@@ -25,7 +25,7 @@ export type Script = { project: string; macro: string; rev: string; inputs?: str
 export type Job = Common & ({ start: Start; last?: string; script?: undefined } | { start?: undefined; last: Run | null; script: Script })
 type Opt = { value: string; name: string }
 export type JobStore = { jobs: (job?: object | string) => Promise<Answer>; projectMacros: (id: string) => Promise<{ status?: number; body?: any }>; startable: () => { id: string; name: string }[] }
-const why = (r: Answer) => r.body?.detail ?? r.body?.error ?? r.status
+const why = refusal
 const effortOf = (a: string) => ((lastPickers as Record<string, any[]>)[a] ?? []).find((p) => pickerKind(p) === "effort")
 // What a new job starts on: the agent's Settings > New chats start in, as it is now, so the job keeps it.
 const defaults = (a: string) => { const m = (listMark as Record<string, any>)[a], e = effortOf(a)
@@ -39,7 +39,7 @@ export function OutsideNote({ command }: { command: string }) {
 
 // projects: those a job can be set in, each with the store of its machine; project: the one a new job starts on; macro: the
 // command macro a new one runs (the Library's Schedule). A job keeps its kind.
-export default function JobForm({ projects, project, macro, job, close }: { projects: { id: string; name: string; store: JobStore }[]; project?: string | null; macro?: string; job: Job | null; close: (saved: boolean) => void }) {
+export default function JobForm({ projects, project, macro, job, home, close }: { projects: { id: string; name: string; store: JobStore }[]; project?: string | null; macro?: string; job: Job | null; home?: JobStore | null; close: (saved: boolean) => void }) {
   const last = (id: string) => { const all = projects.find((p) => p.id === id)?.store.startable() ?? []; return all.find((a) => a.id === localStorage.getItem("p9-agent-last"))?.id ?? all[0]?.id ?? "" }
   const [kind, setKind] = React.useState<"prompt" | "macro">(job?.script || macro ? "macro" : "prompt"), runs = kind === "macro"
   const [text, setText] = React.useState(job && !job.script ? job.text : "")
@@ -56,7 +56,8 @@ export default function JobForm({ projects, project, macro, job, close }: { proj
   const [busy, setBusy] = React.useState(false)
   // The picked project's own machine, never another's: with none, its machine is away. known: its name, once it is not offered.
   const picked0 = projects.find((p) => p.id === proj), known = React.useRef(picked0); if (picked0) known.current = picked0
-  const store = picked0?.store, agents = store?.startable() ?? [], away = !!proj && !store
+  // gone: the job's own machine answers (home) and lists other projects, not this one.
+  const gone = !!proj && !picked0 && !!home && !!projects.length, store = picked0?.store ?? (gone ? home : undefined), agents = store?.startable() ?? [], away = !!proj && !store
   // The project's command macros, read again for another project. want: the one picked, by id.
   const [want, setWant] = React.useState(job?.script?.macro ?? macro ?? "")
   const [read, setRead] = React.useState<{ of: string; macros?: Macro[]; bad?: string } | null>(null)
@@ -107,12 +108,13 @@ export default function JobForm({ projects, project, macro, job, close }: { proj
               </ToggleGroup>
             )}
             {(off || away) && <p role="status" className="text-xs text-muted-foreground">{off || "This project's machine is away. The job can be saved once it is back."}</p>}
+            {gone && <p role="alert" data-slot="job-project-gone" className="text-xs text-destructive">This project is no longer there. Pick another one.</p>}
             <fieldset disabled={busy || !!off} className="flex min-w-0 flex-col gap-3">
               {!runs && <label className="flex flex-col gap-1 text-sm">Prompt
                 <Textarea name="text" maxLength={TEXT_MAX} rows={3} autoFocus value={text} onChange={(e) => change(setText)(e.target.value)} />
               </label>}
               <div className="flex items-center justify-between gap-2 text-sm"><span>Project</span>
-                <Pick label="Project" value={proj} off={false} change={change(toProject)} choices={[...(away ? [[proj, known.current?.name ?? "Its machine is away"] as [string, string]] : []), ...projects.map((p) => [p.id, p.name] as [string, string])]} />
+                <Pick label="Project" value={proj} off={false} change={change(toProject)} choices={[...(away || gone ? [[proj, known.current?.name ?? (gone ? "A project no longer here" : "Its machine is away")] as [string, string]] : []), ...projects.map((p) => [p.id, p.name] as [string, string])]} />
               </div>
               {runs && <>
                 <div className="flex items-center justify-between gap-2 text-sm"><span>Macro</span>

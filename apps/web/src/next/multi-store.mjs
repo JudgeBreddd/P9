@@ -135,7 +135,7 @@ export function createMultiStore(primaryStore, catalog, { sendCap, preload, usag
 
   // Still tried: no answer yet, or none now. Outdated, sign-in needed and removed are not waited for.
   const tried = (m) => m.status === 'connecting' || m.error === 'Cannot reach machine';
-  const wereLinked = new Set();
+  const wereLinked = new Set(), everLinked = new Set();
   // Machines whose store was stopped once said to be offline (or that never answered for GRACE): they stay so until they
   // answer. wereTold: the ones a notice said it of, so the next store says when it is back.
   const wereLost = new Set(), wereTold = new Set();
@@ -170,7 +170,7 @@ export function createMultiStore(primaryStore, catalog, { sendCap, preload, usag
       wereTold.delete(id);
       import('./say').then(({ notices }) => { if (catalog.get(id)?.local !== false) notices.clear(id); }, () => {});
     }
-    for (const m of machines) if (!m.local) wereLinked.add(m.id);
+    for (const m of machines) if (!m.local) { wereLinked.add(m.id); everLinked.add(m.id); }
     const activeIds = new Set();
     for (const m of machines) {
       if (m.local) continue;
@@ -401,7 +401,7 @@ export function createMultiStore(primaryStore, catalog, { sendCap, preload, usag
   const noStore = (m) => m.status === 'connecting' ? `Connecting to ${m.name}…` : tried(m) || m.status === 'connected' ? `${m.name} can't be reached.` : m.status === 'outdated' ? `The P9 on ${m.name} is too old. Update it.` : `${m.name} asks for a sign-in.`;
   const whyAway = (id) => {
     const m = catalog.get(homes.get(id) ?? id);
-    return m ? noStore(m) : homes.has(id) ? 'The machine this project is on is no longer linked.' : 'P9 does not know yet which machine this project is on.';
+    return m ? noStore(m) : homes.has(id) ? 'The machine this project is on is no longer linked.' : everLinked.has(id) ? 'This machine is no longer linked.' : 'P9 does not know yet which machine this project is on.';
   };
   // Nothing was sent, so it is no answer to retry or to be unsure of.
   const refused = (id) => ({ status: 503, body: { error: 'machine-away', reason: whyAway(id), detail: whyAway(id) } });
@@ -529,15 +529,15 @@ export function createMultiStore(primaryStore, catalog, { sendCap, preload, usag
     }])),
     // The folder pickers show this page's own P9's folders, so they fit only the skills kept there.
     skillsHere: (id) => !id || (!secondaries.has(id) && projectStore(id) === primaryStore),
-    // Why a project's page can change nothing now, in words: its machine does not answer, is not linked any more, or is not
-    // known yet. null: it can.
+    // Why a project's page can change nothing now, in words: its machine is lost (not answering for long enough to say so),
+    // is not linked any more, or is not known yet. null: it can, or it is a short silence, which switches nothing off.
     projectAway(id) {
       const st = projectStore(id);
       if (!st) return whyAway(id);
       const { live } = st.getState(false), m = st === primaryStore ? catalog.primary() : catalog.get(homes.get(id));
-      if (!live?.offline) return null;
-      const name = st === primaryStore ? 'P9 on this computer' : m?.name ?? 'its machine';
-      return m && lostNow(m, live) ? `${name} can't be reached.` : `Connecting to ${name}…`;
+      if (!live?.offline || !m || !lostNow(m, live)) return null;
+      const name = st === primaryStore ? 'P9 on this computer' : m.name;
+      return `${name} can't be reached.`;
     },
     // Made where the open chat is; its page opens before that machine lists it.
     async createProject(body) {
@@ -634,8 +634,9 @@ export function createMultiStore(primaryStore, catalog, { sendCap, preload, usag
       if (typeof val !== 'function') return val;
       return (...args) => {
         const id = typeof args[0] === 'string' ? args[0] : null;
-        // chatCall takes a chat or a project; the sprint screens say it is a project (phone-chat.mjs projectCall).
-        const ofProject = id && !chatOwner.has(id) && (PROJECT_CALLS.has(prop) || (prop === 'chatCall' && (args[3] === 'project' || homes.has(id))));
+        // The ID says whose call it is. A project not listed yet is known by the call: one of PROJECT_CALLS, or a chatCall
+        // the sprint screens mark as a project's (phone-chat.mjs projectCall).
+        const ofProject = id && !chatOwner.has(id) && (homes.has(id) || PROJECT_CALLS.has(prop) || args[3] === 'project');
         const targetStore = ofProject ? projectStore(id) : id && chatOwner.has(id) ? resolveChatStore(id) : ownerStore();
         if (!targetStore) return Promise.resolve(refused(id));
         return targetStore[prop](...args);

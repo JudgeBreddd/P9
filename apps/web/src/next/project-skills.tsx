@@ -4,6 +4,7 @@ import { AlertTriangleIcon, PlusIcon, SparklesIcon } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogTitle } from "@/components/ui/dialog"
+import { refusal } from "../helpers.mjs"
 
 // Skills (SECURITY.md § Skills): a project's, on its page beside Instructions and Files, or the all-chats ones in
 // Settings (id null). Each is off until the user reads its SKILL.md here and switches it on; a skill whose files changed
@@ -31,7 +32,7 @@ const ERR: Record<string, string> = {
   "unknown-skill": "it was already removed",
   "skill-changed": "its files changed while it was open; read it again",
 }
-export const why = (r: Reply) => r.body?.reason ?? ERR[r.body?.error ?? ""] ?? r.body?.error ?? "P9 did not answer"
+export const why = (r: Reply) => (r.body?.reason ?? ERR[r.body?.error ?? ""] ?? refusal(r)).replace(/\.$/, "")
 
 // A skill's window: its SKILL.md and files, Switch on or off, Remove. at: the skill it is open on (null: closed); all: every
 // change's answer. Switching on sends the digest of the files shown, so P9 refuses a skill changed since (skill-changed).
@@ -95,7 +96,8 @@ export function SkillWindow({ at, api, close, all }: { at: { id: string | null; 
 }
 
 // Adding a skill: a folder on the computer P9 runs on, browsed to or typed. added: the new list and the one that came in.
-export function AddSkill({ id, api, added }: { id: string | null; api: SkillsApi; added: (skills: Skill[], skill?: Skill) => void }) {
+// away: its machine is lost, so nothing is browsed to; a path typed is refused with the reason and stays.
+export function AddSkill({ id, api, away, added }: { id: string | null; api: SkillsApi; away?: boolean; added: (skills: Skill[], skill?: Skill) => void }) {
   const [folder, setFolder] = React.useState("")
   const [note, setNote] = React.useState("")
   const [busy, setBusy] = React.useState(false)
@@ -117,14 +119,14 @@ export function AddSkill({ id, api, added }: { id: string | null; api: SkillsApi
     <form className="flex flex-wrap items-center gap-2 px-2 pt-1" onSubmit={(e) => { e.preventDefault(); void add(folder.trim()) }}>
       <Input aria-label="Skill folder" value={folder} onChange={(e) => setFolder(e.currentTarget.value)}
         placeholder="Full path, folder or .md" className="h-8 flex-1 basis-48 text-sm" />
-      {api.pick && api.here?.(id) !== false && <Button type="button" variant="outline" size="xs" disabled={busy} onClick={() => void browse()}>Browse…</Button>}
+      {api.pick && api.here?.(id) !== false && <Button type="button" variant="outline" size="xs" disabled={busy || away} onClick={() => void browse()}>Browse…</Button>}
       <Button type="submit" variant="ghost" size="xs" className="text-muted-foreground" disabled={!folder.trim() || busy}><PlusIcon /> Add skill</Button>
     </form>
     {note && <p role="status" className="px-2 text-xs text-destructive">{note}</p>}
   </>)
 }
 
-export default function ProjectSkills({ id, api, initial, scope }: { id: string | null; api: SkillsApi; initial?: Skill[]; scope: string }) {
+export default function ProjectSkills({ id, api, initial, scope, away }: { id: string | null; api: SkillsApi; initial?: Skill[]; scope: string; away?: boolean }) {
   const [skills, setSkills] = React.useState<Skill[] | undefined>(initial)
   const [at, setAt] = React.useState<{ id: string | null; skill: Skill; scope: string } | null>(null)
   const show = (skill: Skill) => setAt({ id, skill, scope })
@@ -142,7 +144,7 @@ export default function ProjectSkills({ id, api, initial, scope }: { id: string 
         Skills {!!skills?.length && <span className="ml-1 font-normal">{skills.filter((s) => s.on).length} of {skills.length} on</span>}
       </h2>
       {skills?.length ? skills.map((s) => (
-        <Button key={s.name} type="button" variant="ghost" data-slot="project-skill" data-on={s.on || undefined}
+        <Button key={s.name} type="button" variant="ghost" data-slot="project-skill" data-on={s.on || undefined} disabled={away}
           className="h-auto justify-start gap-3 px-2 py-1 text-left font-normal" onClick={() => show(s)}>
           <SparklesIcon className={s.on ? "size-4 shrink-0 text-foreground" : "size-4 shrink-0 text-muted-foreground"} />
           <span className="flex min-w-0 flex-1 flex-col">
@@ -156,7 +158,7 @@ export default function ProjectSkills({ id, api, initial, scope }: { id: string 
         <p className="text-sm text-muted-foreground">No skills yet. A skill is a folder holding SKILL.md, or one .md file; agents in {scope} read the ones you switch on.</p>
       )}
       {/* A skill just added opens, to be read before it is switched on. */}
-      {api.add && <AddSkill id={id} api={api} added={(l, s) => { setSkills(l); if (s) show(s) }} />}
+      {api.add && <AddSkill id={id} api={api} away={away} added={(l, s) => { setSkills(l); if (s) show(s) }} />}
       <SkillWindow at={at} api={api} close={() => setAt(null)} all={setSkills} />
     </section>
   )

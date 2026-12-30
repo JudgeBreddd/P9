@@ -85,6 +85,8 @@ export const info = (tip, section) => `<button class="info" type="button" data-d
 // to a client that takes no notices, as a whole reply chunk "Warning: <message>\n\n"; claude-agent-acp sends none.
 // agentWarning gives the message when a chunk is exactly that, and warnHtml draws it as a small grey line above the reply,
 // its "i" opening what it means: a known warning in plain words, any other with the generic line and the raw text.
+// Why a change was refused, in words and without its full stop: a screen adds what was not done, and its own words for a code.
+export const refusal = (r) => { const b = r?.body, code = b?.error !== 'daemon-unavailable' && b?.error; return String(b?.detail ?? b?.reason ?? (code || (r?.status && !b?.error ? 'P9 answered ' + r.status : 'P9 did not answer'))).replace(/\.$/, ''); };
 // A chat call main could not get an answer to says so in words, not as daemon-unavailable: which P9, for how long when it
 // was a while (a send waits up to 90 s, twice), and for a send that the message is back in the box (liveChat.prompt).
 const CHAT_VERB = { prompt: 'send', upload: 'send the file', answer: 'send your answer', cancel: 'stop the turn', create: 'start the chat', stop: 'stop the chat' };
