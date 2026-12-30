@@ -113,7 +113,7 @@ export function makeSwitch(chats, call, emit, busy, live, agents, profiles, plan
     // Refused (a message got there first, a move, or the agent would not stop): the old one is still there, so the new goes.
     // An answer that never came (the connection dropped, or outcome-unknown at the call's deadline) may be a delete done: the box moves anyway, and the old chat, if
     // it is still there, stays in the list rather than take the draft with it.
-    if (!s.gone && [400, 409, 500].includes(d?.status) && d.body?.error !== 'outcome-unknown') { call('deleteChat', { id, empty: true }); chats.delete(id); return end(d.body?.error === 'not-empty' ? 'This chat has a message now, so it stays as it was.' : 'The chat could not be replaced.'); }
+    if (!s.gone && [400, 409, 500].includes(d?.status) && d.body?.error !== 'outcome-unknown') { call('deleteChat', { id, empty: true }); chats.delete(id); return end(d.body?.error === 'not-empty' ? 'This chat has a message now, so it stays as it was.' : d.body?.error === 'has-schedules' ? 'This chat has a scheduled prompt, so it stays as it was. Remove the prompt first, or start a new chat.' : 'The chat could not be replaced.'); }
     const c = chats.get(id); if (!profile && model) c.modelPick = model; else if (profile) c.modePick = s.modePick; else if (byName) saved(c);
     // A new folder only (same agent and profile): the picks made in the box go along, as on the old screen.
     if (folder !== s.folder && agent === s.agent) Object.assign(c, { modelPick: s.modelPick, modePick: s.modePick, pick: s.pick });

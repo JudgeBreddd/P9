@@ -148,7 +148,7 @@ export const NEXT_ACTIONS = [
   'removeSchedule',
   'jobs',
   'jobRuns',
-  'allSchedules', 'runSchedule',
+  'allSchedules', 'clearSchedules', 'runSchedule',
   'createProject',
   'startedIn',
   // The Sprint scripts window (next/sprint-scripts.tsx), the old window's calls.

@@ -1,11 +1,12 @@
 // Dialogs only a click opens: a worker's notes, Continue on phone, and a chat row's Rename and Delete. NextApp draws this
 // after its first paint, so their code is not in the startup JS.
+import * as React from "react"
 import { Button } from "@/components/ui/button"
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogTitle } from "@/components/ui/dialog"
 import { Input } from "@/components/ui/input"
 
 type Chat = { id: string; title: string; state?: string }
-export default function ChatDialogs<T extends Chat>({ phone, setPhone, openPhone, workerNotes, setWorkerNotes, renaming, setRenaming, deleting, setDeleting, chatAct }: {
+export default function ChatDialogs<T extends Chat>({ phone, setPhone, openPhone, workerNotes, setWorkerNotes, renaming, setRenaming, deleting, setDeleting, chatAct, calls }: {
   phone: { id: string; html: string | null } | null
   setPhone: (v: null) => void
   openPhone: (id: string) => void
@@ -16,7 +17,16 @@ export default function ChatDialogs<T extends Chat>({ phone, setPhone, openPhone
   deleting: T | null
   setDeleting: (v: null) => void
   chatAct: (t: { id: string; title: string }, what: string, v?: unknown, done?: { text: string }) => void
+  calls: { schedules?: (id: string) => Promise<{ status: number; body?: any }> }
 }) {
+  // How many schedules go with the chat Delete asks about; null: not read yet, or not to be read.
+  const [planned, setPlanned] = React.useState<number | null>(null), going = deleting?.id
+  React.useEffect(() => {
+    let on = true
+    setPlanned(null)
+    if (going) void calls.schedules?.(going).then((r) => { if (on && r.status === 200 && Array.isArray(r.body?.schedules)) setPlanned(r.body.schedules.length) }, () => {})
+    return () => { on = false }
+  }, [going]) // eslint-disable-line react-hooks/exhaustive-deps
   return (
     <>
       <Dialog open={!!phone} onOpenChange={(open) => { if (!open) setPhone(null) }}>
@@ -65,7 +75,7 @@ export default function ChatDialogs<T extends Chat>({ phone, setPhone, openPhone
         <DialogContent data-slot="delete-chat" showCloseButton={false} className="sm:max-w-md">
           <DialogTitle>Delete “{deleting?.title}”?</DialogTitle>
           <DialogDescription>
-            Deletes the chat, what P9 remembered from it and its photos no other chat uses; its files and what it spent stay.
+            Deletes the chat, {planned === null ? "any scheduled prompts it has, " : planned ? `its ${planned === 1 ? "scheduled prompt" : `${planned} scheduled prompts`}, ` : ""}what P9 remembered from it and its photos no other chat uses; its files and what it spent stay.
             {deleting && (deleting.state === "running" || deleting.state === "needs-review") ? " It stops first." : ""} This can't be undone.
           </DialogDescription>
           <DialogFooter>

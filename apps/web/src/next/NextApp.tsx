@@ -4307,7 +4307,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
             </DialogFooter>
           </DialogContent>
         </Dialog>
-        <Later asked={!!(workerNotes || renaming || deleting || phone)} unask={() => { setWorkerNotes(null); setRenaming(null); setDeleting(null); setPhone(null) }}><ChatDialogs phone={phone} setPhone={setPhone} openPhone={openPhone} workerNotes={workerNotes} setWorkerNotes={setWorkerNotes} renaming={renaming} setRenaming={setRenaming} deleting={deleting} setDeleting={setDeleting} chatAct={chatAct} /></Later>
+        <Later asked={!!(workerNotes || renaming || deleting || phone)} unask={() => { setWorkerNotes(null); setRenaming(null); setDeleting(null); setPhone(null) }}><ChatDialogs phone={phone} setPhone={setPhone} openPhone={openPhone} workerNotes={workerNotes} setWorkerNotes={setWorkerNotes} renaming={renaming} setRenaming={setRenaming} deleting={deleting} setDeleting={setDeleting} chatAct={chatAct} calls={store as any} /></Later>
         {/* A picture full size, centred: a click anywhere or Esc closes it; arrows and swipes step through the chat's. */}
         {picture && <React.Suspense fallback={null}><PictureView at={picture} srcOf={(key) => store.imageOf?.(activeId, key) ?? ""} onAt={(at) => setPicture((p) => p && { ...p, at })} onClose={() => setPicture((p) => p && { ...p, open: false })} /></React.Suspense>}
         {/* An artifact, in its frame; Esc or the close button closes it (after a click in the frame, only the button). */}
