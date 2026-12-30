@@ -908,7 +908,7 @@ test('live store: the open chat deleted elsewhere closes and no other opens by i
   await until(store, s => s.projects[0]?.name === 'second' && s.chats.find(c => c.id === A).projectName === 'second');
   b.push(ev(10, A, 'deleted'));
   let s = await until(store, s => s.closed && !s.activeChatId);
-  assert.ok(!s.chats.some(c => c.id === A)); assert.equal(s.live.error, 'This chat was deleted.');
+  assert.ok(!s.chats.some(c => c.id === A)); assert.equal(s.live.error, 'The chat you had open was deleted.');
   await store.reload(); assert.equal(store.getState().activeChatId, null, 'reading the list again opened a chat');
   store.selectChat(B); s = await until(store, s => s.activeChatId === B && s.chats.find(c => c.id === B).loading === false);
   assert.ok(!s.closed && !s.live.error);

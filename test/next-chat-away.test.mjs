@@ -79,6 +79,7 @@ for (const how of ['silent', 'unlinked']) test(`/next: the open chat's machine i
   assert.equal(await box.inputValue(), 'Delete the old builds on that machine', 'the refused words left the box');
   await page.getByText(how === 'silent' ? LOST : UNLINKED, { exact: true }).waitFor();
   await shot(`chat-away-${how}`);
+  if (how === 'silent') { await page.setViewportSize({ width: 390, height: 844 }); await go(1); await shot('chat-away-phone'); await page.setViewportSize({ width: 1440, height: 900 }); await go(1); }
   const from = w.calls.length;
   if (how === 'silent') { w.down = false; await go(35); } else { await go(30); assert.deepEqual(w.calls.slice(from), [], 'an unlinked machine was asked something'); await relink('https://rig-two.example.test'); await go(10); }
   assert.equal(await shows(), 'FAR', 'the page left the chat when its machine came back');
@@ -178,7 +179,7 @@ for (const by of ['its event', 'the list read again']) test(`/next: the open cha
 });
 
 test('/next: the open chat is deleted elsewhere with an empty box: no other chat opens by itself, one line says it, and typing goes nowhere', { timeout: 120000 }, async (t) => {
-  const { page, box, go, sent, w, shows, shot, errors } = await desk(t, { open: 'HERE' }), said = page.locator('[data-slot="live-status"]').getByText(DELETED, { exact: true });
+  const { page, box, go, sent, w, shows, shot, errors } = await desk(t, { open: 'HERE' }), said = page.locator('[data-slot="live-status"]').getByText('The chat you had open was deleted.', { exact: true });
   await box.focus(); w.own.push(ev(20, A, 'deleted')); await go(4);
   assert.equal(await shows(), 'neither', 'another chat opened by itself'); assert.equal(await said.count(), 1);
   await page.keyboard.type('Restart'); assert.equal(await box.inputValue(), '', 'typing went on in the box of no chat');

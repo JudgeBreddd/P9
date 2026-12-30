@@ -533,7 +533,7 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
   const show = (id, say = null) => { const was = active; active = id; newSay = say; closed = !!say; if (was !== id && chats.get(was)?.away) chats.delete(was); const c = chats.get(id); if (c) { c.quiet = false; openedHere(c); } if (was !== id) { drop(was); saveCache(); } emit(); if (id && active === id) load(chats.get(id)); allDrawn(); };
   // The open chat was deleted elsewhere. With something in its box it stays, as last read, until another chat is opened.
   const GONE = 'This chat was deleted.';
-  const lose = s => { if (shownChat.id === s.id && shownChat.words) { s.away = GONE; chats.set(s.id, s); emit(); } else show(null, GONE); };
+  const lose = s => { if (shownChat.id === s.id && shownChat.words) { s.away = GONE; chats.set(s.id, s); emit(); } else show(null, 'The chat you had open was deleted.'); };
   // A chat left on no pane, grown past one page (Show earlier, or a long run while open), keeps only what an unopened one
   // would: its newest TAIL boxes and its open asks; it is read again when opened. One page or less stays loaded, so
   // switching between two chats does not read each again.

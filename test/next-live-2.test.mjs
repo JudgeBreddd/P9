@@ -4380,7 +4380,7 @@ test('/next: Send with no chat open starts a chat and sends the words once; when
       await page.clock.fastForward(31000);
       await page.waitForTimeout(300);
       await page.evaluate(() => window.answerFar({ status: 201, body: { conversation: 'far-1' } }));
-      await page.getByText('Not sent: the chat was not started.').first().waitFor({ timeout: 5000 });
+      await page.getByText('Could not start the chat: The P9 on Work Laptop is too old. Update it.').first().waitFor({ timeout: 5000 });
       assert.equal(await box.inputValue(), 'Hello there', `${at}: the words stay`);
       await newChat.click();
       await page.waitForFunction(() => window.answer);
