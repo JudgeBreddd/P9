@@ -393,7 +393,7 @@ test('O194: an unprompted run with the adapter marks ends at its end mark, not a
 // O190: a run Claude Code starts with no prompt (a background task's notification; FIX1: an observer's activity, the fifth
 // origin the adapter's AUTONOMOUS_RESULT_ORIGINS lists) adds its own tokens to the totals: the adapter sends that run's
 // result raw only when asked, and P9 asks. The prompted turn's tokens are counted once.
-for (const origin of ['task-notification', 'observer-activity']) {
+for (const origin of ['task-notification', 'observer-activity', 'plugin']) {
   test('O190: an unprompted run adds its tokens to the totals; the prompted turn counts once; origin ' + origin, { timeout: 120000 }, async (t) => {
     const instance = await start(t, { P9_UNPROMPTED_QUIET_MS: '12000' });
     await call(instance, '/file-protection', 'POST', { on: false });

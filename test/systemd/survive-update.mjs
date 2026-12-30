@@ -213,6 +213,20 @@ for (const [what, words, ms] of [['', 'gate', '2000'], [' with a tool call open'
   assert.ok(await until(async () => await stateOf(second, id) === 'running', 3000));
 });
 
+check('an update as a prompt is still on its way to the agent: the turn is told as cut, never as one that ended', async (t) => {
+  const first = await start(t, { env: { ...SHORT, P9_SHELL_START_MS: '2500' } });
+  const c = await busy(first), mark = (await json(call(first, '/chat/events?after=0'))).body.cursor;
+  assert.equal((await call(first, `/chat/${c.id}/prompt`, 'POST', { text: 'gate' })).status, 202);
+  grant(c.unit, 120_000);
+  t.after(() => revoke(c.unit));
+  await stopDaemon(first, 'SIGTERM');
+  const second = await again(t, first, 'state-2');
+  await wait(2500);
+  const seen = (await json(call(second, `/chat/events?after=${mark}`))).body.events.filter((e) => e.conversation === c.id);
+  assert.ok(!seen.some((e) => e.type === 'turn-end' && e.data.unprompted), 'the message was lost and its turn told as ended: ' + JSON.stringify(seen.map((e) => e.type)));
+  assert.ok(seen.some((e) => e.type === 'interrupted' || e.type === 'stopped'), JSON.stringify(seen.map((e) => e.type)));
+});
+
 check('an update in the middle of an approval: the new P9 asks it again and the turn finishes with the answer', async (t) => {
   const first = await start(t);
   const c = await busy(first);

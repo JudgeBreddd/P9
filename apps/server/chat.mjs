@@ -196,7 +196,7 @@ export const helloCapabilities = (provider, guesses, protocolVersion) => (!GUESS
 // (usage_update), so those runs' tokens were never counted. Asked at session/new and session/resume
 // (_meta.claudeCode.emitRawSDKMessages), it also sends each SDK result from these origins, usage included, as the ext
 // notification '_claude/sdkMessage': the origins its AUTONOMOUS_RESULT_ORIGINS lists (result-end.js).
-const OWN_RUNS = ['task-notification', 'peer', 'coordinator', 'observer', 'observer-activity'];
+const OWN_RUNS = ['task-notification', 'peer', 'coordinator', 'observer', 'observer-activity', 'plugin'];
 export const rawResults = OWN_RUNS.map((origin) => ({ type: 'result', origin }));
 const mcpRelay = fileURLToPath(new URL('./mcp-relay.mjs', import.meta.url));
 // The approval a P9 MCP tool asks for (run_script, answer_needs_you): the chat's own prompt, two buttons.
@@ -1465,6 +1465,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
         setResuming(lead, resumingOf(lead).map((i) => (i.id === item.id ? { ...i, body: item.body, sending: db.prepare('SELECT max(cursor) AS c FROM events').get().c ?? 0 } : i)));
         const { repeat, ...kept } = item.body, body = { ...kept, ...(picked.mode !== undefined && { mode: picked.mode }), when: 'queue' };
         if (repeat) repeats.add(body);
+        if (item.now) nows.add(body);
         if (item.mixed) mixed.set(body, item.mixed);
         if ('fromTitle' in item) titles.set(body, item.fromTitle); // O73 FIX1: the title it was sent under, not the sender's now
         origins.set(body, { lead, id: item.id }); // a busy chat holds it: hold() takes this entry over (O109 FIX1)
@@ -1699,6 +1700,8 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
   const ASK_MS = process.env.P9_TEST_HOME && Number(process.env.P9_ASK_MS) > 0 ? Number(process.env.P9_ASK_MS) : 45000;
   const SET_CAP_MS = process.env.P9_TEST_HOME && Number(process.env.P9_SET_CAP_MS) > 0 ? Number(process.env.P9_SET_CAP_MS) : 30000; // setOption
   const UNPROMPTED_MARK_MS = process.env.P9_TEST_HOME && Number(process.env.P9_UNPROMPTED_MARK_MS) > 0 ? Number(process.env.P9_UNPROMPTED_MARK_MS) : 300000;
+  // 15 min: an agent may think that long with nothing said, and a message sent into its turn is worse than a late end.
+  const KEPT_SILENT_MS = 3 * UNPROMPTED_MARK_MS;
   const quiet = (session, id) => {
     clearTimeout(session.quiet);
     const ms = () => (session.marked ? UNPROMPTED_MARK_MS : UNPROMPTED_QUIET_MS);
@@ -2873,7 +2876,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
       if (session) return session.handlers[name]?.(params);
       if (none) return none;
       const held = pool.early.get(params?.sessionId) ?? [];
-      if (held.length < 500) held.push([name, params]);
+      if (held.length < 500 || name === 'oldAnswer') held.push([name, params]); // a kept turn's end is never the one dropped
       pool.early.set(params?.sessionId, held);
       for (const key of [...pool.early.keys()].slice(0, -20)) pool.early.delete(key); // held for a session never named
     };
@@ -3016,8 +3019,10 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
       session.pending.set(id, { kind, request, known: kind === 'approval' && askKnown(request), form, withdraw, resolve: (answer) => {
         session.pending.delete(id);
         signal?.removeEventListener('abort', withdraw);
+        session.oldTurn?.heard();
         resolve(answer ?? (kind === 'approval' ? { outcome: { outcome: 'cancelled' } } : { action: 'cancel' }));
       } });
+      session.oldTurn?.heard();
       const card = kind === 'approval'
         ? { request: id, toolCall: trim(request.toolCall), options: request.options, ...askText(request.toolCall, askReason(request)) }
         : { request: id, message: request.message, schema: request.requestedSchema, form };
@@ -3386,7 +3391,8 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
   // Only under an update's pass (holders.mjs): every started chat with a holder is left running and written down for the
   // next daemon, which takes it back (reattach). Its open asks are not answered (an answer would reach the agent as a
   // cancel): they close on screen here, and the holder asks them again of the next daemon. The rest stop as always.
-  const keepable = (session) => !!session && session.ready && !session.stopping && !session.solo && !session.copy && !session.warm && !!session.proc.unit && session.proc.child.exitCode === null;
+  // Nor a turn whose prompt is still on its way out (promptSent): the agent never got it, so the update waits.
+  const keepable = (session) => !!session && session.ready && (!session.turn || session.promptSent === session.turn) && !session.stopping && !session.solo && !session.copy && !session.warm && !!session.proc.unit && session.proc.child.exitCode === null;
   function detach() {
     const kept = [], ids = new Set();
     for (const [id, session] of live) {
@@ -3395,8 +3401,8 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
       session.unwatch?.();
       for (const [request] of session.pending) emit(id, 'answered', { request, answer: { outcome: { outcome: 'cancelled' } } });
       const entry = { conversation: id, provider: session.provider, unit: session.proc.unit, turn: !!session.turn || unpromptedOn(id), acp: session.agent.version(), ...(session.shared && { pool: true }) };
-      // A turn whose prompt the agent has goes on as one (keepTurn). since: an end written after this is that turn's.
-      if (session.turn && session.promptSent === session.turn) entry.prompted = { turn: session.turn, actionTier: session.turnActionTier, providerTier: session.turnProviderTier, tools: [...session.tools], since: db.prepare('SELECT max(cursor) AS last FROM events').get().last };
+      // Its turn goes on as one (keepTurn). since: an end written after this is that turn's.
+      if (session.turn) entry.prompted = { turn: session.turn, actionTier: session.turnActionTier, providerTier: session.turnProviderTier, tools: [...session.tools], since: db.prepare('SELECT max(cursor) AS last FROM events').get().last };
       for (const key of KEPT) if (session[key] !== undefined) entry[key] = session[key];
       // Its open background tasks (marked): a Set, so not in KEPT. Without them the next daemon sees an idle chat and the
       // idle stop ends the work still running (idle-stop.mjs).
@@ -3425,6 +3431,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
     session.stopWait?.();
     live.delete(id);
     cancelAsks(session, id);
+    session.oldTurn?.resolve({}); // a shared agent does not exit with this chat, so nothing later may end its kept turn
     // In a shared process only this chat's session ends (its turn cancelled, then closed); the process runs on for the others.
     if (session.shared && session.sessionId && session.proc.child.exitCode === null) await Promise.race([session.agent.cancel({ sessionId: session.sessionId }).catch(() => {}), wait(200)]);
     if (session.sessionId && session.capabilities?.sessionCapabilities?.close && session.proc.child.exitCode === null) {
@@ -3661,7 +3668,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
       db.exec('BEGIN');
       try {
         if (origin) setResuming(origin.lead, resumingOf(origin.lead).filter((i) => i.id !== origin.id));
-        setResuming(id, [...resumingOf(id).filter((i) => !old || i.queued !== old.id), { id: item.id, chat: id, from: senders.get(body) ?? null, fromTitle: titles.get(body) ?? null, mixed: mixed.get(body) ?? null, queued: item.id, ...(prior.length && { prior }),
+        setResuming(id, [...resumingOf(id).filter((i) => !old || i.queued !== old.id), { id: item.id, chat: id, from: senders.get(body) ?? null, fromTitle: titles.get(body) ?? null, mixed: mixed.get(body) ?? null, queued: item.id, ...(prior.length && { prior }), ...(nows.has(body) && { now: true }),
           body: { text: body.text, ...(body.typed && { typed: body.typed }), ...(images.length && { images }), ...(body.mode !== undefined && { mode: body.mode }), ...(body.model !== undefined && { model: body.model }), ...(body.config !== undefined && { config: body.config }), ...(repeats.has(body) && { repeat: true }),
             ...(body.macro !== undefined && { macro: body.macro, rev: body.rev, macroProject: body.macroProject }) } }]); // #645 R2-6: still that macro after a restart
         db.exec('COMMIT');
@@ -3938,16 +3945,16 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
   // The turn an update left running in its agent (detach): this chat's turn again, before the connection reads anything, as
   // the holder sends at once what the agent said meanwhile. old.end is its end: the agent's own (oldAnswer), or none when the
   // agent is gone. An end can be lost with the daemon that left, so the turn never waits for ever: with no update
-  // and no ask open for as long as a lost mark may take, it is over (12 times that with a tool call open, whose end may be
+  // and no ask open for KEPT_SILENT_MS, it is over (4 times that with a tool call open, whose end may be
   // lost too: a silent command may run that long); soon: a Stop, or an answer that may not be its own.
   const keepTurn = (session, id, was) => {
     const { promise: end, resolve } = Promise.withResolvers();
-    let ms = UNPROMPTED_MARK_MS, timer, left = 12;
+    let ms = KEPT_SILENT_MS, timer, left = 4;
     Object.assign(session, { turn: was.turn, promptSent: was.turn, turnActionTier: was.actionTier, turnProviderTier: was.providerTier, tools: new Set(was.tools) });
-    const over = () => (session.cut !== was.turn && (session.pending.size || (session.tools.size && --left > 0)) ? arm()
+    const over = () => (session.cut !== was.turn && (session.pending.size || (!old.failed && session.tools.size && --left > 0)) ? arm()
       : resolve(old.failed ? { error: old.failed } : { result: { stopReason: session.cut === was.turn ? 'cancelled' : 'end_turn' } }));
     const arm = () => { clearTimeout(timer); timer = setTimeout(over, ms); timer.unref?.(); };
-    const old = session.oldTurn = { end, resolve, heard: () => { left = 12; arm(); }, soon: () => { ms = UNPROMPTED_QUIET_MS; old.heard(); } };
+    const old = session.oldTurn = { end, resolve, heard: () => { left = 4; arm(); }, soon: () => { ms = UNPROMPTED_QUIET_MS; old.heard(); } };
     old.heard();
     session.exited.then(() => resolve({}));
     end.then(() => clearTimeout(timer));
