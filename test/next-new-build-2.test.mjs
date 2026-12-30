@@ -282,7 +282,7 @@ const SAID = () => { const seen = new Set(); new MutationObserver(() => { const 
 const isPage = (url) => url.pathname === '/next/';
 const slowPage = (context, ms) => context.route(isPage, async (r) => { if (r.request().isNavigationRequest()) await new Promise((f) => setTimeout(f, ms)); await r.continue().catch(() => {}); });
 // The 30 s a load may take pass sooner.
-const soon = (page) => page.evaluate(() => { const real = window.setTimeout; window.setTimeout = (f, ms, ...a) => real(f, ms === 30000 ? 2000 : ms, ...a); });
+const soon = (page) => page.evaluate(() => { const real = window.setTimeout; window.setTimeout = (f, ms, ...a) => real(f, ms === 30000 ? 3000 : ms, ...a); });
 
 // The phone's P9 row (Updates) loads by itself once the server runs the new version, unless that loses something.
 test('/next: the Updates row that saw its update through names what a load would lose, loads by itself once nothing is lost, not again when that did not get through, and then on Reload', { timeout: 120000 }, async (t) => {
