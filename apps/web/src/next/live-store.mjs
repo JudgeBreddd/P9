@@ -897,6 +897,8 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
       }
     } finally { qBusy.delete(id); emit(); }
   };
+  // The machine is not linked any more: what waits on this phone for one of its chats goes back in the box.
+  const unqueue = id => { const all = localQ(id).filter(q => !qGoing.has(q.qid)); for (const q of all) { qDone.add(q.qid); back(id, q.text, [], q.names && { names: q.names }); } if (all.length) { keepQ(id, localQ(id)); emit(); } };
   const drainAll = () => { if (offline() || stopped) return; try { for (let i = 0; i < localStorage.length; i++) { const k = localStorage.key(i); if (k?.startsWith(QK)) void drainQ(k.slice(QK.length)); } } catch {} };
   const onOffline = () => emit();
   globalThis.addEventListener?.('online', () => { emit(); drainAll(); });
@@ -1331,7 +1333,7 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
       if (stopped) return;
       if (r === WOKE || was0 !== era || catching) { woke = r === WOKE; await catching; continue; }
       woke = false;
-      if (r?.status !== 200 || !Array.isArray(r.body?.events)) { failed(r); await retry(); continue; }
+      if (r?.status !== 200 || !Array.isArray(r.body?.events)) { failed(r); first ||= lost(); await retry(); continue; } // first: back after it was called lost, its old notices are looked at anew
       // P9 near its memory cap (server memory-guard.mjs): its notice rides each answer while it lasts; the phone keeps a banner.
       if ((r.body.memory?.txt ?? null) !== memory) { memory = r.body.memory?.txt ?? null; emit(); }
       // The daemon says it is going down (server chat.mjs closing), or answers again: under a new boot, it restarted.
@@ -2037,6 +2039,7 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
       emit();
     },
     // The saved New chats defaults, read once so the menus can mark what a new chat starts on ("(Default)").
+    unqueue,
     start() { run(); call('newChatDefaults', {}).then(d => { if (!stopped && !starts && d?.status === 200 && d.body && typeof d.body === 'object') { starts = d.body; emit(); } }, () => {}); return this; },
     stop() { stopped = true; newWait?.res(null); newWait = null; card.stop(); globalThis.removeEventListener?.('hashchange', onHash); globalThis.removeEventListener?.('storage', onMarks); globalThis.removeEventListener?.('focus', onFocus); globalThis.removeEventListener?.('p9:front', readFront); globalThis.removeEventListener?.('p9:next-message', readGuesses); globalThis.removeEventListener?.('online', onWake); globalThis.removeEventListener?.('p9-new-chat-defaults', onStarts); globalThis.removeEventListener?.('p9:shared', onShared); globalThis.removeEventListener?.('online', drainAll); globalThis.removeEventListener?.('offline', onOffline); globalThis.document?.removeEventListener?.('visibilitychange', onShown); for (const c of clocks) c.end(); wake(); },
   };

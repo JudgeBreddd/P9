@@ -1,0 +1,159 @@
+// The open chat's machine goes away while you type: the page stays on that chat, the sentence stays whole, and nothing is
+// sent to another machine, nor by itself once it is back. Time is the test's own clock.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
+import { A, B, LIST, T0, bridge, chunk, ev, openDist, waitFor } from './next-live-shared.mjs';
+import { createLiveStore } from '../apps/web/src/next/live-store.mjs';
+import { createFakeStore } from '../apps/web/src/next/fake-store.mjs';
+import { createMultiStore } from '../apps/web/src/next/multi-store.mjs';
+
+const NAME = { [A]: 'HERE', [B]: 'FAR' };
+async function desk(t, { more = [], asks = [] } = {}) {
+  const { server, browser } = await openDist(t), sent = [], w = { down: false, links: 'https://rig.example.test', calls: [], prompt: null };
+  const make = (id) => {
+    const title = NAME[id];
+    const b = bridge({ list: [{ id, provider: 'claude', title, folder: '/w', project: null, created: T0, used: T0, state: 'idle' }], projects: [],
+      history: [ev(1, id, 'user', { text: 'Read the log of ' + title }), chunk(2, id, 'It ran on ' + title + '.'), ev(3, id, 'turn-end', { stopReason: 'end_turn' }), ...(id === B ? more : [])],
+      act: (action, body) => {
+        if (action === 'agents') return { status: 200, body: { agents: [{ id: 'claude', name: 'Claude', modes: [] }] } };
+        if (action === 'asks') return { status: 200, body: { asks: id === B ? asks : [] } };
+        if (action === 'prompt') { sent.push([title, NAME[body.id] ?? body.id, body.text]); return { status: 202, body: {} }; }
+        return null;
+      } });
+    t.after(() => b.push());
+    return b.bridge;
+  };
+  const own = make(A), far = make(B), ids = { own: randomUUID(), far: randomUUID() }, no = { status: 503, body: { error: 'daemon-unavailable' } };
+  const page = await browser.newPage({ viewport: { width: 1440, height: 900 }, colorScheme: 'dark' });
+  const errors = [];
+  page.on('pageerror', (e) => errors.push(e.message));
+  await page.clock.install();
+  await page.exposeFunction('ownReply', async (action, body) => action === 'machine' ? { status: 200, body: { id: ids.own, name: 'Desk', protocol: 1 } }
+    : action === 'machineLink' ? { status: 200, body: { links: w.links ? [{ machineId: ids.far, name: 'Rig', origin: w.links }] : [], requests: [], outbound: [] } } : own(action, body));
+  await page.exposeFunction('peerReply', async (address, action, body) => {
+    w.calls.push([address, action, body]);
+    if (action === 'prompt' && w.prompt) return w.prompt(body);
+    if (w.down) return no;
+    if (action === 'machine') return { status: 200, body: { id: ids.far, name: 'Rig', protocol: 1 } };
+    const idle = action === 'events' && !body.only ? new Promise((done) => setTimeout(() => done({ status: 200, body: { events: [], cursor: body.after } }), 200)) : new Promise(() => {});
+    const r = await Promise.race([far(action, body), idle]);
+    return w.down ? no : r;
+  });
+  await page.addInitScript(() => {
+    window.p9 = { version: '0.2.0', chat: window.ownReply, machineChat: window.peerReply, server: async () => null, setSettings: async (s) => s, remotes: async () => ({ remotes: [], names: {} }), mission: async () => ({ status: 200, body: { queue: [] } }),
+      getSettings: async () => ({ zoom: 1, closeOnSend: false, focus: { chat: true, dev: true, bento: true }, pet: {}, name: '' }) };
+  });
+  await page.goto(`http://127.0.0.1:${server.address().port}/next/`);
+  const go = async (seconds) => { for (let i = 0; i < seconds; i++) { await page.clock.runFor(1000); await page.waitForTimeout(40); } };
+  const box = page.getByRole('textbox', { name: 'Message composer' }), row = page.locator('[data-slot="sidebar-thread"]', { hasText: 'FAR' }).first();
+  for (let i = 0; i < 20 && !await row.count(); i++) await go(1);
+  await row.click(); await go(3);
+  // The links are read again as Settings opens on them, which is also where a person unlinks.
+  const relink = async (to) => {
+    w.links = to;
+    await page.getByRole('button', { name: 'Settings', exact: true }).first().click(); await page.getByRole('button', { name: 'Remote Connect' }).click(); await go(3);
+    await page.keyboard.press('Escape'); await go(2);
+  };
+  const shows = async () => await page.getByText('It ran on FAR.').count() ? 'FAR' : await page.getByText('It ran on HERE.').count() ? 'HERE' : 'neither';
+  const shot = async (name) => { if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT ' + name + ' ' + (await page.screenshot()).toString('base64')); };
+  assert.equal(await shows(), 'FAR', 'the far chat did not open ' + errors.join('\n'));
+  return { page, box, row, go, sent, w, relink, shows, shot, errors };
+}
+
+const LOST = "Not sent. Rig can't be reached. Your message stays here.", UNLINKED = 'Not sent. The machine this chat is on is no longer linked. Your message stays here.';
+for (const how of ['silent', 'unlinked']) test(`/next: the open chat's machine is ${how} in the middle of a sentence: the page stays on the chat, the sentence stays whole and goes nowhere`, { timeout: 120000 }, async (t) => {
+  const { page, box, go, sent, w, relink, shows, shot, errors } = await desk(t);
+  await box.click(); await page.keyboard.type('Delete the old ');
+  if (how === 'silent') w.down = true; else await relink(null);
+  for (let i = 0; i < 9; i++) { await go(5); assert.equal(await shows(), 'FAR', `the page left the open chat within ${(i + 1) * 5} s`); }
+  if (how === 'silent') assert.equal(await box.evaluate((e) => e === document.activeElement), true, 'the box lost the cursor');
+  else await box.press('End');
+  await page.keyboard.type('builds on that machine');
+  assert.equal(await box.inputValue(), 'Delete the old builds on that machine');
+  await page.keyboard.press('Enter'); await go(3);
+  assert.deepEqual(sent, [], 'a message meant for the far chat was sent');
+  assert.equal(await box.inputValue(), 'Delete the old builds on that machine', 'the refused words left the box');
+  await page.getByText(how === 'silent' ? LOST : UNLINKED, { exact: true }).waitFor();
+  await shot(`chat-away-${how}`);
+  const from = w.calls.length;
+  if (how === 'silent') { w.down = false; await go(35); } else { await go(30); assert.deepEqual(w.calls.slice(from), [], 'an unlinked machine was asked something'); await relink('https://rig-two.example.test'); await go(10); }
+  assert.equal(await shows(), 'FAR', 'the page left the chat when its machine came back');
+  assert.equal(await box.inputValue(), 'Delete the old builds on that machine');
+  assert.deepEqual(sent, [], 'it was sent by itself once the machine was back');
+  if (how === 'unlinked') assert.deepEqual([...new Set(w.calls.slice(from).map(([address]) => address))], ['https://rig-two.example.test'], 'the old link was used again');
+  await box.press('Enter'); await go(2);
+  assert.deepEqual(sent, [['FAR', 'FAR', 'Delete the old builds on that machine']]);
+  assert.deepEqual(errors, []);
+});
+
+test('/next: a silent machine whose chat is open is asked at a steady pace, and not at all once another chat is opened; opened again it is read anew', { timeout: 120000 }, async (t) => {
+  const { page, row, go, w, shows, errors } = await desk(t), asked = async (seconds) => { const from = w.calls.length; await go(seconds); return w.calls.slice(from).filter(([, action]) => action !== 'machine'); };
+  w.down = true; await go(60);
+  const one = (await asked(60)).length, two = (await asked(60)).length;
+  assert.ok(two > 0 && two <= 65 && Math.abs(one - two) <= 5, `not a steady pace: ${one}, then ${two} in a minute`);
+  await page.getByRole('button', { name: /HERE/ }).first().click(); await go(5);
+  assert.equal(await shows(), 'HERE');
+  assert.deepEqual(await asked(30), [], 'the machine of a chat no longer open is still asked');
+  w.down = false; await go(35); const from = w.calls.length; await row.click(); await go(3);
+  assert.equal(await shows(), 'FAR');
+  assert.ok(w.calls.slice(from).some(([, action, body]) => action === 'events' && body.only?.includes(B)) || w.calls.filter(([, action]) => action === 'list').length > 1, 'the chat was not read anew');
+  assert.deepEqual(errors, []);
+});
+
+for (const left of [true, false]) test(`/next: a message ${left ? 'that reached the machine just before it went silent is sent once and does not come back' : 'that never left comes back to the box and is not sent later'}`, { timeout: 120000 }, async (t) => {
+  const { page, box, go, w, shows, errors } = await desk(t), took = new Set();
+  // The first try is taken (or not) and its answer lost; the machine, once back, answers a try it knows as it did.
+  w.prompt = (body) => { if (left || !w.down) took.add(body.op); return w.down ? { status: 503, body: { error: 'daemon-unavailable', ...(left && { unsure: true }) } } : { status: 202, body: {} }; };
+  await box.fill('Restart the build'); w.down = true; await box.press('Enter');
+  await go(300);
+  assert.equal(await shows(), 'FAR'); assert.equal(await box.inputValue(), left ? '' : 'Restart the build');
+  w.down = false; await go(40);
+  assert.equal(took.size, left ? 1 : 0, 'sent twice, or by itself'); assert.equal(await box.inputValue(), left ? '' : 'Restart the build');
+  assert.equal(await shows(), 'FAR'); assert.deepEqual(errors, []);
+});
+
+for (const then of ['the machine is unlinked', 'another chat is opened']) test(`/next: a message still on its way when ${then} comes back to its box, and the machine is asked no more`, { timeout: 120000 }, async (t) => {
+  const { page, box, row, go, w, relink, errors } = await desk(t);
+  w.prompt = () => new Promise(() => {}); // taken, never answered
+  await box.fill('Restart the build'); await box.press('Enter'); await go(2); assert.equal(await box.inputValue(), '');
+  if (then === 'the machine is unlinked') { await relink(null); await go(3); }
+  else { w.down = true; await go(45); await page.getByRole('button', { name: /HERE/ }).first().click(); await go(4); assert.equal(await box.inputValue(), '', "it came back in another chat's box"); w.down = false; w.prompt = null; await go(35); await row.click(); await go(3); }
+  assert.equal(await box.inputValue(), 'Restart the build');
+  if (then === 'the machine is unlinked') await page.getByText('If this message had already left, it may have arrived. It is back in the box.', { exact: false }).first().waitFor();
+  assert.equal(w.calls.filter(([, action]) => action === 'prompt').length, 1, 'it was tried again');
+  assert.deepEqual(errors, []);
+});
+
+test("a message that waits on this phone for the open chat's machine comes back to the box when the machine is unlinked, once", async (t) => {
+  const had = Object.getOwnPropertyDescriptor(globalThis, 'navigator'), kept = globalThis.localStorage, items = new Map();
+  Object.defineProperty(globalThis, 'navigator', { configurable: true, value: { onLine: false } });
+  globalThis.localStorage = { getItem: (k) => items.get(k) ?? null, setItem: (k, v) => items.set(k, String(v)), removeItem: (k) => items.delete(k), key: (i) => [...items.keys()][i] ?? null, get length() { return items.size; } };
+  const own = bridge({ list: [LIST[0]] }), far = bridge({ list: [{ ...LIST[0], id: B, title: 'FAR' }], history: [ev(1, B, 'user', { text: 'Hello' })] });
+  let machines = [{ id: 'desk', name: 'Desk', local: true, status: 'connected' }, { id: 'rig', name: 'Rig', local: false, status: 'connected' }];
+  const heard = new Set(), get = (id) => machines.find((m) => m.id === id) ?? null, back = [];
+  const multi = createMultiStore(createLiveStore(createFakeStore(), own.bridge, 5000).start(), { primary: () => machines[0], list: () => machines, get, connectable: () => machines, picked: () => null, stop() {}, transportOf: () => far.bridge, subscribe: (fn) => { heard.add(fn); return () => heard.delete(fn); } });
+  t.after(() => { multi.stop(); own.push(); far.push(); had ? Object.defineProperty(globalThis, 'navigator', had) : delete globalThis.navigator; globalThis.localStorage = kept; });
+  multi.onPutBack((id, text) => back.push([id, text])); multi.subscribe(() => {});
+  await waitFor(() => multi.getState().chats.some((c) => c.id === B), 'the far chat in the list'); multi.selectChat(B);
+  await waitFor(() => multi.getState().chats.find((c) => c.id === B)?.messages?.length, 'the far chat read');
+  multi.sendMessage(B, 'Restart the build', 'user', { phone: true });
+  assert.ok([...items.values()].some((v) => v.includes('Restart the build')), 'it does not wait on this phone'); assert.deepEqual(back, []);
+  machines = machines.slice(0, 1); for (const fn of heard) fn(machines);
+  for (const fn of heard) fn(machines);
+  assert.equal(multi.getState().activeChatId, B); assert.deepEqual(back, [[B, 'Restart the build']]);
+  assert.ok(![...items.values()].some((v) => v.includes('Restart the build')), 'it still waits on this phone');
+  assert.deepEqual(far.calls.filter(([action]) => action === 'prompt'), []);
+});
+
+test('/next: an approval and an Ask open in the chat cannot be answered while its machine is lost, and can once it is back', { timeout: 120000 }, async (t) => {
+  const ask = { id: 'ask-far', chat: B, question: 'Ship the far thing?', options: ['Ship it', 'Not yet'], state: 'open', folder: '/w', at: new Date(T0).toISOString() };
+  const { page, go, w, shot, errors } = await desk(t, { asks: [ask], more: [ev(4, B, 'ask', ask), ev(5, B, 'approval', { request: 'r1', toolCall: { title: 'Edit a.ts' }, options: [{ optionId: 'y', name: 'Allow once', kind: 'allow_once' }] })] });
+  const buttons = ['Ship it', 'Allow once'].map((name) => page.getByRole('button', { name, exact: true }).first());
+  const off = async () => Promise.all(buttons.map(async (b) => !await b.isEnabled()));
+  for (const b of buttons) await b.waitFor();
+  assert.deepEqual(await off(), [false, false]);
+  w.down = true; await go(45); await shot('chat-away-asks'); assert.deepEqual(await off(), [true, true]);
+  w.down = false; await go(35); assert.deepEqual(await off(), [false, false]);
+  assert.deepEqual(errors, []);
+});

@@ -220,7 +220,7 @@ test('a linked machine that stops answering is down at once, keeps its store unt
   assert.deepEqual([on(), !!made[0].stopped], [['offline', true, false, true, false], false], 'the list has noticed, and its store goes on until something is said');
   live = { ready: true, offline: true, lost: true, told: false }; say();
   assert.deepEqual([on()[2], !!made[0].stopped], [true, false], 'the notice is held back: the store says it later');
-  live = { ...live, told: true }; say();
+  live = { ...live, told: true }; say(); await advance(2); // a moment for a message on its way to go back to its box
   assert.deepEqual([on(), !!made[0].stopped], [['offline', false, true, true, true], true]);
   live = { ready: true, offline: false }; online = true; await advance(32);
   assert.deepEqual([on(), made.length, made[1].told], [['connected', false, false, false, false], 2, true], 'the next store knows what was said, so it says when the machine is back');
@@ -472,8 +472,11 @@ test('two real daemons: machine list persistence, version gate, hold switch, mer
     await catalog.recheck(oldMachine.id);
     assert.equal(catalog.list().find((m) => m.address === 'https://old.tailnet.ts.net')?.status, 'connected');
 
-    // Removing Machine B stops its store and drops its chats from the sidebar.
+    // Removing Machine B stops its store and drops its chats from the sidebar; the open one stays, marked, until another is opened.
+    assert.equal(multi.getState().activeChatId, b1.conversation);
     assert.equal(catalog.removeMachine(machineB.id), true);
+    assert.deepEqual(multi.getState().chats.filter((c) => c.machineName === 'Studio Rig').map((c) => [c.id, c.away]), [[b1.conversation, 'The machine this chat is on is no longer linked.']]);
+    multi.selectChat(a1.conversation);
     await until(multi, (s) => !s.chats.some((c) => c.id === b1.conversation));
 
     // Stopping multi-store clears activeCatalog.
