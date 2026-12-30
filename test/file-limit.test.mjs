@@ -135,13 +135,13 @@ test('a runner that ends early names each file that never reported and how it en
 // The green check (scripts/green-check.mjs) reads which file each passed test came from off these lines, as spec's ✔ lines
 // say no file. Review fix 2: a.test.mjs skips "alpha works" (and has its words in a comment) while b.test.mjs passes a test
 // of that title in the same run; only b gets a line, and neither a skipped nor a todo test does.
-test('the reporter names each passed test with its file, and no skipped or todo test, and times each file', { timeout: 60000 }, async (t) => {
+test('the reporter names each passed test with its file, and no skipped or todo test, times each file, and warns of a slow one', { timeout: 60000 }, async (t) => {
   const flags = await ciFlags();
   const dir = await mkdtemp(path.join(os.tmpdir(), 'p9-pass-lines-'));
   t.after(() => rm(dir, { recursive: true, force: true }));
   await writeFile(path.join(dir, 'a.test.mjs'), "import test from 'node:test';\n// alpha works\ntest('alpha works', { skip: true }, () => {});\ntest('kept a', () => {});\ntest('later a', { todo: true }, () => {});\n");
-  await writeFile(path.join(dir, 'b.test.mjs'), "import test from 'node:test';\ntest('alpha works', async () => { await new Promise((r) => setTimeout(r, 300)); });\n");
-  const env = { ...process.env }; delete env.NODE_TEST_CONTEXT;
+  await writeFile(path.join(dir, 'b.test.mjs'), "import test from 'node:test';\ntest('alpha works', async () => { await new Promise((r) => setTimeout(r, 4000)); });\n");
+  const env = { ...process.env, P9_FILE_SLOW_S: '4' }; delete env.NODE_TEST_CONTEXT;
   const child = spawn(process.execPath, [RUNNER, '--test', ...flags, path.join(dir, 'a.test.mjs'), path.join(dir, 'b.test.mjs')], { cwd: root, env });
   let out = '';
   child.stdout.on('data', (chunk) => { out += chunk; });
@@ -149,8 +149,10 @@ test('the reporter names each passed test with its file, and no skipped or todo 
   assert.equal(await new Promise((resolve) => child.on('close', resolve)), 0, out);
   const lines = out.split('\n').filter((l) => l.startsWith('P9_PASS ')).map((l) => l.replace(/ \S*\/([ab]\.test\.mjs):\d+:\d+ ::/, ' $1 ::')).sort();
   assert.deepEqual(lines, ['P9_PASS a.test.mjs :: kept a', 'P9_PASS b.test.mjs :: alpha works'], out);
-  // One P9_TIME <file> <ms> per file, its whole run: b's test alone waits 300 ms.
+  // One P9_TIME <file> <ms> per file, its whole run: b's test alone waits 4 s.
   const times = Object.fromEntries(out.split('\n').flatMap((l) => { const m = /^P9_TIME \S*\/([ab]\.test\.mjs) (\d+)$/.exec(l); return m ? [[m[1], Number(m[2])]] : []; }));
   assert.deepEqual(Object.keys(times).sort(), ['a.test.mjs', 'b.test.mjs'], out);
-  assert.ok(times['b.test.mjs'] >= 300, out);
+  assert.ok(times['b.test.mjs'] >= 4000, out);
+  // Only b is over the 4 s set here; the run stays green (above).
+  assert.deepEqual(out.split('\n').filter((l) => l.startsWith('::warning::')).map((l) => l.replace(/^::warning::\S*\/([ab]\.test\.mjs) took \d+ s, over 4 s: .*/, '$1')), ['b.test.mjs'], out);
 });
