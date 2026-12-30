@@ -522,6 +522,7 @@ export function createMultiStore(primaryStore, catalog, { sendCap, preload, usag
     allOpenAsks: () => allStores().flatMap(([, st]) => st.allOpenAsks?.() ?? []),
     editsLeft: () => allStores().some(([, st]) => st.editsLeft?.()),
     going: () => allStores().some(([, st]) => st.going?.()),
+    heldFiles: () => allStores().some(([, st]) => st.heldFiles?.()),
     picksNow: () => Object.assign({}, ...allStores().map(([, st]) => st.picksNow?.())),
     questionOpen: (id) => allStores().some(([, st]) => st.questionOpen?.(id)),
     // Skills: a project's are on its machine. The ones for all projects are this page's own P9's (id null) or, with a

@@ -45,7 +45,8 @@ export function useBack<T>(name: string | null, first: T | (() => T)) {
   return [v, set] as const
 }
 
-let loading: Promise<string[]> | null = null
+/** The load on its way, and whether one before it did not get through (the lines say both). */
+export let loading: Promise<string[]> | null = null, late = false
 /** Loads the page again on the same chat and view, unless that loses something not in said: then it answers all of it, in
  * words, to be said beside the button. The page takes no input meanwhile, so nothing is typed or sent that would be cut off. */
 export const load = (said: string[] = []) => loading ??= (async () => {
@@ -60,7 +61,8 @@ export const load = (said: string[] = []) => loading ??= (async () => {
     if (lost.some((what) => !said.includes(what))) return lost
     if (/^[0-9a-f-]{36}$/i.test(shownChat.id ?? "")) history.replaceState(history.state, "", "#chat=" + shownChat.id)
     location.reload()
-    await wait(10_000)
+    await wait(30_000)
+    late = true
     window.stop() // still here: a load that came later would cut off what is typed from now on
     return lost
   } finally {
@@ -71,5 +73,12 @@ export const load = (said: string[] = []) => loading ??= (async () => {
 
 /** Whether the server has a new build: null when not, else what loading it would lose, in words. */
 export const newBuild = async () => (await otherBuild()) ? look() : null
-/** After an update the user started here: loads the new build when nothing is lost, else answers what is. */
-export const loadUpdate = async () => { const lost = await look(); return lost.length ? lost : load() }
+/** After an update the user started here: loads the new build when nothing is lost. show draws the line: with what is lost, or
+ * while it loads. Once a load did not get through, only the user's press tries again. */
+export async function loadUpdate(show: (lost: string[]) => void) {
+  const lost = await look()
+  if (lost.length || late) return show(lost)
+  const going = load()
+  show([])
+  show(await going)
+}

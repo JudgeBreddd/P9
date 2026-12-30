@@ -10,7 +10,7 @@ const kept = {}, seen = { loads: 0, stops: 0, focused: 0, full: false }, body = 
 const stand = { sessionStorage: { getItem: (k) => kept[k] ?? null, setItem: (k, v) => { if (seen.full) throw new Error('full'); kept[k] = v; }, removeItem: (k) => { delete kept[k]; } },
   history: { state: null, replaceState() {} }, location: { pathname: '/next/', reload: () => { seen.loads++; } }, window: { stop: () => { seen.stops++; } },
   document: { body, querySelector: () => null, querySelectorAll: () => [], activeElement: { focus: () => { seen.focused++; } } } };
-const { beforeLogin, cantKeep, writesOut } = await import('../apps/web/src/next/phone-chat.mjs'), { load, loadUpdate } = await import('../apps/web/src/next/new-build.ts');
+const { beforeLogin, cantKeep, writesOut } = await import('../apps/web/src/next/phone-chat.mjs'), { load } = await import('../apps/web/src/next/new-build.ts');
 const onPage = async (t, keep, going) => {
   const was = Object.keys(stand).map((k) => [k, Object.getOwnPropertyDescriptor(globalThis, k)]);
   for (const [k, value] of Object.entries(stand)) Object.defineProperty(globalThis, k, { value, configurable: true, writable: true });
@@ -25,17 +25,21 @@ const onPage = async (t, keep, going) => {
 };
 const SENDING = 'what is being sent or stopped right now', UNKEPT = 'your unsent messages (P9 could not keep them)', NO_ROOM = 'your unsent messages and unsaved file edits (this window has no room to keep them)';
 
-test('Reload: a load the browser stops gives the page back after 10 seconds, with nothing left for a later one, and a second press meanwhile is the same load', async (t) => {
+// Moves the clock on by hand, with what waits on a promise done before and after.
+const clock = (t) => { t.mock.timers.enable({ apis: ['setTimeout'] }); const rest = async () => { for (let i = 0; i < 20; i++) await new Promise(setImmediate); };
+  return async (ms) => { await rest(); t.mock.timers.tick(ms); await rest(); }; };
+
+test('Reload: a load that does not get through gives the page back after 30 seconds, with nothing left for a later one, and a second press meanwhile is the same load', async (t) => {
   await onPage(t);
-  const one = load(), two = load();
-  await wait(500);
+  const on = clock(t), one = load(), two = load();
+  await on(29_999);
   assert.deepEqual([seen.loads, body.inert, Object.keys(kept).sort()], [1, true, ['p9-picks-back', 'p9-view-back']]);
+  await on(1);
   assert.deepEqual([await one, await two], [[], []]);
   assert.deepEqual([seen, body.inert, kept], [{ loads: 1, stops: 1, focused: 1, full: false }, false, {}]);
   void load();
-  await wait(100);
+  await on(30_000);
   assert.equal(seen.loads, 2, 'and it can be pressed again');
-  await wait(10_100);
 });
 
 test('Reload: what goes on its way while the drafts are written stops it, once', async (t) => {
@@ -44,7 +48,7 @@ test('Reload: what goes on its way while the drafts are written stops it, once',
   assert.deepEqual([seen.loads, seen.focused, body.inert, kept], [0, 1, false, {}]);
 });
 
-test('Reload: drafts whose write throws or never ends are named within seconds, and the page is given back', { timeout: 30000 }, async (t) => {
+test('Reload: drafts whose write throws or never ends are named within seconds, and the page is given back', async (t) => {
   let how = () => { throw new Error('no'); };
   await onPage(t, () => how());
   assert.deepEqual(await load(), [NO_ROOM]);
@@ -54,9 +58,9 @@ test('Reload: drafts whose write throws or never ends are named within seconds, 
   assert.deepEqual(await load(), [UNKEPT]);
   cantKeep.delete(left);
   how = () => new Promise(() => {});
-  const from = Date.now();
-  assert.deepEqual(await load(), [UNKEPT]);
-  assert.ok(Date.now() - from < 7000);
+  const on = clock(t), hangs = load();
+  await on(5000);
+  assert.deepEqual(await hangs, [UNKEPT]);
   assert.deepEqual([seen.loads, body.inert], [0, false]);
 });
 
@@ -67,16 +71,29 @@ test('Reload: picks the browser has no room for are named, not dropped', async (
   assert.deepEqual([seen.loads, body.inert], [0, false]);
 });
 
-test('an update\'s own load looks first with the page open, and goes only when nothing is lost', async (t) => {
-  let out = true; const shut = [];
+test('an update\'s own load looks first with the page open, goes only when nothing is lost, and does not try again by itself once it did not get through', async (t) => {
+  let out = true; const shut = [], shown = [], { loadUpdate } = await import('../apps/web/src/next/new-build.ts?update');
   await onPage(t, () => { shut.push(body.inert); }, () => out);
-  assert.deepEqual(await loadUpdate(), [SENDING]);
-  assert.deepEqual([shut, seen.loads, seen.focused], [[false], 0, 0]);
-  out = false;
-  void loadUpdate();
-  await wait(100);
-  assert.equal(seen.loads, 1);
-  await wait(10_100);
+  const on = clock(t), show = (lost) => shown.push([lost, body.inert]);
+  await loadUpdate(show);
+  assert.deepEqual([shown, shut, seen.loads, seen.focused], [[[[SENDING], false]], [false], 0, 0]);
+  out = false; shown.length = 0;
+  const going = loadUpdate(show);
+  await on(0);
+  assert.deepEqual([shown, seen.loads], [[[[], true]], 1], 'the line is there while it loads');
+  await on(30_000); await going;
+  shut.length = 0;
+  await loadUpdate(show); await loadUpdate(show);
+  assert.deepEqual([seen.loads, shut], [1, [false, false]], 'the page is not closed again');
+  assert.deepEqual(shown.at(-1), [[], false], 'and the line stays');
+});
+
+test('a write counts until its answer; a link preview and a check of file paths are reads', async (t) => {
+  await onPage(t);
+  const { phoneRequest } = await import('../apps/web/src/next/phone-chat.mjs'), net = { baseUrl: 'https://far.example', csrf: () => 'x', fetch: async () => { counted.push(writesOut.n); return Response.json({}); } }, counted = [];
+  for (const path of ['/chat/link-preview', '/chat/1/paths', '/chat/1/prompt']) await phoneRequest('POST', path, {}, net);
+  await wait(20);
+  assert.deepEqual([counted, writesOut.n], [[0, 0, 1], 0]);
 });
 
 const running = [{ ...LIST[0], state: 'turn' }, ...LIST.slice(1)], open = HISTORY.slice(0, -1);
@@ -125,18 +142,82 @@ for (const [what, ask] of [['Take back', (s) => s.unhold(A, 'h1')], ['Stop sessi
   });
 }
 
-test('live store: the mode, model and pickers picked come back after a load, once, in their chat, and not on another agent', async (t) => {
-  const picks = { [A]: { key: 'claude', picks: { modePick: 'Plan', modelPick: 'deep', pick: { effort: 'high' } } }, [B]: { key: 'claude', picks: { modePick: 'Plan' } } }, held = { 'p9-picks-back': JSON.stringify(picks) };
-  const was = Object.getOwnPropertyDescriptor(globalThis, 'sessionStorage');
-  Object.defineProperty(globalThis, 'sessionStorage', { configurable: true, value: { getItem: (k) => held[k] ?? null, setItem() {}, removeItem: (k) => { delete held[k]; } } });
-  t.after(() => { if (was) Object.defineProperty(globalThis, 'sessionStorage', was); else delete globalThis.sessionStorage; });
-  const { createLiveStore } = await import('../apps/web/src/next/live-store.mjs?picks'), { createSeededFakeStore } = await import('../apps/web/src/next/demo-store.mjs');
-  const effort = { id: 'effort', name: 'Effort', category: 'thought_level', current: 'low', options: [{ value: 'low', name: 'Low' }, { value: 'high', name: 'High' }] }, model = { current: 'quick', options: [{ value: 'quick', name: 'Quick' }, { value: 'deep', name: 'Deep' }] };
-  const b = bridge({ lists: () => ({ claude: { state: 'ok', at: 9.9e12, model, pickers: [effort] } }) }), s = createLiveStore(createSeededFakeStore(), b.bridge, 5000);
+for (const [what, ask, action] of [['Take back', (s) => s.unhold(A, 'h1'), 'unhold'], ['Stop', (s) => s.toggleThreadState(A), 'cancel'], ['Stop session', (s) => s.haltChat(A), 'stop'], ['Stop sessions', (s) => s.stopAll(), 'stopAll']]) {
+  test(`live store: a held message is not on its way after a refused ${what}`, async (t) => {
+    let refuse; const answer = new Promise((r) => { refuse = r; });
+    const { b, s } = await store(t, async (a) => a === action ? answer : { status: 200, body: {} });
+    b.push(ev(30, A, 'held', { id: 'h1', text: 'next', when: 'queue' }));
+    await b.polled(30);
+    void ask(s);
+    assert.equal(s.going(), true);
+    refuse({ status: 409, body: { error: 'refused' } });
+    await waitFor(() => !s.going(), 'nothing on its way');
+  });
+}
+
+test('live store: a queued message with a file says so until it is sent', async (t) => {
+  const { b, s } = await store(t, async (a) => a === 'prompt' ? { status: 202, body: { held: 'h1' } } : { status: 200, body: {} });
+  await s.sendMessage(A, 'look', 'user', { files: [{ name: 'shot.png', mimeType: 'image/png', data: 'iVBO' }] });
+  assert.equal(s.heldFiles(), true);
+  b.push(ev(30, A, 'user', { text: 'look', held: ['h1'] }));
+  await b.polled(30);
+  assert.equal(s.heldFiles(), false);
+});
+
+// The page draws its saved chat list first: an older state of each chat, whose newest events end on what is picked now.
+const option = (...v) => v.map((value) => ({ value, name: value }));
+const model = (current) => ({ current, options: option('quick', 'deep') }), effort = (current) => ({ id: 'effort', name: 'Effort', category: 'thought_level', current, options: option('low', 'high') });
+const ran = (n, mode, m, e) => [ev(n, A, 'mode', { name: mode }), ev(n + 1, A, 'config', { model: model(m), pickers: [effort(e)] })];
+const PICKED = { modePick: 'Plan', modelPick: 'deep', pick: { effort: 'high' } };
+const phone = async (t, tail, saved, { list = LIST, history = HISTORY, lists } = {}) => {
+  const session = { 'p9-picks-back': JSON.stringify({ [A]: { key: 'claude', picks: PICKED }, [B]: { key: 'claude', picks: { modePick: 'Plan' } } }) };
+  const local = saved ? { 'p9-phone-cache-v1': JSON.stringify({ v: 1, active: A, conversations: saved, tails: tail ? { [A]: { events: tail } } : {} }) } : {};
+  const kept = (o) => ({ getItem: (k) => o[k] ?? null, setItem: (k, v) => { o[k] = v; }, removeItem: (k) => { delete o[k]; } });
+  const as = { sessionStorage: kept(session), localStorage: kept(local), document: { hidden: false, visibilityState: 'visible', hasFocus: () => true, addEventListener() {}, removeEventListener() {}, querySelector: (q) => (q.includes('p9-remote') ? {} : null) } };
+  const was = Object.keys(as).map((k) => [k, Object.getOwnPropertyDescriptor(globalThis, k)]);
+  for (const [k, value] of Object.entries(as)) Object.defineProperty(globalThis, k, { configurable: true, writable: true, value });
+  t.after(() => { for (const [k, d] of was) if (d) Object.defineProperty(globalThis, k, d); else delete globalThis[k]; });
+  const { createLiveStore } = await import('../apps/web/src/next/live-store.mjs?' + t.name.replace(/\W/g, '')), { createSeededFakeStore } = await import('../apps/web/src/next/demo-store.mjs');
+  let open; const listed = new Promise((r) => { open = r; });
+  const b = bridge({ list, history, lists, act: (a) => a === 'agents' ? { status: 200, body: { agents: [{ id: 'claude', name: 'Claude', modes: option('Manual', 'Plan') }, { id: 'codex', name: 'Codex', modes: option('Manual', 'Plan') }] } } : a === 'prompt' && { status: 202, body: {} } });
+  const s = createLiveStore(createSeededFakeStore(), async (a, body) => { if (a === 'list') await listed; return b.bridge(a, body); }, 5000);
   t.after(() => { s.stop(); b.push(); });
-  assert.deepEqual(s.picksNow(), picks, 'a second load before the chats are in keeps them');
+  return { b, s, session, open };
+};
+const NOW = [...HISTORY.slice(0, -1), ...ran(9, 'Manual', 'quick', 'low')], OLD = [...HISTORY.slice(0, -1), ...ran(9, 'Plan', 'deep', 'high')];
+
+for (const [what, tail, saved, over = {}] of [
+  ['with no saved list', null, null, { lists: () => ({ claude: { state: 'ok', at: 9.9e12, model: model('quick'), pickers: [effort('low')] } }) }],
+  ['over a saved state that ends on them', OLD, LIST],
+  ['over a saved state that had them once', [...ran(2, 'Plan', 'deep', 'high'), ...HISTORY.slice(2, -1), ...ran(9, 'Manual', 'quick', 'low')], LIST],
+  ['over a saved chat with no messages kept, and no model list yet', null, LIST],
+  ['over a saved chat on another agent', OLD, LIST.map((c) => (c.id === A ? { ...c, provider: 'codex' } : c))],
+]) test(`live store: the mode, model and effort picked come back ${what}, once, in their chat, and go with the message`, async (t) => {
+  const { b, s, session, open } = await phone(t, tail, saved, { history: NOW, ...over });
+  assert.deepEqual(s.picksNow()[A].picks, PICKED, 'a second load before the chats are in keeps them');
   s.start();
-  await waitFor(() => s.getState().chats.some((c) => c.id === A), 'the chats');
-  assert.deepEqual(s.picksNow(), { [A]: picks[A] }, 'B is on codex');
-  assert.deepEqual(held, {});
+  await wait(60); // the saved list is drawn, and its open chat may be read, before the list is in
+  assert.deepEqual(s.picksNow()[A].picks, PICKED, 'the saved list ends none');
+  assert.ok(session['p9-picks-back']);
+  open();
+  await waitFor(() => s.getState().chats.find((c) => c.id === A)?.messages.length && !session['p9-picks-back'], 'the chats');
+  await waitFor(() => s.getState().modelConfig.effort === 'high', 'the menu');
+  assert.deepEqual(Object.keys(s.picksNow()), [A], 'B is on codex');
+  assert.deepEqual(s.picksNow()[A].picks, PICKED);
+  const { permission, effort: e, modelId } = s.getState().modelConfig;
+  assert.deepEqual([permission, e, modelId], ['Plan', 'high', 'deep'], 'the menu says them');
+  assert.equal(await s.sendMessage(A, 'go'), null);
+  const sent = b.calls.findLast(([a]) => a === 'prompt')[1];
+  assert.deepEqual([sent.mode, sent.model, sent.config], ['Plan', 'deep', { effort: 'high' }]);
+});
+
+test('live store: a pick that came back and is sent before the chats are in goes with the message', async (t) => {
+  const { b, s, open } = await phone(t, OLD, LIST, { history: NOW });
+  s.start();
+  await waitFor(() => s.getState().chats.some((c) => c.id === A), 'the saved list');
+  void s.sendMessage(A, 'go');
+  await wait(60); open();
+  await waitFor(() => b.calls.some(([a]) => a === 'prompt'), 'the send');
+  const sent = b.calls.findLast(([a]) => a === 'prompt')[1];
+  assert.deepEqual([sent.mode, sent.model, sent.config], ['Plan', 'deep', { effort: 'high' }]);
 });

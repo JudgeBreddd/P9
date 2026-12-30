@@ -297,7 +297,7 @@ export function PhoneUpdate() {
   const [stays, setStays] = React.useState<string[] | null>(null) // what stopped that load
   React.useEffect(() => {
     if (follow) from.current = follow.from
-    else if (o && from.current && o.version !== from.current) void loadUpdate().then(setStays)
+    else if (o && from.current && o.version !== from.current) void loadUpdate(setStays)
   }, [o, follow])
   const start = async () => {
     if (!o?.latest || !confirm(`Update P9 on this server to ${o.latest}?\n\nThis server runs P9 ${o.version}. It waits for running turns to finish, then restarts. Cancel leaves it on ${o.version}.`)) return
@@ -326,7 +326,7 @@ export function PhoneUpdate() {
       {!act && (running || follow) && <Button variant="outline" size="sm" disabled>Updating…</Button>}
       {o && !lost && !o.newer && !running && !follow && <UpToDate />}
     </Row>
-    {stays && <Updated lost={stays} then="Reload to use the new version" />}
+    {stays && <Updated key={stays.join()} lost={stays} then="Reload to use the new version" />}
   </>)
 }
 

@@ -1,6 +1,6 @@
 import * as React from "react"
 import { Button } from "@/components/ui/button"
-import { load, newBuild } from "./new-build"
+import { late, load, loading, newBuild } from "./new-build"
 
 // React.lazy keeps a failed import for good, and /next has no error boundary, so a part whose code did not load (a
 // dropped connection, a phone holding an older build) used to take the whole window down. With this lazy a failed load
@@ -56,9 +56,10 @@ const SAID = "flex flex-wrap items-center gap-2 p-2 text-left text-sm text-muted
  * looks again: what the line did not name yet is named first. quiet: it stands in an area that is read out already. */
 export function Updated({ lost: first, then, quiet, children }: { lost: string[]; then: string; quiet?: boolean; children?: React.ReactNode }) {
   const [lost, setLost] = React.useState(first)
+  const press = () => { const going = load(lost); setLost([...lost]); void going.then((l) => setLost([...l])) } // each draws anew: loading and late are not state
   return <div role={quiet ? undefined : "alert"} data-slot="p9-updated" className={SAID}>
-    <span>P9 was updated. {then}.{lost.length > 0 && ` A reload loses ${lost.join(", and ")}.`}</span>
-    <Button type="button" variant="outline" size="xs" onClick={() => void load(lost).then(setLost)}>Reload</Button>
+    <span>P9 was updated. {then}.{lost.length > 0 && ` A reload loses ${lost.join(", and ")}.`}{late && !loading && " The server did not answer in time."}</span>
+    <Button type="button" variant="outline" size="xs" onClick={press}>{loading ? "Reloading…" : "Reload"}</Button>
     {children}
   </div>
 }

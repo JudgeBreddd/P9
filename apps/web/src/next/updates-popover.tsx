@@ -97,7 +97,7 @@ function FleetList({ first }: { first: Fleet }) {
     setLost(r.status !== 200)
     if (r.status !== 200) return
     // A phone loads the new version's page once the P9 it is signed in to runs it; with something it would lose, it says so and tries again at the next look.
-    if (onPhone() && r.body.machines[0].products.p9.version !== first.machines[0].products.p9.version) setStays(await loadUpdate())
+    if (onPhone() && r.body.machines[0].products.p9.version !== first.machines[0].products.p9.version) void loadUpdate(setStays)
     setView(r.body)
   }, [first])
   React.useEffect(() => {

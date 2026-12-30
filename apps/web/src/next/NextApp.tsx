@@ -1159,9 +1159,10 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
   // A queued message's changed edit, in any chat, and an answer typed in an Ask still open. One settled elsewhere is no longer the user's to send, so it holds up nothing.
   // So too a file still being read into this pane's box, and an answer to an agent's question.
   React.useEffect(() => {
-    const s = store as unknown as { allOpenAsks?: () => { id: string; state: string }[]; editsLeft?: () => boolean; questionOpen?: (id: string) => boolean }
+    const s = store as unknown as { allOpenAsks?: () => { id: string; state: string }[]; editsLeft?: () => boolean; heldFiles?: () => boolean; questionOpen?: (id: string) => boolean }
     const left = () => [addingRef.current.size ? ADDING : null, ...(pane ? [] : [s.allOpenAsks?.().some((a) => a.state === "open" && (askDrafts.get(a.id)?.text?.trim() || askDrafts.get(a.id)?.picked?.length)) ? "your answer to an Ask" : null,
       s.editsLeft?.() ? "your edit of a queued message" : null,
+      s.heldFiles?.() ? "the files of a queued message, if you take it back" : null,
       questionLeft((id) => !!s.questionOpen?.(id)) ? "your answer to an agent's question" : null])]
     cantKeep.add(left)
     if (!pane) Object.assign(writesOut, { going: () => (store as any).going?.(), picksNow: () => (store as any).picksNow?.() })
@@ -1233,7 +1234,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
   // A target not on screen within 5 s is dropped, checked first, so a chat left before then and opened again later does
   // not jump. A front chat's open Asks list its workers' first: the target is one of its own, or, with only workers' open,
   // the Asks list itself.
-  const [rowGo, setRowGo] = useBack<{ id: string; pr?: number; at: number } | null>(at("rowGo"), null)
+  const [rowGo, setRowGo] = React.useState<{ id: string; pr?: number; at: number } | null>(null)
   const githubOf = (t: ChatThread) => (snap.projects as { id: string; github?: { repo: string } }[]).find((p) => p.id === t.projectId)?.github
   // A chat opened from a notice (the bell, an alert), whatever page is shown. Answers false for one the list does not have yet.
   const openNoticed = (id: string) => { store.setFocus("chat"); setPage(null); setProjectPage(null); return store.selectChat(id) as unknown as boolean }

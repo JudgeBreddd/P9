@@ -54,6 +54,55 @@ for (const [screen, size] of SCREENS) {
     assert.equal(await page.evaluate(() => sessionStorage.getItem('p9-picks-back')), null, 'kept for one load');
   });
 
+  test(`/next on a ${screen} over an update: a mode and effort picked again after the page saved its chat list come back, though that list ends on them`, { timeout: 120000 }, async (t) => {
+    const { app, page, context, plain, nav, box, mode, says, reload } = await openPage(t, size, 'new-build-saved-' + screen);
+    const effort = async (name) => {
+      const pop = page.locator('[data-slot="model-menu-popover"]');
+      await page.locator('[data-slot="model-menu-trigger"]').first().click();
+      await page.locator(`[data-effort="${name}"]`).click();
+      for (let i = 0; i < 3 && await pop.isVisible(); i++) { await page.keyboard.press('Escape'); await page.waitForTimeout(300); }
+    };
+    const send = async (text) => { await box.fill(text); await box.press('Enter'); await page.getByText('echo:' + text, { exact: true }).waitFor({ timeout: 20000 }); await page.waitForTimeout(500); };
+    const usual = await mode();
+    await mode('Plan'); await effort('high'); await send('one');
+    await page.reload(); // the list is saved with the chat on Plan and high
+    await page.getByText('echo:one', { exact: true }).waitFor({ timeout: 20000 });
+    await page.waitForTimeout(1500);
+    await mode(usual); await effort('low'); await send('two');
+    await mode('Plan'); await effort('high'); await box.fill('three');
+    await app.update();
+    await nav('Usage').click();
+    await says(OPEN);
+    await reload();
+    await nav('Chat').click();
+    await page.getByText('echo:two', { exact: true }).waitFor({ timeout: 20000 });
+    await page.waitForTimeout(1000);
+    assert.equal(await mode(), 'Plan');
+    let sent; await context.route((url) => url.pathname === `/chat/${plain}/prompt`, async (r) => { sent = r.request().postDataJSON(); await r.continue(); });
+    await box.press('Enter');
+    await page.getByText('echo:three', { exact: true }).waitFor({ timeout: 15000 });
+    assert.deepEqual([sent.text, sent.mode, sent.config?.effort], ['three', 'Plan', 'high']);
+  });
+
+  test(`/next on a ${screen} over an update: a queued message's file is named, as only this page holds it for a Take back`, { timeout: 120000 }, async (t) => {
+    const { app, page, nav, box, loads, says } = await openPage(t, size, 'new-build-queued-' + screen);
+    await box.fill('slow');
+    await box.press('Enter');
+    await page.getByRole('button', { name: /^Stop/ }).first().waitFor({ timeout: 15000 });
+    const [chooser] = await Promise.all([page.waitForEvent('filechooser'), page.getByRole('button', { name: 'Attach file' }).first().click()]);
+    await chooser.setFiles({ name: 'notes.txt', mimeType: 'text/plain', buffer: Buffer.from('my notes') });
+    await page.locator('[data-slot="attach-chip"]').waitFor({ timeout: 10000 });
+    await page.locator('[data-slot="model-menu-trigger"]').first().waitFor();
+    await box.fill('look at the notes');
+    await box.press('Tab'); // it waits for the turn
+    await page.locator('[data-slot="attach-chip"]').waitFor({ state: 'detached', timeout: 10000 });
+    await page.waitForTimeout(1000);
+    await app.update();
+    await nav('Usage').click();
+    await says(loses('the files of a queued message, if you take it back'));
+    assert.equal(loads(), 0);
+  });
+
   test(`/next on a ${screen} over an update: a queued message a Stop hands back, and the mode picked for it, are there after Reload`, { timeout: 120000 }, async (t) => {
     const { app, page, nav, box, mode, says, reload } = await openPage(t, size, 'new-build-back-' + screen);
     await box.fill('slow');
@@ -232,4 +281,30 @@ test('/next: the Updates row that saw its update through names what a load would
   assert.equal(loads(), 0);
   await shot(page, 'new-build-phone-row');
   await Promise.all([page.waitForEvent('load', { timeout: 15000 }), failed.getByRole('button', { name: 'Reload' }).click()]);
+});
+
+// The server's page comes late, as on a slow line or a busy server. What the button says is written down by the page itself: the
+// test's own looks would wait for the load.
+const SAID = () => { const seen = new Set(); new MutationObserver(() => { const b = [...document.querySelectorAll('[data-slot="p9-updated"] button')].find((b) => b.offsetParent); if (b) { seen.add(b.textContent); localStorage.setItem('said', JSON.stringify([...seen])); } }).observe(document.body, { subtree: true, childList: true, characterData: true }); };
+const slowPage = (context, ms) => context.route((url) => url.pathname === '/next/', async (r) => { if (r.request().isNavigationRequest()) await new Promise((f) => setTimeout(f, ms)); await r.continue().catch(() => {}); });
+for (const [screen, size] of SCREENS) test(`/next on a ${screen} over an update: Reload says Reloading… while a slow server answers, and that it did not when it gives the page back`, { timeout: 120000 }, async (t) => {
+  const { app, page, context, nav, box, loads, failed, says } = await openPage(t, size, 'new-build-slow-' + screen);
+  await box.fill('half a thought');
+  await app.update();
+  await nav('Usage').click();
+  await says(OPEN);
+  await page.evaluate(SAID);
+  const button = failed.getByRole('button', { name: 'Reload' });
+  await slowPage(context, 60_000);
+  await page.evaluate(() => { const real = window.setTimeout; window.setTimeout = (f, ms, ...a) => real(f, ms === 30000 ? 3000 : ms, ...a); }); // the 30 s pass sooner
+  await button.click({ noWaitAfter: true });
+  await says(OPEN + ' The server did not answer in time.');
+  assert.deepEqual([await page.evaluate(() => JSON.parse(localStorage.getItem('said'))), loads(), await page.evaluate(() => document.body.inert)], [['Reloading…', 'Reload'], 0, false]);
+  await shot(page, `new-build-${screen}-late`);
+  await context.unrouteAll({ behavior: 'ignoreErrors' });
+  await slowPage(context, 2500);
+  await Promise.all([page.waitForEvent('load', { timeout: 15000 }), button.click()]);
+  await page.locator('[data-page="usage"]').waitFor({ timeout: 20000 });
+  await nav('Chat').click();
+  await page.waitForFunction(() => document.querySelector('[data-slot="chat-dock"] textarea')?.value === 'half a thought', null, { timeout: 10000 });
 });
