@@ -1,6 +1,6 @@
 // The rest of next-phone.test.mjs (one file came close to CI's per-file time limit): offline and what is kept, a chat's
 // reply and tools, swipes, notices and alerts.
-import test from 'node:test';
+import test, { describe } from 'node:test';
 import assert from 'node:assert/strict';
 import path from 'node:path';
 import { writeFile } from 'node:fs/promises';
@@ -11,6 +11,7 @@ import { Client } from '../node_modules/.pnpm/node_modules/@modelcontextprotocol
 import { StdioClientTransport } from '../node_modules/.pnpm/node_modules/@modelcontextprotocol/sdk/dist/esm/client/stdio.js';
 import { setup, shot, both, signedIn, phonePage, phoneWithChat, closeNotices, bothThemes } from './next-phone-shared.mjs';
 
+describe('a phone on /next, continued', { concurrency: 2 }, () => {
 test('a phone with no chat open: Send starts one chat and sends the words once', { timeout: 120000 }, async (t) => {
   const server = await remoteDaemon(t, { setup });
   const { page, errors } = await phonePage(t, server, 'send-online');
@@ -1295,4 +1296,5 @@ test('a phone\'s /next shows a chat a usage limit stopped its row with full-widt
   assert.equal((await server.desk('/chat/' + id + '/limit', 'POST', { action: 'at-reset' })).status, 200);
   await line.getByRole('button', { name: "Don't resume" }).waitFor({ timeout: 10000 });
   assert.deepEqual(errors, []);
+});
 });
