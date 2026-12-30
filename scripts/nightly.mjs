@@ -1,3 +1,4 @@
+import { readFile } from 'node:fs/promises';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import pkg from '../package.json' with { type: 'json' };
 import { SUFFIX, MAX_N } from './candidate-version.mjs';
@@ -27,8 +28,28 @@ export function parseTags(text) {
 const testedMarkdown = /^(LICENSES\.md|contracts\.md|docs\/guide\.md|third-party\/.*)$/;
 export const docsOnly = files => files.length > 0 && files.every(f => f.endsWith('.md') && !testedMarkdown.test(f));
 
-// One look at the Tests push runs of main's newest code: 'done' when there is a finished run, or no code to ask about; else 'wait'.
-export const testsPoll = (tests, docs) => docs || tests?.status === 'completed' ? 'done' : 'wait';
+// Main's commits since the last nightly, newest first, from `git log --name-only --format='>%H %s'`.
+export const parseLog = text => text.split(/^(?=>[0-9a-f]{40} )/m).filter(Boolean).map(part => {
+  const [first, ...files] = part.split('\n');
+  return { sha: first.slice(1, 41), subject: first.slice(42), files: files.filter(Boolean) };
+});
+
+// The commit to build: the newest one whose code passed its Tests push run. A Markdown-only commit has no run, so the code
+// under it answers for it. commits: parseLog. runs: main's Tests push runs ({ headSha, status, conclusion }), newest first.
+// main: main's head, given back when nothing passed, so nextNightly names what is wrong with it.
+// wait: a newer commit's Tests are unfinished, or the newest code's are not listed yet. docs: no commit changed code.
+// left: the commits newer than the one to build.
+export function pickCommit(commits, runs, main) {
+  const code = commits.map((_, i) => commits.slice(i).find(c => !docsOnly(c.files)));
+  const testsOf = c => runs.find(r => r.headSha === c?.sha) ?? null;
+  const passed = code.findIndex(c => testsOf(c)?.conclusion === 'success'), at = Math.max(passed, 0);
+  const newer = passed < 0 ? code : code.slice(0, passed);
+  return {
+    wait: newer.some(c => c && (testsOf(c) ? testsOf(c).status !== 'completed' : c === code[0])),
+    head: commits[at]?.sha ?? main, code: code[at]?.sha ?? main, tests: testsOf(code[at]), docs: !code[0],
+    left: commits.slice(0, at).map(({ sha, subject }) => ({ sha, subject })),
+  };
+}
 
 // The newest published nightly of this version's x.y.z, or null.
 export function lastNightly(version, released) {
@@ -67,25 +88,26 @@ export function publishCheck({ tag, head, released, compare = null, onMain = nul
   return null;
 }
 
-// head: main's head. code: the newest commit up to it that changed more than Markdown (nightly.yaml finds it), head itself unless
+// head: the commit to build (pickCommit), main's head or an older one. code: the newest commit up to it that changed more than Markdown (nightly.yaml finds it), head itself unless
 // Markdown was merged on top. tests: code's Tests push run ({ headSha, status, conclusion }) after the wait, or null.
 // docs: no commit since the last nightly changed more than Markdown. tags: Map from parseTags. released: the tag names of published releases; drafts: of draft
 // ones, whose tag may not exist yet. compare: GitHub's compare status of head against the last nightly's commit
 // ('ahead', 'behind', 'identical', 'diverged'). full: main's last finished full Tests run ({ headSha, conclusion }, fullRun),
-// the only kind with the editor host, so the only one that runs the Dev Focus tests (a push run skips them). Returns { version, tag, last }
+// the only kind with the editor host, so the only one that runs the Dev Focus tests (a push run skips them). fullHere: the last one
+// on head or a commit under it: a green one on newer code says nothing about head. left: the newer commits left out. Returns { version, tag, last }
 // to cut, or { stop } with the reason; missed: true when main has code no nightly has, and it gets none until its Tests pass or its version is raised (the gate then fails).
 // A full Tests run: the scheduled one, or one run by hand on main with evidence and no files, bare or windows (test.yaml
 // names it FULL_TITLE), so a red scheduled run fixed on main is cleared by a run by hand, not the next night's.
 export const FULL_TITLE = 'Tests full';
 export const fullRun = (runs) => runs.find((r) => r.event === 'schedule' || (r.event === 'workflow_dispatch' && r.displayTitle === FULL_TITLE)) ?? null;
 
-export function nextNightly({ version = pkg.version, head, code = head, tests, docs = false, tags, released, drafts = [], compare = null, full }) {
+export function nextNightly({ version = pkg.version, head, code = head, tests, docs = false, tags, released, drafts = [], compare = null, full, fullHere = full, left = [] }) {
   const core = version.replace(/-.*$/, '');
   if (!/^\d+\.\d+\.\d+$/.test(core) || !/^[0-9a-f]{40}$/.test(head ?? '')) throw new Error('bad-input: version or head');
   const last = lastNightly(version, released);
   // identical: the last nightly's tag is a version commit on top of head (compared from its main commit, nightly.yaml).
   const unchanged = last && (tags.get(last) === head || compare === 'identical');
-  const missed = stop => (unchanged || (last && compare === 'behind') ? { stop } : { stop, missed: true });
+  const missed = stop => (!left.length && (unchanged || (last && compare === 'behind')) ? { stop } : { stop, missed: true });
   if (docs) return { stop: unchanged ? `main is unchanged since ${last} (${head})` : `only Markdown changed since ${last}: the next code merge cuts` };
   if (!tests) return missed(`no Tests push run for main's newest code ${code} appeared within the hour`);
   if (tests.headSha !== code) throw new Error('bad-input: the Tests run is not for main\'s newest code');
@@ -93,10 +115,12 @@ export function nextNightly({ version = pkg.version, head, code = head, tests, d
   if (tests.conclusion !== 'success') return missed(`main is not green: Tests ${tests.conclusion} on ${code}`);
   if (!full) return missed('main has no finished full Tests run (the scheduled one, or one run by hand with evidence and no files)');
   if (full.conclusion !== 'success') return missed(`main's last full Tests run is not green: ${full.conclusion} on ${full.headSha}`);
+  if (!fullHere) return missed(`no finished full Tests run is on ${head} or a commit under it`);
+  if (fullHere.conclusion !== 'success') return missed(`the last full Tests run up to ${head} is not green: ${fullHere.conclusion} on ${fullHere.headSha}`);
   if (released.includes(`v${core}`)) return missed(`v${core} is out, and its betas come before it: raise package.json's version`);
-  if (unchanged) return { stop: `main is unchanged since ${last} (${head})` };
+  if (unchanged) return left.length ? missed(`no code newer than ${last} passed its Tests`) : { stop: `main is unchanged since ${last} (${head})` };
   // A nightly never carries older code than the one before it under a higher number.
-  if (last && compare !== 'ahead') return { stop: `main's head ${head} is ${compare ?? 'not compared'} against ${last}, not ahead of it` };
+  if (last && compare !== 'ahead') return { stop: `${head} is ${compare ?? 'not compared'} against ${last}, not ahead of it`, ...(left.length && { missed: true }) };
   const all = [...tags.keys(), ...drafts].map(name => betaN(core, name)).filter(Boolean);
   const n = Math.max(0, betaN(core, 'v' + version) ?? 0, ...all) + 1;
   if (n > MAX_N) return missed(`the ${core}-beta numbers are used up (${MAX_N}): raise package.json's version`);
@@ -184,9 +208,14 @@ export function whatsNewSource(version, changes) {
     + `export const WHATS_NEW = ${JSON.stringify({ version, changes }, null, 2)};\n`;
 }
 
-// The release body: the lines as a list (the app's update popup reads the list items), then where it came from.
-export function releaseBody(changes, head) {
-  return (changes.length ? changes.map(line => '- ' + line).join('\n') : 'No new lines in the update list.') + `\n\nBuilt from ${head} by the nightly.\n`;
+// The release body: the lines as a list (the app's update popup reads the list items up to the first heading), then where it
+// came from, then under a heading the newer commits it does not hold. A subject is shown as code, so an @name in it is no mention.
+// ponytail: 20 commits by name, the rest as a count.
+export function releaseBody(changes, head, left = []) {
+  const names = left.slice(0, 20).map(({ sha, subject }) => `- \`${subject.replaceAll('`', "'")}\` (${sha.slice(0, 9)})`);
+  if (left.length > names.length) names.push(`- and ${left.length - names.length} more`);
+  return (changes.length ? changes.map(line => '- ' + line).join('\n') : 'No new lines in the update list.') + `\n\nBuilt from ${head} by the nightly.\n`
+    + (left.length ? `\n## Left out\n\nMain's newest code had not passed its tests, so this build is of an older commit. It does not have:\n\n${names.join('\n')}\n` : '');
 }
 
 // The release body with one plain line for the Mac chips whose files are not on the draft, and none when both are. A line an
@@ -205,18 +234,18 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   if (command === 'last') {
     // last <releases json, [{ tagName, isDraft }]>: the newest published nightly's tag, or nothing.
     console.log(lastNightly(pkg.version, JSON.parse(args[0]).filter(r => !r.isDraft).map(r => r.tagName)) ?? '');
-  } else if (command === 'docs-only') {
-    // docs-only <changed files, one a line>: true or false.
-    console.log(docsOnly(args[0].split('\n').filter(Boolean)));
-  } else if (command === 'poll') {
-    // poll <tests json> <no code since the last nightly>: done or wait.
-    console.log(testsPoll(JSON.parse(args[0])[0] ?? null, args[1] === 'true'));
+  } else if (command === 'pick') {
+    // pick <file with the git log of main since the last nightly> <main's head> <main's Tests push runs json>: pickCommit's answer, a line each.
+    const picked = pickCommit(parseLog(await readFile(args[0], 'utf8')), JSON.parse(args[2]), args[1]);
+    for (const [key, value] of Object.entries(picked)) console.log(`${key}=${typeof value === 'string' ? value : JSON.stringify(value)}`);
   } else if (command === 'next') {
-    // next <head> <code> <tests json> <no code since the last nightly> <ls-remote text> <releases json> <compare status or ''> <main's finished Tests runs json, newest first>: GITHUB_OUTPUT lines.
-    const [head, code, tests, docs, lsRemote, releases, compare, full] = args;
+    // next <head> <code> <code's Tests run json, or null> <no code since the last nightly> <ls-remote text> <releases json> <compare status or ''>
+    // <main's finished Tests runs json, newest first> <the commits left out, json> <file with head and every commit under it>: GITHUB_OUTPUT lines.
+    const [head, code, tests, docs, lsRemote, releases, compare, full, left, under] = args;
+    const runs = JSON.parse(full), here = new Set((await readFile(under, 'utf8')).split('\n'));
     const list = JSON.parse(releases), names = draft => list.filter(r => r.isDraft === draft).map(r => r.tagName);
-    const answer = nextNightly({ head, code, tests: JSON.parse(tests)[0] ?? null, docs: docs === 'true', tags: parseTags(lsRemote),
-      released: names(false), drafts: names(true), compare: compare || null, full: fullRun(JSON.parse(full || '[]')) });
+    const answer = nextNightly({ head, code, tests: JSON.parse(tests), docs: docs === 'true', tags: parseTags(lsRemote),
+      released: names(false), drafts: names(true), compare: compare || null, full: fullRun(runs), fullHere: fullRun(runs.filter(r => here.has(r.headSha))), left: JSON.parse(left) });
     console.log(answer.stop ? `go=false\nstop=${answer.stop}${answer.missed ? '\nmissed=true' : ''}` : `go=true\nversion=${answer.version}\ntag=${answer.tag}\nlast=${answer.last ?? ''}`);
   } else if (command === 'newest') {
     // newest <releases json> [version]: the newest published release's tag (stable or nightly, any x.y.z), or with a
@@ -245,12 +274,13 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   } else if (command === 'whats-new') {
     console.log(whatsNewSource(args[0], JSON.parse(args[1])));
   } else if (command === 'body') {
-    console.log(releaseBody(JSON.parse(args[0]), args[1]));
+    // body <notes json> <the commit built> <the commits left out, json>
+    console.log(releaseBody(JSON.parse(args[0]), args[1], JSON.parse(args[2])));
   } else if (command === 'mac-note') {
     // mac-note <the draft's { assets, body } json>: its body with the missing Mac chips named, or nothing when it is right as it is.
     const { assets, body } = JSON.parse(args[0]), noted = macNote(body, assets);
     if (noted.trimEnd() !== body.trimEnd()) console.log(noted.trimEnd());
   } else {
-    throw new Error('usage: nightly.mjs last|newest|docs-only|poll|next|notes|whats-new|body|mac-note|check-draft|publish-check ...');
+    throw new Error('usage: nightly.mjs last|newest|pick|next|notes|whats-new|body|mac-note|check-draft|publish-check ...');
   }
 }
