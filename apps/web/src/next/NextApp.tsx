@@ -123,7 +123,7 @@ import { atEnd, blank, columnHeight, follow, gap, movedUp as movedUpFrom, readAt
 import { displayMachineName, machineLine, machineName, remoteHosts, type Machine } from "./machine"
 import { keyText, noLocal } from "./keys.mjs"
 import { fromEdge, isEdgeSwipe } from "./edge-swipe.mjs"
-import { pastedFiles, quoted, overCap, overLimit, MAX_TEXT, MAX_IMAGES, MAX_FILES, MAX_SENT, copy, pathAsk, cacheClock, CACHE_WHY, touchScreen } from "../helpers.mjs"
+import { pastedFiles, quoted, overCap, overLimit, MAX_TEXT, MAX_IMAGES, MAX_FILES, MAX_SENT, copy, pathAsk, cacheClock, CACHE_WHY, notDone, touchScreen } from "../helpers.mjs"
 import { pickFiles } from "../pick-files.mjs"
 import { ESC_AGAIN, STOP_AGAIN, STOP_GUARD, escapeDoes, msSince, stamp } from "../composer.mjs"
 import { recalled } from "./prompt-recall.mjs"
@@ -2192,7 +2192,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
   const archiveProject = async (p: { id: string; name: string }, on: boolean) => {
     setMobileDrawer(null) // a phone's modal Chats drawer would cover the note and its Undo, as chatAct
     const r = await (store as unknown as { updateProject: (id: string, b: object) => Promise<{ status?: number; body?: { error?: string } } | null> }).updateProject(p.id, { archived: on })
-    if (r?.status !== 200) return setRowNote({ text: `That did not work (${r?.body?.error ?? (r?.status ? "P9 answered " + r.status : "no answer from P9")}).` })
+    if (r?.status !== 200) return setRowNote({ text: notDone("That did not work", r) })
     if (on) { setProjectPage((cur) => (cur === p.id ? null : cur)); if (store.getState().selectedProjectId === p.id) store.setSelectedProject("all") }
     setRowNote(on ? { text: `Archived ${p.name}`, undo: () => archiveProject(p, false) } : { text: `${p.name} is back in the projects` })
   }
@@ -3390,6 +3390,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
                 removeFile={removeProjectFile}
                 skills={skillsApi}
                 lib={lib}
+                away={(store as any).projectAway?.(projectPage) ?? null}
                 onSprint={(lead, prep) => setSprintOpen({ lead, prep })}
                 onScripts={(lead) => setSprintScripts({ project: projectPage, lead })}
                 newSprint={"live" in snap ? (id, title) => (store as unknown as { newSprint: (id: string, t: string) => Promise<{ status?: number; body?: { sprint?: string; error?: string } }> }).newSprint(id, title) : undefined}

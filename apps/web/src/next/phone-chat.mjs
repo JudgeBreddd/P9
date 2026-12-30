@@ -28,7 +28,7 @@ export async function keepUnsaved() {
 // call: one daemon call about a chat or a project, answered by the machine it is on (the store's chatCall).
 // file: a file of a chat on a linked machine, read or saved there (multi-store.mjs chatFile).
 // typed: no chat is open and words were typed, so the store opens none by itself (live-store.mjs catchUp).
-export const shownChat = /** @type {{ id: string | null, typed?: boolean, call: ((id: string, action: string, body: object) => Promise<any>) | null, file?: ((chat: string, machine: string, action: string, body: object) => Promise<any>) | null }} */ ({ id: null, call: null });
+export const shownChat = /** @type {{ id: string | null, typed?: boolean, call: ((id: string, action: string, body: object, of?: 'project') => Promise<any>) | null, file?: ((chat: string, machine: string, action: string, body: object) => Promise<any>) | null }} */ ({ id: null, call: null });
 // Every refused request comes here. What is unsaved is kept each time, but the login page is asked for once: asked again,
 // its load starts over, and on a slow network it would never arrive. This page still here means a load that may have
 // failed, so it is asked for again after an answer that is no refusal or none at all (the daemon was away, another tab
@@ -91,7 +91,7 @@ export const ownCall = (/** @type {string} */ action, /** @type {any} */ body = 
 // chatCall, with its operation ID and retries). No answer at all is {}, which each screen says in its own words.
 // The project's id, not the lead's: a sprint not started may have no chat.
 export const projectCall = (/** @type {string} */ project) => async (/** @type {string} */ action, /** @type {object} */ body = {}) => {
-  return await shownChat.call?.(project, action, body) ?? {};
+  return await shownChat.call?.(project, action, body, 'project') ?? {};
 };
 
 // No agent ids: the routes that check them (agentTerminal, the agents fetch) are not /next's.
