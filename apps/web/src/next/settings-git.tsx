@@ -8,7 +8,7 @@ import { useOwnRunners } from "./own-runners"
 import { ownCall, ownChat } from "./phone-chat.mjs"
 import { GIT_WRITER } from "../git-write.mjs"
 import { lastModels, lastPickers, pickerKind } from "../model-lists.mjs"
-import { runnerChoices, profileModel } from "../helpers.mjs"
+import { runnerChoices, profileModel } from "../helpers-later.mjs"
 
 type Writer = { provider: string | null; model: string | null; effort: string | null; style: string }
 

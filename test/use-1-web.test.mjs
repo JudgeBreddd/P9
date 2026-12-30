@@ -3,7 +3,7 @@
 // reading; an older daemon sends neither and keeps the 1 h rule.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { limitLine, limitLines } from '../apps/web/src/helpers.mjs';
+import { limitLine, limitLines } from '../apps/web/src/helpers-later.mjs';
 import { CATALOG } from '../apps/server/agents.mjs';
 import { planLimits, READERS } from '../apps/server/limits.mjs';
 import os from 'node:os';

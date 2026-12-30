@@ -1,13 +1,6 @@
-// Dependency-free plan-limit state and formatting shared by desktop/phone (helpers.mjs) and Bento (k9/widgets/usage.mjs).
+// Dependency-free plan-limit state and formatting shared by desktop/phone (helpers-later.mjs) and Bento (k9/widgets/usage.mjs).
 export const WINDOWS = [['fiveHour', 'Session', 300], ['sevenDay', 'Weekly', 10080]];
 export const EXTRA_WINDOWS = [['daily', 'Daily', 1440], ['monthly', 'Monthly', 43200], ['budget', 'Budget', 0], ['credits', 'Credits', 0]];
-
-// Shared window state for desktop, phone, and Bento: distinguishes a reset window ("new window") from an active percentage.
-export const windowState = (w, now = Date.now()) => {
-  if (!w || !Number.isFinite(w.usedPercent)) return null;
-  const fresh = !!w.resetsAt && w.resetsAt <= now;
-  return { fresh, used: fresh ? 0 : Math.min(100, Math.max(0, w.usedPercent)), label: fresh ? 'new window' : null };
-};
 
 export const limitLine = (name, limits, now = Date.now(), signedOut = false, shared = '') => {
   const labelName = limits?.name || name;
