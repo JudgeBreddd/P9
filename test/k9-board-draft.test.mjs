@@ -1,6 +1,6 @@
 // #667, on the page: a change goes to the space file a second after it; one the file refused is said on screen with the way to
 // save it, and no draft is kept between loads (the owner's split, 2026-12-02). A fake P9 bridge answers; the board's own module runs in Chromium as P9 loads it (GridStack handed in).
-import { test } from 'node:test';
+import { describe, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
 import { mkdir, mkdtemp, readFile, readdir, writeFile } from 'node:fs/promises';
@@ -49,8 +49,9 @@ const layout = (w) => ({ active: 'Main', layouts: [{ name: 'Main', items: { 'sec
 
 // Mounts the board with a fake bridge: overviews in turn, board saves answered by answer(body) (a promise holds one open).
 // live: a read after a save gets the board saved last, as the space file would hold it.
-async function mount(page, url, { overviews, store = {}, answers, setup = false, width = null, widgets = [], live = false }) {
+async function mount(page, url, { overviews, store = {}, answers, setup = false, width = null, widgets = [], live = false, styles = [] }) {
   await page.goto(url);
+  for (const href of styles) await page.addStyleTag({ url: href });
   await page.evaluate(async ({ overviews, store, answers, setup, width, widgets, live }) => {
     if (width) document.getElementById('o').style.width = width + 'px';
     const { mountK9 } = await import('/k9/k9.mjs');
@@ -84,6 +85,7 @@ const ops = (b) => b.layouts[0].items['section:ops'].w;
 const width = (page) => page.evaluate(() => [...document.querySelectorAll('.grid-stack-item')].find((e) => e.gridstackNode?.id === 'section:ops')?.gridstackNode.w ?? null);
 const boardKeys = (page) => page.evaluate(() => Object.keys(window.mem).filter((k) => k.startsWith('k9.board.')));
 
+describe('the Bento board', { concurrency: 2 }, async () => {
 test('#667 Bento save: File protection and a changed file are said with their button; nothing kept between loads; another space keeps its own board', { timeout: 60000 }, async (t) => {
   const url = await serve(t);
   const browser = await chromium.launch(); t.after(() => browser.close());
@@ -1171,8 +1173,8 @@ test('Bento phone column: a short tile takes its content height, not the taller 
   const browser = await chromium.launch(); t.after(() => browser.close());
   const page = await browser.newPage({ viewport: { width: 390, height: 844 } });
   const board = { active: 'Main', layouts: [{ name: 'Main', items: { 'section:ops': { x: 0, y: 0, w: 12, h: 10 } }, hidden: [], sections: [] }] };
-  await mount(page, url, { overviews: [overview(board)], answers: [{ status: 200, body: { action: 'board' } }], width: 360 });
-  for (const href of ['/gs.css', '/k9/k9.css']) await page.addStyleTag({ url: href });
+  await mount(page, url, { overviews: [overview(board)], answers: [{ status: 200, body: { action: 'board' } }], width: 360,
+    styles: ['/gs.css', '/k9/k9.css'] }); // before the board, as in the app: a tile is measured as the board is laid out
   await until(page, () => { const el = [...document.querySelectorAll('.grid-stack-item')].find((e) => e.gridstackNode?.id === 'section:ops'); return el && el.gridstackNode.grid.getColumn() === 1 && el.gridstackNode.h < 10; });
   await page.waitForTimeout(500);
   const got = await page.evaluate(() => {
@@ -1596,4 +1598,5 @@ test('Bento layout pill with File protection on: the pick saves to the space fil
   await note(page).getByRole('button', { name: 'Save to space file' }).waitFor({ timeout: 5000 });
   assert.match(await note(page).innerText(), /Not saved\.\s+File protection is on/);
   assert.deepEqual(await onDisk(), board, 'the tile change is not written');
+});
 });

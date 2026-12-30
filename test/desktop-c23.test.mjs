@@ -1,6 +1,6 @@
 // v0.1.6 c23's desktop polish, in the real Electron shell on /next. What moved elsewhere: D2's dragged pet, next-live-3's
 // pets test; D14's docked terminal and Dev Focus opening with no chat, next-live-3's Dev Focus test; Settings' pages,
-// next-live-3's Settings pages test; the machine menu, next-live-3's server menu test.
+// next-live-3's Settings pages test; the machine menu, next-live-4's server menu test.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtemp } from 'node:fs/promises';

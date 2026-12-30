@@ -36,6 +36,13 @@ async function turn(id, params) {
   update(sessionId, { sessionUpdate: 'session_info_update', _meta: { codex: { threadStatus: { type: 'active', activeFlags: [] } } } });
   update(sessionId, { sessionUpdate: 'user_message_chunk', messageId: 'u1', content: { type: 'text', text: said } });
   send({ id, result: { messageId: 'u1' } });
+  // "gate": works until a file named go is in its folder, then ends on its own.
+  if (said.endsWith('gate')) {
+    chunk('gating');
+    while (!existsSync('go')) await new Promise((resolve) => setTimeout(resolve, 20));
+    chunk('gated');
+    return update(sessionId, { sessionUpdate: 'state_update', state: 'idle', usage });
+  }
   if (said.endsWith('slow')) {
     chunk('working');
     await new Promise((resolve) => cancels.set(sessionId, resolve));

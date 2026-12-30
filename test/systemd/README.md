@@ -18,11 +18,11 @@ The dev space (maintainers), or a Linux machine where `ls $XDG_RUNTIME_DIR/syste
 throwaway homes. Their scopes carry their own instance name, so a P9 already running on the machine keeps its chats.
 Running them from inside a P9 chat is fine.
 
-## How (about 2 minutes)
+## How (about 3 minutes)
 
 ```sh
 pnpm install --frozen-lockfile        # once per worktree
-node test/systemd/survive-update.mjs  # 14 checks; a word as the first argument runs only the checks whose name has it
+node test/systemd/survive-update.mjs  # 24 checks; a word as the first argument runs only the checks whose name has it
 node --test-name-pattern="Stop ends everything|long poll open stops|Stop and a prompt sent during startup|shutdown during startup recovery|during a slow Stop" test/chat.test.mjs
 ```
 
@@ -38,7 +38,9 @@ proven by `/goal`, which the stand-in keeps only in memory.
 | Way P9 goes down | Expected |
 |---|---|
 | Update (pass written, P9 restarts) | agent, goal and sleeper kept, with no stop at its first idle point; a new turn runs in the same scope; Stop then ends it all |
-| Update in the middle of a turn | the turn finishes on the new P9; the same agent goes on with its goal |
+| Update in the middle of a turn | the chat stays working on the new P9 till its agent ends the turn, and a message for the turn's end waits; the same agent goes on with its goal |
+| Update in the middle of a turn, then: the agent ends it while no P9 is there, Stop, the agent dies, or no end ever comes | the turn is over (the last after a time with nothing from the agent), never working for ever |
+| Update as a prompt is still on its way to the agent | an update waits for that; if P9 goes down all the same, the turn is told as cut, never as one that ended |
 | Update during an open approval | the new P9 asks again; the turn ends with the answer, its last reply before its end |
 | Update with a shared (pooled) agent | both chats kept and answering |
 | Plain restart, no pass | agent and sleeper stopped |
@@ -52,7 +54,7 @@ proven by `/goal`, which the stand-in keeps only in memory.
 | A desktop (not run as a systemd service, so no update ever writes a pass) | no holder process at all; stopped |
 | No user manager (a container) | no scope; recorded only, as before this change (row O318) |
 
-Last full run: 2026-12-23, a Linux server with a user manager, 14 of 14, plus the 5 `chat.test.mjs` tests.
+Last full run: 2026-12-30, a Linux server with a user manager, 24 of 24, plus the 5 `chat.test.mjs` tests.
 
 ## `memory-limit.mjs`: the memory limit against a real kernel
 

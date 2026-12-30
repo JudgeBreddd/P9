@@ -171,7 +171,7 @@ const composerIn = (root: ParentNode | null = document) => (root ?? document).qu
 
 // Copy under a message (the row's look: next.css msg-controls). It is not needed to draw the screen, so its code loads
 // with the first message; until then its room is held.
-const copyOf = (text: string) => <React.Suspense fallback={<span className="size-6" />}><MsgCopy text={text} /></React.Suspense>
+const copyOf = (text: string, what?: string) => <React.Suspense fallback={<span className="size-6" />}><MsgCopy text={text} what={what} /></React.Suspense>
 // The comment box for a quote, opened from its trigger (a reply's Quote, the Comment button over a selection, or a quote
 // chip's pencil): Enter adds it, Shift+Enter is a new line, Esc or Cancel closes it adding nothing. Clicking away keeps
 // what was typed (a new quote with no comment typed is not added). onAdd returns false to keep it open.

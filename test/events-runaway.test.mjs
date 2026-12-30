@@ -1,7 +1,7 @@
 // An agent that runs away with memory under its cap (the chat's scope on Linux, its job on Windows): the service writes
 // `pressure` (agent-mem) once as it nears the cap and `capped` when its tree ends at the cap, each naming the chat, the
 // turn and the open tool's kind.
-import test from 'node:test';
+import test, { describe } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtemp, readdir, readFile, rm, utimes, writeFile } from 'node:fs/promises';
 import os from 'node:os';
@@ -20,6 +20,7 @@ const shown = async (file) => JSON.stringify((await read(file)).filter((event) =
 // Linux: a scope has a cap only where the user manager has the memory controller.
 const capped = process.platform === 'win32' || (Object.keys(userBus()).length === 2 && memoryDelegated());
 
+describe('an agent that runs away', { concurrency: 2 }, () => {
 // held: under its holder (holders.mjs), as on a server, where the daemon sees the holder's exit and not the agent's.
 for (const held of process.platform === 'win32' ? [false] : [false, true]) test(`runaway: an agent near its memory cap writes pressure, and its end at the cap writes capped, with the chat and tool${held ? ', under its holder' : ''}`, { skip: !capped && 'no systemd user bus with the memory controller', timeout: 120000 }, async (t) => {
   const fake = path.join(root, 'test/fake-acp-agent.mjs');
@@ -77,4 +78,5 @@ test('runaway: status files a day old are swept, newer ones and other files kept
   for (const name of ['p9-job-old.json', 'p9-job-old.json.tmp', 'other.json']) await utimes(path.join(dir, name), old, old);
   sweepJobFiles(dir);
   assert.deepEqual((await readdir(dir)).sort(), ['other.json', 'p9-job-new.json']);
+});
 });

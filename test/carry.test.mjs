@@ -1,6 +1,6 @@
 // Send to server from a page (SECURITY.md § Send to server): a signed-in page carries a chat between two linked machines,
 // piece by piece (apps/web/src/next/carry.mjs). Two real daemons, and never two live copies whatever is lost on the way.
-import test from 'node:test';
+import test, { describe } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
@@ -66,6 +66,7 @@ async function pair(t) {
 }
 const LOST = { status: 503, body: { error: 'daemon-unavailable', unsure: true } };
 
+describe('a phone carries a chat', { concurrency: 2 }, () => {
 test('a moved chat keeps only the approved destination folder', { skip, timeout: 60000 }, async (t) => {
   const { here, there, move, live } = await pair(t);
   const folder = path.join(here.directory, 'shared');
@@ -454,4 +455,5 @@ test('at 390 px a phone sends a chat to a linked machine: cancelled, paused, con
   await page.getByText('The chat stays here. Use Send to remote on desktop to choose a different destination folder.').first().waitFor();
   assert.equal((await listed(here, wideId)).state, 'stopped');
   assert.equal(await listed(there, wideId), undefined);
+});
 });

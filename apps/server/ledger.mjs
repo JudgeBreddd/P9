@@ -9,6 +9,20 @@ import { RAISE, LINK_PREVIEW_ROUTE } from '../../packages/protocol/index.mjs';
 import { checkpoint } from './checkpoint.mjs';
 import { agentKey } from './agents.mjs';
 
+// The schedules' table (schedules.mjs) as a chat's delete needs it. Here, as p9 doctor ships this file without that one.
+// Who a row is kept by (owner): a chat's id, the row its agent set, or USER and that id, the person's own for that chat.
+export const USER = 'user:';
+export const homeOf = (owner) => (owner.startsWith(USER) ? owner.slice(USER.length) : owner);
+const table = (db) => db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'schedules'").get(); // none in a ledger no daemon has opened yet
+// Each row's two chats: the one that keeps it and the one it sends to (a job: neither is a chat's id).
+export const ends = (db) => (table(db) ? db.prepare('SELECT owner, chat FROM schedules').all().map((r) => [homeOf(r.owner), r.chat]) : []);
+export const hasOwned = (db, id) => Boolean(table(db) && db.prepare('SELECT 1 FROM schedules WHERE owner IN (?, ?) LIMIT 1').get(id, USER + id));
+// A chat deleted for good takes the rows it keeps, whichever chat they send to, in the delete's own transaction
+// (remove). Another chat's row to it is that chat's, and stays.
+function dropOwned(db, id) {
+  if (table(db)) db.prepare('DELETE FROM schedules WHERE owner IN (?, ?)').run(id, USER + id);
+}
+
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const WEEK = 7 * 24 * 3600 * 1000;
 // Rows are kept forever, so a remote device gets a rate: 600 new operation IDs an hour (10 a minute sustained).
@@ -509,8 +523,8 @@ export function openLedger(file, { steps = MIGRATIONS, crashAfter } = {}) {
       db.prepare('INSERT INTO prefs (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value').run('quick-note:' + id, JSON.stringify(note));
       return note;
     },
-    // O35: a chat's events and row go in one transaction. Returned: what it had spent (its own fold, for the 'deleted'
-    // event the caller appends next) and the photo hashes it named that no other event names now. The running fold takes
+    // A chat's events, row and schedules go in one transaction. Returned: what it had spent (its own fold, for the
+    // 'deleted' event the caller appends next) and the photo hashes it named that no other event names now. The running fold takes
     // the chat's own fold back out, and the 'deleted' event puts the same spend back in: the totals a restart reads.
     remove(id) {
       // O191: the 'deleted' event carries the chat's profile, so its spend stays on the profile's row (chat.mjs drops its prefs next).
@@ -536,6 +550,7 @@ export function openLedger(file, { steps = MIGRATIONS, crashAfter } = {}) {
         db.prepare("UPDATE events SET conversation = '', type = 'deleted-cursor', data = '{}', at = 0 WHERE conversation = ?").run(id);
         db.prepare('DELETE FROM conversations WHERE id = ?').run(id);
         db.prepare('DELETE FROM prefs WHERE key = ?').run('quick-note:' + id);
+        dropOwned(db, id);
         forgetSearch(id); // a deleted chat's words leave the search index with it
         // Only a chat that named photos asks which are still named, and only rows that name any are parsed.
         const still = new Set(hashes.length ? statements.named.all(JSON.stringify(hashes)).map((row) => row.hash) : []);

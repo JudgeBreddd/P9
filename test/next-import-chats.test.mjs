@@ -1,6 +1,6 @@
 // The question about the chats from before P9, Settings' part of it, and where such chats show, in a desktop window and on a
 // signed-in phone, each on a real daemon with made-up chats.
-import test from 'node:test';
+import test, { describe } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -52,6 +52,7 @@ async function desktop(browser, server, peer, setup = { writable: true, claude: 
 }
 const question = (page) => page.locator('[data-slot="import-ask"]'), part = (page) => page.locator('[data-slot="settings-import"]');
 
+describe('bringing in earlier chats', { concurrency: 3 }, () => {
 test('the words', () => {
   assert.equal(foundText({ chats: 84, from: ['Claude Code', 'Codex'], projects: 9 }), "P9 found 84 chats from Claude Code and Codex, and 9 projects. It copies them in. Claude Code or Codex, whichever you use next, reads them to learn from them, even if that sends them to another company. That uses your plan or API key. Your originals aren't changed.");
   assert.equal(foundText({ chats: 1, from: ['Codex'], projects: 0 }), "P9 found 1 chat from Codex. It copies it in. Claude Code or Codex, whichever you use next, reads it to learn from it, even if that sends it to another company. That uses your plan or API key. Your originals aren't changed.");
@@ -297,4 +298,5 @@ test('a folder that holds the workspace asks in red; on a phone, Use this folder
   }
   await phone.page.locator('[data-slot="project-folder-yes"]').getByRole('button', { name: 'Take it back…' }).click(); await shot(phone.page, 'folder-take-back-phone');
   assert.deepEqual(errors, []);
+});
 });
