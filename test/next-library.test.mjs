@@ -323,12 +323,12 @@ const GONE = "Rig can't be reached. What was last read stays here. Nothing can b
 test("/next project page: when its machine goes away it says so once, keeps what it had and what was typed, and is off; nothing is asked of this computer; all of it works again when it is back", { timeout: 90000 }, async (t) => {
   const { page, peer, feed, at, line, button, here, lose, look, on, errors, shot } = await barnPage(t), words = at.getByRole('textbox', { name: 'Instructions' });
   await button('Edit').click(); await words.waitFor(); peer.down = true; await words.fill('Lock both doors.');
-  await lose(); await shot('away-page');
+  await lose(); await shot('away-page'); await at.locator('[data-slot="project-macros"]').scrollIntoViewIfNeeded(); await shot('away-page-lists');
   assert.equal(await line.textContent(), GONE);
   assert.equal(await at.getByText(/can't be reached|Connecting to/).count(), 1, 'it is said more than once');
   assert.equal(await feed.count(), 1, 'the macros it had are gone'); assert.equal(await at.getByText('plan.txt').count(), 1);
   assert.deepEqual((await on()).filter((x) => x !== 'Done' && !/^(Feed|Barn digest|Paint it red)/.test(x)), [], 'these can still be pressed'); // a row opens to be read
-  assert.equal(await at.getByRole('button', { name: 'Browse…' }).count(), 0);
+  assert.equal(await at.getByRole('button', { name: 'Browse…' }).count(), 0); assert.equal(await at.getByText(/None yet|No chats yet|Nothing scheduled/).count(), 0, 'a list says it is empty');
   assert.equal(await words.inputValue(), 'Lock both doors.');
   peer.macros[uid(50)][0].name = 'Feed the hens'; peer.down = false; await look();
   for (let s = 0; s < 40 && !(await feed.filter({ hasText: 'Feed the hens' }).count()); s++) await silent(page, 1);
@@ -373,10 +373,11 @@ const WINDOWS = {
   'Delete project': { open: 'Delete project…', go: (page) => by(page, 'Delete project').click(), says: /^Not deleted\. Rig can't be reached\.$/ },
 };
 for (const [name, x] of Object.entries(WINDOWS)) test(`/next project page: a window opened before its machine went away sends nothing to this computer, says why and keeps its words: ${name}`, { timeout: 90000 }, async (t) => {
-  const { page, button, here, lose, errors } = await barnPage(t);
+  const { page, button, here, lose, errors, shot } = await barnPage(t);
   await button(x.open).click(); await page.getByRole('dialog').first().waitFor(); await x.type?.(page);
   await lose(); await x.go(page); await page.getByText(x.says).first().waitFor();
   if (x.kept) assert.equal(await page.locator(x.kept[0]).inputValue(), x.kept[1]);
+  await shot('window-' + name.replace(/ /g, '-'));
   await silent(page, 3); assert.deepEqual(here(), [], 'this computer was asked');
   assert.deepEqual(errors, []);
 });

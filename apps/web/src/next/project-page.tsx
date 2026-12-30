@@ -637,7 +637,7 @@ export function ProjectPage({ id, read, update, remove, addFile, removeFile, ski
                 <span className="shrink-0 text-xs text-muted-foreground">{c.updated}</span>
               </Button>
             )) : (
-              <p className="text-sm text-muted-foreground">No chats yet. Start one with New chat.</p>
+              <p className="text-sm text-muted-foreground">{away ? "Not shown." : "No chats yet. Start one with New chat."}</p>
             )}
           </section>
 
