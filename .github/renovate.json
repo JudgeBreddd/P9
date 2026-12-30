@@ -7,11 +7,14 @@
     "Major updates come apart from the rest (O81, owner, 2026-11-15: \"split + check\"): each major package family is its own PR (the editor packages, Electron, marked, pnpm, peculiar; TypeScript is held below 7, O87; the editor packages below 34, O88), and any other major is its own PR. Before each nightly the coordinator lists the bot's open PRs and gives each major its own plan row, so none waits unseen.",
     "Renovate rebases a PR only when it has a merge conflict (rebaseWhen conflicted, 2026-12-03). With automerge on, its default rebased every PR each time main moved, so each run restarted CI and an automerge PR could wait for main to sit still. main does not require up-to-date branches, so a PR green on an older main merges as it is.",
     "Patch and minor npm PRs open only at night, 23:00 to 05:00 America/Chicago, when no one is working (O343): each PR runs the full suite, and in the day bot runs took runner slots from the day's own PRs. At most 3 bot PRs are open at once (prConcurrentLimit 3, a full run is 12 jobs and the account runs 40 at once) and at most one new PR an hour (prHourlyLimit 1), the same for every update, so majors, the agent engines and Node open no faster than before. An open patch or minor PR is not updated outside the night either (updateNotScheduled false), so a daytime rebase never restarts its full run. Security fixes ignore the schedule (vulnerabilityAlerts schedule []).",
-    "Not covered: the age of packages pulled in underneath (the lockfile's transitive entries); Renovate does not pass the wait to pnpm. Whether the packageManager pnpm pin is held by the wait is not stated in Renovate's documentation."
+    "The packages below the direct ones (the lockfile's other entries) come as one PR a week, Monday before 04:00 (lockFileMaintenance): Renovate writes the lockfile anew, so each moves as far as the package above it allows. It never merges itself and carries no 'automerge' label: a person reviews it. It skips the limits on open and new PRs, as those are often full, and is not rebuilt outside its hours (updateNotScheduled false); ticking the rebase box in the PR rebuilds it at once.",
+    "The 3 days hold for those packages too: minimumReleaseAgePackageManagerSync has Renovate pass minimumReleaseAge to pnpm, in its own runs only. Without it the weekly PR would stay pending, as Renovate cannot tell the age itself. Never set minimumReleaseAge in pnpm-workspace.yaml: pnpm then checks the lockfile on every install, and an update on a user's machine fails while it holds a younger version. How to let one urgent version through: docs/rules/ci.md.",
+    "Whether the packageManager pnpm pin is held by the wait is not stated in Renovate's documentation."
   ],
   "extends": ["config:recommended"],
   "timezone": "America/Chicago",
   "minimumReleaseAge": "3 days",
+  "minimumReleaseAgePackageManagerSync": true,
   "internalChecksFilter": "strict",
   "enabledManagers": ["npm", "github-actions"],
   "platformAutomerge": true,
@@ -19,6 +22,13 @@
   "prHourlyLimit": 1,
   "prConcurrentLimit": 3,
   "vulnerabilityAlerts": { "schedule": [] },
+  "lockFileMaintenance": {
+    "enabled": true,
+    "schedule": ["* 0-3 * * 1"],
+    "updateNotScheduled": false,
+    "prConcurrentLimit": 0,
+    "prHourlyLimit": 0
+  },
   "packageRules": [
     {
       "description": "The agent engines (Claude and Codex adapters, the ACP SDK) come as one PR, checked at any time, and never merge themselves: an upgrade re-records test/fixtures/acp/ and updates contracts.md.",
