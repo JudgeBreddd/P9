@@ -36,21 +36,16 @@ export const sigOf = (d) => {
   return text.trim() || quotes.length || files ? { words: JSON.stringify([text, quotes, ...(names.length ? [names] : [])]), files, text, quotes, names } : null;
 };
 
-// last: what storage holds, by chat (files: the list written, or null for none).
+// last: what storage holds, by record (files: the list written, or null for none).
 export const last = new Map();
-// What a read found, by chat, until its boxes are on screen (landed): in `last` before that, a write of the boxes on screen
-// would take each one for a box emptied since, and delete it. emptied: the boxes this page itself deleted from storage.
+// What a read found, by record, until the page has it (landed): in `last` before that, a write of the boxes on screen would
+// take each one for a box emptied since, and delete it.
 export const found = new Map();
-export const emptied = new Set();
-// The boxes readKept gave are on screen. One typed in while the read ran was written already: only the files storage may
-// still hold from before are unknown. One typed in and sent meanwhile left storage empty, so its kept box is written again.
-export function landed() {
-  for (const [id, box] of found) {
-    const now = last.get(id);
-    if (now) now.files ||= false; else if (!emptied.has(id)) last.set(id, box);
-  }
-  found.clear();
-}
+export function landed() { for (const [key, box] of found) last.set(key, box); found.clear(); }
+// Words typed while a chat's older ones are not in its box yet are a record of their own, never written over those: the
+// chat's ID with this window's mark behind it. Left by a page that was killed, the next one puts them after the older ones.
+const MINE = '\n' + Math.random().toString(36).slice(2);
+export const chatOf = (key) => key.split('\n')[0];
 // A box emptied by a send is marked here at once (localStorage writes before the call returns), and the mark goes
 // when storage has deleted it. A page killed before that delete lands reads the box back on load: one still the same as
 // its mark is the one sent, so it is dropped and not offered again. A box changed since then is kept.
@@ -61,7 +56,7 @@ const markOf = (words, files) => words + JSON.stringify((files || []).map((f) =>
 export async function readKept() {
   // The marks from before this page wrote any (one it makes while the read runs is not this read's to clear), and below
   // those from after the read: a box sent meanwhile, here or in another tab, was still read.
-  const all = {}, cleared = marks(), spent = (id) => { if (last.has(id) || !emptied.has(id)) mark(id, null); };
+  const all = {}, cleared = marks();
   await store([STORE, FILES], 'readonly', (s, f) => {
     const req = s.openCursor();
     req.onsuccess = () => { const c = req.result; if (!c) return; if (c.value && typeof c.value.text === 'string') all[c.key] = { ...c.value }; c.continue(); };
@@ -75,7 +70,7 @@ export async function readKept() {
     if (own) d.files = own;
     const sig = sigOf(d);
     if (sig && [cleared[id], now[id]].includes(markOf(sig.words, sig.files))) { sent.push(id); continue; }
-    if (cleared[id]) spent(id);
+    if (cleared[id]) mark(id, null);
     out[id] = d;
     if (sig) found.set(id, { words: sig.words, files: sig.files });
   }
@@ -83,9 +78,9 @@ export async function readKept() {
   try { if (localStorage.getItem('p9-draft') != null) await (await import('./old-phone.mjs')).oldDraft(out, all); } catch { /* no storage, or not loaded: read again next load */ }
   // A mark whose box storage no longer holds is spent: the delete landed but the page died before clearing it. Left,
   // it would drop a later unsent box with the same words.
-  for (const id of Object.keys(cleared)) if (!(id in all)) spent(id);
-  // A sent box read back is deleted again, unless this page has written new words over it: then only its files may be left.
-  for (const id of sent) if (last.has(id)) { found.set(id, null); spent(id); } else void Promise.all([store(STORE, 'readwrite', (s) => s.delete(id)), store(FILES, 'readwrite', (f) => f.delete(id))])
+  for (const id of Object.keys(cleared)) if (!(id in all)) mark(id, null);
+  // A sent box read back is deleted again.
+  for (const id of sent) void Promise.all([store(STORE, 'readwrite', (s) => s.delete(id)), store(FILES, 'readwrite', (f) => f.delete(id))])
     .then(([w, f]) => { if (w && f && !last.has(id)) mark(id, null); });
   return out;
 }
@@ -97,28 +92,41 @@ export async function readKept() {
 // again until the box's files change (each try would copy every photo again): it is marked lost, and each write until then
 // answers false for it. Resolves to one answer per write, false for what storage did not take.
 // ponytail: a files list that failed for another reason (the page closing mid-write) also waits for the next files change.
-export function writeKept(drafts) {
+// into: whose box what was kept for a chat is in now. waits: that box's older words are not in it yet. Every other record
+// that went into a box is deleted in the transaction that writes the box, so a page killed there has all apart or all in one.
+export function writeKept(drafts, into, waits) {
   const writes = [];
-  for (const id of new Set([...Object.keys(drafts), ...last.keys()])) {
-    const sig = sigOf(drafts[id]), was = last.get(id);
+  for (const id of new Set([...Object.keys(drafts), ...[...last.keys()].map((k) => into(chatOf(k)))])) {
+    const apart = waits(id), key = apart ? id + MINE : id, sig = sigOf(drafts[id]), was = last.get(key);
+    const from = [...last].filter(([k]) => k !== key && into(chatOf(k)) === id && (!apart || k.endsWith(MINE)));
     if (!sig) {
-      if (!was) continue;
-      last.delete(id);
-      emptied.add(id);
-      mark(id, markOf(was.words, was.files));
-      // one store each, so the words' delete never waits behind a big photo still being stored
-      writes.push(Promise.all([store(STORE, 'readwrite', (s) => s.delete(id)), store(FILES, 'readwrite', (f) => f.delete(id))])
-        .then(([w, f]) => { if (w && f) mark(id, null); else if (!last.has(id)) last.set(id, { words: null, files: false }); }));
+      for (const [k, box] of was ? [[key, was], ...from] : from) {
+        last.delete(k);
+        mark(k, markOf(box.words, box.files));
+        // one store each, so the words' delete never waits behind a big photo still being stored
+        writes.push(Promise.all([store(STORE, 'readwrite', (s) => s.delete(k)), store(FILES, 'readwrite', (f) => f.delete(k))])
+          .then(([w, f]) => { if (w && f) mark(k, null); else if (!last.has(k)) last.set(k, { words: null, files: false }); }));
+      }
+      continue;
+    }
+    const box = { text: sig.text, chips: [], ...(sig.quotes.length && { quotes: sig.quotes }), ...(sig.names.length && { names: sig.names }) };
+    if (from.length) {
+      for (const [k] of from) last.delete(k);
+      last.set(key, { words: sig.words, files: sig.files });
+      writes.push(store([STORE, FILES], 'readwrite', (s, f) => {
+        s.put(box, key); if (sig.files) f.put(strip(sig.files), key); else f.delete(key);
+        for (const [k] of from) { s.delete(k); f.delete(k); }
+      }).then((ok) => { if (!ok) { last.delete(key); for (const [k, b] of was ? [[key, was], ...from] : from) last.set(k, b); } return ok; }));
       continue;
     }
     const words = was?.words !== sig.words, files = (was?.files ?? null) !== sig.files;
     if (!files && was?.lost) writes.push(false);
     if (!words && !files) continue;
-    last.set(id, { words: sig.words, files: sig.files, ...(!files && was?.lost && { lost: true }) });
-    if (words) writes.push(store(STORE, 'readwrite', (s) => s.put({ text: sig.text, chips: [], ...(sig.quotes.length && { quotes: sig.quotes }), ...(sig.names.length && { names: sig.names }) }, id))
-      .then((ok) => { const now = last.get(id); if (!ok && now?.words === sig.words) now.words = null; return ok; }));
-    if (files) writes.push(store(FILES, 'readwrite', (f) => (sig.files ? f.put(strip(sig.files), id) : f.delete(id)))
-      .then((ok) => { const now = last.get(id); if (!ok && now?.files === sig.files) now.lost = true; return ok; }));
+    last.set(key, { words: sig.words, files: sig.files, ...(!files && was?.lost && { lost: true }) });
+    if (words) writes.push(store(STORE, 'readwrite', (s) => s.put(box, key))
+      .then((ok) => { const now = last.get(key); if (!ok && now?.words === sig.words) now.words = null; return ok; }));
+    if (files) writes.push(store(FILES, 'readwrite', (f) => (sig.files ? f.put(strip(sig.files), key) : f.delete(key)))
+      .then((ok) => { const now = last.get(key); if (!ok && now?.files === sig.files) now.lost = true; return ok; }));
   }
   return Promise.all(writes);
 }

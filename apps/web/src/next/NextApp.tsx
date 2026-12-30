@@ -122,7 +122,7 @@ import { atEnd, blank, columnHeight, follow, gap, movedUp as movedUpFrom, readAt
 import { displayMachineName, machineLine, machineName, remoteHosts, type Machine } from "./machine"
 import { keyText, noLocal } from "./keys.mjs"
 import { fromEdge, isEdgeSwipe } from "./edge-swipe.mjs"
-import { pastedFiles, quoted, overCap, overLimit, MAX_TEXT, copy, pathAsk, cacheClock, CACHE_WHY, touchScreen } from "../helpers.mjs"
+import { pastedFiles, quoted, overCap, overLimit, MAX_TEXT, MAX_IMAGES, MAX_FILES, MAX_SENT, copy, pathAsk, cacheClock, CACHE_WHY, touchScreen } from "../helpers.mjs"
 import { pickFiles } from "../pick-files.mjs"
 import { ESC_AGAIN, STOP_AGAIN, STOP_GUARD, escapeDoes, msSince, stamp } from "../composer.mjs"
 import { recalled } from "./prompt-recall.mjs"
@@ -185,7 +185,7 @@ import { focusOn, settings, zoomNow, zoomTo, type Focus, type Runners, type Sett
 const SettingsWindow = lazy(() => import("./settings"), "SettingsWindow")
 const SafetyUpdateNote = lazy(() => import("./safety-update"), "SafetyUpdateNote")
 import { tellMode } from "./session-mode"
-import { landed, oldFileDraft, readKept, writeKept } from "./kept-drafts.mjs"
+import { landed, chatOf, oldFileDraft, readKept, writeKept } from "./kept-drafts.mjs"
 const ChatPet = lazy(() => import("./pets"))
 import { SetupHost, firstStart, openSetup, setupStore } from "./setup-open"
 // The add/edit macro form: loaded on the first New or edit press.
@@ -267,15 +267,15 @@ const FOLDER_SAY: Record<string, string> = {
 type Saved = { id?: string; text: string; at?: number; quotes?: { text: string; comment: string; file?: string }[] }
 const DRAFTS = "p9-drafts"
 const asSaved = (d: Draft): Saved => ({ id: Date.now().toString(36) + Math.random().toString(36).slice(2), text: d.text, at: Date.now(), ...(d.quotes?.length ? { quotes: d.quotes.map(({ text, comment, file }) => ({ text, comment, ...(file ? { file } : {}) })) } : {}) })
-// A hand-back put in a box: its words at the top, after the ones handed back before; files and quote chips likewise.
-// kept: the typed words and quotes of a refused send (handleSend gives them with it): the words come back as typed and
-// the quotes as chips, after chips handed back before and ahead of ones added since, as handed-back files go.
 // Two unsent boxes as one: the older first, then what is in the box now. The same words, or the same file, come once.
 function joinBox(old: Draft, now: Draft = { text: "", chips: [] }): Draft {
   const text = old.text.trim() === now.text.trim() ? now.text : [old.text, now.text].filter(Boolean).join("\n")
   const files = !now.files?.length ? old.files : !old.files?.length ? now.files : [...old.files, ...now.files.filter((f) => !old.files!.some((o) => o.name === f.name && o.data === f.data))]
   return { ...old, ...now, text, files, quotes: [...(old.quotes ?? []), ...(now.quotes ?? [])], names: [...(old.names ?? []), ...(now.names ?? [])] }
 }
+// A hand-back put in a box: its words at the top, after the ones handed back before; files and quote chips likewise.
+// kept: the typed words and quotes of a refused send (handleSend gives them with it): the words come back as typed and
+// the quotes as chips, after chips handed back before and ahead of ones added since, as handed-back files go.
 function mergeBack(was: Draft, { sentText, files: back_files, kept }: Back): Draft {
   const text = kept?.typed ?? sentText, names = kept?.names
   const keep = !!was.back && was.text.startsWith(was.back), broke = !!was.back && !keep
@@ -1087,50 +1087,61 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
     return w.length ? { ...n, waiting: w } : n
   }
   draftsRef.current = drafts
-  // A live window's unsent boxes are kept in this browser (kept-drafts.mjs): read once at start into the boxes still empty,
-  // written a moment after a change, and at once when the page is hidden or left (a phone may never come back to it).
+  // A live window's unsent boxes are kept in this browser (kept-drafts.mjs): read once at start and put before what
+  // was typed since, written a moment after a change, and at once when the page is hidden or left (a phone may never come
+  // back to it).
   const keepDrafts = !pane && isLive
   // Older words come into the box before the ones being typed: the cursor stays where it was in those.
-  const caret = React.useRef<{ el: HTMLTextAreaElement; was: string; from: number; to: number } | null>(null)
-  const holdCaret = () => { const el = document.activeElement; caret.current = el instanceof HTMLTextAreaElement ? { el, was: el.value, from: el.selectionStart, to: el.selectionEnd } : null }
+  const caret = React.useRef<{ el: HTMLTextAreaElement; was: string; at: [number, number, HTMLTextAreaElement["selectionDirection"]] } | null>(null)
+  const holdCaret = () => { const el = document.activeElement; caret.current = el instanceof HTMLTextAreaElement ? { el, was: el.value, at: [el.selectionStart, el.selectionEnd, el.selectionDirection] } : null }
   // The kept boxes' chats, until the first chat list says which of them still exist (a gone chat's box is then dropped).
   // With machines linked, that waits for every machine's chats (chatsIn): a box may be for a chat on one not read yet.
   const chatsIn = (snap as { chatsIn?: boolean }).chatsIn
   const [keptIds, setKeptIds] = React.useState<string[] | null>(null)
-  // The chat the first list opened (null: none). sentEarly: what each chat sent before the kept boxes were read.
-  const [listOpened, setListOpened] = React.useState<string | null | undefined>(undefined), firstOpened = React.useRef(listOpened), sentEarly = React.useRef<Set<string> | null>(new Set())
+  // The chat the first list opened (null: none).
+  const [listOpened, setListOpened] = React.useState<string | null | undefined>(undefined)
+  // Send with no chat open: its words, and the chat made for them once there is one.
+  const [firstSend, setFirstSend] = React.useState<{ words: string; chat: string | null } | null>(null)
+  // kept: the boxes read and not on screen yet (null: not read). sentEarly: what each chat sent before its own came in.
+  // composing: the field the keyboard is putting a word together in.
+  const [kept, setKept] = React.useState<[string, Draft][] | null>(null), sentEarly = React.useRef(new Set<string>()), composing = React.useRef<{ el: EventTarget | null } | null>(null), endWord = React.useRef<() => void>(() => {})
+  // Whose box a kept one is. That of no chat went to the chat the first list opened, else to the one open now.
+  const keptFor = (id: string) => {
+    let to = id || (listOpened === undefined ? "" : listOpened ?? snap.activeChatId ?? "")
+    while (movedRef.current.has(to)) to = movedRef.current.get(to)!
+    return to
+  }
+  // The screen's boxes put in storage; what is kept for a box and not in it yet stays as it is there, beside it.
+  const save = React.useRef(() => Promise.resolve([] as unknown[]))
+  save.current = () => writeKept(draftsRef.current, keptFor, (id: string) => !kept || (!id && listOpened === undefined) || kept.some(([k]) => keptFor(k) === id))
   React.useEffect(() => {
     if (!keepDrafts) return
-    let on = true, composing = false
-    const compose = (e: Event) => { composing = e.type === "compositionstart" }
-    document.addEventListener("compositionstart", compose, true); document.addEventListener("compositionend", compose, true)
-    void (readKept() as Promise<Record<string, Draft>>).then(async (kept) => {
-      // A word the keyboard is still putting together is not cut off by the older words coming in before it.
-      while (on && composing) await new Promise((r) => { document.addEventListener("compositionend", () => setTimeout(r), { once: true }) })
-      if (!on) return
-      // The box of no chat went to the chat the first list opened, or to the New chat made from it.
-      let first = firstOpened.current ?? ""
-      while (movedRef.current.has(first)) first = movedRef.current.get(first)!
-      // A kept quote chip takes a new key: this window's count started again at 0. The box of no chat comes first here, so
-      // that a chat's own draft is put before it.
-      const back = Object.entries(kept).sort(([a], [b]) => Number(!!a) - Number(!!b)).map(([id, d]): [string, Draft] => [id || first, { ...d, quotes: d.quotes?.map((q) => ({ ...q, key: ++quoteNo.current })) }])
-        .filter(([id, d]) => d.files?.length || d.quotes?.length || !sentEarly.current?.has(id + "\0" + d.text.trim()))
-      sentEarly.current = null
-      holdCaret()
-      flushSync(() => { // drawn at once, so no key falls between
-        setKeptIds(Object.keys(kept))
-        setDrafts((all) => { const next = { ...all }; for (const [id, d] of back) next[id] = joinBox(d, next[id]); return next })
-      })
+    let on = true
+    // A word ends with its event, or with the box left or sent. The next task: the box has the whole word, or is empty, by then.
+    const compose = (e?: Event) => {
+      if (e?.type === "compositionstart") return void (composing.current = { el: e.target })
+      const was = composing.current
+      if (was) setTimeout(() => { if (composing.current === was) composing.current = null; flushSync(() => setKept((k) => (k?.length ? [...k] : k))) })
+    }
+    endWord.current = compose
+    const words = ["compositionstart", "compositionend", "blur"]
+    for (const w of words) document.addEventListener(w, compose, true)
+    const rank = (k: string) => (k !== chatOf(k) ? 0 : k ? 2 : 1)
+    void (readKept() as Promise<Record<string, Draft>>).then((read) => {
+      // A kept quote chip takes a new key: this window's count started again at 0. What a killed page left beside them comes
+      // first here, then the box of no chat, so that a chat's own draft is put before both. Drawn at once, so no key falls
+      // between.
+      if (on) flushSync(() => setKept(Object.entries(read).sort(([a], [b]) => rank(a) - rank(b)).map(([k, d]) => [chatOf(k), { ...d, quotes: d.quotes?.map((q) => ({ ...q, key: ++quoteNo.current })) }])))
     })
-    const now = () => { if (document.visibilityState === "hidden") void writeKept(draftsRef.current) }
-    const left = () => void writeKept(draftsRef.current)
+    const now = (e: Event) => { if (document.visibilityState === "hidden") { compose(e); void save.current() } }
+    const left = () => void save.current()
     document.addEventListener("visibilitychange", now)
     window.addEventListener("pagehide", left)
     // A 401 leaves for the login page: the boxes are written, a send it refused back in its box first (the next task), and
     // the write is waited for, as a page being left may not finish it.
-    const signIn = () => new Promise((r) => setTimeout(r)).then(() => writeKept(draftsRef.current))
+    const signIn = () => new Promise((r) => setTimeout(r)).then(() => save.current())
     beforeLogin.add(signIn)
-    return () => { on = false; document.removeEventListener("compositionstart", compose, true); document.removeEventListener("compositionend", compose, true); beforeLogin.delete(signIn); document.removeEventListener("visibilitychange", now); window.removeEventListener("pagehide", left) }
+    return () => { on = false; for (const w of words) document.removeEventListener(w, compose, true); beforeLogin.delete(signIn); document.removeEventListener("visibilitychange", now); window.removeEventListener("pagehide", left) }
   }, [keepDrafts]) // eslint-disable-line react-hooks/exhaustive-deps
   // A queued message's changed edit, in any chat, and an answer typed in an Ask still open. One settled elsewhere is no longer the user's to send, so it holds up nothing.
   React.useEffect(() => {
@@ -1141,20 +1152,31 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
     cantKeep.add(left)
     return () => { cantKeep.delete(left) }
   }, [pane, store])
-  // Words typed (or kept) with no chat open go to the chat the first list opens, after its own draft, in the draw that
-  // shows it, whether the kept boxes are read by then or not. Once: with none opened (no chats, or a New chat waits for
-  // them) they stay in the box of no chat.
-  // Set while drawing, so the chat's box is never drawn without them.
+  // Words typed with no chat open go to the chat the first list opens, in the draw that shows it. Once: with none opened (no
+  // chats, or a New chat waits for them) they stay in the box of no chat. Set while drawing, so the chat's box is never
+  // drawn without them; the kept boxes too, once a list is shown. In the open box they wait for the word being put
+  // together, which they would cut off, and for a send waiting for its chat, which goes without them.
   if (listOpened === undefined && keepDrafts && liveReady) {
     const w = drafts[""], id = snap.activeChatId ?? null
     setListOpened(id)
-    if (w && id) { holdCaret(); setDrafts(({ "": _, ...all }) => ({ ...all, [id]: all[id] ? joinBox(all[id], w) : w })) }
+    if (w && id) setDrafts(({ "": _, ...all }) => ({ ...all, [id]: all[id] ? joinBox(all[id], w) : w }))
+  } else if (kept?.length && listShown) {
+    const busy = !!firstSend || (!!composing.current?.el && composing.current.el === composerBox())
+    const wait = kept.filter(([id]) => (!id && listOpened === undefined) || (busy && keptFor(id) === activeId)), come = kept.filter((k) => !wait.includes(k))
+    if (come.length) {
+      holdCaret(); setKept(wait); setKeptIds(come.map(([id]) => id))
+      setDrafts((all) => {
+        const next = { ...all }
+        // Words sent before their older copy came in do not come back.
+        for (const [k, d] of come) { const id = keptFor(k); if (d.files?.length || d.quotes?.length || !sentEarly.current.has(id + "\0" + d.text.trim())) next[id] = joinBox(d, next[id]) }
+        return next
+      })
+    }
   }
   React.useLayoutEffect(() => {
-    firstOpened.current = listOpened
     const c = caret.current, by = c ? c.el.value.length - c.was.length : 0
     caret.current = null
-    if (c?.el.value.endsWith(c.was)) c.el.setSelectionRange(c.from + by, c.to + by)
+    if (c?.el.value.endsWith(c.was)) c.el.setSelectionRange(c.at[0] + by, c.at[1] + by, c.at[2])
   })
   // The chat shown because it is the only one, or the first, is opened, so the next one to come in does not take its place.
   // Not under a project's page, which opening a chat closes.
@@ -1170,17 +1192,18 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
     const gone = keptIds.filter((id) => lost.includes(id))
     if (gone.length) setDrafts((all) => { const next = { ...all }; for (const id of gone) delete next[id]; return next })
   }, [keepDrafts, keptIds, liveReady, liveOffline, liveError, chatsIn, chats, drafts, store])
-  const keptWas = React.useRef<Record<string, Draft>>({})
+  const keptWas = React.useRef<Record<string, Draft>>({}), keptSeen = React.useRef(kept)
   React.useEffect(() => {
     if (!keepDrafts) return
-    if (keptIds) landed() // set in the same draw as the kept boxes; the write planned before them is cancelled by now
-    // A box just emptied (a send) is written at once, so a reload right after Send cannot bring the words back.
-    const was = keptWas.current
-    keptWas.current = drafts
-    if (Object.keys(was).some((id) => !empty(was[id]) && (!drafts[id] || empty(drafts[id])))) return void writeKept(drafts)
-    const t = window.setTimeout(() => void writeKept(drafts), 400)
+    if (kept) landed()
+    // A box just emptied (a send) is written at once, so a reload right after Send cannot bring the words back; one that kept
+    // words just came into, too.
+    const was = keptWas.current, joined = keptSeen.current !== kept
+    keptWas.current = drafts; keptSeen.current = kept
+    if (joined || Object.keys(was).some((id) => !empty(was[id]) && (!drafts[id] || empty(drafts[id])))) return void save.current()
+    const t = window.setTimeout(() => void save.current(), 400)
     return () => clearTimeout(t)
-  }, [drafts, keepDrafts]) // eslint-disable-line react-hooks/exhaustive-deps
+  }, [drafts, kept, keepDrafts]) // eslint-disable-line react-hooks/exhaustive-deps
   // The linked project's repository: #N references, View PR and the phone's PRs open GitHubReferences.
   const githubRepo = (snap.projects as { id: string; github?: { repo: string } }[]).find((p) => p.id === activeChat?.projectId)?.github?.repo
   const activeIdRef = React.useRef(activeId)
@@ -2397,8 +2420,6 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
     if (!e.isPropagationStopped() && e.key === "Enter" && !e.shiftKey && !e.ctrlKey && !e.metaKey && !e.altKey && e.target === composerBox()
       && touchScreen()) e.stopPropagation()
   }
-  // Send with no chat open: its words, and the chat made for them once there is one.
-  const [firstSend, setFirstSend] = React.useState<{ words: string; chat: string | null } | null>(null)
   // how: Steer (Enter, the send mark, its button) or Interrupt; none queues it (Tab, Queue) or, with no turn running, sends it.
   const handleSend = (text: string, how?: "steer" | "now") => {
     const trimmed = text.trim()
@@ -2421,13 +2442,15 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
     const going = bare ? [] : quotes
     if (going.length && overCap(going, trimmed))
       return setAttachSay(`Not sent: with its quotes it is over the ${MAX_TEXT.toLocaleString()} characters one message can hold.`)
+    if (isLive && overLimit(files)) return setAttachSay(`Not sent: one message holds up to ${MAX_IMAGES} pictures, ${MAX_FILES} files and ${Math.round(MAX_SENT / 1048576)} MB. Take some out and press Send again.`)
     const body = quoted(going, trimmed)
     if (isLive && addingRef.current.has(activeChat.id)) return setAttachSay("Still adding a file or folder. Send again in a moment.")
     // A live chat's send answers with a promise (truthy: the box clears); its own daemon event draws it.
     const linking = namesIn(trimmed, names)
     const sent = store.sendMessage(activeChat.id, body, "user", { attached: chips.length ? [...chips] : undefined, ...(isLive && { files: [...files] }), ...(isLive && (going.length || linking.length) && { keep: { ...(going.length && { typed: trimmed, quotes: going }), ...(linking.length && { names: linking }) } }), ...(how && { when: how }), links: linking.map((n) => n.id), typed: typedOf(drafts[activeId]?.mine, text, body), ...(isPhone && { phone: true }) })
     if (!sent) return false
-    sentEarly.current?.add(activeChat.id + "\0" + trimmed)
+    if (keepDrafts && (!kept || kept.length)) sentEarly.current.add(activeChat.id + "\0" + trimmed)
+    composing.current = { el: composerBox() }; endWord.current() // the box is drawn and stored empty before an older draft comes in
     followRef.current = true // the reader's own message: the thread follows it down, as on the old screen
     sentAt.current = stamp()
     // A live send's files go with it (a refusal hands them back with the text); the fake store's chips are its own.
@@ -2449,10 +2472,11 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
   // typed after them stays; words changed meanwhile are not sent, nor is anything once another chat was opened.
   React.useEffect(() => {
     if (!firstSend?.chat) return
-    if (store.getState().activeChatId !== firstSend.chat) return setFirstSend(null)
+    const drop = (why: string) => { setFirstSend(null); setAttachSay(`Not sent: ${why}. Your words are in the new chat's box.`) }
+    if (store.getState().activeChatId !== firstSend.chat) return drop("another chat was opened first")
     if (activeChat?.id !== firstSend.chat || drafts[""]?.text) return
     const typed = draft.trimStart()
-    if (!typed.startsWith(firstSend.words)) return setFirstSend(null)
+    if (!typed.startsWith(firstSend.words)) return drop("the words were changed before the chat was ready")
     if (handleSend(firstSend.words) !== true) return
     setFirstSend(null)
     const rest = typed.slice(firstSend.words.length).trimStart()

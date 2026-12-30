@@ -498,13 +498,15 @@ test('a phone\'s /next gives a message back after a 401 on Send and the sign-in,
   assert.deepEqual(errors, []);
 });
 
-// What this browser keeps of the unsent boxes: the words and the file names by chat, and the marks of boxes just sent.
+// What this browser keeps of the unsent boxes: the words and the file names by chat, and the marks of boxes just sent. A
+// chat with a + is what was typed there and is not joined to its older words yet.
 const storedBoxes = (page) => page.evaluate(() => new Promise((resolve, reject) => {
   const open = indexedDB.open('p9-next-drafts', 2); open.onerror = () => reject(open.error);
   open.onsuccess = () => {
     const db = open.result, tx = db.transaction(['chats', 'files']), words = {}, files = {};
     const each = (name, put) => { const req = tx.objectStore(name).openCursor(); req.onsuccess = () => { const c = req.result; if (c) { put(c.key, c.value); c.continue(); } }; };
-    each('chats', (id, v) => { words[id] = v.text; }); each('files', (id, v) => { files[id] = v.map((x) => x.name); });
+    const name = (k) => k.replace(/\n.*/s, '+');
+    each('chats', (id, v) => { words[name(id)] = v.text; }); each('files', (id, v) => { files[name(id)] = v.map((x) => x.name); });
     tx.oncomplete = () => { db.close(); resolve({ words, files, sent: JSON.parse(localStorage.getItem('p9-next-drafts-cleared') || '{}') }); };
   };
 }));
@@ -595,7 +597,7 @@ test('a phone\'s /next saves what is typed while the kept boxes are still being 
   await load(true);
   await box.fill('typed while it reads');
   await page.evaluate(() => window.dispatchEvent(new Event('pagehide')));
-  assert.equal((await storedBoxes(page)).words[chat], 'typed while it reads', 'written before the read ended');
+  assert.deepEqual((await storedBoxes(page)).words, { [chat]: 'older words', [chat + '+']: 'typed while it reads' }, 'written before the read ended, beside the older words');
   // The read ends: the older words come before the ones on screen, with their file, and the cursor stays in its word.
   const both = 'older words\ntyped while it reads', kept = { words: { [chat]: both }, files: { [chat]: ['notes.txt'] }, sent: {} };
   await box.evaluate((el) => el.setSelectionRange(5, 5));
@@ -606,7 +608,7 @@ test('a phone\'s /next saves what is typed while the kept boxes are still being 
   // Typed and sent before the read ends: the send stays sent, and the box kept from before comes back and is kept again.
   await load(true);
   await box.fill('sent while it reads');
-  await storedUntil(page, { ...kept, words: { [chat]: 'sent while it reads' } }, 'written while the read runs');
+  await storedUntil(page, { ...kept, words: { [chat]: both, [chat + '+']: 'sent while it reads' } }, 'written while the read runs');
   await box.press('Enter');
   await page.getByText(/^echo:sent while it reads/).first().waitFor({ timeout: 30000 });
   await page.evaluate(() => window.answer());
@@ -615,14 +617,14 @@ test('a phone\'s /next saves what is typed while the kept boxes are still being 
   // A read that never answers stops no save, for as long as the page is open: typed is kept, sent is gone.
   await load(true);
   await box.fill('sent without an answer');
-  await storedUntil(page, { ...kept, words: { [chat]: 'sent without an answer' } }, 'saved with no answer to the read');
+  await storedUntil(page, { ...kept, words: { [chat]: both, [chat + '+']: 'sent without an answer' } }, 'saved with no answer to the read');
   await box.press('Enter');
   await page.getByText(/^echo:sent without an answer/).first().waitFor({ timeout: 30000 });
-  await storedUntil(page, { words: {}, files: {}, sent: {} }, 'the sent box is gone from storage');
+  await storedUntil(page, kept, 'the sent box is gone from storage');
   await box.fill('the last words');
-  await storedUntil(page, { words: { [chat]: 'the last words' }, files: {}, sent: {} }, 'and the next words are saved');
+  await storedUntil(page, { ...kept, words: { [chat]: both, [chat + '+']: 'the last words' } }, 'and the next words are saved');
   await load(false);
-  await value('the last words', 'a reload has the last words, not a sent box');
+  await value(both + '\nthe last words', 'a reload has the older and the last words, not a sent box');
   assert.deepEqual(errors, []);
 });
 
@@ -633,7 +635,7 @@ test('a phone\'s /next does not offer a box again that was sent while the kept b
   await page.addInitScript(HOLD);
   const kept = { words: { [chat]: 'yes, go on' }, files: {}, sent: {} };
   const sends = {
-    // The same words typed again and sent here. The delete waits behind the read, as storage orders them.
+    // The same words typed again and sent here, and the page dies before the delete of what was typed.
     'this page': async () => {
       await box.fill('yes, go on');
       await page.waitForTimeout(800); // written (400 ms after the last change)
@@ -653,7 +655,9 @@ test('a phone\'s /next does not offer a box again that was sent while the kept b
     await send();
     await page.evaluate(() => window.answer());
     await page.waitForTimeout(800);
-    if (await box.inputValue()) again.push(name); else await storedUntil(page, { words: {}, files: {}, sent: {} }, name + ': the sent box is gone from storage');
+    if (await box.inputValue()) again.push(name);
+    await loadHeld(page, false); await page.waitForTimeout(800);
+    if (await box.inputValue()) again.push(name + ', after a reload'); else await storedUntil(page, { words: {}, files: {}, sent: {} }, name + ': the sent box is gone from storage');
   }
   assert.deepEqual(again, [], 'sent words offered again');
   assert.deepEqual(errors, []);
@@ -664,7 +668,7 @@ test('a phone\'s /next does not bring 0.1.8\'s words back once they are sent, af
   const box = page.locator('[data-slot="chat-dock"] textarea').first(), none = { words: {}, files: {}, sent: {} };
   const open = await (await holdOldPhone(page))(chat);
   await box.fill('first');
-  await storedUntil(page, { ...none, words: { [chat]: 'first' } }, 'kept while the read runs');
+  await storedUntil(page, { ...none, words: { [chat + '+']: 'first' } }, 'kept while the read runs');
   await box.press('Enter');
   await page.getByText(/^echo:first/).first().waitFor({ timeout: 30000 });
   await storedUntil(page, none, 'the sent box is gone from storage');
@@ -682,14 +686,17 @@ test('a phone\'s /next does not bring 0.1.8\'s words back once they are sent, af
 
 // A phone with no saved chat list, loaded with the chat list held (list) and the read of the kept boxes held (window.answer).
 // LAST is the chat the list opens, OTHER another. keep: what storage holds from before, by chat ('': the box of no chat).
-const beforeTheList = async (t, name) => {
-  const { page, server, errors, chat: OTHER } = await phoneWithChat(t, name, { serviceWorkers: 'block' });
-  const LAST = (await server.desk('/chat', 'POST', { provider: 'claude' })).body.conversation;
-  assert.equal((await server.desk('/chat/' + LAST + '/prompt', 'POST', { text: 'hello from the last chat' })).status, 202);
+// none: this P9 has no chats yet.
+const beforeTheList = async (t, name, none) => {
+  const bare = none && await remoteDaemon(t, { setup });
+  const { page, server = bare, errors, chat: OTHER } = none ? await phonePage(t, bare, name, { serviceWorkers: 'block' }) : await phoneWithChat(t, name, { serviceWorkers: 'block' });
+  const LAST = none ? null : (await server.desk('/chat', 'POST', { provider: 'claude' })).body.conversation;
+  if (LAST) assert.equal((await server.desk('/chat/' + LAST + '/prompt', 'POST', { text: 'hello from the last chat' })).status, 202);
   await page.addInitScript(HOLD); await page.addInitScript(() => localStorage.removeItem('p9-phone-cache-v1'));
   const box = page.locator('[data-slot="chat-dock"] textarea').first(); let gate = Promise.withResolvers();
   await page.route((u) => u.pathname === '/chat', async (r) => { if (r.request().method() === 'GET') await gate.promise; await r.continue().catch(() => {}); });
   const value = async (text, what) => { for (const end = Date.now() + 10000; await box.inputValue() !== text;) { assert.ok(Date.now() < end, `${what}: ${JSON.stringify(await box.inputValue())}`); await page.waitForTimeout(100); } };
+  let cdp;
   const go = async (id) => { await page.evaluate((x) => { location.hash = 'chat=' + x; }, id); await page.waitForTimeout(700); };
   return { page, server, errors, box, value, go, LAST, OTHER, said: async () => (await server.desk('/chat/events?after=0')).body.events.filter((e) => e.type === 'user').map((e) => e.data?.text),
     load: async (keep) => {
@@ -698,6 +705,7 @@ const beforeTheList = async (t, name) => {
       await page.evaluate((all) => new Promise((resolve, reject) => {
         localStorage.setItem('t-hold', '1'); localStorage.removeItem('p9-next-drafts-cleared');
         const open = indexedDB.open('p9-next-drafts', 2); open.onerror = () => reject(open.error);
+        open.onupgradeneeded = () => { for (const n of ['chats', 'files']) if (!open.result.objectStoreNames.contains(n)) open.result.createObjectStore(n); };
         open.onsuccess = () => { const db = open.result, tx = db.transaction(['chats', 'files'], 'readwrite'); tx.objectStore('chats').clear(); tx.objectStore('files').clear();
           for (const [id, text] of Object.entries(all)) tx.objectStore('chats').put({ text, chips: [] }, id);
           tx.oncomplete = () => { db.close(); resolve(); }; };
@@ -707,16 +715,21 @@ const beforeTheList = async (t, name) => {
     open: () => gate.resolve(),
     fresh: async () => { await page.getByRole('button', { name: 'Open threads sidebar' }).click(); await page.getByRole('dialog', { name: 'Chats' }).getByRole('button', { name: /^New chat/ }).click(); },
     list: async () => { gate.resolve(); await page.getByText('echo:hello from the last chat', { exact: true }).waitFor({ timeout: 30000 }); },
-    read: () => page.evaluate(() => window.answer()) };
+    read: () => page.evaluate(() => window.answer()),
+    // A word being put together by the keyboard, not in the box for good yet.
+    ime: async (text) => { cdp ??= await page.context().newCDPSession(page); await box.click(); await cdp.send('Input.imeSetComposition', { text, selectionStart: text.length, selectionEnd: text.length }); },
+    whole: (text) => cdp.send('Input.insertText', { text }),
+    send: page.locator('[data-slot="chat-dock"]').getByRole('button', { name: 'Send', exact: true }), says: page.locator('[data-slot="live-status"]'),
+    again: async () => { await page.evaluate(() => localStorage.removeItem('t-hold')); await page.reload(); await page.getByText('echo:hello from the last chat', { exact: true }).waitFor({ timeout: 30000 }); await page.waitForTimeout(800); } };
 };
 
 test('a phone\'s /next puts words typed before the chat list in the chat it opens at once, not when the kept boxes are read, and never in another chat', { timeout: 120000 }, async (t) => {
-  const { page, errors, box, value, go, load, list, read, said, LAST, OTHER } = await beforeTheList(t, 'next-typed-early');
+  const { page, errors, box, value, go, load, list, read, said, again, LAST, OTHER } = await beforeTheList(t, 'next-typed-early');
   await load({ [LAST]: 'its own draft', '': 'kept of no chat', [OTHER]: 'the other\'s draft' });
   await box.fill('typed early'); await box.evaluate((el) => el.setSelectionRange(5, 5));
   await list(); await value('typed early', 'the words are in the chat that opened');
   assert.equal(await box.evaluate((el) => el.selectionStart), 5, 'the cursor moved');
-  await storedUntil(page, { words: { [LAST]: 'typed early', '': 'kept of no chat', [OTHER]: 'the other\'s draft' }, files: {}, sent: {} }, 'they are kept as that chat\'s');
+  await storedUntil(page, { words: { [LAST]: 'its own draft', [LAST + '+']: 'typed early', '': 'kept of no chat', [OTHER]: 'the other\'s draft' }, files: {}, sent: {} }, 'they are kept as that chat\'s');
   await go(OTHER); assert.equal(await box.inputValue(), '', 'they went along to another chat');
   await read(); await value('the other\'s draft', 'the other chat has its own draft only');
   await go(LAST); await value('its own draft\nkept of no chat\ntyped early', 'every box is there, the oldest first');
@@ -733,6 +746,7 @@ test('a phone\'s /next puts words typed before the chat list in the chat it open
   // A read that never ends leaves them where they are.
   await load({ [LAST]: 'never read' });
   await box.fill('typed early'); await list(); await page.waitForTimeout(1500); await value('typed early', 'with no answer to the read');
+  await again(); await value('never read\ntyped early', 'the page killed before the read ended keeps both'); await again(); await value('never read\ntyped early', 'once');
   assert.deepEqual((await said()).filter((x) => !x.startsWith('hello')), [], 'something was sent');
   assert.deepEqual(errors, []);
 });
@@ -774,6 +788,9 @@ for (const [what, ext, mimeType, bytes] of [['files', 'txt', 'text/plain', Buffe
     await page.getByText('early.' + ext).or(page.getByAltText('early.' + ext)).or(page.getByRole('button', { name: new RegExp('early\\.' + ext) })).first().waitFor();
     await read(); await value('its own draft\ntyped early', 'the words');
     await storedUntil(page, { words: { [LAST]: 'its own draft\ntyped early' }, files: { [LAST]: ['kept.' + ext, 'early.' + ext] }, sent: {} }, 'both are kept');
+    await page.evaluate(() => { const put = IDBObjectStore.prototype.put; window.copies = 0; IDBObjectStore.prototype.put = function (...a) { if (this.name === 'files') window.copies++; return put.apply(this, a); }; });
+    await box.press('End'); await page.keyboard.type(' and more'); await storedUntil(page, { words: { [LAST]: 'its own draft\ntyped early and more' }, files: { [LAST]: ['kept.' + ext, 'early.' + ext] }, sent: {} }, 'the words are written');
+    assert.equal(await page.evaluate(() => window.copies), 0, 'the files were written again');
     const got = await files(); assert.deepEqual(got[0], kept, 'the kept one is as it was'); assert.ok(got[1].data.length > 10 && got[1].mimeType === mimeType, 'the new one is whole');
     assert.deepEqual(errors, []);
   });
@@ -788,6 +805,128 @@ test('a phone\'s /next puts a kept draft before the words being typed only once 
   await cdp.send('Input.imeSetComposition', { text: 'hello', selectionStart: 5, selectionEnd: 5 }); await cdp.send('Input.insertText', { text: 'hello' });
   await value('its own draft\nhello', 'both, once the word is whole');
   await page.keyboard.type(' you'); await value('its own draft\nhello you', 'the next letters come after it');
+  assert.deepEqual(errors, []);
+});
+
+// A send in the middle of a word empties the box and no event ends the word. The older draft waiting for it is in storage
+// all along, once, with the words typed; a sent word does not come back with it.
+for (const [name, after] of [['answered', ''], ['refused', 'refused']])
+  test('a phone\'s /next: Send in the middle of a word brings the older drafts in, and only a refused word stays, also after a reload: ' + name, { timeout: 120000 }, async (t) => {
+    const { page, errors, box, value, go, load, list, read, ime, send, again, said, LAST, OTHER } = await beforeTheList(t, 'next-mid-word-' + (after || 'sent'));
+    await load({ [LAST]: 'its own draft', [OTHER]: 'the other\'s draft' }); await list(); await ime('hel'); await read();
+    await storedUntil(page, { words: { [LAST]: 'its own draft', [LAST + '+']: 'hel', [OTHER]: 'the other\'s draft' }, files: {}, sent: {} }, 'both are kept while the older one waits');
+    assert.equal(await box.inputValue(), 'hel', 'the word was cut off');
+    if (after === 'refused') await page.route((u) => u.pathname === `/chat/${LAST}/prompt`, (r) => r.fulfill({ status: 409, json: { error: 'refused' } }));
+    await send.click();
+    const left = after === 'refused' ? 'hel\nits own draft' : 'its own draft';
+    await value(left, 'the older draft'); await go(OTHER); await value('the other\'s draft', 'the other chat\'s draft'); await go(LAST);
+    for (let i = 0; i < 2; i++) { await again(); assert.equal(await box.inputValue(), left, 'after a reload'); }
+    await storedUntil(page, { words: { [LAST]: left, [OTHER]: 'the other\'s draft' }, files: {}, sent: {} }, 'each is kept once');
+    const n = (await said()).filter((x) => x === 'hel').length;
+    assert.equal(n, after ? 0 : 1, 'sent ' + n + ' times');
+    assert.deepEqual(errors, []);
+  });
+
+// The page dies so long after the send. What was sent is not offered again, and the older draft is there, once.
+for (const refused of [false, true])
+  test('a phone\'s /next: a page killed just after Send in the middle of a word keeps the older draft and not the word sent: ' + (refused ? 'refused' : 'answered'), { timeout: 180000 }, async (t) => {
+    const { page, errors, box, load, list, read, ime, send, said, LAST } = await beforeTheList(t, 'next-killed-' + (refused ? 'refused' : 'sent')), got = [];
+    if (refused) await page.route((u) => u.pathname === `/chat/${LAST}/prompt`, (r) => r.fulfill({ status: 409, json: { error: 'refused' } }));
+    for (const ms of [0, 10, 30, 100, 300]) {
+      await load({ [LAST]: 'its own draft' }); await list(); await ime('hel'); await read();
+      await storedUntil(page, { words: { [LAST]: 'its own draft', [LAST + '+']: 'hel' }, files: {}, sent: {} }, 'kept apart');
+      await page.evaluate(() => localStorage.removeItem('t-hold'));
+      await Promise.all([page.waitForEvent('load'), send.evaluate((b, wait) => { b.click(); if (wait) setTimeout(() => location.reload(), wait); else location.reload(); }, ms)]);
+      await page.getByText('echo:hello from the last chat', { exact: true }).waitFor({ timeout: 30000 }); await page.waitForTimeout(1000); got.push([ms, await box.inputValue()]);
+    }
+    // A refusal the page lived to see puts the word back, before the older draft.
+    assert.deepEqual(got.filter(([, v]) => v !== 'its own draft' && !(refused && ['hel\nits own draft', 'its own draft\nhel'].includes(v))), []);
+    assert.equal((await said()).filter((x) => x === 'hel').length, refused ? 0 : 5); assert.deepEqual(errors, []);
+  });
+
+// The browser's storage takes the join whole or not at all: here it refuses, as when the page is killed in it.
+test('a phone\'s /next: a page killed while two boxes are joined in storage has both apart, and joins them once on the next start; a deleted chat\'s go, both', { timeout: 120000 }, async (t) => {
+  const { page, errors, value, load, list, read, box, again, LAST } = await beforeTheList(t, 'next-join-killed'), GONE = '00000000-0000-4000-8000-000000000000';
+  await load({ [LAST]: 'its own draft', [GONE]: 'of a deleted chat', [GONE + '\nold']: 'typed there' });
+  await page.evaluate(() => {
+    const real = IDBDatabase.prototype.transaction;
+    IDBDatabase.prototype.transaction = function (...a) { const tx = real.apply(this, a); if (a[1] === 'readwrite' && Array.isArray(a[0])) { window.refused = true; tx.objectStore('chats').get('x').onsuccess = () => tx.abort(); } return tx; };
+  });
+  await box.fill('typed early'); await list(); await read(); await value('its own draft\ntyped early', 'both on screen');
+  await page.waitForFunction(() => window.refused); await page.waitForTimeout(500);
+  const { words } = await storedBoxes(page); assert.deepEqual([words[LAST], words[LAST + '+']], ['its own draft', 'typed early'], 'both apart in storage');
+  await again(); await value('its own draft\ntyped early', 'joined once');
+  await storedUntil(page, { words: { [LAST]: 'its own draft\ntyped early' }, files: {}, sent: {} }, 'one record, and none of the deleted chat');
+  assert.deepEqual(errors, []);
+});
+
+test('a phone\'s /next: a kept draft that waits for a word comes in after a reload or with the page hidden, once, and never in another window', { timeout: 120000 }, async (t) => {
+  const { page, errors, box, value, load, list, read, ime, again, LAST } = await beforeTheList(t, 'next-word-left');
+  await load({ [LAST]: 'its own draft' }); await list(); await ime('hel'); await read(); await page.waitForTimeout(800);
+  await again(); await value('its own draft\nhel', 'both after a reload'); await box.press('End'); await page.keyboard.type('lo'); await page.waitForTimeout(800);
+  await again(); await value('its own draft\nhello', 'once, after another');
+  await load({ [LAST]: 'its own draft' }); await list(); await ime('hel'); await read(); await page.waitForTimeout(300);
+  await page.evaluate(() => { Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'hidden' }); document.dispatchEvent(new Event('visibilitychange')); });
+  await value('its own draft\nhel', 'the page hidden ends the word');
+  // Another window, open on the same chat before this one holds its draft back: each keeps to its own words.
+  const two = await page.context().newPage(), other = two.locator('[data-slot="chat-dock"] textarea').first();
+  await load({ [LAST]: 'its own draft' }); await page.evaluate(() => localStorage.removeItem('t-hold'));
+  await two.goto(new URL('/next/', page.url()).href); await two.getByText('echo:hello from the last chat', { exact: true }).waitFor({ timeout: 30000 });
+  await two.waitForTimeout(800); assert.equal(await other.inputValue(), 'its own draft'); await page.bringToFront();
+  await list(); await ime('hel'); await read(); await page.waitForTimeout(800); assert.equal(await other.inputValue(), 'its own draft', 'the other window took this one\'s words');
+  await two.bringToFront(); await other.press('End'); await two.keyboard.type(' too'); await two.waitForTimeout(800); await page.bringToFront();
+  await ime('hello'); await page.keyboard.press('Tab'); await value('its own draft\nhello', 'nothing of the other window');
+  assert.equal(await other.inputValue(), 'its own draft too', 'nothing of this window');
+  assert.deepEqual(errors, []);
+});
+
+test('a phone\'s /next: the chat list coming in the middle of a word does not double its letters', { timeout: 120000 }, async (t) => {
+  const { page, errors, box, value, load, list, read, ime, whole, LAST } = await beforeTheList(t, 'next-word-list');
+  await load({ [LAST]: 'its own draft' }); await read(); await page.waitForTimeout(500); await ime('hel');
+  await list(); await page.waitForTimeout(500); assert.equal(await box.inputValue(), 'hel', 'the word was cut off');
+  await ime('hello'); await whole('hello'); await page.keyboard.type(' you');
+  await value('its own draft\nhello you', 'both, each letter once'); assert.deepEqual(errors, []);
+});
+
+test('a phone\'s /next with no chats: Send goes without the older draft read meanwhile, which stays in the box; a changed text says why it did not go', { timeout: 120000 }, async (t) => {
+  const { page, errors, box, value, load, open, read, said, says } = await beforeTheList(t, 'next-first-send', true);
+  let gate; await page.route((u) => u.pathname === '/chat', async (r) => { if (r.request().method() !== 'POST') return r.fallback(); await gate.promise; await r.continue().catch(() => {}); });
+  gate = Promise.withResolvers(); await load({ '': 'older words' }); open(); await page.waitForTimeout(1500);
+  await box.fill('go on'); await box.press('Enter'); await page.waitForTimeout(500); await read(); await page.waitForTimeout(500);
+  assert.equal(await box.inputValue(), 'go on', 'the older draft waits for the send'); gate.resolve();
+  await page.getByText('echo:go on', { exact: true }).waitFor({ timeout: 30000 }); await value('older words', 'the older draft stays');
+  assert.deepEqual(await said(), ['go on']); assert.deepEqual(errors, []);
+});
+
+test('a phone\'s /next with no chats: words changed while the first chat is made are not sent, and it says so', { timeout: 120000 }, async (t) => {
+  const { page, errors, box, value, load, open, read, said, says } = await beforeTheList(t, 'next-first-changed', true);
+  const gate = Promise.withResolvers(); await page.route((u) => u.pathname === '/chat', async (r) => { if (r.request().method() !== 'POST') return r.fallback(); await gate.promise; await r.continue().catch(() => {}); });
+  await load({}); open(); await read(); await page.waitForTimeout(1500);
+  await box.fill('go on'); await box.press('Enter'); await page.waitForTimeout(500); await box.fill('no, wait'); gate.resolve();
+  await says.getByText(/^Not sent: the words were changed/).waitFor({ timeout: 30000 }); await value('no, wait', 'the words stay');
+  assert.deepEqual(await said(), []); assert.deepEqual(errors, []);
+});
+
+test('a phone\'s /next with no chats at first: a draft kept under no chat shows in the chat another window makes', { timeout: 120000 }, async (t) => {
+  const { page, server, errors, value, load, open, read } = await beforeTheList(t, 'next-later-chat', true);
+  await load({ '': 'kept of no chat' }); open(); await page.waitForTimeout(1500);
+  await server.desk('/chat', 'POST', { provider: 'claude' }); await page.locator('[data-thread-chat]').first().waitFor({ timeout: 30000 }); await page.waitForTimeout(500);
+  await read(); await value('kept of no chat', 'it is in that chat'); assert.deepEqual(errors, []);
+});
+
+test('a phone\'s /next: a box joined to five files is refused in words, and goes with four; a backward selection stays backward', { timeout: 120000 }, async (t) => {
+  const { page, errors, box, value, load, list, read, send, says, said, LAST } = await beforeTheList(t, 'next-five-files');
+  await load({ [LAST]: 'its own draft' });
+  await page.evaluate((id) => new Promise((done) => { const o = indexedDB.open('p9-next-drafts', 2); o.onsuccess = () => { const db = o.result, tx = db.transaction('files', 'readwrite'); tx.objectStore('files').put([1, 2, 3, 4].map((n) => ({ name: `k${n}.txt`, data: btoa('file ' + n), mimeType: 'text/plain', file: true })), id); tx.oncomplete = () => { db.close(); done(); }; }; }), LAST);
+  await page.reload(); await box.waitFor(); await page.waitForFunction(() => window.reading); await list(); await box.fill('one two three');
+  const [chooser] = await Promise.all([page.waitForEvent('filechooser'), page.getByRole('button', { name: 'Attach file' }).first().click()]);
+  await chooser.setFiles({ name: 'five.txt', mimeType: 'text/plain', buffer: Buffer.from('five') }); await page.getByText('five.txt').first().waitFor();
+  await box.evaluate((el) => { el.focus(); el.setSelectionRange(4, 7, 'backward'); }); await read(); await value('its own draft\none two three', 'joined');
+  assert.deepEqual(await box.evaluate((el) => [el.value.slice(el.selectionStart, el.selectionEnd), el.selectionDirection]), ['two', 'backward']);
+  await send.click(); await says.getByText('Not sent: one message holds up to 4 pictures, 4 files and 12 MB. Take some out and press Send again.').waitFor();
+  assert.equal(await box.inputValue(), 'its own draft\none two three', 'the words stay'); await storedUntil(page, { words: { [LAST]: 'its own draft\none two three' }, files: { [LAST]: ['k1.txt', 'k2.txt', 'k3.txt', 'k4.txt', 'five.txt'] }, sent: {} }, 'the files stay');
+  await page.getByRole('button', { name: /^Remove .*five\.txt/ }).first().click(); await send.click();
+  await page.getByText(/^echo:its own draft/).first().waitFor({ timeout: 30000 }); assert.equal((await said()).filter((x) => x.startsWith('its own draft')).length, 1);
   assert.deepEqual(errors, []);
 });
 

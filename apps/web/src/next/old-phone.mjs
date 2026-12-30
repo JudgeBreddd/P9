@@ -1,6 +1,6 @@
 // What the 0.1.8 phone page left in this browser, read after the update. Loaded only when it left something, so
 // /next's startup carries none of it.
-import { STORE, emptied, found, last, sigOf, store } from './kept-drafts.mjs';
+import { STORE, found, sigOf, store } from './kept-drafts.mjs';
 
 // The 0.1.8 phone page kept one chat's unsent words as p9-draft ({id, text}). It comes in once, as this chat's box. A
 // box /next already holds for that chat is newer (typed after the update) and wins. The old key goes after the box is
@@ -11,9 +11,7 @@ export async function oldDraft(out, all) {
   let o = null;
   try { o = JSON.parse(localStorage.getItem('p9-draft')); } catch { /* unreadable: removed below */ }
   if (typeof o?.id === 'string' && typeof o.text === 'string' && o.text.trim() && !(o.id in out) && !(o.id in all)) {
-    emptied.delete(o.id); // storage holds words for it again, so a send of them is deleted from there
-    // With words typed there since the page opened, storage has those: these are put before them on screen, and written so.
-    if (!last.has(o.id)) await store(STORE, 'readwrite', (s) => s.put({ text: o.text, chips: [] }, o.id));
+    await store(STORE, 'readwrite', (s) => s.put({ text: o.text, chips: [] }, o.id));
     out[o.id] = { text: o.text };
     found.set(o.id, { words: sigOf(out[o.id]).words, files: null });
   }
