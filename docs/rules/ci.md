@@ -47,12 +47,16 @@ The one place for these rules. Workflow and script comments say only what their 
 - **Dependency bot PRs.** Patch and minor updates (not the agent engines, not Node) open in the bot's night window and
   merge themselves once `tests` and `review` are green. Majors, the agent engines and Node need a review like any PR.
   The details are `.github/renovate.json`.
-- **The weekly lockfile PR.** The packages below the direct ones come as one PR early on Monday, with nothing in it under 3 days
-  old. It needs a review like any PR. If it conflicts with main, tick the rebase box in it.
+- **The weekly lockfile PR.** The packages below the direct ones, and `cmdk`, the only direct one with a version range, come as
+  one PR early on Monday, with nothing in it under 3 days old. It needs a review like any PR: look at the packages that are new
+  and the ones that jump a major version; pnpm checks the age, and an install fails on a new install script. If it conflicts
+  with main, tick the rebase box in it. No PR on a Monday: a direct package was under 3 days old, or the bot did not run in
+  time. Tick its box on the Dependency Dashboard once the version is old enough.
 - **An urgent fix that is too young.** pnpm refuses to install a lockfile that holds a version under 1 day old, in CI and on a
-  user's machine, and Renovate's npm PRs fail while it holds one under 3 days old. To let one version through, name it in
-  `pnpm-workspace.yaml` in the same PR, and take the line out once the version is 3 days old:
-  `minimumReleaseAgeExclude: ['name@1.2.3']`.
+  user's machine. Renovate's npm PRs, except security fixes, fail while it holds one under 3 days old, and stay red until you
+  tick their rebase box. To let one version through, name it in `pnpm-workspace.yaml` in the same PR, and take the line out once
+  the version is 3 days old: `minimumReleaseAgeExclude: ['name@1.2.3']`. Never set `minimumReleaseAge` there: pnpm checks the
+  whole lockfile against it on every install, so an update on a user's machine would fail while it holds a younger version.
 - **Nightly.** Twice a day, at 04:00 and 15:00 US Central. A maintainers' timer dispatches it on time (the workflow has no
   `schedule`: GitHub's ran late and cut extra builds), and it can be run by hand from main. It builds one commit: main's newest whose Tests push run
   is green (a Markdown-only merge gets no run; the code under it answers for it), after waiting up to an hour for newer ones. When
