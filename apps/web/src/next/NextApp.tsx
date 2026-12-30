@@ -2467,8 +2467,8 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
     const id = split.id && split.id !== activeId && chats.some((c) => c.id === split.id && !c.archived) ? split.id : newestBut(activeId)
     if (id) openIn("right", id)
   }
-  // The right pane's store; a chat it opens (a worker's link, a drop on it) replaces its chat, through openIn.
-  const splitStore = React.useMemo(() => (!pane && split.on && split.id ? (store as Store & { view: (id: string, pick: (c: string) => void) => Store }).view(split.id, (c: string) => openInRef.current("right", c)) : null), [store, pane, split.on, split.id])
+  // The right pane's store, asked for again once its chat is back in the list (its machine was away); a chat it opens (a worker's link, a drop on it) replaces its chat, through openIn.
+  const splitStore = React.useMemo(() => (splitShown && split.id ? (store as Store & { view: (id: string, pick: (c: string) => void) => Store }).view(split.id, (c: string) => openInRef.current("right", c)) : null), [store, splitShown, split.id])
   // A chat dragged from the sidebar (sidebar-nav's CHAT_DRAG) and dropped on a pane opens there.
   const chatDrop = {
     onDragOver: (e: React.DragEvent) => { if (!isPhone && e.dataTransfer?.types?.includes(CHAT_DRAG)) { e.preventDefault(); e.dataTransfer.dropEffect = "move" } },

@@ -196,3 +196,17 @@ test('live store: the open chat deleted here opens the next one, as before', asy
   assert.equal(await store.chatAction(A, 'delete'), null); await waitFor(() => store.getState().activeChatId === B, 'the next chat');
   assert.ok(!store.getState().closed);
 });
+
+test("/next: the chat in split view's right pane goes with its machine, and once back a message sent there arrives", { timeout: 120000 }, async (t) => {
+  const { page, row, go, sent, w, errors } = await desk(t, { open: 'HERE' }), boxes = page.getByRole('textbox', { name: 'Message composer' });
+  page.setDefaultTimeout(5000);
+  await row.click({ button: 'right' }); await page.locator('[data-slot="chat-split"]').click(); await go(4);
+  assert.equal(await boxes.count(), 2, 'no right pane'); await page.getByText('It ran on FAR.').waitFor();
+  w.down = true; await go(45);
+  assert.equal(await boxes.count(), 1, 'the pane stayed with no machine behind it');
+  w.down = false; await go(40);
+  await page.getByText('It ran on FAR.').waitFor(); assert.equal(await boxes.count(), 2, 'the pane did not come back');
+  await boxes.last().fill('Go on there'); await boxes.last().press('Enter'); await go(3);
+  assert.deepEqual(sent, [['FAR', 'FAR', 'Go on there']]); assert.equal(await boxes.last().inputValue(), '');
+  assert.deepEqual(errors, []);
+});
