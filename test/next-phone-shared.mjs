@@ -56,10 +56,6 @@ export async function phoneWithChat(t, name, contextOptions) {
   return { server, page, errors, session, chat: created.body.conversation };
 }
 
-// From now on the server has another build of the page: only what a page left open looks at to tell is stood in for.
-export const otherBuild = (page) => page.route((url) => url.pathname === '/next/', (r) => (r.request().isNavigationRequest() ? r.continue()
-  : r.fulfill({ contentType: 'text/html', body: '<script type="module" src="/_astro/another-build.js"></script>' })));
-
 // Closes every notice, by its slot: Close is hidden from a role lookup until the stack is opened.
 export const closeNotices = async (page) => { const up = page.locator('[data-slot="toast-content"]'); for (const end = Date.now() + 15000; await up.count();) { if (Date.now() > end) assert.fail('still up: ' + (await up.allInnerTexts()).join(' | ')); await page.locator('[data-slot="toast-close"]').evaluateAll((l) => l[0]?.click()); await page.waitForTimeout(600); } };
 

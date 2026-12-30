@@ -1,21 +1,20 @@
 import * as React from "react"
 import { Button } from "@/components/ui/button"
-import { loadNew, newBuild } from "./new-build"
+import { load, newBuild } from "./new-build"
 
 // React.lazy keeps a failed import for good, and /next has no error boundary, so a part whose code did not load (a
 // dropped connection, a phone holding an older build) used to take the whole window down. With this lazy a failed load
 // shows a line with Try again in that part's place; Try again loads the code again, and once it loads every later use
-// of the part gets it. A page older than the server's build loads the new one instead (new-build.ts), or says that it can.
+// of the part gets it. A page older than the server's build says so instead, with Reload (new-build.ts).
 // name: which of the file's exports is the part; left out, its default one.
-export function lazy<M, K extends keyof M = "default" & keyof M>(load: () => Promise<M>, name = "default" as K) {
+export function lazy<M, K extends keyof M = "default" & keyof M>(code: () => Promise<M>, name = "default" as K) {
   type T = M[K] extends React.ComponentType<any> ? M[K] : never
-  let got: T | null = null, seen = false
-  const seenBefore = () => seen || !(seen = true)
-  const get = () => load().then((m) => (got = m[name] as T))
+  let got: T | null = null
+  const get = () => code().then((m) => (got = m[name] as T))
   return React.lazy<T>(() => get().then((part) => ({ default: part }), async (e) => {
     console.error("a part of P9 did not load", e)
     const lost = await newBuild()
-    return { default: ((props: React.ComponentProps<T>) => <Retry first={lost} seenBefore={seenBefore} again={get} got={() => got} props={props} />) as unknown as T }
+    return { default: ((props: React.ComponentProps<T>) => <Retry first={lost} again={get} got={() => got} props={props} />) as unknown as T }
   }))
 }
 
@@ -29,22 +28,45 @@ export function Later({ asked, unask, children }: { asked: boolean; unask: () =>
   return late && <Unask.Provider value={unask}><div className={asked ? "fixed right-4 bottom-28 z-50" : "hidden"}><React.Suspense fallback={null}>{children}</React.Suspense></div></Unask.Provider>
 }
 
+// A press that opens a pull request: a #N reference in the chat, or the "p9-github" event (View PR, the phone's button: 0 is
+// the list). One listener for the PR view and for what stands in while its code loads, which keeps the press for it.
+export function useGithubPress(pane: boolean | "page" | undefined, open: (n: number) => void) {
+  const now = React.useRef(open)
+  now.current = open
+  React.useLayoutEffect(() => { // layout: the view takes over from its stand-in in one step, with no press lost between
+    const click = (event: MouseEvent) => {
+      const button = (event.target as Element | null)?.closest?.<HTMLElement>("[data-github-reference]")
+      const at = button?.closest<HTMLElement>('[data-slot="split-pane"], [data-github-pane]')
+      if (button && String(at?.dataset.githubPane ?? !!at) === String(pane ?? false)) now.current(Number(button.dataset.githubReference))
+    }
+    const asked = (event: Event) => now.current((event as CustomEvent<number>).detail)
+    const ev = pane ? "p9-github-pane" : "p9-github"
+    document.addEventListener("click", click)
+    if (pane !== "page") window.addEventListener(ev, asked)
+    return () => { document.removeEventListener("click", click); if (pane !== "page") window.removeEventListener(ev, asked) }
+  }, []) // eslint-disable-line react-hooks/exhaustive-deps
+}
+export function GithubSoon({ pane, open }: { pane: boolean; open: (n: number) => void }) {
+  useGithubPress(pane, open)
+  return null
+}
+
 const SAID = "flex flex-wrap items-center gap-2 p-2 text-left text-sm text-muted-foreground"
-/** A new build is there and only the user loads it. lost: what that loses, in words; then: what the user does, and why. */
-export function Updated({ lost, then, children }: { lost: string[]; then: string; children?: React.ReactNode }) {
-  return <div role="alert" data-slot="p9-updated" className={SAID}>
+/** A new build is there, and the press loads it. lost: what that loses, in words; then: what the user does, and why. The press
+ * looks again: what the line did not name yet is named first. quiet: it stands in an area that is read out already. */
+export function Updated({ lost: first, then, quiet, children }: { lost: string[]; then: string; quiet?: boolean; children?: React.ReactNode }) {
+  const [lost, setLost] = React.useState(first)
+  return <div role={quiet ? undefined : "alert"} data-slot="p9-updated" className={SAID}>
     <span>P9 was updated. {then}.{lost.length > 0 && ` A reload loses ${lost.join(", and ")}.`}</span>
-    <Button type="button" variant="outline" size="xs" onClick={() => void loadNew()}>Reload</Button>
+    <Button type="button" variant="outline" size="xs" onClick={() => void load(lost).then(setLost)}>Reload</Button>
     {children}
   </div>
 }
 
-function Retry({ first, seenBefore, again, got, props }: { first: string[] | null; seenBefore: () => boolean; again: () => Promise<React.ComponentType<any>>; got: () => React.ComponentType<any> | null; props: object }) {
+function Retry({ first, again, got, props }: { first: string[] | null; again: () => Promise<React.ComponentType<any>>; got: () => React.ComponentType<any> | null; props: object }) {
   const [Part, setPart] = React.useState(() => got())
   const [busy, setBusy] = React.useState(false)
   const [lost, setLost] = React.useState(first) // a new build is there: what loading it would lose
-  // Shown again later, what stood in the way may be saved or sent: then the new build loads after all.
-  React.useEffect(() => { if (first && seenBefore()) void newBuild().then(setLost) }, []) // eslint-disable-line react-hooks/exhaustive-deps
   const unask = React.useContext(Unask)
   if (Part) return <Part {...props} />
   const close = unask && <Button type="button" variant="outline" size="xs" onClick={unask}>Close</Button>

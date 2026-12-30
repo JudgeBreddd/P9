@@ -12,6 +12,7 @@ import { GithubReview, TAP, TAPS, type ReviewAnswer } from "./github-review"
 import { githubMarkdown } from "./github-markdown.mjs"
 import { codeColoursVersion, onCodeColours } from "../code-colours.mjs"
 import { holdPlace } from "./hold-place.mjs"
+import { useGithubPress } from "./lazy"
 import { shownChat } from "./phone-chat.mjs"
 import { CHECKS, span } from "./github-rows.mjs"
 import { refStateWord, refTone } from "./github-ref-state.mjs"
@@ -796,18 +797,9 @@ export default function GithubReferences({ first, carryOn, took, take, ...place 
     setNumber(taken ? null : n); setFromList(listed)
   }
   React.useEffect(() => {
-    if (first) { if (take) show(first); took?.() } // a sidebar row's PR number, opened as this chat's view mounts
-    const click = (event: MouseEvent) => {
-      const button = (event.target as Element | null)?.closest?.<HTMLElement>("[data-github-reference]")
-      const at = button?.closest<HTMLElement>('[data-slot="split-pane"], [data-github-pane]')
-      if (button && String(at?.dataset.githubPane ?? !!at) === String(pane ?? false)) show(Number(button.dataset.githubReference))
-    }
-    const asked = (event: Event) => show((event as CustomEvent<number>).detail)
-    const ev = pane ? "p9-github-pane" : "p9-github"
-    document.addEventListener("click", click)
-    if (pane !== "page") window.addEventListener(ev, asked)
-    return () => { document.removeEventListener("click", click); if (pane !== "page") window.removeEventListener(ev, asked) }
+    if (first !== undefined) { if (take) show(first); took?.() } // a sidebar row's PR number, or one pressed while this loaded
   }, [])
+  useGithubPress(pane, show)
   if (number === 0) return <PullList read={() => call("githubPulls", { id: chat, refs: true })} pick={(n) => show(n, true)} close={() => show(null)} />
   return number ? <GithubOne key={number} {...place} number={number} carryOn={carryOn && number === first} close={() => show(null)} back={fromList ? () => show(0) : undefined} /> : null
 }

@@ -1,6 +1,6 @@
 import * as React from "react"
 import { flushSync } from "react-dom"
-import { Later, lazy, Updated } from "./lazy"
+import { GithubSoon, Later, lazy, Updated } from "./lazy"
 import { newBuild, useBack } from "./new-build"
 import {
   ArchiveIcon,
@@ -117,7 +117,7 @@ import { SpaceArt } from "./space-art"
 const AskBlock = lazy(() => import("./ask-block"), "AskBlock")
 const PhoneUpdates = lazy(() => import("./server-update"), "UpdatesButton")
 const InlineVisual = lazy(() => import("./visual"))
-import { beforeLogin, cantKeep, openTab, phoneChat, phoneRequest, phoneUsage, shownChat } from "./phone-chat.mjs"
+import { beforeLogin, cantKeep, openTab, phoneChat, phoneRequest, phoneUsage, shownChat, writesOut } from "./phone-chat.mjs"
 import { askDrafts, questionLeft } from "./cant-keep"
 import { holdPlace, showTop } from "./hold-place.mjs"
 import { atEnd, blank, columnHeight, follow, gap, movedUp as movedUpFrom, readAt, restTop, trim } from "./stick.mjs"
@@ -458,7 +458,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
   }, []) // eslint-disable-line react-hooks/exhaustive-deps
 
   const [snap, setSnap] = React.useState(() => store.getState())
-  // What comes back when the page loads a new build by itself (new-build.ts); a split view's right pane keeps nothing.
+  // What comes back when Reload loads a new build (new-build.ts); a split view's right pane keeps nothing.
   const at = (name: string) => (pane ? null : name)
   const [focusWas, setFocusWas] = useBack(at("focus"), snap.focus)
   React.useEffect(() => { if (focusWas !== store.getState().focus) store.setFocus(focusWas as FocusMode) }, []) // eslint-disable-line react-hooks/exhaustive-deps
@@ -1157,14 +1157,14 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
     return () => { on = false; for (const w of words) document.removeEventListener(w, compose, true); beforeLogin.delete(signIn); document.removeEventListener("visibilitychange", now); window.removeEventListener("pagehide", left) }
   }, [keepDrafts]) // eslint-disable-line react-hooks/exhaustive-deps
   // A queued message's changed edit, in any chat, and an answer typed in an Ask still open. One settled elsewhere is no longer the user's to send, so it holds up nothing.
-  // So too a file still being read into this pane's box, what was picked for the next message, and an answer to an agent's question.
+  // So too a file still being read into this pane's box, and an answer to an agent's question.
   React.useEffect(() => {
-    const s = store as unknown as { allOpenAsks?: () => { id: string; state: string }[]; editsLeft?: () => boolean; picksLeft?: () => boolean; questionOpen?: (id: string) => boolean }
+    const s = store as unknown as { allOpenAsks?: () => { id: string; state: string }[]; editsLeft?: () => boolean; questionOpen?: (id: string) => boolean }
     const left = () => [addingRef.current.size ? ADDING : null, ...(pane ? [] : [s.allOpenAsks?.().some((a) => a.state === "open" && (askDrafts.get(a.id)?.text?.trim() || askDrafts.get(a.id)?.picked?.length)) ? "your answer to an Ask" : null,
       s.editsLeft?.() ? "your edit of a queued message" : null,
-      s.picksLeft?.() ? "the mode, model, effort or speed you picked for your next message" : null,
       questionLeft((id) => !!s.questionOpen?.(id)) ? "your answer to an agent's question" : null])]
     cantKeep.add(left)
+    if (!pane) Object.assign(writesOut, { going: () => (store as any).going?.(), picksNow: () => (store as any).picksNow?.() })
     return () => { cantKeep.delete(left) }
   }, [pane, store])
   // Words typed with no chat open go to the chat the first list opens, in the draw that shows it. Once: with none opened (no
@@ -1233,7 +1233,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
   // A target not on screen within 5 s is dropped, checked first, so a chat left before then and opened again later does
   // not jump. A front chat's open Asks list its workers' first: the target is one of its own, or, with only workers' open,
   // the Asks list itself.
-  const [rowGo, setRowGo] = React.useState<{ id: string; pr?: number; at: number } | null>(null)
+  const [rowGo, setRowGo] = useBack<{ id: string; pr?: number; at: number } | null>(at("rowGo"), null)
   const githubOf = (t: ChatThread) => (snap.projects as { id: string; github?: { repo: string } }[]).find((p) => p.id === t.projectId)?.github
   // A chat opened from a notice (the bell, an alert), whatever page is shown. Answers false for one the list does not have yet.
   const openNoticed = (id: string) => { store.setFocus("chat"); setPage(null); setProjectPage(null); return store.selectChat(id) as unknown as boolean }
@@ -1244,7 +1244,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
   React.useEffect(() => {
     if (!rowGo) return
     if (Date.now() - rowGo.at > 5000) return void setRowGo(null)
-    if (rowGo.pr || rowGo.id !== activeId) return
+    if (rowGo.pr !== undefined || rowGo.id !== activeId) return
     const ask = openAsks.find((a) => !a.from)?.id
     const m = activeChat?.messages.findLast((x: ChatMessage) => x.ask && !x.ask.chosen && !x.ask.sending)
     const el = ask ? document.querySelector(`[data-ask-block="${CSS.escape(ask)}"]`) : m && document.querySelector(`[data-msg="${CSS.escape(m.id)}"]`)
@@ -1253,6 +1253,12 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
     else return
     setRowGo(null)
   })
+  React.useEffect(() => {
+    if (!rowGo) return
+    const late = setTimeout(() => setRowGo(null), 5000)
+    return () => clearTimeout(late)
+  }, [rowGo])
+  React.useEffect(() => { if (snap.focus !== "chat" || page || projectPage) setRowGo(null) }, [snap.focus, page, projectPage]) // left the chat: nothing opens over the next page
   const rowPr = rowGo?.id === activeId && Date.now() - rowGo.at <= 5000 ? rowGo.pr : undefined
   // An Ask's texts carry the links a message of the asking chat would: its folders, its access. On the phone's saved screen
   // a path waits for the fresh list. #N is the PR of the asking chat's repository. The open chat's view reads that same repository: it opens here.
@@ -1733,8 +1739,8 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
     const say = (words: React.ReactNode) => { if (activeIdRef.current === id) setAttachSay(words) }
     const m = await import("../attach.mjs").catch(() => null)
     if (!m) {
-      const lost = await newBuild() // it names this file, so nothing loads by itself under it
-      return say(lost ? <Updated lost={lost.filter((l) => l !== ADDING)} then="Nothing was attached. Reload, then attach it again" /> : "Could not load attaching; nothing was attached. Try again."), false
+      const lost = await newBuild()
+      return say(lost ? <Updated lost={lost.filter((l) => l !== ADDING)} quiet then="Nothing was attached. Reload, then attach it again" /> : "Could not load attaching; nothing was attached. Try again."), false
     }
     const now = () => draftsRef.current[id]?.files ?? [], why: string[] = [], kept: string[] = []
     say(null) // an older message is not about this pick
@@ -4162,7 +4168,8 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
       requestAnimationFrame(() => { const box = composerBox(); box?.focus(); box?.setSelectionRange(box.value.length, box.value.length) })
     },
   }
-  const githubView = githubRepo && activeId && <React.Suspense fallback={null}>
+  // Pressed while the view's code loads: kept as a sidebar row's PR number is, and opened as the view mounts.
+  const githubView = githubRepo && activeId && <React.Suspense fallback={<GithubSoon pane={!!pane} open={(pr) => setRowGo({ id: activeId, pr, at: Date.now() })} />}>
     <GithubReferences key={activeId + githubRepo} first={rowPr} took={() => setRowGo(null)} take={pane ? undefined : (n) => openSide(refTab(n) as SideTab)} {...githubPlace} />
   </React.Suspense>
 

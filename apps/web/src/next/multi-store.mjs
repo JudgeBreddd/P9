@@ -521,7 +521,8 @@ export function createMultiStore(primaryStore, catalog, { sendCap, preload, usag
     // Every machine's, not the open chat's machine's alone: the page asks them what an update's restart would lose.
     allOpenAsks: () => allStores().flatMap(([, st]) => st.allOpenAsks?.() ?? []),
     editsLeft: () => allStores().some(([, st]) => st.editsLeft?.()),
-    picksLeft: () => allStores().some(([, st]) => st.picksLeft?.()),
+    going: () => allStores().some(([, st]) => st.going?.()),
+    picksNow: () => Object.assign({}, ...allStores().map(([, st]) => st.picksNow?.())),
     questionOpen: (id) => allStores().some(([, st]) => st.questionOpen?.(id)),
     // Skills: a project's are on its machine. The ones for all projects are this page's own P9's (id null) or, with a
     // machine's ID, that linked machine's, whichever machine the open chat is on.
