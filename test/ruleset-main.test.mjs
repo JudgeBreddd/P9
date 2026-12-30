@@ -66,6 +66,13 @@ test("tests passes only when quick passed and each heavy job passed or was skipp
   assert.equal(passes('success', 'skipped', 'skipped', { HEAVY: 'false' }), true, 'a Markdown-only PR');
   assert.equal(passes('success', 'skipped', 'skipped', { DRAFT: 'true' }), true, 'a draft');
   assert.equal(passes('success', 'success', 'success', { EVENT: 'push', DRAFT: '' }), true, 'a merge to main');
+  // On main the shards do not wait for quick, so they can pass while quick fails: that merge is red all the same.
+  assert.equal(passes('failure', 'success', 'skipped', { EVENT: 'push', DRAFT: '' }), false, 'a merge to main with a red quick');
+  assert.equal(passes('success', 'skipped', 'success', { EVENT: 'push', DRAFT: '' }), false, 'a merge to main whose shards never ran');
+  const line = jobs.tests.find((l) => l.trim().startsWith('LINUX:')), read = new Function('github', 'needs', `return (${/\$\{\{ (.*) \}\}/.exec(line)[1]});`);
+  const needs = { linux: { result: 'skipped' }, linux_main: { result: 'failure' } };
+  assert.equal(read({ event_name: 'push' }, needs), 'failure', 'on a push LINUX is linux_main');
+  assert.equal(read({ event_name: 'pull_request' }, { linux: { result: 'success' }, linux_main: { result: 'skipped' } }), 'success', 'else it is linux');
   // #577 r1 #4: a ready code PR whose heavy jobs were skipped (a broken condition) does not pass.
   assert.equal(passes('success', 'skipped', 'skipped'), false, 'heavy jobs due but skipped');
   assert.equal(passes('success', 'skipped', 'success'), false);
