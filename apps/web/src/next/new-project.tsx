@@ -76,6 +76,7 @@ export default function NewProject({ store, projects, chats, foldersOn, made, cl
     setBusy(true)
     try {
       const r = await store.createProject({ name: n, about: about.trim(), work: x.work })
+      if (r?.body?.error === "machine-away") return setErr(`The project was not made. ${r.body.detail}`)
       if (r?.status !== 201) return setErr(ERR[r?.body?.error as keyof typeof ERR] || "P9 could not make the project (" + (r?.body?.error || r?.status || "no answer") + ").")
       const id: string = r.body.project.id
       let left = 0, why = ""

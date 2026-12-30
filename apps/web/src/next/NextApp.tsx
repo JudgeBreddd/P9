@@ -934,11 +934,17 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
   // New chat made has the words already (onReplaced), so it is shown at once.
   const movedRef = React.useRef(new Map<string, string>()), typedRef = React.useRef(false)
   typedRef.current = !snap.activeChatId && (typedRef.current || !!drafts[""]?.text)
-  const activeChat = chats.find((c) => c.id === (snap.activeChatId ?? movedRef.current.get(""))) ?? (typedRef.current ? undefined : chats[0])
+  // The open chat was deleted elsewhere (live-store.mjs lose): none is open until one is picked, and typing goes nowhere.
+  const closed = !!(snap as { closed?: boolean }).closed
+  React.useEffect(() => { if (closed) composerBox()?.blur() }, [closed]) // eslint-disable-line react-hooks/exhaustive-deps
+  const activeChat = chats.find((c) => c.id === (snap.activeChatId ?? movedRef.current.get(""))) ?? (typedRef.current || closed ? undefined : chats[0])
   // A send would wait on this phone (the store's sendMessage test): offline, or behind a message already waiting.
+  // Its machine is away, or it is the phone's saved screen: an answer can be written, not sent.
+  const readOnly = liveSaved || !!activeChat?.away
   const queuedHere = liveAway || !!activeChat?.messages?.some((m) => m.held?.id.startsWith("local:"))
   shownChat.id = activeChat?.id ?? null
   if (!pane) shownChat.typed = typedRef.current
+  if (!pane) { const d = drafts[activeChat?.id ?? ""]; shownChat.words = !!(d?.text || d?.files?.length || d?.quotes?.length) }
   if (!pane) shownChat.call = (store as unknown as { chatCall?: typeof shownChat.call }).chatCall ?? null
   if (!pane) shownChat.file = (store as { chatFile?: typeof shownChat.file }).chatFile ?? null
   // The worker reports slid up in this window; a new report comes folded. ponytail: window memory only, as the old screen's.
@@ -2454,6 +2460,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
       })
       return
     }
+    if (activeChat.away) return setAttachSay(`Not sent. ${activeChat.away} Your message stays here.`)
     // A slash command the agent (or P9: /goal) answers goes alone, its quotes left in the box, as the old screen sends it.
     const cmd = /^\/(\S+)/.exec(trimmed)?.[1], bare = !!cmd && (cmd === "goal" || !!activeChat.commands?.some((c) => c.name === cmd))
     const going = bare ? [] : quotes
@@ -3079,7 +3086,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
                     {ask.from && <p data-slot="ask-from" className="truncate text-xs text-muted-foreground">From {ask.from}</p>}
                     <React.Suspense fallback={null}>
                     <div ref={i ? undefined : asksIn} data-asks-first={i ? undefined : ""} data-machine={ask.machineId}>
-                    <AskBlock ask={ask} prose={askProse(ask)} early={liveSaved} onAnswer={(text) => answerAsk(ask.id, text, "list")}
+                    <AskBlock ask={ask} prose={askProse(ask)} early={liveSaved || !!(ask as { away?: string }).away} onAnswer={(text) => answerAsk(ask.id, text, "list")}
                       onJump={inChat ? () => {
                         if (!floatStack) closeCards()
                         document.querySelector(`[data-ask-block="${CSS.escape(ask.id)}"]`)?.scrollIntoView({ block: "center", behavior: "smooth" })
@@ -3533,7 +3540,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
                   const ask = msg.userAsk
                   return (
                     <div key={msg.id} data-ask-block={ask.id} className="min-w-0">
-                      <React.Suspense fallback={null}><AskBlock ask={ask} prose={askProse(ask)} early={liveSaved} onAnswer={(text) => answerAsk(ask.id, text, "chat")} /></React.Suspense>
+                      <React.Suspense fallback={null}><AskBlock ask={ask} prose={askProse(ask)} early={readOnly} onAnswer={(text) => answerAsk(ask.id, text, "chat")} /></React.Suspense>
                     </div>
                   )
                 }
@@ -3679,7 +3686,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
                                 key={msg.id}
                                 draft={[msg.id, msg.ask.question, ...msg.ask.fields.map((f) => f.key)].join("\n")}
                                 sending={msg.ask.sending}
-                                early={liveSaved}
+                                early={readOnly}
                                 queued={queuedHere && !msg.ask.from}
                                 fields={msg.ask.fields}
                                 unsupported={msg.ask.unsupported}
@@ -3694,7 +3701,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
                               text={msg.text}
                               eyebrow={msg.ask.sending ? "Sending your answer…" : msg.ask.from ? "Worker needs approval" : "Needs your decision"}
                               onAnswer={
-                                msg.ask.sending || liveSaved
+                                msg.ask.sending || readOnly
                                   ? undefined
                                   : (choice: string) => activeChat && store.answerApproval(activeChat.id, msg.id, choice)
                               }
@@ -3827,9 +3834,9 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
               {/* The live store's word, above the composer so it stays in view at any scroll: P9 not reached (what is
                   drawn stays), this chat still loading, Show earlier's read failed, a send, Stop or answer refused, or Sending….
                   A chat known to be empty has nothing to load, so its box in the middle stays put. */}
-              {(liveError || !listShown || activeChat?.loadError || (activeChat?.loading && !emptyChat) || activeChat?.earlierError || activeChat?.sendError || attachSay || firstSend || activeChat?.sending || activeChat?.stopping) && (
+              {(liveError || !listShown || activeChat?.loadError || (activeChat?.loading && !emptyChat) || activeChat?.earlierError || activeChat?.sendError || activeChat?.away || attachSay || firstSend || activeChat?.sending || activeChat?.stopping) && (
                 <div data-slot="live-status" role="status" className="text-center text-[12.5px] text-muted-foreground">
-                  {liveError ?? (!listShown ? "Loading chats…" : null) ?? activeChat?.loadError ?? attachSay ?? (firstSend ? STARTING : null) ?? activeChat?.sendError ?? activeChat?.earlierError ?? (activeChat?.loading ? "Loading this chat…" : activeChat?.stopping ? "Stopping…" : `Sending…${activeChat?.sendShare != null ? ` ${activeChat.sendShare}%` : ""}`)}
+                  {(activeChat?.away ? attachSay ?? activeChat.sendError ?? liveError ?? activeChat.away + (shownChat.words ? " Your message stays here until you open another chat." : "") : null) ?? liveError ?? (!listShown ? "Loading chats…" : null) ?? activeChat?.loadError ?? attachSay ?? (firstSend ? STARTING : null) ?? activeChat?.sendError ?? activeChat?.earlierError ?? (activeChat?.loading ? "Loading this chat…" : activeChat?.stopping ? "Stopping…" : `Sending…${activeChat?.sendShare != null ? ` ${activeChat.sendShare}%` : ""}`)}
                 </div>
               )}
               {/* A send refused because the chat was handed off to Remote Control. Taking it back is a choice made on
