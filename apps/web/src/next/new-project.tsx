@@ -28,19 +28,22 @@ const QUIET = "P9 keeps its own notes for this project in its own folder. It add
 
 // projects: the store's (with work, for the shared-folder line); chats: the rows the sidebar lists, for the started-here
 // offer (only chats in no project, never ticked for you). made(id): the project's page opens.
-export default function NewProject({ store, projects, chats, made, close }: {
+export default function NewProject({ store, projects, chats, foldersOn, made, close }: {
   store: NewProjectStore
   projects: { id: string; name: string; work?: { kind: string; folder?: string | null } }[]
   chats: { id: string; archived?: boolean; projectId: string | null }[]
+  // The linked machine the project is made on, by name (the open chat's): no picker here shows its folders.
+  foldersOn?: string
   made: (id: string) => void
   close: () => void
 }) {
   const [name, setName] = React.useState("")
   const [about, setAbout] = React.useState("")
   useCantKeep(name.trim() || about.trim() ? "the new project you are filling in" : null)
-  const [w, setW] = React.useState<Where>("p9")
+  // A linked machine's chat may be opened while this is up (Ctrl Tab): a folder picked here before is not for that machine.
+  const [place, setW] = React.useState<Where>("p9"), w = foldersOn && place === "linked" ? "p9" : place
   const [linked, setLinked] = React.useState<string | undefined>(undefined)
-  const [parent, setParent] = React.useState("")
+  const [under, setParent] = React.useState(""), parent = foldersOn ? "" : under
   const [offer, setOffer] = React.useState<{ id: string; title?: string }[]>([])
   const [adopt, setAdopt] = React.useState(false)
   const [err, setErr] = React.useState("")
@@ -99,20 +102,21 @@ export default function NewProject({ store, projects, chats, made, close }: {
             </label>
             <fieldset role="radiogroup" className="flex min-w-0 flex-col gap-2">
               <legend className="mb-1 text-sm">Where does the work happen?</legend>
-              {PLACES.map(([k, title, line]) => (
+              {foldersOn && <p className="text-xs text-muted-foreground">{`The project is made on ${foldersOn}, where the open chat is. To choose a folder, make it in P9 on ${foldersOn}. Its folders can't be shown here.`}</p>}
+              {PLACES.filter(([k]) => !foldersOn || k !== "linked").map(([k, title, line]) => (
                 <div key={k} className="flex min-w-0 flex-col gap-1 rounded-lg border border-border p-2.5">
                   <Button type="button" variant="ghost" role="radio" aria-checked={w === k} aria-label={title} onClick={() => { setW(k); setErr("") }}
                     className="h-auto justify-start gap-2 whitespace-normal p-0 text-left hover:bg-transparent">
                     <span aria-hidden="true" className={"mt-1 size-3.5 shrink-0 self-start rounded-full border " + (w === k ? "border-4 border-primary" : "border-input")} />
-                    <span className="flex flex-col"><b className="text-sm font-medium">{title}</b><small className="text-xs font-normal text-muted-foreground">{line}</small></span>
+                    <span className="flex flex-col"><b className="text-sm font-medium">{title}</b><small className="text-xs font-normal text-muted-foreground">{foldersOn && k === "new" ? `P9 makes the folder in the workspace on ${foldersOn}.` : line}</small></span>
                   </Button>
                   {w === k && k !== "p9" && (
                     <div className="flex min-w-0 flex-col gap-1.5 pl-6 text-xs text-muted-foreground">
                       <span className="flex min-w-0 items-center gap-2">
                         <span data-show={k} className="min-w-0 truncate font-mono">{k === "linked" ? (linked === undefined ? "" : whereOf(linked)) : (parent ? parent + "/" : "") + slug(name)}</span>
-                        <Button ref={k === "linked" ? browseRef : undefined} type="button" variant="outline" size="sm" className="ml-auto shrink-0" onClick={() => void (k === "linked" ? pickLinked() : pickParent())}>
+                        {!foldersOn && <Button ref={k === "linked" ? browseRef : undefined} type="button" variant="outline" size="sm" className="ml-auto shrink-0" onClick={() => void (k === "linked" ? pickLinked() : pickParent())}>
                           {k === "linked" ? "Browse…" : "Change parent…"}
-                        </Button>
+                        </Button>}
                       </span>
                       {k === "linked" && others.length > 0 && <span>{sharedLine(others)}</span>}
                       {k === "linked" && offer.length > 0 && (
