@@ -1456,4 +1456,3 @@ test('a phone\'s /next folds the pinned cards, shows a project\'s sprints with t
   assert.deepEqual(errors, []);
 });
 });
-

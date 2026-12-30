@@ -278,7 +278,7 @@ test('/next Library: a machine that is away says so, and the others work', { tim
   await page.evaluate(() => { const from = Date.now(), look = () => { if (!window.__lost && [...document.querySelectorAll('[data-slot="library-say"]')].some((e) => /Rig can't be reached/.test(e.textContent))) window.__lost = Date.now() - from; };
     new MutationObserver(look).observe(document.body, { childList: true, subtree: true, characterData: true }); });
   let after = null; for (let s = 0; s < 60 && !after; s++) { await silent(page, 1); after = await page.evaluate(() => window.__lost ?? null); }
-  assert.ok(after > 20000, `said after its 30 s: ${after} ms`); await shot('away');
+  assert.ok(after > 27000, `said after its 30 s: ${after} ms`); await shot('away');
   assert.equal(await page.getByRole('button', { name: 'Edit: Water timer', exact: true }).isDisabled(), false);
   if (await row('Feed').count()) assert.equal(await page.getByRole('button', { name: 'Edit: Feed', exact: true }).isDisabled(), true, 'a row of a machine that is away can be changed');
   assert.deepEqual(errors, []);
@@ -294,9 +294,9 @@ test('/next machine menu: a linked machine that does not answer is Connecting…
   await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
   await rig.filter({ hasText: 'Connecting…' }).waitFor();
   assert.equal(await rig.getAttribute('aria-disabled'), 'true');
-  await silent(page, 20);
+  await silent(page, 25);
   assert.equal(await rig.filter({ hasText: 'Offline' }).count(), 0, 'not Offline before its 30 s');
-  await silent(page, 30);
+  await silent(page, 25);
   await rig.filter({ hasText: 'Offline' }).waitFor();
   assert.equal(await rig.getAttribute('aria-disabled'), 'true');
   assert.deepEqual(errors, []);
