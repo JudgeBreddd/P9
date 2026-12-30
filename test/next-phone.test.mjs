@@ -123,6 +123,11 @@ test('the phone chat\'s sign-in hands back the chat on screen, only an exact cha
     assert.equal(went.length, 7, 'once after each');
     await phoneRequest('GET', '/chat', undefined, { baseUrl: 'https://peer.example', fetch: async () => ({ status: 200, json: async () => ({}) }) }); await toLogin();
     assert.equal(went.length, 7, 'a linked machine\'s answer says nothing about this one');
+    // Nor does an answer to a request sent before the login page was asked for, like a poll that was held.
+    let answer; const poll = phoneRequest('GET', '/chat', undefined, { fetch: () => new Promise((r) => { answer = r; }) });
+    t.mock.timers.tick(60000); await toLogin(); assert.equal(went.length, 8);
+    answer({ status: 200, json: async () => ({}) }); await poll; await toLogin();
+    assert.equal(went.length, 8, 'the load was started over by an older answer');
     went.length = 4;
   } finally { globalThis.location = was; shownChat.id = null; }
   assert.deepEqual(went, ['/login#chat=aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee', '/login', '/login', '/login']);

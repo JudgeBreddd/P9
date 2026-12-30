@@ -34,8 +34,8 @@ export const shownChat = /** @type {{ id: string | null, typed?: boolean, call: 
 // failed, so it is asked for again after an answer that is no refusal or none at all (the daemon was away, another tab
 // signed in), after the browser brought this page back, and in any case after a minute.
 let asked = -Infinity;
-const askAgain = () => { asked = -Infinity; };
-globalThis.addEventListener?.('pageshow', askAgain);
+const askAgain = (sent = Infinity) => { if (sent >= asked) asked = -Infinity; };
+globalThis.addEventListener?.('pageshow', () => askAgain());
 export function toLogin() {
   const chat = shownChat.id;
   return Promise.allSettled([...beforeLogin].map((keep) => { try { return keep(); } catch {} })).then(() => {
@@ -56,7 +56,7 @@ export async function phoneRequest(method, path, body, { fetch = globalThis.fetc
   const write = method !== 'GET', token = write ? (csrf ? csrf() : baseUrl ? '' : csrfToken()) : '';
   // A reopened phone with no token left signs in again for a fresh one, as the phone page does.
   if (write && !token) { if (!baseUrl) leave(); return { status: 401, body: { error: 'login-required' } }; }
-  const request = baseUrl ? 0 : phoneAsked();
+  const request = baseUrl ? 0 : phoneAsked(), sent = Date.now();
   let response, answer;
   try {
     response = await fetch(baseUrl + path, { method, signal, cache: 'no-store', ...(baseUrl && { credentials: 'include' }), body: body === undefined ? undefined : JSON.stringify(body),
@@ -64,12 +64,12 @@ export async function phoneRequest(method, path, body, { fetch = globalThis.fetc
     // Only a body that is not JSON is an empty answer; a connection lost while reading it is no answer at all.
     answer = await response.json().catch((error) => { if (error instanceof SyntaxError) return {}; throw error; });
   } catch {
-    if (!baseUrl && !signal?.aborted) askAgain();
+    if (!baseUrl && !signal?.aborted) askAgain(sent);
     // A write that may have gone out is unsure: liveCall asks again under its ID, and the daemon replays it.
     return { status: 503, body: { error: 'daemon-unavailable', ...(write && { unsure: true }) } };
   }
   // Left on the next task: the caller gets the 401 first, so a refused send is back in its box before the boxes are kept.
-  if (!baseUrl) response.status === 401 ? setTimeout(leave) : askAgain();
+  if (!baseUrl) response.status === 401 ? setTimeout(leave) : askAgain(sent);
   if (!baseUrl && response.status === 423) shutPhoneCache();
   if (!baseUrl && response.status === 200) openPhoneCache(request);
   // gateway: the address answered and its P9 did not (Tailscale's proxy, with no words of P9's own), unlike the 503 above.
