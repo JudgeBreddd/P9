@@ -3531,8 +3531,10 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
     await recovered;
     // A row still cleanup-failed from startup (its scope query failed) is in no map, so it is swept here (release r2 R2-3).
     const stale = db.prepare("SELECT id FROM conversations WHERE state = 'cleanup-failed'").all().map(({ id }) => id);
+    // The chats first: a message that waits for a writer goes to its agent once the writer ends, unless its chat is stopping by then.
+    const first = new Set([...live.keys(), ...stops.keys(), ...failed.keys(), ...stale]), stopping = [...first].map(stopConversation);
     await Promise.all([...writers].map((p) => endTree(p).catch(() => {})));
-    const results = await Promise.all([...new Set([...live.keys(), ...stops.keys(), ...failed.keys(), ...stale])].map(stopConversation));
+    const results = await Promise.all([...stopping, ...[...live.keys()].filter((id) => !first.has(id)).map(stopConversation)]);
     return results.includes('cleanup-failed') ? 'cleanup-failed' : 'stopped';
   }
 
