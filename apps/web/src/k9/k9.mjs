@@ -130,10 +130,13 @@ export async function mountK9(outer, opts = {}) {
   const readOverview = () => Promise.resolve().then(() => bridge.mission('overview')).catch(() => null);
   // A save from the mount before this one, on its way to this same file as this read starts: P9 may answer the read from before
   // it, also when the save's own answer comes first. So it is waited for, and P9 is read again.
-  const before = pending;
+  const save = pending;
   let r = given ? { status: 200, body: given } : await readOverview();
-  const save = pending ?? before;
-  if (!wasStopped && !given && save && r?.body && heldKey(r.body.spaceName, r.body.spaceId ?? null) === save.key) { await answered(save); r = await readOverview(); }
+  if (!wasStopped && !given && save && r?.body && heldKey(r.body.spaceName, r.body.spaceId ?? null) === save.key) {
+    await answered(save);
+    if (pending === save) pending = null; // no answer: the next board does not wait for it again
+    r = await readOverview();
+  }
   const fail = (why) => {
     outer.innerHTML = `<div class="k9-error" role="alert"><p>Bento could not load (${esc(why)}). Check that P9 is running, then try again.</p>`
       + '<button type="button" class="k9-action" data-k9="retry">Try again</button></div>';
@@ -346,9 +349,11 @@ export async function mountK9(outer, opts = {}) {
     let landed;
     const mine = heldKey(space, fileNow), save = { key: mine, done: new Promise((resolve) => { landed = resolve; }) }; pending = save;
     for (const b of noteEl.querySelectorAll('button')) b.disabled = true;
-    const r = await Promise.resolve().then(() => bridge.mission('board', { space, board, base: JSON.parse(boardSeen),
+    let r = await Promise.resolve().then(() => bridge.mission('board', { space, board, base: JSON.parse(boardSeen),
       ...(Object.hasOwn(data, 'spaceId') ? { file: fileNow } : {}), ...(confirm ? { confirm: true } : {}) })).catch(() => null);
     sending -= 1;
+    // Refused because the file already holds this very board (an earlier send of it landed late): that is saved.
+    if (r?.body?.error === 'board-changed' && boardText(r.body.board) === text) r = { status: 200, body: {} };
     const error = r?.body?.error, next = again; again = null;
     if (r?.status === 200) {
       boardSeen = text; viewsInFile ||= hasBoardViews(board); pinsInFile ||= Object.hasOwn(board, 'pins');

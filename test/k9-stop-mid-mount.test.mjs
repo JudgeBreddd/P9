@@ -91,23 +91,28 @@ test('Bento switched off right after a redraw: the redraw never waits on the age
 
 // Bento left with a change not saved yet, then opened again: the save goes out as it closes. reopened() makes the change, leaves
 // and opens a new board. P9 here answers the new board's read from before the save, and that answer comes after the save's own.
-// never: the save gets no answer at all.
-const reopened = (page, change, never = false) => page.evaluate(async ({ overview, change, never }) => {
-  const { mountK9 } = await import('/k9/k9.mjs');
+// save: 'never', the save gets no answer and is not written; 'lost', it is written and gets none; 'late', it is written after
+// the new board stopped waiting for it. As P9 does, a save from another board than the file's is refused.
+const reopened = (page, change, save = '') => page.evaluate(async ({ overview, change, save }) => {
+  const [{ mountK9 }, { boardText }] = await Promise.all([import('/k9/k9.mjs'), import('/k9/layout.mjs')]);
   const items = { 'section:ops': { x: 0, y: 0, w: 6, h: 6 } }, wait = (ms) => new Promise((r) => setTimeout(r, ms));
   let file = { active: 'Main', layouts: ['Main', 'Wide'].map((name) => ({ name, items, hidden: [], sections: [] })) };
-  let hold = false, readTaken, saveAnswered;
+  let hold = false, late = false, readTaken, saveAnswered;
   const taken = new Promise((r) => { readTaken = r; }), saved = new Promise((r) => { saveAnswered = r; }), order = [];
   const bridge = { mission: async (action, body) => {
     if (action === 'overview') {
       const answer = { status: 200, body: structuredClone({ ...overview, board: file }) };
-      if (hold) { hold = false; order.push('read taken'); readTaken(); if (!never) { await saved; await wait(50); } order.push('read answered'); }
+      if (hold) { hold = false; order.push('read taken'); readTaken(); if (!save) { await saved; await wait(50); } order.push('read answered'); }
       return answer;
     }
     if (action !== 'board') return { status: 404, body: {} };
     order.push('save sent');
-    if (never) return new Promise(() => {});
-    await taken; file = structuredClone(body.board); order.push('save answered'); setTimeout(saveAnswered);
+    if (save === 'lost') file = structuredClone(body.board);
+    if (save === 'never' || save === 'lost') return new Promise(() => {});
+    if (save === 'late' && !late) { late = true; await wait(5500); }
+    await taken;
+    if (boardText(body.base) !== boardText(file)) { order.push('save refused'); return { status: 409, body: { error: 'board-changed', board: structuredClone(file) } }; }
+    file = structuredClone(body.board); order.push('save answered'); setTimeout(saveAnswered);
     return { status: 200, body: { action: 'board' } };
   } };
   const open = () => { const outer = document.createElement('div'); outer.style.width = '1200px'; document.body.append(outer);
@@ -122,10 +127,12 @@ const reopened = (page, change, never = false) => page.evaluate(async ({ overvie
   const up = await Promise.race([two.up.then(() => true), wait(12000).then(() => false)]), took = performance.now() - from;
   const shown = () => ({ layout: two.outer.querySelector('[data-k9="switch"][aria-pressed="true"]')?.textContent, x: tile(two.outer)?.gridstackNode.x });
   const first = shown();
-  if (!never) await wait(1500); // past the time a change waits for its save
+  if (save !== 'never') await wait(1500); // past the time a change waits for its save
   const said = two.outer.querySelector('.k9-board-note');
-  return { up, took, first, note: said && !said.hidden ? said.textContent : '', order, saves: order.filter((o) => o === 'save sent').length };
-}, { overview, change, never });
+  let again = null; // how long a third board takes to open
+  if (save === 'lost') { two.outer.dispatchEvent(new Event('k9:stop')); two.outer.remove(); const at = performance.now(); await open().up; again = performance.now() - at; }
+  return { up, took, again, first, note: said && !said.hidden ? said.textContent : '', order, saves: order.filter((o) => o === 'save sent').length };
+}, { overview, change, save });
 
 for (const [change, want] of [['pick', { layout: 'Wide', x: 0 }], ['move', { layout: 'Main', x: 12 }]]) {
   test(`Bento left and opened again at once shows the last change: ${change === 'pick' ? 'a picked layout' : 'a moved tile'}`, { timeout: 30000 }, async (t) => {
@@ -145,8 +152,28 @@ test('Bento opens again though the save of the last change never gets an answer,
   const browser = await chromium.launch(); t.after(() => browser.close());
   const page = await browser.newPage();
   await page.goto(url);
-  const out = await reopened(page, 'pick', true);
+  const out = await reopened(page, 'pick', 'never');
   assert.equal(out.up, true, 'the board opens');
   assert.ok(out.took < 9000, `within a few seconds, not ${Math.round(out.took)} ms`);
   assert.deepEqual(out.first, { layout: 'Wide', x: 0 }, 'with the change');
+});
+
+test('Bento says nothing is unsaved when a slow save lands after the change was sent again', { timeout: 30000 }, async (t) => {
+  const url = await serve(t);
+  const browser = await chromium.launch(); t.after(() => browser.close());
+  const page = await browser.newPage();
+  await page.goto(url);
+  const out = await reopened(page, 'pick', 'late');
+  assert.deepEqual(out.order.slice(-3), ['save answered', 'save sent', 'save refused'], 'the order this test is about');
+  assert.deepEqual([out.first, out.note], [{ layout: 'Wide', x: 0 }, ''], 'the file holds the board on screen');
+});
+
+test('Bento waits once for a save whose answer was lost, not at every opening', { timeout: 30000 }, async (t) => {
+  const url = await serve(t);
+  const browser = await chromium.launch(); t.after(() => browser.close());
+  const page = await browser.newPage();
+  await page.goto(url);
+  const out = await reopened(page, 'pick', 'lost');
+  assert.deepEqual([out.up, out.first, out.saves], [true, { layout: 'Wide', x: 0 }, 1], 'the board opens with the change the file already has');
+  assert.ok(out.again < 2500, `the next opening does not wait again: ${Math.round(out.again)} ms`);
 });
