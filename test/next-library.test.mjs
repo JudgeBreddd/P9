@@ -37,7 +37,9 @@ const world = () => ({
 async function answer(w, method, url, body) {
   const { pathname: at, searchParams: q } = new URL(url, 'http://x'), ok = (b) => ({ status: 200, body: b }), no = (status, error) => ({ status, body: { error } });
   if (w.down) return no(503, 'daemon-unavailable');
+  (w.seen ??= []).push([method, at, body]);
   if (method !== 'GET') w.asked.push([method, at, body]);
+  if (w.old && at === '/machine') return no(404, 'not-found');
   let m;
   if (at === '/machine' || at === '/identity') return ok({ id: w.id ?? 'desk', name: w.name ?? 'Desk', protocol: 1 });
   if (at === '/chat' && method === 'POST') { const c = { ...w.chats[0], id: uid(11 + w.chats.length), title: 'New chat', folder: '/w/garden', ...body, created: Date.now(), used: Date.now() }; w.chats.push(c); return { status: 201, body: { conversation: c.id } }; }
@@ -46,7 +48,7 @@ async function answer(w, method, url, body) {
   // A live poll is held open; with health to tell, the first one a page makes is answered (cursor 9), as the daemon does.
   if (at === '/chat/events') return q.has('only') || Number(q.get('wait')) < 2 || (w.health && q.get('after') !== '9') ? ok({ events: [], cursor: w.health && Number(q.get('wait')) ? 9 : 8, ...(w.health && { health: w.health }) }) : new Promise((done) => { w.tell = (...events) => done(ok({ events, cursor: 9 })); });
   if (at === '/agents') return ok({ agents: [{ id: 'claude', name: 'Claude', modes: [{ name: 'Ask', tier: 1 }, { name: 'Free', tier: 4 }] }, ...(w.agents ?? [])] });
-  if (at === '/projects') return ok({ projects: w.projects });
+  if (at === '/projects') { await w.listed; return ok({ projects: w.projects }); } // listed: a promise that holds the list back
   if (at === '/work-memory') {
     const { memory } = w, rule = memory.rules.find((x) => x.key === body?.rule);
     if (body?.words && w.refuse) return no(400, w.refuse);
@@ -274,14 +276,86 @@ test('/next Library: a machine that is away says so, and the others work', { tim
   await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange'))); // the page is looked at again, so Rig is asked at once
   await lib.locator('[data-slot="library-say"]').getByText('Connecting to Rig…', { exact: true }).waitFor();
   assert.equal(await lib.getByText(/can't be reached/).count(), 0, 'not said before its 30 s');
-  // The line can go again within a second, so the page itself notes when it first came, by its own clock.
+  // The page itself notes when the line first came, by its own clock.
   await page.evaluate(() => { const from = Date.now(), look = () => { if (!window.__lost && [...document.querySelectorAll('[data-slot="library-say"]')].some((e) => /Rig can't be reached/.test(e.textContent))) window.__lost = Date.now() - from; };
     new MutationObserver(look).observe(document.body, { childList: true, subtree: true, characterData: true }); });
   let after = null; for (let s = 0; s < 60 && !after; s++) { await silent(page, 1); after = await page.evaluate(() => window.__lost ?? null); }
   assert.ok(after > 27000, `said after its 30 s: ${after} ms`); await shot('away');
   assert.equal(await page.getByRole('button', { name: 'Edit: Water timer', exact: true }).isDisabled(), false);
-  if (await row('Feed').count()) assert.equal(await page.getByRole('button', { name: 'Edit: Feed', exact: true }).isDisabled(), true, 'a row of a machine that is away can be changed');
+  // The row goes a moment later, so whether it is there and whether its button is off are read in one go.
+  assert.deepEqual(await page.getByRole('button', { name: 'Edit: Feed', exact: true }).evaluateAll((all) => all.filter((b) => !b.disabled).length), 0, 'a row of a machine that is away can be changed');
+  // Once its store is stopped its projects are no longer listed; the line stays on every tab until it answers.
+  await row('Feed').waitFor({ state: 'detached', timeout: 20000 }); await shot('away-later');
+  const said = lib.locator('[data-slot="library-say"]').getByText("Rig can't be reached. What it keeps is not shown.", { exact: true });
+  const missing = [];
+  for (const id of ['macros', 'projects', 'schedules', 'skills', 'ideas', 'rules']) { await tab(id).click(); await said.waitFor({ timeout: 3000 }).catch(() => missing.push(id)); }
+  assert.deepEqual(missing, [], 'tabs that do not say it');
+  await tab('macros').click(); peer.down = false;
+  await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+  await row('Feed').waitFor({ timeout: 30000 }); await said.waitFor({ state: 'detached' });
   assert.deepEqual(errors, []);
+});
+
+// Rig with one project, Barn, and its page open. here: what this computer's own P9 was asked about Barn.
+const barnPage = async (t) => {
+  const BARN = uid(50), w = world();
+  const peer = { ...world(), id: 'rig', name: 'Rig', projects: [project(BARN, 'Barn')], chats: [], jobs: [], prompts: [], macros: { [BARN]: [macro(uid(51), 'Feed')] }, skills: {} };
+  const o = await open(t, { w, peer, clock: true }), { page } = o;
+  await o.opener.click(); await page.getByRole('button', { name: 'Open page: Barn', exact: true }).click();
+  const macros = page.locator('[data-slot="project-macros"]'), feed = macros.locator('[data-slot="library-row"]').filter({ hasText: 'Feed' }); await feed.waitFor();
+  const button = (name) => page.locator('[data-slot="project-page"]').getByRole('button', { name, exact: true });
+  return { ...o, peer, feed, button, said: (list, words) => page.locator(`[data-slot="project-${list}"]`).getByText(words), here: () => w.seen.filter((x) => JSON.stringify(x).includes(BARN)),
+    look: () => page.evaluate(() => { document.dispatchEvent(new Event('visibilitychange')); window.dispatchEvent(new Event('focus')); }) };
+};
+const LISTS = ['decisions', 'pageIdeas', 'schedules', 'macros'], ADDS = ['Add idea', 'New job', 'New macro'];
+
+test("/next project page: when its machine goes away its lists say so and keep what they had, nothing is asked of this computer, and all of it works again when it is back", { timeout: 90000 }, async (t) => {
+  const { page, peer, feed, button, said, here, look, errors, shot } = await barnPage(t);
+  peer.down = true; await look();
+  await silent(page, 45); await look(); await silent(page, 5); // 30 s until it is said, then its store is stopped
+  await shot('away-page');
+  for (const list of LISTS) assert.equal(await said(list, /^Rig can't be reached/).count(), 1, list + ' does not say it');
+  assert.equal(await feed.count(), 1, 'the macros it had are gone');
+  for (const name of ADDS) assert.equal(await button(name).isDisabled(), true, name + ' would go to this computer');
+  peer.macros[uid(50)][0].name = 'Feed the hens'; peer.down = false; await look();
+  for (let s = 0; s < 40 && !(await feed.filter({ hasText: 'Feed the hens' }).count()); s++) await silent(page, 1);
+  assert.equal(await feed.filter({ hasText: 'Feed the hens' }).count(), 1, 'the lists are not read again'); await silent(page, 2);
+  for (const list of LISTS) assert.equal(await said(list, /can't be reached|Connecting to/).count(), 0, list + ' still says it');
+  for (const name of ADDS) assert.equal(await button(name).isDisabled(), false, name + ' is still off');
+  assert.deepEqual(here(), [], 'this computer was asked about it');
+  assert.deepEqual(errors, []);
+});
+
+test("/next project page: when its machine is unlinked its rows go, and nothing about it is asked of this computer or sent there", { timeout: 90000 }, async (t) => {
+  const { page, feed, button, said, here, look, errors, shot } = await barnPage(t);
+  page.on('dialog', (d) => d.accept());
+  await page.getByRole('button', { name: 'Settings', exact: true }).first().click(); await page.getByRole('button', { name: 'Remote Connect' }).click();
+  await page.getByRole('button', { name: /(Remove|Unlink) machine Rig/ }).click();
+  await page.getByRole('button', { name: /(Remove|Unlink) machine Rig/ }).waitFor({ state: 'detached' }); await page.keyboard.press('Escape');
+  await feed.waitFor({ state: 'detached' }); await look(); await silent(page, 3); await shot('unlinked-page');
+  for (const list of LISTS) assert.equal(await said(list, 'This project is no longer listed here.').count(), 1, list + ' does not say it');
+  for (const name of ADDS) assert.equal(await button(name).isDisabled(), true, name + ' would go to this computer');
+  assert.deepEqual(here(), [], 'this computer was asked about it');
+  assert.deepEqual(errors, []);
+});
+
+test('/next project page: opened before the projects are listed it says Reading, not that the project is no longer listed', { timeout: 90000 }, async (t) => {
+  const w = world(); let list; w.listed = new Promise((done) => { list = done; });
+  const { page, errors } = await open(t, { w });
+  await page.locator('button[title="Open this project\'s page"]').click();
+  for (const name of LISTS) await page.locator(`[data-slot="project-${name}"]`).getByText('Reading…', { exact: true }).waitFor();
+  assert.equal(await page.getByText('This project is no longer listed here.').count(), 0);
+  list(); await page.locator('[data-slot="project-macros"]').getByText('Water timer', { exact: true }).waitFor();
+  assert.equal(await page.locator('[data-slot="project-page"]').getByText('Reading…', { exact: true }).count(), 0);
+  assert.equal(await page.locator('[data-slot="project-page"]').getByRole('button', { name: 'New macro', exact: true }).isDisabled(), false);
+  assert.deepEqual(errors, []);
+});
+
+test('/next Library: a linked machine whose P9 is too old says that, not that it cannot be reached', { timeout: 90000 }, async (t) => {
+  const { lib, tab, opener, errors, shot } = await open(t, { peer: { ...world(), id: 'rig', name: 'Rig', old: true } });
+  await opener.click(); const say = lib.locator('[data-slot="library-say"]');
+  for (const id of ['macros', 'projects', 'schedules', 'skills', 'ideas', 'rules']) { await tab(id).click(); await say.getByText('The P9 on Rig is too old. Update it. What it keeps is not shown.').waitFor(); assert.equal(await say.getByText(/can't be reached/).count(), 0, id); }
+  await shot('too-old'); assert.deepEqual(errors, []);
 });
 
 test('/next machine menu: a linked machine that does not answer is Connecting… first, then Offline, and cannot be picked', { timeout: 90000 }, async (t) => {

@@ -502,13 +502,13 @@ export function createMultiStore(primaryStore, catalog, { sendCap, preload, usag
     }])),
     // The folder pickers show this page's own P9's folders, so they fit only the skills kept there.
     skillsHere: (id) => !id || (!secondaries.has(id) && resolveProjectStore(id) === primaryStore),
-    // The Library page: each machine with its own store, this page's first. down: linked, and not answering now; lost: down for long enough to say so.
+    // The Library page: each machine with its own store, this page's first. down: linked, and not answering now; lost: down for long enough to say so; why: it answers but cannot be used.
     machineStores: () => catalog.list().sort((a, b) => Number(b.local) - Number(a.local)).map((m) => {
       const store = m.local ? primaryStore : storeFor(m.id);
       const live = store?.getState(false).live;
       // With no store it is still being tried, or it said why not (outdated, sign-in): that needs no wait.
       const trying = !!store || tried(m);
-      return { id: m.id, name: m.name, local: m.local, store, down: !store || !!live?.offline, lost: !trying || lostNow(m, live) };
+      return { id: m.id, name: m.name, local: m.local, store, down: !store || !!live?.offline, lost: !trying || lostNow(m, live), ...(!trying && { why: m.status === 'outdated' ? `The P9 on ${m.name} is too old. Update it.` : `${m.name} asks for a sign-in.` }) };
     }),
     // Settings changes this page's own profiles, whichever machine the open chat is on.
     reloadProfiles: () => primaryStore.reloadProfiles?.(),

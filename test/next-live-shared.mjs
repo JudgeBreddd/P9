@@ -120,8 +120,9 @@ const answerPolls = () => {
   };
 };
 // A static server for apps/web/dist and a browser, both closed when the test ends.
+// It never closes an idle connection by itself: a route.fetch that reuses one at that moment (a reload some 6 s in) fails with ECONNRESET.
 export async function openDist(t) {
-  const server = http.createServer(async (req, res) => {
+  const server = http.createServer({ keepAliveTimeout: 0 }, async (req, res) => {
     let f = path.join(distDir, new URL(req.url, 'http://x').pathname);
     try { if ((await stat(f)).isDirectory()) f = path.join(f, 'index.html'); res.writeHead(200, { 'Content-Type': MIME[path.extname(f)] || 'application/octet-stream' }); const file = await readFile(f); res.end(f.endsWith('index.html') ? file.toString().replace(/<head[^>]*>/, m => `${m}<script>(${answerPolls})()</script>`) : file); } catch { res.writeHead(404); res.end(); }
   });
