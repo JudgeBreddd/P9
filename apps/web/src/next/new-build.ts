@@ -15,27 +15,19 @@ async function otherBuild() {
   } catch { return false }
 }
 
-// Fields with text typed in them and still there: the net under those whose own code neither keeps nor names it. The message
-// box and a terminal are kept.
-const typed = new Set<HTMLInputElement | HTMLTextAreaElement>()
-globalThis.addEventListener?.("input", (e) => {
-  const at = e.target as HTMLElement
-  for (const el of typed) if (!el.isConnected) typed.delete(el)
-  if ((at instanceof HTMLTextAreaElement || (at instanceof HTMLInputElement && !["checkbox", "radio", "range", "color", "file"].includes(at.type)))
-    && !at.closest('[data-slot="composer"], .xterm')) typed.add(at)
-}, true)
+// Every field typed in is marked: the net under those whose own code neither keeps nor names the words. The message box and a
+// terminal are kept; a ticked box or a chosen colour is no typing.
+globalThis.addEventListener?.("input", (e) => (e.target as Element).setAttribute("data-typed", ""), true)
+const TYPED = '[data-typed]:not([type=checkbox],[type=radio],[type=range],[type=color],[type=file],[data-slot="composer"] *,.xterm *)'
 
 const wait = (ms: number) => new Promise<null>((r) => setTimeout(r, ms, null))
-const sending = () => {
-  try { if (!writesOut.n && !writesOut.going?.()) return [] } catch { /* not known: said */ }
-  return ["what is being sent or stopped right now"]
-}
-/** Keeps the drafts, and answers what loading the page again would lose, in words. It never throws and always answers. */
+const sending = () => (writesOut.n || writesOut.going?.() ? ["what is being sent or stopped right now"] : [])
+/** Keeps the drafts, and answers what loading the page again would lose, in words. It always answers. */
 async function look(): Promise<string[]> {
   // Asked before too: what goes back in its box while the drafts are written is not in them.
   const before = sending()
   const kept: string[] = await Promise.race([keepUnsaved(), wait(5000)]).catch(() => null) ?? ["your unsent messages (P9 could not keep them)"]
-  return [...new Set([...before, ...sending(), ...kept, ...([...typed].some((el) => el.isConnected && el.value.trim()) ? ["what you typed on this page"] : [])])]
+  return [...new Set([...before, ...sending(), ...kept, ...([...document.querySelectorAll<HTMLInputElement>(TYPED)].some((el) => el.value?.trim()) ? ["what you typed on this page"] : [])])]
 }
 
 // What was on screen, by name, for the page that comes after this one. A value is taken once its part is really drawn.
@@ -61,9 +53,11 @@ export const load = (said: string[] = []) => loading ??= (async () => {
   document.body.inert = true
   try {
     const lost = await look()
-    try { store.setItem(PICKS, JSON.stringify(writesOut.picksNow?.() ?? {})) } catch { lost.push("the mode, model, effort or speed picked for a next message") }
+    try {
+      store.setItem(PICKS, JSON.stringify(writesOut.picksNow?.() ?? {}))
+      store.setItem(VIEW, JSON.stringify(Object.fromEntries([...back, ...now])))
+    } catch { lost.push("the mode, model, effort or speed picked for a next message") }
     if (lost.some((what) => !said.includes(what))) return lost
-    try { store.setItem(VIEW, JSON.stringify(Object.fromEntries([...back, ...now]))) } catch { /* full: the chat alone comes back */ }
     if (/^[0-9a-f-]{36}$/i.test(shownChat.id ?? "")) history.replaceState(history.state, "", "#chat=" + shownChat.id)
     location.reload()
     await wait(10_000)

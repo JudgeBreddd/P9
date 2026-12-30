@@ -9,14 +9,14 @@ import { A, B, HISTORY, LIST, bridge, ev, opened, waitFor } from './next-live-sh
 const kept = {}, seen = { loads: 0, stops: 0, focused: 0, full: false }, body = { inert: false };
 const stand = { sessionStorage: { getItem: (k) => kept[k] ?? null, setItem: (k, v) => { if (seen.full) throw new Error('full'); kept[k] = v; }, removeItem: (k) => { delete kept[k]; } },
   history: { state: null, replaceState() {} }, location: { pathname: '/next/', reload: () => { seen.loads++; } }, window: { stop: () => { seen.stops++; } },
-  document: { body, querySelector: () => null, activeElement: { focus: () => { seen.focused++; } } } };
+  document: { body, querySelector: () => null, querySelectorAll: () => [], activeElement: { focus: () => { seen.focused++; } } } };
 const { beforeLogin, cantKeep, writesOut } = await import('../apps/web/src/next/phone-chat.mjs'), { load, loadUpdate } = await import('../apps/web/src/next/new-build.ts');
 const onPage = async (t, keep, going) => {
   const was = Object.keys(stand).map((k) => [k, Object.getOwnPropertyDescriptor(globalThis, k)]);
   for (const [k, value] of Object.entries(stand)) Object.defineProperty(globalThis, k, { value, configurable: true, writable: true });
   for (const k of Object.keys(kept)) delete kept[k];
   Object.assign(seen, { loads: 0, stops: 0, focused: 0, full: false });
-  Object.assign(writesOut, { n: 0, going, picksNow: () => ({ a: { key: 'claude', modePick: 'Plan' } }) });
+  Object.assign(writesOut, { n: 0, going, picksNow: () => ({ a: { key: 'claude', picks: { modePick: 'Plan' } } }) });
   if (keep) beforeLogin.add(keep);
   t.after(() => {
     beforeLogin.delete(keep); Object.assign(writesOut, { n: 0, going: undefined, picksNow: undefined });
@@ -126,12 +126,12 @@ for (const [what, ask] of [['Take back', (s) => s.unhold(A, 'h1')], ['Stop sessi
 }
 
 test('live store: the mode, model and pickers picked come back after a load, once, in their chat, and not on another agent', async (t) => {
-  const picks = { [A]: { key: 'claude', modePick: 'Plan', modelPick: 'opus', pick: { effort: 'high' } }, [B]: { key: 'claude', modePick: 'Plan' } }, held = { 'p9-picks-back': JSON.stringify(picks) };
+  const picks = { [A]: { key: 'claude', picks: { modePick: 'Plan', modelPick: 'deep', pick: { effort: 'high' } } }, [B]: { key: 'claude', picks: { modePick: 'Plan' } } }, held = { 'p9-picks-back': JSON.stringify(picks) };
   const was = Object.getOwnPropertyDescriptor(globalThis, 'sessionStorage');
   Object.defineProperty(globalThis, 'sessionStorage', { configurable: true, value: { getItem: (k) => held[k] ?? null, setItem() {}, removeItem: (k) => { delete held[k]; } } });
   t.after(() => { if (was) Object.defineProperty(globalThis, 'sessionStorage', was); else delete globalThis.sessionStorage; });
   const { createLiveStore } = await import('../apps/web/src/next/live-store.mjs?picks'), { createSeededFakeStore } = await import('../apps/web/src/next/demo-store.mjs');
-  const effort = { id: 'effort', name: 'Effort', category: 'thought_level', current: 'low', options: [{ value: 'low', name: 'Low' }, { value: 'high', name: 'High' }] }, model = { current: 'sonnet', options: [{ value: 'sonnet', name: 'Sonnet' }, { value: 'opus', name: 'Opus' }] };
+  const effort = { id: 'effort', name: 'Effort', category: 'thought_level', current: 'low', options: [{ value: 'low', name: 'Low' }, { value: 'high', name: 'High' }] }, model = { current: 'quick', options: [{ value: 'quick', name: 'Quick' }, { value: 'deep', name: 'Deep' }] };
   const b = bridge({ lists: () => ({ claude: { state: 'ok', at: 9.9e12, model, pickers: [effort] } }) }), s = createLiveStore(createSeededFakeStore(), b.bridge, 5000);
   t.after(() => { s.stop(); b.push(); });
   assert.deepEqual(s.picksNow(), picks, 'a second load before the chats are in keeps them');

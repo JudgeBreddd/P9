@@ -268,7 +268,7 @@ const stubOf = c => ({ sprint: sprintOf(c), taken: null, id: c.id, quiet: c.sent
 const PICKS = 'p9-picks-back';
 let kept; try { kept = JSON.parse(sessionStorage.getItem(PICKS)); } catch {}
 kept ??= {};
-const putPicks = s => { const p = kept[s.id]; delete kept[s.id]; if (p?.key === agentKey(s.agent, s.profile)) { s.modePick = p.modePick; s.modelPick = p.modelPick; s.pick = p.pick; } };
+const putPicks = s => { const p = kept[s.id]; delete kept[s.id]; if (p?.key === agentKey(s.agent, s.profile)) Object.assign(s, p.picks); };
 // The daemon's page of live events (ledger.mjs after()): one this full means more were left for the next read.
 const PAGE = 500;
 const NOT_RESUMED = 'Not changed', LIMIT_WHY = { 'waiting-for-user': 'this chat waits for your answer first', 'turn-running': 'this chat is working already', 'sprint-paused': 'its sprint is paused', 'agent-lock-on': 'the agent lock is on',
@@ -1899,9 +1899,9 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
     editsLeft: () => [...edits.values()].some(e => e.text !== e.was),
     // Whether words are on their way in any chat, in no box and not sure to be on the server: a send, one refused that waits
     // to go back in the box, a Stop or Take back whose messages have not come back yet, a chat being replaced.
-    going: () => !!(stops.size || halts.size || later.size || parked.size || swaps.size) || [...sending.values()].some(Boolean) || [...chats.values()].some(s => s.held?.some(h => coming.has(h.id))),
+    going: () => [stops, halts, later, parked, swaps].some(m => m.size) || [...sending.values()].some(Boolean) || [...chats.values()].some(s => s.held?.some(h => coming.has(h.id))),
     // What every chat's next message is set to go with, for the page after this one (putPicks).
-    picksNow: () => ({ ...kept, ...Object.fromEntries([...chats.values()].filter(s => s.modePick || s.modelPick || Object.keys(s.pick ?? {}).length).map(s => [s.id, { key: agentKey(s.agent, s.profile), modePick: s.modePick, modelPick: s.modelPick, pick: s.pick }])) }),
+    picksNow: () => ({ ...kept, ...Object.fromEntries([...chats.values()].filter(s => s.modePick || s.modelPick || Object.keys(s.pick ?? {}).length).map(s => [s.id, { key: agentKey(s.agent, s.profile), picks: { modePick: s.modePick, ...picks(s) } }])) }),
     // Whether the question of this card still waits for its answer.
     questionOpen: id => !!asked(askerOf(id), id, 'question') && !answered.has(id.replace(':ask:', ':')),
     editHeld(chatId, held, text) {
