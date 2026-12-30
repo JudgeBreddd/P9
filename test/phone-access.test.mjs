@@ -739,7 +739,8 @@ test('at 390 px a phone lets a device in, removes one, links a machine and appro
   page.on('pageerror', (e) => errors.push(e.message));
   const settings = async () => {
     await page.getByText('echo:hello', { exact: true }).waitFor({ timeout: 30000 });
-    await page.getByRole('button', { name: 'Open threads sidebar', exact: true }).click();
+    // A finger: a notice lies over this button for 6 s after a machine was linked, and a mouse resting on one keeps it up.
+    await page.getByRole('button', { name: 'Open threads sidebar', exact: true }).tap();
     await page.getByRole('button', { name: 'Settings', exact: true }).click();
     await settingsPage(page, 'Remote Connect');
   };
