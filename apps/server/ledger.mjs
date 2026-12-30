@@ -523,7 +523,7 @@ export function openLedger(file, { steps = MIGRATIONS, crashAfter } = {}) {
       db.prepare('INSERT INTO prefs (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value').run('quick-note:' + id, JSON.stringify(note));
       return note;
     },
-    // O35: a chat's events, row and schedules go in one transaction. Returned: what it had spent (its own fold, for the
+    // A chat's events, row and schedules go in one transaction. Returned: what it had spent (its own fold, for the
     // 'deleted' event the caller appends next) and the photo hashes it named that no other event names now. The running fold takes
     // the chat's own fold back out, and the 'deleted' event puts the same spend back in: the totals a restart reads.
     remove(id) {
