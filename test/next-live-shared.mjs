@@ -1,5 +1,5 @@
-// Shared by next-live.test.mjs, next-live-2.test.mjs and next-live-3.test.mjs (one file ran past CI's per-file time limit):
-// the fixtures, the test bridge and the helpers both halves use. A helper, not a test file.
+// Shared by next-live.test.mjs, next-live-2.test.mjs, next-live-3.test.mjs and next-live-4.test.mjs (one file ran past CI's per-file time limit):
+// the fixtures, the test bridge and the helpers they use. A helper, not a test file.
 import assert from 'node:assert/strict';
 import http from 'node:http';
 import { readFile, readdir, stat } from 'node:fs/promises';
@@ -211,3 +211,6 @@ export const atOnce = (items, run, lanes = 2) => {
 // Moves the page's own clock on by ms (page.clock.install() before its goto), so a wait of the page's costs the test
 // nothing, then gives what fell due a moment to be answered and drawn.
 export const jump = async (page, ms) => { await page.clock.fastForward(ms); await page.waitForTimeout(150); };
+
+// The file store-clicks.mjs is built to, which loads in the background, and what a click says when it did not load.
+export const CLICK_CODE = /\/store-clicks[-.][^/]*\.js(\?.*)?$/, NOT_LOADED = 'this part of P9 did not load; if P9 was updated, reload the page';

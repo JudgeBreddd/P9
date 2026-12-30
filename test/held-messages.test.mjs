@@ -2,7 +2,7 @@
 // O109 rule: no held message is ever lost, whether the user or an agent sent it, including across a daemon restart.
 // A message queued for a turn's end, then P9 stops before that end: after the restart it is delivered exactly once,
 // under its own sender, and a second restart does not send it again.
-import test from 'node:test';
+import test, { describe } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -11,6 +11,8 @@ import { restart } from './helpers.mjs';
 import { start, call, until, events, agent, pause, connect, rows } from './delegate-helpers.mjs';
 import { DatabaseSync } from 'node:sqlite';
 
+// Each test has its own daemon and mostly waits on it, so several run side by side.
+describe('held messages', { concurrency: 4 }, () => {
 test('O109: a message held for a turn\'s end survives a daemon restart and is delivered exactly once, under its own sender', { timeout: 240000 }, async (t) => {
   let instance = await start(t);
   await call(instance, '/file-protection', 'POST', { on: false });
@@ -480,4 +482,5 @@ test('O141 review 9: a worker\'s plan in list_chats; a hold still waiting is rep
   assert.match(replies, /echo:Usage is back: carry on/, 'the worker never answered the carry-on: ' + replies);
   assert.doesNotMatch(late, /Holding for usage/, 'the replaced hold still reached the worker: ' + late);
   console.log('PASS O141 review 9: list_chats named the plan; the waiting hold was replaced by the carry-on; the later watch read the whole reply from the kept cursor');
+});
 });
