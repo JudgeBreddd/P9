@@ -276,7 +276,7 @@ test('/next Library: a machine that is away says so, and the others work', { tim
   await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange'))); // the page is looked at again, so Rig is asked at once
   await lib.locator('[data-slot="library-say"]').getByText('Connecting to Rig…', { exact: true }).waitFor();
   assert.equal(await lib.getByText(/can't be reached/).count(), 0, 'not said before its 30 s');
-  // The line can go again within a second, so the page itself notes when it first came, by its own clock.
+  // The page itself notes when the line first came, by its own clock.
   await page.evaluate(() => { const from = Date.now(), look = () => { if (!window.__lost && [...document.querySelectorAll('[data-slot="library-say"]')].some((e) => /Rig can't be reached/.test(e.textContent))) window.__lost = Date.now() - from; };
     new MutationObserver(look).observe(document.body, { childList: true, subtree: true, characterData: true }); });
   let after = null; for (let s = 0; s < 60 && !after; s++) { await silent(page, 1); after = await page.evaluate(() => window.__lost ?? null); }
