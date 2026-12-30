@@ -44,7 +44,7 @@ function killTree(file) {
 const where = (file) => path.relative(process.cwd(), file).replaceAll('\\', '/');
 
 export default async function* fileLimit(source) {
-  const timers = new Map(), started = new Set(), reported = new Set(), killed = new Set(), sites = new Map(), occurrences = new Map();
+  const timers = new Map(), started = new Set(), reported = new Set(), summed = new Set(), passed = new Set(), killed = new Set(), sites = new Map(), occurrences = new Map();
   // The runner's command line: node --test [flags] files. Flags start with '-'; the files are the rest that exist.
   const files = process.argv.slice(1).filter((arg) => !arg.startsWith('-') && existsSync(arg) && statSync(arg).isFile()).map((arg) => path.resolve(arg));
   let named = false;
@@ -87,7 +87,7 @@ export default async function* fileLimit(source) {
     if (event.type === 'test:pass' && !skip && !todo && details?.passed_on_attempt === undefined && id) process.stderr.write(`P9_PASS ${id} :: ${name}\n`);
     // A file finished when its own process sent its summary, which Node does only once all its tests ended (not after an
     // early exit or a kill). The runner's summary of the whole run names no file.
-    if (event.type === 'test:summary' && event.data?.file) process.stderr.write(`P9_FILE_DONE ${where(event.data.file)}\n`);
+    if (event.type === 'test:summary' && event.data?.file) { summed.add(path.resolve(event.data.file)); process.stderr.write(`P9_FILE_DONE ${where(event.data.file)}\n`); }
     if (!file) continue;
     if (event.type === 'test:dequeue' && !timers.has(file)) {
       started.add(file);
@@ -99,6 +99,7 @@ export default async function* fileLimit(source) {
       }, limit * 1000).unref());
     } else if (event.type === 'test:complete') {
       reported.add(file);
+      if (!error) passed.add(file);
       // The file's wall time, process start-up included, for scripts/refresh-timings.mjs (test/timings.json).
       const ms = event.data.details?.duration_ms;
       if (ms != null) process.stderr.write(`P9_TIME ${where(file)} ${Math.round(ms)}\n`);
@@ -107,6 +108,10 @@ export default async function* fileLimit(source) {
     }
   }
   unreported('its stream ended');
+  // A process that ends with code 0 in the middle of its tests passes as a file: Node says nothing of the tests after that
+  // point, and often nothing of the ones before it either, a failed one included. The missing summary is the only sign.
+  // Judged here, as Node holds a file's own events back until the files before it reported, but not its test:complete.
+  for (const file of passed) if (!summed.has(file)) process.stderr.write(`P9_NO_SUMMARY ${where(file)}\n`);
   // The run finished: every file reported and the runner ended its stream (a crashed or killed runner never gets here).
   if (files.every((f) => reported.has(f))) process.stderr.write('P9_RUN_DONE\n');
 }
