@@ -1,0 +1,113 @@
+// A file added with no chat open: it stays in the box and goes with the words to the chat that opens, on the desktop and the
+// phone, or P9 says why it was not added. The daemon answers as each test tells it to.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { openDist, atOnce, waitFor } from './next-live-shared.mjs';
+
+// rows: the chats the list answers with; hold: the list waits for window.list(). A file whose name begins with "slow" is read
+// only once window.read() is called.
+async function noChat(browser, server, width, { rows = [], hold = false } = {}) {
+  const phone = width === 390, context = await browser.newContext({ viewport: { width, height: phone ? 844 : 900 }, colorScheme: 'dark', ...(phone && { hasTouch: true, isMobile: true }) });
+  const page = await context.newPage(), errors = []; page.on('pageerror', (e) => errors.push(e.message));
+  await page.addInitScript(([rows, hold]) => {
+    window.calls = []; window.rows = rows; let cursor = 0, poll = null; const out = [];
+    const flush = () => { if (poll && out.length) { poll({ status: 200, body: { events: out.splice(0), cursor } }); poll = null; } };
+    window.say = (conversation, type, data) => { out.push({ cursor: ++cursor, conversation, type, data, at: Date.now() }); flush(); };
+    const list = new Promise((r) => { window.list = r; }); if (!hold) window.list();
+    const read = new Promise((r) => { window.read = r; });
+    for (const how of ['arrayBuffer', 'text']) { const was = Blob.prototype[how]; Blob.prototype[how] = async function () { if (this.name?.startsWith('slow')) await read; return was.call(this); }; }
+    const url = FileReader.prototype.readAsDataURL; FileReader.prototype.readAsDataURL = function (f) { if (f.name?.startsWith('slow')) void read.then(() => url.call(this, f)); else url.call(this, f); };
+    DataTransferItem.prototype.webkitGetAsEntry = function () { return { isDirectory: this.getAsFile()?.type === 'inode/directory' }; };
+    window.p9 = { droppedFolder: async () => ({ path: '/w/garden' }), chat: async (action, body) => {
+      window.calls.push([action, body]);
+      if (action === 'agents') return { status: 200, body: { agents: [{ id: 'claude', name: 'Claude', modes: [] }] } };
+      if (action === 'profiles') return { status: 200, body: { profiles: [] } };
+      if (action === 'list') { await list; return { status: 200, body: { conversations: window.rows, lists: {} } }; }
+      if (action === 'projects') return { status: 200, body: { projects: [] } };
+      if (action === 'newChatDefaults') return { status: 200, body: {} };
+      if (action === 'create') return new Promise((r) => { window.answer = r; });
+      if (action === 'quickNote') return { status: 404, body: {} };
+      if (action === 'prompt') return { status: 202, body: {} };
+      if (action === 'events' && body.only) return { status: 200, body: { events: [], cursor } };
+      if (action === 'events') return new Promise((r) => { poll = r; flush(); });
+      return new Promise(() => {});
+    } };
+  }, [rows, hold]);
+  await page.goto(`http://127.0.0.1:${server.address().port}/next/`);
+  const dock = page.locator('[data-slot="chat-dock"]'), box = page.getByRole('textbox', { name: 'Message composer' }), send = dock.getByRole('button', { name: 'Send', exact: true });
+  await box.waitFor(); if (!hold) await page.getByText('Loading chats…').waitFor({ state: 'detached' });
+  await page.waitForTimeout(300);
+  const put = (how, files) => how === 'paperclip'
+    ? Promise.all([page.waitForEvent('filechooser'), dock.getByRole('button', { name: 'Attach file' }).click()]).then(([c]) => c.setFiles(files.map(([name, text]) => ({ name, mimeType: 'text/plain', buffer: Buffer.from(text) }))))
+    : page.evaluate(([how, files]) => {
+      const dt = new DataTransfer(), ta = document.querySelector('[data-slot="chat-dock"] textarea'); for (const [name, text, type = 'text/plain'] of files) dt.items.add(new File([text], name, { type }));
+      ta.focus(); ta.dispatchEvent(how === 'paste' ? new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true }) : new DragEvent('drop', { dataTransfer: dt, bubbles: true, cancelable: true }));
+    }, [how, files]);
+  const chips = () => dock.locator('[data-slot="attach-chip"]').allTextContents();
+  return { page, context, box, send, put, chips, errors, says: dock.locator('[data-slot="live-status"]'),
+    has: (names, what) => waitFor(async () => JSON.stringify(await chips()) === JSON.stringify(names), what),
+    count: (a) => page.evaluate((a) => window.calls.filter(([b]) => b === a).length, a),
+    made: () => page.waitForFunction(() => window.answer).then(() => page.evaluate(() => window.answer({ status: 201, body: { conversation: 'new-1' } }))),
+    sent: () => page.evaluate(() => window.calls.filter(([a]) => a === 'prompt').map(([, b]) => [b.id, b.text, [...(b.files ?? []), ...(b.images ?? [])].map((f) => [f.name, atob(f.data)])])),
+    shot: async (name) => { if (!process.env.GITHUB_ACTIONS) console.log(`P9_SHOT ${name}-${phone ? 'phone' : 'desktop'} ` + (await page.screenshot({ animations: 'disabled' })).toString('base64')); } };
+}
+const both = async (t, ways, run) => { const { server, browser } = await openDist(t); await atOnce([1440, 390].flatMap((width) => ways.map((way) => [width, way])), async ([width, way]) => run(browser, server, width, way, `${width} px, ${way}`)); };
+
+test('/next with no chat open: a file from the paperclip, a paste or a drop stays in the box and goes with the words, or alone, to the chat Send starts', { timeout: 120000 }, async (t) => {
+  await both(t, ['paperclip', 'paste', 'drop', 'alone'], async (browser, server, width, way, at) => {
+    const { context, box, send, put, has, made, sent, count, chips, errors, shot } = await noChat(browser, server, width), words = way === 'alone' ? '' : 'Read this';
+    if (words) await box.fill(words);
+    await put(way === 'alone' ? 'paperclip' : way, [['plan.txt', 'dig the beds']]); await has(['plan.txt'], at + ': the file is in the box');
+    if (way === 'paperclip') await shot('file-no-chat');
+    await send.click(); await made(); await waitFor(async () => (await sent()).length, at + ': it is sent');
+    assert.deepEqual(await sent(), [['new-1', words, [['plan.txt', 'dig the beds']]]], at); assert.deepEqual([await chips(), await box.inputValue(), await count('create')], [[], '', 1], at);
+    assert.deepEqual(errors, []); await context.close();
+  });
+});
+
+test('/next with no chat open: Send waits for a file still being read; New chat takes it along; a chat that cannot start leaves it in the box; a chat of another window does not hide it', { timeout: 120000 }, async (t) => {
+  await both(t, ['Send', 'New chat', 'refused', 'another window'], async (browser, server, width, way, at) => {
+    const { page, context, box, send, put, has, made, sent, count, chips, says, errors } = await noChat(browser, server, width);
+    await box.fill('Read this'); await put('paperclip', [['slow.txt', 'one']]);
+    await send.click(); await says.getByText('Still adding a file or folder. Send again in a moment.').waitFor(); assert.equal(await count('create'), 0, at);
+    if (way === 'another window') { await box.fill(''); await page.evaluate(() => window.say('other-1', 'created', { provider: 'claude', title: 'Of another window' })); await page.waitForTimeout(500); }
+    if (way === 'New chat') {
+      if (width === 390) await page.getByRole('button', { name: 'Open threads sidebar' }).click();
+      await page.getByRole('button', { name: /^New chat/ }).first().click(); await made(); await page.waitForTimeout(500);
+      if (await send.isEnabled()) await send.click(); assert.deepEqual(await sent(), [], at + ': nothing goes without the file');
+    }
+    await page.evaluate(() => window.read()); await has(['slow.txt'], at + ': the file is in the box');
+    if (way === 'another window') { assert.equal(await box.inputValue(), ''); assert.deepEqual(errors, []); return context.close(); }
+    assert.equal(await box.inputValue(), 'Read this', at); await send.click();
+    if (way === 'refused') {
+      await page.waitForFunction(() => window.answer); await page.evaluate(() => window.answer({ status: 500, body: { detail: 'The disk is full' } })); await says.getByText('The disk is full').waitFor();
+      assert.deepEqual([await chips(), await box.inputValue(), await sent()], [['slow.txt'], 'Read this', []], at); await page.evaluate(() => { window.answer = null; }); await send.click();
+    }
+    if (way !== 'New chat') await made(); await waitFor(async () => (await sent()).length, at + ': it is sent');
+    assert.deepEqual(await sent(), [['new-1', 'Read this', [['slow.txt', 'one']]]], at); assert.deepEqual(errors, []); await context.close();
+  });
+});
+
+test('/next before the chat list is in: a file added goes to the chat the list opens, also one still being read then', { timeout: 120000 }, async (t) => {
+  await both(t, ['plan.txt', 'slow.txt'], async (browser, server, width, name, at) => {
+    const { page, context, box, send, put, has, sent, chips, says, errors } = await noChat(browser, server, width, { hold: true, rows: [{ id: 'old-1', provider: 'claude', title: 'Beds', created: 1, used: 1, state: 'idle' }] });
+    await box.fill('Read this'); await put('paperclip', [[name, 'one']]); if (name === 'plan.txt') await has([name], at);
+    await page.evaluate(() => window.list()); await page.getByText('Loading chats…').waitFor({ state: 'detached' }); await page.waitForTimeout(500);
+    if (name === 'slow.txt') { await send.click(); assert.deepEqual(await sent(), [], at + ': nothing goes without the file'); await page.evaluate(() => window.read()); }
+    await has([name], at + ': the file is in the chat that opened'); await send.click(); await waitFor(async () => (await sent()).length, at + ': it is sent');
+    assert.deepEqual(await sent(), [['old-1', 'Read this', [[name, 'one']]]], at); assert.deepEqual([await chips(), await says.getByText(/^Still adding/).count()], [[], 0], at);
+    assert.deepEqual(errors, []); await context.close();
+  });
+});
+
+test('/next with no chat open: a file that cannot be added says so, a fifth one is not sent, a dropped folder is a line in the box, and all that is in the box is there after a reload', { timeout: 120000 }, async (t) => {
+  await both(t, ['all'], async (browser, server, width, way, at) => {
+    const { page, context, box, send, put, has, count, says, errors, shot } = await noChat(browser, server, width);
+    await put('paste', [['bad:name.txt', 'x']]); await says.getByText(/^Not attached: .*bad:name\.txt/).waitFor(); await shot('file-no-chat-refused');
+    await put('drop', [['garden', '', 'inode/directory']]); await waitFor(async () => (await box.inputValue()).includes('Folder: /w/garden'), at + ': the folder');
+    await put('paste', [1, 2, 3, 4].map((n) => [`f${n}.txt`, 'file ' + n])); await has([1, 2, 3, 4].map((n) => `f${n}.txt`), at);
+    await put('paste', [['f5.txt', 'file 5']]); await says.getByText(/^Not attached: /).waitFor(); assert.equal(await count('create'), 0);
+    await page.waitForTimeout(800); await page.reload(); await has([1, 2, 3, 4].map((n) => `f${n}.txt`), at + ': after a reload'); assert.equal(await box.inputValue(), 'Folder: /w/garden');
+    assert.deepEqual(errors, []); await context.close();
+  });
+});

@@ -927,10 +927,10 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
   }, [store])
   const deleteProject = React.useCallback((id: string) => (store as unknown as { deleteProject: (id: string) => Promise<{ status?: number; body?: { moved?: string[] } }> }).deleteProject(id), [store])
   const runners = React.useCallback(() => (store as { runners?: () => Runners }).runners?.() ?? { agents: [], profiles: [] }, [store])
-  // Words typed with no chat open keep their box when another window's chat comes in: it is shown once it is picked. The chat
+  // Words typed or files added with no chat open keep their box when another window's chat comes in: it is shown once it is picked. The chat
   // New chat made has the words already (onReplaced), so it is shown at once.
   const movedRef = React.useRef(new Map<string, string>()), typedRef = React.useRef(false)
-  typedRef.current = !snap.activeChatId && (typedRef.current || !!drafts[""]?.text)
+  typedRef.current = !snap.activeChatId && (typedRef.current || !!drafts[""]?.text || !!drafts[""]?.files?.length)
   const activeChat = chats.find((c) => c.id === (snap.activeChatId ?? movedRef.current.get(""))) ?? (typedRef.current ? undefined : chats[0])
   // A send would wait on this phone (the store's sendMessage test): offline, or behind a message already waiting.
   const queuedHere = liveAway || !!activeChat?.messages?.some((m) => m.held?.id.startsWith("local:"))
@@ -1706,8 +1706,9 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
   const addFiles = (picked: File[]): Promise<boolean> => !picked.length ? Promise.resolve(false) : queueAdd((id) => attachNow(id, picked))
   // A dropped folder waits in the same line, so a send or a chat swap made while its path is looked up waits for it too.
   const queueAdd = (job: (id: string) => Promise<boolean>): Promise<boolean> => {
-    if (!isLive || !activeChat) return Promise.resolve(false)
-    let id = activeChat.id
+    if (!isLive || (pane && !activeChat)) return Promise.resolve(false)
+    let id = activeId
+    if (!id) typedRef.current = true // the box of no chat, as for words typed there: it stays shown while the file is read
     while (movedRef.current.has(id)) id = movedRef.current.get(id)!
     const adding = addingRef.current
     const run = (adding.get(id) ?? Promise.resolve(true)).catch(() => true).then(() => job(id))
@@ -1715,9 +1716,17 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
     run.finally(() => adding.get(id) === run && adding.delete(id)).catch(() => {})
     return run
   }
+  // A file still being read when the first list opens a chat goes there too, as the words typed did.
+  React.useLayoutEffect(() => {
+    if (!listOpened) return
+    const move = ({ "": w, ...all }: Record<string, Draft>): Record<string, Draft> => (w ? { ...all, [listOpened]: all[listOpened] ? joinBox(all[listOpened], w) : w } : all)
+    const late = () => { draftsRef.current = move(draftsRef.current); setDrafts(move) }
+    void addingRef.current.get("")?.then(late, late)
+  }, [listOpened])
   const attachNow = async (id: string, picked: File[]) => {
-    // Said only while the user is still on this chat: a read that ends after they went to another says nothing there.
-    const say = (words: string | null) => { if (activeIdRef.current === id) setAttachSay(words) }
+    // Said only while the user is still on this chat: a read that ends after they went to another says nothing there. One
+    // begun with no chat open is said in the chat that opened meanwhile.
+    const say = (words: string | null) => { if (!id || activeIdRef.current === id) setAttachSay(words) }
     const m = await import("../attach.mjs").catch(() => null)
     if (!m) return say("Could not load attaching; nothing was attached. Try again."), false
     const now = () => draftsRef.current[id]?.files ?? [], why: string[] = [], kept: string[] = []
@@ -1769,17 +1778,14 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
   const onPasteFiles = (e: React.ClipboardEvent) => {
     const ta = e.target as HTMLTextAreaElement, plain = plainPaste.current
     plainPaste.current = false
-    if (!isLive || !activeChat || ta.tagName !== "TEXTAREA") return
+    if (!isLive || (pane && !activeChat) || ta.tagName !== "TEXTAREA") return
     const got = pastedFiles(e.clipboardData, plain || ta.selectionStart !== ta.selectionEnd) as File[]
     if (!got.length) return
     e.preventDefault()
-    const id = activeChat.id, text = e.clipboardData.files.length ? "" : e.clipboardData.getData("text/plain"), was = ta.value, at = ta.selectionStart
+    const id = activeId, text = e.clipboardData.files.length ? "" : e.clipboardData.getData("text/plain"), was = ta.value, at = ta.selectionStart
     void addFiles(got).then((ok) => {
       if (ok || !text) return
-      setDrafts((all) => {
-        const d = all[id] ?? { text: "", chips: [] }, now = d.text
-        return { ...all, [id]: { ...d, text: now === was ? was.slice(0, at) + text + was.slice(at) : now + (now ? "\n" : "") + text } }
-      })
+      patchDraft((d) => ({ ...d, text: d.text === was ? was.slice(0, at) + text + was.slice(at) : d.text + (d.text ? "\n" : "") + text }), id)
     })
   }
   // A dropped folder goes in the box as one line, "Folder: <path>", so the agent reads it where it is (no upload, no size
@@ -1788,7 +1794,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
   const addFolder = async (id: string, f: File) => {
     const bridge = (window as { p9?: { droppedFolder?: (f: File) => Promise<{ path?: string; error?: string }> } }).p9
     // Said only on this chat; a folder that goes in clears an older folder refusal, never a file's from the same drop.
-    const say = (words: React.SetStateAction<string | null>) => { if (activeIdRef.current === id) setAttachSay(words) }
+    const say = (words: React.SetStateAction<string | null>) => { if (!id || activeIdRef.current === id) setAttachSay(words) }
     const r = await bridge!.droppedFolder!(f).catch(() => ({ error: "no-path" } as { path?: string; error?: string }))
     if (!r.path) return say(FOLDER_SAY[r.error ?? ""] ?? FOLDER_SAY["no-path"])
     const line = `Folder: ${r.path}`, d0 = draftsRef.current[id] ?? { text: "", chips: [] }
@@ -1803,7 +1809,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
     say((w) => (w && (w === FOLDER_CAP || Object.values(FOLDER_SAY).includes(w)) ? null : w))
   }
   const onDropFiles = (e: React.DragEvent) => {
-    if (!isLive || !activeChat || !e.dataTransfer?.files?.length) return
+    if (!isLive || (pane && !activeChat) || !e.dataTransfer?.files?.length) return
     e.preventDefault()
     const got = [...e.dataTransfer.items].filter((i) => i.kind === "file").map((i) => ({ dir: !!i.webkitGetAsEntry?.()?.isDirectory, file: i.getAsFile() }))
     const files = got.filter((g) => !g.dir && g.file).map((g) => g.file!)
@@ -2432,6 +2438,9 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
   const handleSend = (text: string, how?: "steer" | "now") => {
     const trimmed = text.trim()
     if (!trimmed && !quotes.length && !(isLive && files.length)) return
+    // Also before a first chat is made for it. A file added with no chat open may still be on its way to the chat just opened.
+    if (isLive && overLimit(files)) return setAttachSay(`Not sent: one message holds up to ${MAX_IMAGES} pictures, ${MAX_FILES} files and ${Math.round(MAX_SENT / 1048576)} MB. Take some out and press Send again.`)
+    if (isLive && (addingRef.current.has(activeId) || addingRef.current.has(""))) return setAttachSay("Still adding a file or folder. Send again in a moment.")
     if (!activeChat) {
       // While the list loads the words stay in the box, for the chat that opens.
       if (!isLive || pane || !liveReady) return
@@ -2450,9 +2459,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
     const going = bare ? [] : quotes
     if (going.length && overCap(going, trimmed))
       return setAttachSay(`Not sent: with its quotes it is over the ${MAX_TEXT.toLocaleString()} characters one message can hold.`)
-    if (isLive && overLimit(files)) return setAttachSay(`Not sent: one message holds up to ${MAX_IMAGES} pictures, ${MAX_FILES} files and ${Math.round(MAX_SENT / 1048576)} MB. Take some out and press Send again.`)
     const body = quoted(going, trimmed)
-    if (isLive && addingRef.current.has(activeChat.id)) return setAttachSay("Still adding a file or folder. Send again in a moment.")
     // A live chat's send answers with a promise (truthy: the box clears); its own daemon event draws it.
     const linking = namesIn(trimmed, names)
     const sent = store.sendMessage(activeChat.id, body, "user", { attached: chips.length ? [...chips] : undefined, ...(isLive && { files: [...files] }), ...(isLive && (going.length || linking.length) && { keep: { ...(going.length && { typed: trimmed, quotes: going }), ...(linking.length && { names: linking }) } }), ...(how && { when: how }), links: linking.map((n) => n.id), typed: typedOf(drafts[activeId]?.mine, text, body), ...(isPhone && { phone: true }) })
@@ -2482,7 +2489,8 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
     if (!firstSend?.chat) return
     const drop = (why: string) => { setFirstSend(null); setAttachSay(`Not sent: ${why}. Your words are in the new chat's box.`) }
     if (store.getState().activeChatId !== firstSend.chat) return drop("another chat was opened first")
-    if (activeChat?.id !== firstSend.chat || drafts[""]?.text) return
+    if (activeChat?.id !== firstSend.chat || (drafts[""] && !empty(drafts[""]))) return
+    if (!firstSend.words && !files.length) return setFirstSend(null) // its files were taken out meanwhile
     const typed = draft.trimStart()
     if (!typed.startsWith(firstSend.words)) return drop("the words were changed before the chat was ready")
     if (handleSend(firstSend.words) !== true) return
