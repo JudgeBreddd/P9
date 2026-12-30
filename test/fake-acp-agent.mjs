@@ -433,8 +433,9 @@ const connection = acp.connectAgent(stream, {
     // A switched chat's handover, asked of the agent it leaves: answers with the session it was asked in and how, so a
     // test sees that agent's own session, its mode and no MCP server. A file in the chat's folder picks otherwise:
     // handover-silent says nothing, handover-slow never ends, handover-hold waits until the file is gone, handover-long
-    // writes more than P9 keeps.
+    // writes more than P9 keeps, handover-stubborn does not end at SIGTERM, only at the SIGKILL after it.
     if (text.startsWith('[P9: write the handover')) {
+      if (existsSync(path.join(folder, 'handover-stubborn'))) process.on('SIGTERM', () => {});
       if (existsSync(path.join(folder, 'handover-silent'))) return { stopReason: 'end_turn' };
       if (existsSync(path.join(folder, 'handover-slow'))) await new Promise(() => {});
       while (existsSync(path.join(folder, 'handover-hold'))) await new Promise((resolve) => setTimeout(resolve, 20));
