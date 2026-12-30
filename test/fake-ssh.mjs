@@ -1,4 +1,4 @@
-// A stand-in for ssh in test/remote.test.mjs, run through a small sh wrapper the test writes (P9_SSH or connectServer's ssh).
+// A stand-in for ssh in test/remote.test.mjs and its second half, run through a small sh wrapper remote-fixture.mjs writes (P9_SSH or connectServer's ssh).
 // FAKE_RUNTIME plays the server's $XDG_RUNTIME_DIR: a remote command runs in sh with it set, so remote.mjs's real READ
 // command is what runs. -L <local>:<remote> (any number of them) forwards a Unix socket, as OpenSSH does with StreamLocalBindMask=0177.
 // Every call is appended to FAKE_SSH_LOG (argv and pid), so a test sees what ran and can kill the tunnel.
