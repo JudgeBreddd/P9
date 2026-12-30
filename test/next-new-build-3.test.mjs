@@ -204,6 +204,7 @@ for (const [what, tail, saved, over = {}] of [
   ['over a saved state that ends on them', OLD, LIST],
   ['over a saved state with a change of agent in it', [HISTORY[0], ev(2, A, 'switched', { from: 'codex', to: 'claude' }), ...HISTORY.slice(2, -1), ...ran(9, 'Manual', 'quick', 'low')], LIST],
   ['over a saved chat with no messages kept, and no model list yet', null, LIST],
+  ['while the agent\'s newest list is of another chat, on a model with no effort', null, null, { lists: () => ({ claude: { state: 'ok', at: 9.9e12, model: model('quick'), pickers: [] } }) }],
   ['over saved messages from before the agent offered that model', [...HISTORY.slice(0, -1), offers(9)], LIST, { history: [...HISTORY.slice(0, -1), offers(9)], lists: TODAY }],
   ['with a speed, over another saved chat from before the agent offered that model, effort and speed', HISTORY, LIST, { history: HISTORY, lists: TODAY, others: { [C]: { events: [offers(9, true)] } }, picked: { ...PICKED, pick: { effort: 'high', fast: 'on' } } }],
   ['over a saved chat on another agent', OLD, LIST.map((c) => (c.id === A ? { ...c, provider: 'codex' } : c))],

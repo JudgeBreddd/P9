@@ -748,28 +748,29 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
   // ponytail: the first Fast-mode picker is the Speed toggle, and no row is marked Default yet.
   // The chat's lists as the old screen reads them: a profile chat has its one model; otherwise its
   // own report, with the agent's newer list's options when that is newer. A pick the lists no longer offer, or one that is
-  // what the chat reported it is on, is no pick: it is not shown pending and not sent. Only the real chat list can say either:
-  // until it is in (ready) every pick stands (settle).
+  // what the chat reported it is on, is no pick: it is not shown pending and not sent. Only the chat as the daemon has it can
+  // say either (isRead): the phone's saved one is older, and one not read yet has only the agent's list, which another chat reported.
+  const isRead = s => ready && s.loaded && !s.stale;
   const live = s => {
-    const a = s.agent, kept = lastModels[a], m = s.profile?.model;
+    const a = s.agent, kept = lastModels[a], m = s.profile?.model, read = isRead(s);
     const pm = s.profile && fresh(s) && profiles.find(p => p.id === s.profile.id)?.models?.filter(x => typeof x === 'string') || null;
     const own = s.profile ? m ? { current: m, options: (pm ? pm.includes(m) ? pm : [m, ...pm] : [m]).map(x => ({ value: x, name: x })) } : null
       : s.models && kept && (s.modelsAt || 0) < (listsAt[a] || 0) ? { current: s.models.current, options: kept.options } : s.models || kept || null;
-    const got = s.profile ? s.pickers : s.pickers ?? lastPickers[a], known = ready && got, pk = got || [], options = own?.options ?? [];
+    const got = s.profile ? s.pickers : s.pickers ?? lastPickers[a], known = read && got, pk = got || [], options = own?.options ?? [];
     // Only the chat's own report says what it is on: the agent's list says what can be picked (a new chat starts on the
     // agent's default, not on what another chat last reported).
-    const mine = s.profile ? m : s.models?.current, modelPick = s.modelPick && (!ready || (s.modelPick !== mine || s.taken?.[''] !== mine && busy(s)) && (!own || options.some(o => o.value === s.modelPick))) ? s.modelPick : null, pick = known ? {} : { ...s.pick }; // no list yet: nothing says it is not offered
+    const mine = s.profile ? m : s.models?.current, modelPick = s.modelPick && (!read || (s.modelPick !== mine || s.taken?.[''] !== mine && busy(s)) && (!own || options.some(o => o.value === s.modelPick))) ? s.modelPick : null, pick = known ? {} : { ...s.pick }; // no list yet: nothing says it is not offered
     for (const p of pk) { const v = s.pick?.[p.id]; if (v !== undefined && (!s.pickers || v !== p.current || s.taken?.[p.id] !== v && busy(s)) && p.options.some(o => o.value === v)) pick[p.id] = v; }
     // A stored pick the lists no longer offer (its picker by id, or its option, is gone) is lost: settle moves it to the
     // notice.
-    const lostModel = ready && s.modelPick && s.modelPick !== mine && own && !options.some(o => o.value === s.modelPick) ? s.modelPick : null;
+    const lostModel = read && s.modelPick && s.modelPick !== mine && own && !options.some(o => o.value === s.modelPick) ? s.modelPick : null;
     const lostIds = Object.keys(s.pick ?? {}).filter(k => known && !pk.some(p => p.id === k && p.options.some(o => o.value === s.pick[k])));
     const lost = [...new Set([...Object.values(s.unoffered ?? {}).map(n => n.v), lostModel, ...lostIds.map(k => s.pick[k])].filter(Boolean))];
     // The mode: the chat's own (its 'mode' event; an unsent one that has reported none starts as a new chat does, startMode;
     // a sent one whose mode is not in the events read keeps the daemon's saved mode, so none is shown or sent), and a pick
     // of one its agent lists (GET /agents) that it is not on. An agent whose modes have no Plan (Codex) gets its Plan from its collaboration picker's plan option, on top of
     // that mode (the old Mode pill's planOn), so it is shown, picked and left through that picker.
-    const modePick = s.modePick && (!ready || s.modePick !== s.mode && modes[a]?.includes(s.modePick) !== false) ? s.modePick : null;
+    const modePick = s.modePick && (!read || s.modePick !== s.mode && modes[a]?.includes(s.modePick) !== false) ? s.modePick : null;
     const planP = !modes[a]?.includes('Plan') ? pk.find(p => pickerKind(p) === 'collab') : null, plan = planP && (planP.options.find(o => /plan/i.test(o.value)) || planP.options.find(o => /plan/i.test(o.name)));
     const planOn = !!plan && (pick[planP.id] ?? (s.pickers && planP.current)) === plan.value;
     const own0 = s.mode || (!s.sent && s.more === undefined ? startMode(a) : undefined), modeNow = planOn ? 'Plan' : modePick || own0;
@@ -795,7 +796,7 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
     const choices = p => p ? p.options.map(o => ({ value: o.value, label: dflt(a, p, o) })) : [];
     const v = modelPick || mine, named = x => options.find(o => o.value === x)?.name || x;
     const next = [modelPick && named(modelPick), modePick, ...[eff, fast, planP].filter(p => p && pick[p.id] !== undefined).map(p => p.options.find(o => o.value === pick[p.id])?.name || pick[p.id])].filter(Boolean);
-    const st = s?.profile ? '' : listState[a], gone = ready && own && v && !options.some(o => o.value === v) ? s.model || v : '';
+    const st = s?.profile ? '' : listState[a], gone = own && isRead(s) && v && !options.some(o => o.value === v) ? s.model || v : '';
     const status = st === 'loading' ? `Reading ${name}'s models…`
       : st === 'failed' ? (options.length ? `Could not read ${name}'s models just now. This is the last list it reported.` : `Could not read ${name}'s models. Is ${name} signed in?`) : '';
     const readP9Permissions = s ? async () => {
@@ -863,9 +864,9 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
   // is not kept, so a later list cannot bring it back unasked. The notice ends when that setting is picked again or a send
   // is taken. Each notice is its own entry ({ v }), so a send ends only the ones it went without, not a later drop of the
   // same value. The shared handler is main's: it ends only a pick the chat reports it is on.
-  // Before the real chat list is in, nothing ends, drops or changes one: what is drawn then is an older state.
+  // Until the chat is read (isRead), nothing ends, drops or changes one.
   const settle = (s, was = picks(s)) => {
-    if (!ready) return void Object.assign(s, was);
+    if (!isRead(s)) return void Object.assign(s, was);
     if (s.modePick && s.modePick === s.mode) s.modePick = null;
     if (!was.modelPick && !Object.keys(was.pick).length) return;
     s.modelPick = was.modelPick !== s.models?.current || s.taken?.[''] !== was.modelPick && busy(s) ? was.modelPick : null;
@@ -941,7 +942,7 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
   // Codex's Plan is a pick of its collaboration picker, and any other mode turns it off (the old setMode); Plan is not kept for
   // new chats.
   const setMode = (s, m) => {
-    const { planP, plan, planOn } = live(s), to = v => { s.pick = { ...s.pick }; if (ready && s.pickers && v === planP.current) delete s.pick[planP.id]; else s.pick[planP.id] = v; };
+    const { planP, plan, planOn } = live(s), to = v => { s.pick = { ...s.pick }; if (isRead(s) && s.pickers && v === planP.current) delete s.pick[planP.id]; else s.pick[planP.id] = v; };
     if (plan && m === 'Plan') return to(plan.value);
     if (planOn) to(planP.options.find(o => o !== plan).value);
     s.modePick = m; store('p9-mode:' + s.agent, m);
