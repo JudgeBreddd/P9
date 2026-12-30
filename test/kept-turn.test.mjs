@@ -44,7 +44,7 @@ async function takenBack(t, { prompts = ['hello'], before, tools = [], pool = fa
 
   let socket;
   const send = (m) => socket.write(JSON.stringify({ jsonrpc: '2.0', ...m }) + '\n');
-  const agent = { asked, send, session, on: {},
+  const agent = { asked, send, session, on: new Map(),
     update: (update) => send({ method: 'session/update', params: { sessionId: session, update } }),
     say: (text) => agent.update({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text } }),
     // The answer to the last P9's prompt: an id below those of this connection.
@@ -53,7 +53,8 @@ async function takenBack(t, { prompts = ['hello'], before, tools = [], pool = fa
     socket = s; let rest = '';
     s.on('error', () => {});
     s.on('data', (d) => { rest += d; for (let i; (i = rest.indexOf('\n')) >= 0;) { const m = JSON.parse(rest.slice(0, i)); rest = rest.slice(i + 1); asked.push(m);
-      if (agent.on[m.method]) agent.on[m.method](m);
+      const on = agent.on.get(m.method);
+      if (on) on(m);
       else if (m.method === 'initialize') send({ id: m.id, result: pool ? { protocolVersion: 2, info: { name: 'x', title: 'x', version: '0' }, capabilities: { session: { prompt: {} } } } : { protocolVersion: 1, agentCapabilities: {} } });
       else if (m.method && m.id !== undefined) send({ id: m.id, result: {} }); } });
   });
@@ -113,7 +114,7 @@ kept('an error in a kept turn shows after the quiet time, though a tool call was
 
 kept('Stop on a chat with a kept turn in a shared agent that is slow to close: no end line comes later', async (t) => {
   const { id, agent, start } = await takenBack(t, { pool: true }), { p9, seen } = await start();
-  agent.on['session/close'] = () => {}; // never answered
+  agent.on.set('session/close', () => {}); // never answered
   await call(p9, `/chat/${id}/stop`, 'POST'); // its result is about the scope, which this agent has none of
   await pause(SILENT + 1500);
   const types = (await seen()).map((e) => e.type), at = types.lastIndexOf('stopped');
@@ -137,11 +138,11 @@ kept('a message sent now before an update goes out when the kept turn ends cance
 
 kept('the end of a kept turn in a shared agent is heard after more than it may hold back', async (t) => {
   const { agent, start } = await takenBack(t, { pool: true });
-  agent.on.initialize = (m) => {
+  agent.on.set('initialize', (m) => {
     for (let i = 0; i < 700; i += 1) agent.say('x');
     agent.ends();
     agent.send({ id: m.id, result: { protocolVersion: 2, info: { name: 'x', title: 'x', version: '0' }, capabilities: { session: { prompt: {} } } } });
-  };
+  });
   const { over, seen } = await start(), from = Date.now();
   await over();
   assert.ok(wordsIn(await seen()).length >= 400, 'the replies held back');
