@@ -15,9 +15,12 @@ import { createLifecycle } from '../apps/server/lifecycle.mjs';
 import { endTree } from '../apps/server/process-tree.mjs';
 
 const W = process.platform === 'win32';
-// A source run on Windows has no prebuilt host DLL, so every launch compiles the host class first (windows-host.ps1);
-// a plain run there took about 18 s to end on a CI runner. The waits there are four times as long.
+// On GitHub's Windows machines the first cmdlet of every new PowerShell (echo and Start-Sleep are cmdlets) takes 12 to
+// 26 s, and twice that on a slow one. The waits there are four times as long, and only the first test runs an ordinary
+// `echo`: the others' commands call .NET, so what they check does not wait for that.
 const SLOW = W ? 4 : 1;
+// PowerShell: starts a second process that sleeps, with no window, and writes its id to file.
+const startKid = (file) => `$p = [Diagnostics.Process]::Start([Diagnostics.ProcessStartInfo]@{ FileName = 'powershell'; Arguments = '-NoProfile -Command [Threading.Thread]::Sleep(300000)'; WindowStyle = 'Hidden' }); [IO.File]::WriteAllText('${file}', $p.Id)`;
 const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 async function setup() {
@@ -123,7 +126,7 @@ test('macro process: Stop ends the run and what it started, keeping its output; 
   const kid = path.join(s.dir, 'kid');
   t.after(async () => { const pid = await pidIn(kid); if (pid && alive(pid)) process.kill(pid, 'SIGKILL'); });
   // The run starts a second process of its own and records its id, then waits.
-  const command = W ? `$p = Start-Process -PassThru -WindowStyle Hidden powershell -ArgumentList '-NoProfile','-Command','Start-Sleep 300'; Set-Content -Path '${kid}' -Value $p.Id; echo started-up; Start-Sleep 300`
+  const command = W ? `${startKid(kid)}; 'started-up'; [Threading.Thread]::Sleep(300000)`
     : `trap 'echo stopping-now; exit 0' TERM; sh -c 'echo $$ > "${kid}"; exec sleep 300' & echo started-up; wait`;
   const m = await saved(s, macros, command);
   const r = await macros.run(s.chat, m.id, 'click', m.rev);
@@ -164,7 +167,7 @@ test('macro process: a run ends when its shell ends, and so does what it left ru
   ender(t, proc);
   const kid = path.join(s.dir, 'left');
   t.after(async () => { const pid = await pidIn(kid); if (pid && alive(pid)) process.kill(pid, 'SIGKILL'); });
-  const command = W ? `$p = Start-Process -PassThru -WindowStyle Hidden powershell -ArgumentList '-NoProfile','-Command','Start-Sleep 300'; Set-Content -Path '${kid}' -Value $p.Id; echo left-behind`
+  const command = W ? `${startKid(kid)}; 'left-behind'`
     : `sh -c 'echo $$ > "${kid}"; exec sleep 300' > /dev/null 2>&1 & while [ ! -s "${kid}" ]; do sleep 0.05; done; echo left-behind`; // the shell ends only once the left process has said its pid
   const m = await saved(s, macros, command);
   const r = await macros.run(s.chat, m.id, 'click', m.rev);
@@ -202,7 +205,7 @@ test('macro process: a cleanup that fails once at the shell\'s end is tried agai
   let tries = 0;
   const s = await setup(), proc = createProcessRunner({ end: async (tree) => (++tries === 1 ? 'cleanup-failed' : endTree(tree)) }), macros = make(s, proc);
   ender(t, proc);
-  const m = await saved(s, macros, 'echo done-once; exit 3');
+  const m = await saved(s, macros, W ? "'done-once'; exit 3" : 'echo done-once; exit 3');
   const r = await macros.run(s.chat, m.id, 'click', m.rev);
   assert.equal(r.status, 201, JSON.stringify(r));
   const end = await ended(s, macros, r.run.id);
