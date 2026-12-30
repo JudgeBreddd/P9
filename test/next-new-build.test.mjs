@@ -47,7 +47,8 @@ async function openPage(t, size, name) {
   await page.setViewportSize(size);
   const context = page.context();
   await context.route((url) => url.pathname === '/projects', async (r) => {
-    const { body } = await server.desk('/projects');
+    const { body } = await server.desk('/projects').catch(() => ({})); // asked as the test ends: the daemon is gone
+    if (!body) return r.abort().catch(() => {});
     for (const p of body.projects ?? []) if (p.id === project) p.github = { repo: 'example/shop', folder: 'shop' };
     await r.fulfill({ json: body });
   });
