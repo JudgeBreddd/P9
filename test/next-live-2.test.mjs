@@ -1,5 +1,5 @@
 // The second part of next-live.test.mjs: one file ran past CI's per-file time limit. The third part is
-// next-live-3.test.mjs. Same fixtures and bridge, from next-live-shared.mjs.
+// next-live-3.test.mjs, the fourth next-live-4.test.mjs. Same fixtures and bridge, from next-live-shared.mjs.
 
 import test from 'node:test';
 import assert from 'node:assert/strict';

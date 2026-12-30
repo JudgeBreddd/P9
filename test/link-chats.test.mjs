@@ -1,6 +1,6 @@
 // Child chats on a linked machine (SECURITY.md § Child chats on a linked machine), with two real daemons on the stand-in
 // agent: the round trip, and one test for each thing the link must never do.
-import test from 'node:test';
+import test, { describe } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -50,6 +50,8 @@ const lower = (peer, p, mode) => call(peer, `/chat/${p.conversation}/prompt`, 'P
 // What alpha still owes its linked workers (link_workers.stopping).
 const marksOf = (peer) => { const db = new DatabaseSync(ledgerPath(peer), { readOnly: true }); try { return db.prepare('SELECT stopping FROM link_workers WHERE stopping != 0').all().map((r) => r.stopping); } finally { db.close(); } };
 
+// Each test has its own two daemons and mostly waits on them, so several run side by side.
+describe('chats on a linked machine', { concurrency: 3 }, () => {
 test('a worker on a linked machine: started by name, read, messaged, and its end reaches its parent', async (t) => {
   const { a, b, idA } = await pair(t);
   const p = await agent(t, a);
@@ -638,4 +640,5 @@ test('stopping a parent stops its workers there, also one whose machine was off'
   assert.equal(marks(), 1, 'kept while that machine is off');
   await restartPeer(t, b, 'state-b2');
   await eventually('the stop arrives', () => marks() === 0);
+});
 });
