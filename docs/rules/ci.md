@@ -4,7 +4,8 @@ The one place for these rules. Workflow and script comments say only what their 
 
 - **What runs when.** Pushes to `main` run Tests; a push to any other branch runs nothing by itself, its PR does. A
   draft PR runs only `quick`. Marking it ready runs the full jobs: `quick` decides whether the change needs the Linux
-  shards and the Windows jobs (`heavy`), and a job it skips counts as passed. The `tests` job sums it all up.
+  shards and the Windows jobs (`heavy`), and a job it skips counts as passed. On a push to `main` the Linux shards start
+  at once, beside `quick` (`linux_main`); a red `quick` still makes the run red. The `tests` job sums it all up.
 - **Draft until the review passes.** Mark the PR ready once, after the review passes, as its own step
   after the push.
 - **What merges.** Squash only; the branch is deleted on merge. `main` requires two checks on the exact head: `review`
