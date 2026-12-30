@@ -10,9 +10,10 @@ import { STORE, emptied, found, last, sigOf, store } from './kept-drafts.mjs';
 export async function oldDraft(out, all) {
   let o = null;
   try { o = JSON.parse(localStorage.getItem('p9-draft')); } catch { /* unreadable: removed below */ }
-  if (typeof o?.id === 'string' && typeof o.text === 'string' && o.text.trim() && !(o.id in out) && !(o.id in all) && !last.has(o.id)) {
+  if (typeof o?.id === 'string' && typeof o.text === 'string' && o.text.trim() && !(o.id in out) && !(o.id in all)) {
     emptied.delete(o.id); // storage holds words for it again, so a send of them is deleted from there
-    await store(STORE, 'readwrite', (s) => s.put({ text: o.text, chips: [] }, o.id));
+    // With words typed there since the page opened, storage has those: these are put before them on screen, and written so.
+    if (!last.has(o.id)) await store(STORE, 'readwrite', (s) => s.put({ text: o.text, chips: [] }, o.id));
     out[o.id] = { text: o.text };
     found.set(o.id, { words: sigOf(out[o.id]).words, files: null });
   }

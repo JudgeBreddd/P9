@@ -586,8 +586,8 @@ test('a phone\'s /next saves what is typed while the kept boxes are still being 
   await page.addInitScript(HOLD);
   const load = (hold) => loadHeld(page, hold);
   const value = async (text, what) => { for (const end = Date.now() + 10000; await box.inputValue() !== text;) { assert.ok(Date.now() < end, what + ': ' + await box.inputValue()); await page.waitForTimeout(100); } };
-  // A box with words and a file is kept. Words typed before the read ends are written over it, and a page left before
-  // the read ends still has them.
+  // A box with words and a file is kept. Words typed before the read ends are written at once: a page left before the read
+  // ends still has them.
   await box.fill('older words');
   const [chooser] = await Promise.all([page.waitForEvent('filechooser'), page.getByRole('button', { name: 'Attach file' }).first().click()]);
   await chooser.setFiles({ name: 'notes.txt', mimeType: 'text/plain', buffer: Buffer.from('notes') });
@@ -596,23 +596,26 @@ test('a phone\'s /next saves what is typed while the kept boxes are still being 
   await box.fill('typed while it reads');
   await page.evaluate(() => window.dispatchEvent(new Event('pagehide')));
   assert.equal((await storedBoxes(page)).words[chat], 'typed while it reads', 'written before the read ended');
-  // The read ends: the words on screen stay, and the file of the box they replaced goes from storage.
+  // The read ends: the older words come before the ones on screen, with their file, and the cursor stays in its word.
+  const both = 'older words\ntyped while it reads', kept = { words: { [chat]: both }, files: { [chat]: ['notes.txt'] }, sent: {} };
+  await box.evaluate((el) => el.setSelectionRange(5, 5));
   await page.evaluate(() => window.answer());
-  await storedUntil(page, { words: { [chat]: 'typed while it reads' }, files: {}, sent: {} }, 'only the typed box is kept');
-  await value('typed while it reads', 'the typed words stay');
+  await value(both, 'the older words and the typed ones');
+  assert.equal(await box.evaluate((el) => el.value.slice(0, el.selectionStart)), 'older words\ntyped', 'the cursor moved');
+  await storedUntil(page, kept, 'both are kept');
   // Typed and sent before the read ends: the send stays sent, and the box kept from before comes back and is kept again.
   await load(true);
   await box.fill('sent while it reads');
-  await storedUntil(page, { words: { [chat]: 'sent while it reads' }, files: {}, sent: {} }, 'written while the read runs');
+  await storedUntil(page, { ...kept, words: { [chat]: 'sent while it reads' } }, 'written while the read runs');
   await box.press('Enter');
   await page.getByText(/^echo:sent while it reads/).first().waitFor({ timeout: 30000 });
   await page.evaluate(() => window.answer());
-  await value('typed while it reads', 'the kept box comes back');
-  await storedUntil(page, { words: { [chat]: 'typed while it reads' }, files: {}, sent: {} }, 'and is kept again');
+  await value(both, 'the kept box comes back');
+  await storedUntil(page, kept, 'and is kept again');
   // A read that never answers stops no save, for as long as the page is open: typed is kept, sent is gone.
   await load(true);
   await box.fill('sent without an answer');
-  await storedUntil(page, { words: { [chat]: 'sent without an answer' }, files: {}, sent: {} }, 'saved with no answer to the read');
+  await storedUntil(page, { ...kept, words: { [chat]: 'sent without an answer' } }, 'saved with no answer to the read');
   await box.press('Enter');
   await page.getByText(/^echo:sent without an answer/).first().waitFor({ timeout: 30000 });
   await storedUntil(page, { words: {}, files: {}, sent: {} }, 'the sent box is gone from storage');
@@ -674,6 +677,114 @@ test('a phone\'s /next does not bring 0.1.8\'s words back once they are sent, af
   await page.getByText(/^echo:typed in 0\.1\.8/).first().waitFor({ timeout: 30000 });
   await page.waitForTimeout(800);
   assert.equal(await box.inputValue(), '', 'the sent words are offered again');
+  assert.deepEqual(errors, []);
+});
+
+// A phone with no saved chat list, loaded with the chat list held (list) and the read of the kept boxes held (window.answer).
+// LAST is the chat the list opens, OTHER another. keep: what storage holds from before, by chat ('': the box of no chat).
+const beforeTheList = async (t, name) => {
+  const { page, server, errors, chat: OTHER } = await phoneWithChat(t, name, { serviceWorkers: 'block' });
+  const LAST = (await server.desk('/chat', 'POST', { provider: 'claude' })).body.conversation;
+  assert.equal((await server.desk('/chat/' + LAST + '/prompt', 'POST', { text: 'hello from the last chat' })).status, 202);
+  await page.getByText('Chat live').first().waitFor({ state: 'attached' }).catch(() => {}); await page.waitForTimeout(1000);
+  await page.addInitScript(HOLD); await page.addInitScript(() => localStorage.removeItem('p9-phone-cache-v1'));
+  const box = page.locator('[data-slot="chat-dock"] textarea').first(); let gate = Promise.withResolvers();
+  await page.route((u) => u.pathname === '/chat', async (r) => { if (r.request().method() === 'GET') await gate.promise; await r.continue().catch(() => {}); });
+  const value = async (text, what) => { for (const end = Date.now() + 10000; await box.inputValue() !== text;) { assert.ok(Date.now() < end, `${what}: ${JSON.stringify(await box.inputValue())}`); await page.waitForTimeout(100); } };
+  const go = async (id) => { await page.evaluate((x) => { location.hash = 'chat=' + x; }, id); await page.waitForTimeout(700); };
+  return { page, server, errors, box, value, go, LAST, OTHER, said: async () => (await server.desk('/chat/events?after=0')).body.events.filter((e) => e.type === 'user').map((e) => e.data?.text),
+    load: async (keep) => {
+      gate = Promise.withResolvers();
+      await page.goto(new URL('/next/icon.svg', server.origin).href); // no page of P9 is open to write its own boxes
+      await page.evaluate((all) => new Promise((resolve, reject) => {
+        localStorage.setItem('t-hold', '1'); localStorage.removeItem('p9-next-drafts-cleared');
+        const open = indexedDB.open('p9-next-drafts', 2); open.onerror = () => reject(open.error);
+        open.onsuccess = () => { const db = open.result, tx = db.transaction(['chats', 'files'], 'readwrite'); tx.objectStore('chats').clear(); tx.objectStore('files').clear();
+          for (const [id, text] of Object.entries(all)) tx.objectStore('chats').put({ text, chips: [] }, id);
+          tx.oncomplete = () => { db.close(); resolve(); }; };
+      }), keep);
+      await page.goto(server.origin + '/next/'); await box.waitFor(); await page.waitForFunction(() => window.reading);
+    },
+    open: () => gate.resolve(),
+    fresh: async () => { await page.getByRole('button', { name: 'Open threads sidebar' }).click(); await page.getByRole('dialog', { name: 'Chats' }).getByRole('button', { name: /^New chat/ }).click(); },
+    list: async () => { gate.resolve(); await page.getByText('echo:hello from the last chat', { exact: true }).waitFor({ timeout: 30000 }); },
+    read: () => page.evaluate(() => window.answer()) };
+};
+
+test('a phone\'s /next puts words typed before the chat list in the chat it opens at once, not when the kept boxes are read, and never in another chat', { timeout: 120000 }, async (t) => {
+  const { page, errors, box, value, go, load, list, read, said, LAST, OTHER } = await beforeTheList(t, 'next-typed-early');
+  await load({ [LAST]: 'its own draft', '': 'kept of no chat', [OTHER]: 'the other\'s draft' });
+  await box.fill('typed early'); await box.evaluate((el) => el.setSelectionRange(5, 5));
+  await list(); await value('typed early', 'the words are in the chat that opened');
+  assert.equal(await box.evaluate((el) => el.selectionStart), 5, 'the cursor moved');
+  await storedUntil(page, { words: { [LAST]: 'typed early', '': 'kept of no chat', [OTHER]: 'the other\'s draft' }, files: {}, sent: {} }, 'they are kept as that chat\'s');
+  await go(OTHER); assert.equal(await box.inputValue(), '', 'they went along to another chat');
+  await read(); await value('the other\'s draft', 'the other chat has its own draft only');
+  await go(LAST); await value('its own draft\nkept of no chat\ntyped early', 'every box is there, the oldest first');
+  await storedUntil(page, { words: { [LAST]: 'its own draft\nkept of no chat\ntyped early', [OTHER]: 'the other\'s draft' }, files: {}, sent: {} }, 'and kept so');
+  // The usual order, the read first: the same boxes, the cursor still in its word.
+  await load({ [LAST]: 'its own draft' });
+  await read(); await page.waitForTimeout(500); await box.fill('typed early'); await box.evaluate((el) => el.setSelectionRange(5, 5));
+  await list(); await value('its own draft\ntyped early', 'both, with the read first');
+  assert.equal(await box.evaluate((el) => el.value.slice(0, el.selectionStart)), 'its own draft\ntyped', 'the cursor moved, with the read first');
+  // The same words kept from before come once.
+  await load({ [LAST]: 'the same words', '': 'the same words' });
+  await box.fill('the same words'); await list(); await read(); await page.waitForTimeout(800);
+  await value('the same words', 'one copy');
+  // A read that never ends leaves them where they are.
+  await load({ [LAST]: 'never read' });
+  await box.fill('typed early'); await list(); await page.waitForTimeout(1500); await value('typed early', 'with no answer to the read');
+  assert.deepEqual((await said()).filter((x) => !x.startsWith('hello')), [], 'something was sent');
+  assert.deepEqual(errors, []);
+});
+
+// box: what storage holds from before, and whose; wait: how long the words stand before the send (written after 400 ms).
+for (const [name, whose, kept, wait] of [['the same words kept under no chat', '', 'yes, go on', 0], ['the same, once written', '', 'yes, go on', 800], ['the same words kept as that chat\'s', 'LAST', 'yes, go on', 0], ['an older draft', 'LAST', 'an older draft', 0]])
+  test('a phone\'s /next: words typed before the chat list and sent before the kept boxes are read do not come back, there or in New chat; an older draft does: ' + name, { timeout: 120000 }, async (t) => {
+    const { page, errors, box, value, load, list, read, said, fresh, LAST } = await beforeTheList(t, 'next-sent-early');
+    await load({ [whose && LAST]: kept }); await box.fill('yes, go on'); await list(); await value('yes, go on', 'in the chat that opened'); await page.waitForTimeout(wait);
+    await box.press('Enter'); await page.getByText(/^echo:yes, go on/).first().waitFor({ timeout: 30000 });
+    await read(); await page.waitForTimeout(800); assert.equal(await box.inputValue(), kept === 'an older draft' ? kept : '');
+    await fresh(); await page.waitForTimeout(1500); assert.equal(await box.inputValue(), '', 'offered again in New chat');
+    assert.equal((await said()).filter((x) => x === 'yes, go on').length, 1, 'sent once');
+    assert.deepEqual(errors, []);
+  });
+
+test('a phone\'s /next: New chat pressed before the chat list takes the words typed, and the kept boxes stay with their chats', { timeout: 120000 }, async (t) => {
+  const { page, errors, box, value, go, load, open, read, said, fresh, LAST } = await beforeTheList(t, 'next-new-early');
+  await load({ [LAST]: 'its own draft' });
+  await box.fill('for a new one'); await fresh();
+  open(); await page.waitForTimeout(2500); await value('for a new one', 'the new chat has them');
+  await read(); await page.waitForTimeout(800); await value('for a new one', 'and nothing of another chat');
+  await go(LAST); await value('its own draft', 'the last chat has its own draft only');
+  assert.deepEqual((await said()).filter((x) => !x.startsWith('hello')), [], 'something was sent');
+  assert.deepEqual(errors, []);
+});
+
+test('a phone\'s /next keeps the files kept for a chat beside one attached there before the kept boxes are read', { timeout: 120000 }, async (t) => {
+  const { page, errors, box, value, load, list, read, LAST } = await beforeTheList(t, 'next-files-early');
+  const put = async (name) => { const [chooser] = await Promise.all([page.waitForEvent('filechooser', { timeout: 5000 }), page.getByRole('button', { name: 'Attach file' }).first().click({ timeout: 5000 })]); await chooser.setFiles({ name, mimeType: 'text/plain', buffer: Buffer.from(name) }); };
+  const keep = (files) => page.evaluate(([id, all]) => new Promise((resolve) => { const open = indexedDB.open('p9-next-drafts', 2); open.onsuccess = () => { const db = open.result, tx = db.transaction('files', 'readwrite'); tx.objectStore('files').put(all, id); tx.oncomplete = () => { db.close(); resolve(); }; }; }), [LAST, files]);
+  await load({ [LAST]: 'its own draft' }); // once to have the page's origin: the files are kept, then it is loaded again
+  await keep([{ name: 'kept.txt', data: Buffer.from('kept').toString('base64'), mimeType: 'text/plain', file: true }]);
+  await page.reload(); await box.waitFor(); await page.waitForFunction(() => window.reading);
+  await box.fill('typed early');
+  await list(); await put('before-the-read.txt'); await page.waitForTimeout(500);
+  await read(); await value('its own draft\ntyped early', 'the words');
+  await storedUntil(page, { words: { [LAST]: 'its own draft\ntyped early' }, files: { [LAST]: ['kept.txt', 'before-the-read.txt'] }, sent: {} }, 'the files');
+  assert.deepEqual(errors, []);
+});
+
+// A phone keyboard puts a word together before it is in the box for good: older words that came in then would cut it off.
+test('a phone\'s /next puts a kept draft before the words being typed only once the keyboard has finished its word', { timeout: 120000 }, async (t) => {
+  const { page, errors, box, value, load, list, read, LAST } = await beforeTheList(t, 'next-composing');
+  await load({ [LAST]: 'its own draft' }); await list();
+  const cdp = await page.context().newCDPSession(page); await box.click();
+  await cdp.send('Input.imeSetComposition', { text: 'hel', selectionStart: 3, selectionEnd: 3 });
+  await read(); await page.waitForTimeout(500); assert.equal(await box.inputValue(), 'hel', 'the word was cut off');
+  await cdp.send('Input.imeSetComposition', { text: 'hello', selectionStart: 5, selectionEnd: 5 }); await cdp.send('Input.insertText', { text: 'hello' });
+  await value('its own draft\nhello', 'both, once the word is whole');
+  await page.keyboard.type(' you'); await value('its own draft\nhello you', 'the next letters come after it');
   assert.deepEqual(errors, []);
 });
 
