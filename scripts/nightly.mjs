@@ -1,4 +1,3 @@
-import { readFile } from 'node:fs/promises';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import pkg from '../package.json' with { type: 'json' };
 import { SUFFIX, MAX_N } from './candidate-version.mjs';
@@ -227,6 +226,9 @@ export function macNote(body, assets) {
   return own + (missing.length ? `\n\n${NO_MAC}${missing.join(' or ')}. The next beta should have it.` : '') + '\n';
 }
 
+// The commit lists come on standard input: they can be longer than one argument may be.
+const input = async () => (await process.stdin.setEncoding('utf8').toArray()).join('');
+
 const listOf = async file => file ? (await import(pathToFileURL(file).href)).WHATS_NEW.changes : [];
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
@@ -235,14 +237,14 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     // last <releases json, [{ tagName, isDraft }]>: the newest published nightly's tag, or nothing.
     console.log(lastNightly(pkg.version, JSON.parse(args[0]).filter(r => !r.isDraft).map(r => r.tagName)) ?? '');
   } else if (command === 'pick') {
-    // pick <file with the git log of main since the last nightly> <main's head> <main's Tests push runs json>: pickCommit's answer, a line each.
-    const picked = pickCommit(parseLog(await readFile(args[0], 'utf8')), JSON.parse(args[2]), args[1]);
+    // pick <main's head> <main's Tests push runs json> < git log of main since the last nightly: pickCommit's answer, a line each.
+    const picked = pickCommit(parseLog(await input()), JSON.parse(args[1]), args[0]);
     for (const [key, value] of Object.entries(picked)) console.log(`${key}=${typeof value === 'string' ? value : JSON.stringify(value)}`);
   } else if (command === 'next') {
     // next <head> <code> <code's Tests run json, or null> <no code since the last nightly> <ls-remote text> <releases json> <compare status or ''>
-    // <main's finished Tests runs json, newest first> <the commits left out, json> <file with head and every commit under it>: GITHUB_OUTPUT lines.
-    const [head, code, tests, docs, lsRemote, releases, compare, full, left, under] = args;
-    const runs = JSON.parse(full), here = new Set((await readFile(under, 'utf8')).split('\n'));
+    // <main's finished Tests runs json, newest first> <the commits left out, json> < head and every commit under it, one a line: GITHUB_OUTPUT lines.
+    const [head, code, tests, docs, lsRemote, releases, compare, full, left] = args;
+    const runs = JSON.parse(full), here = new Set((await input()).split('\n'));
     const list = JSON.parse(releases), names = draft => list.filter(r => r.isDraft === draft).map(r => r.tagName);
     const answer = nextNightly({ head, code, tests: JSON.parse(tests), docs: docs === 'true', tags: parseTags(lsRemote),
       released: names(false), drafts: names(true), compare: compare || null, full: fullRun(runs), fullHere: fullRun(runs.filter(r => here.has(r.headSha))), left: JSON.parse(left) });

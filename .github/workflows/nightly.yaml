@@ -90,7 +90,7 @@ jobs:
           for i in $(seq 0 60); do
             if [ "$i" -gt 0 ]; then sleep 60; fi
             runs=$(gh run list -R "$GITHUB_REPOSITORY" -w test.yaml -b main -e push -L 100 --json headSha,status,conclusion)
-            node scripts/nightly.mjs pick "$RUNNER_TEMP/commits" "$HEAD_SHA" "$runs" > "$RUNNER_TEMP/pick"
+            node scripts/nightly.mjs pick "$HEAD_SHA" "$runs" < "$RUNNER_TEMP/commits" > "$RUNNER_TEMP/pick"
             test "$(picked wait)" = false && break
           done
           head=$(picked head) left=$(picked left)
@@ -112,7 +112,7 @@ jobs:
           # Each list on its own line, so a failed gh stops the step (-e) instead of leaving one list out.
           scheduled=$(full_runs -e schedule -L 20); by_hand=$(full_runs -e workflow_dispatch -L 50)
           full=$(printf '%s\n%s' "$scheduled" "$by_hand" | jq -cs 'add | sort_by(.createdAt) | reverse')
-          node scripts/nightly.mjs next "$head" "$(picked code)" "$(picked tests)" "$(picked docs)" "$tags" "$releases" "$compare" "$full" "$left" "$RUNNER_TEMP/under" > out.txt
+          node scripts/nightly.mjs next "$head" "$(picked code)" "$(picked tests)" "$(picked docs)" "$tags" "$releases" "$compare" "$full" "$left" < "$RUNNER_TEMP/under" > out.txt
           cat out.txt
           cat out.txt >> "$GITHUB_OUTPUT"
           # main has new code and its Tests or its version kept it back: the run fails, so a missed nightly does not look like a good one.

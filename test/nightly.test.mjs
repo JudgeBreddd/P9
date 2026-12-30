@@ -126,20 +126,18 @@ test('the notes are the lines added since the last nightly; the build carries th
     const { stdout } = await run(process.execPath, ['scripts/nightly.mjs', 'notes', before, path.join(root, 'apps/web/src/whats-new.mjs')], { cwd: root });
     const { WHATS_NEW: coming } = await import(pathToFileURL(path.join(root, 'apps/web/src/whats-new.mjs')).href);
     assert.deepEqual(JSON.parse(stdout), coming.changes);
-    const under = path.join(dir, 'under');
-    await writeFile(under, `${head}\n${old}\n`);
-    const next = await run(process.execPath, ['scripts/nightly.mjs', 'next', head, head, JSON.stringify(green), 'false', remote, `[{"tagName":"v${core}-beta.22","isDraft":false},{"tagName":"v${core}-beta.40","isDraft":true}]`, 'identical', '[{"headSha":"' + old + '","conclusion":"success","event":"schedule"}]', '[]', under], { cwd: root });
+    const under = `${head}\n${old}\n`, fed = (text, args) => { const child = run(process.execPath, ['scripts/nightly.mjs', ...args], { cwd: root }); child.child.stdin.end(text); return child; };
+    const next = await fed(under, ['next', head, head, JSON.stringify(green), 'false', remote, `[{"tagName":"v${core}-beta.22","isDraft":false},{"tagName":"v${core}-beta.40","isDraft":true}]`, 'identical', '[{"headSha":"' + old + '","conclusion":"success","event":"schedule"}]', '[]']);
     assert.match(next.stdout, /^go=false\nstop=main is unchanged/);
     const releases = `[{"tagName":"v${core}-beta.21","isDraft":false},{"tagName":"v${core}-beta.40","isDraft":true}]`;
-    const fresh = await run(process.execPath, ['scripts/nightly.mjs', 'next', head, head, JSON.stringify(green), 'false', remote, releases, 'ahead', '[{"headSha":"' + old + '","conclusion":"success","event":"schedule"}]', '[]', under], { cwd: root });
-    const red = await run(process.execPath, ['scripts/nightly.mjs', 'next', head, head, JSON.stringify(green), 'false', remote, releases, 'ahead', '[{"headSha":"' + old + '","conclusion":"failure","event":"schedule"}]', '[]', under], { cwd: root });
+    const fresh = await fed(under, ['next', head, head, JSON.stringify(green), 'false', remote, releases, 'ahead', '[{"headSha":"' + old + '","conclusion":"success","event":"schedule"}]', '[]']);
+    const red = await fed(under, ['next', head, head, JSON.stringify(green), 'false', remote, releases, 'ahead', '[{"headSha":"' + old + '","conclusion":"failure","event":"schedule"}]', '[]']);
     assert.match(red.stdout, /^go=false\nstop=main's last full Tests run is not green/);
-    const none = await run(process.execPath, ['scripts/nightly.mjs', 'next', head, head, JSON.stringify(green), 'false', remote, releases, 'ahead', '[]', '[]', under], { cwd: root });
+    const none = await fed(under, ['next', head, head, JSON.stringify(green), 'false', remote, releases, 'ahead', '[]', '[]']);
     assert.match(none.stdout, /^go=false\nstop=main has no finished full Tests run/);
     assert.equal(fresh.stdout, `go=true\nversion=${core}-beta.41\ntag=v${core}-beta.41\nlast=v${core}-beta.21\n`);
     assert.equal((await run(process.execPath, ['scripts/nightly.mjs', 'last', releases], { cwd: root })).stdout, `v${core}-beta.21\n`);
-    await writeFile(path.join(dir, 'commits'), `>${head} one\n\nx.mjs\n`);
-    assert.equal((await run(process.execPath, ['scripts/nightly.mjs', 'pick', path.join(dir, 'commits'), head, '[]'], { cwd: root })).stdout, `wait=true\nhead=${head}\ncode=${head}\ntests=null\ndocs=false\nleft=[]\n`);
+    assert.equal((await fed(`>${head} one\n\nx.mjs\n`, ['pick', head, '[]'])).stdout, `wait=true\nhead=${head}\ncode=${head}\ntests=null\ndocs=false\nleft=[]\n`);
   } finally { await rm(dir, { recursive: true, force: true }); }
   // The popup reads the release body's list items.
   assert.equal(releaseBody(['one', 'two'], head), `- one\n- two\n\nBuilt from ${head} by the nightly.\n`);
