@@ -11,7 +11,7 @@ const root = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 // The hang row: a file whose test blocks the event loop (a synchronous 60 s child run) or that hangs outside any test
 // must name itself in the log and let the files after it report, using the runner and the flags exactly as the Linux CI
 // Tests line has them. On main's line both were silent (only '✔ ok a' after 30 s).
-const RUNNER = 'scripts/test-in-order.mjs'; // node --test, but the files start in the order given (O844)
+const RUNNER = 'scripts/test-in-order.mjs'; // node --test, but the files start in the order given
 const ciFlags = async () => {
   const yaml = await readFile(path.join(root, '.github', 'workflows', 'test.yaml'), 'utf8');
   const line = yaml.split('\n').find((text) => text.trim().startsWith('run() {') && text.includes('--test-reporter=./test/file-limit.mjs')); // the shards' run(), not quick's line (#574 r1 gave quick the same reporters)

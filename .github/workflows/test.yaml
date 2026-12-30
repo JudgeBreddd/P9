@@ -134,7 +134,7 @@ jobs:
       fail-fast: false
       matrix:
         # files (dispatch) runs just those files, on one runner. The quarantine shard is the job below.
-        # 8 shards and 3 Windows jobs (O844): GitHub runs 20 jobs at once for this account, over every PR and main, and full
+        # 8 shards and 3 Windows jobs: GitHub runs 20 jobs at once for this account, over every PR and main, and full
         # runs often overlap. More shards made one run alone faster, but not a usual day's runs.
         shard: ${{ fromJSON(inputs.files && '[0]' || '[0, 1, 2, 3, 4, 5, 6, 7]') }}
     runs-on: ubuntu-26.04
@@ -210,7 +210,7 @@ jobs:
           # log stopped at the first P9_SHOT line (a 69 KB picture), so its failing test and summary never showed there.
           systemctl --user is-system-running || true
           run() { xvfb-run -a node scripts/retry-once.mjs node scripts/with-tmp.mjs node scripts/test-in-order.mjs --test --test-timeout=600000 --test-force-exit --test-reporter=spec --test-reporter-destination=stdout --test-reporter=./test/file-limit.mjs --test-reporter-destination=stderr "$@" 2>&1 | tee -a "$RUNNER_TEMP/tests.log" | cut -c1-2000; }
-          # scripts/test-in-order.mjs is node --test that starts the files in the order given, longest first (O844).
+          # scripts/test-in-order.mjs is node --test that starts the files in the order given, longest first.
           # run() wraps the command in scripts/retry-once.mjs, which retries eligible test failures once. The quarantine shard runs test/quarantine.json's
           # entries, exits 0 and lists which failed in its summary. When to retry, rerun or quarantine: AGENTS.md section 9.
           if [ "$SHARD" = quarantine ]; then
@@ -291,7 +291,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # O844: arm64 took the longest of all jobs, so its steps run on two machines: part 1 has the steps up to the worker
+        # arm64 took the longest of all jobs, so its steps run on two machines: part 1 has the steps up to the worker
         # setup stop test, part 2 the rest. x64 has no part and runs them all. test/shard.test.mjs holds each step to one run
         # on each architecture. Named files (dispatch) run once on each.
         include: ${{ fromJSON(inputs.files && '[{"arch":"x64"},{"arch":"arm64"}]' || '[{"arch":"x64"},{"arch":"arm64","part":1},{"arch":"arm64","part":2}]') }}

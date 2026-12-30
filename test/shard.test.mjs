@@ -87,7 +87,7 @@ test('CI runs next-bundle alone after its shard, and a failure in either part fa
   assert.match(await readFile(summary, 'utf8'), /Quarantined tests \(not blocking\)/);
 });
 
-// O844: the shards above cover every file only if CI starts every one of them, and arm64's steps are split over two machines.
+// The shards above cover every file only if CI starts every one of them, and arm64's steps are split over two machines.
 // This reads test.yaml's matrices and each Windows step's condition the way GitHub evaluates them.
 const evaluate = (expr, inputs, matrix = {}) => new Function('inputs', 'matrix', 'fromJSON', 'cancelled', `return (${expr});`)(inputs, matrix, JSON.parse, () => false);
 test('CI starts every shard, and runs every Windows test step once on x64 and once on arm64', async () => {
