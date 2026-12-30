@@ -32,7 +32,7 @@ export default function NewProject({ store, projects, chats, foldersOn, made, cl
   store: NewProjectStore
   projects: { id: string; name: string; work?: { kind: string; folder?: string | null } }[]
   chats: { id: string; archived?: boolean; projectId: string | null }[]
-  // The linked machine the project is made on, by name (the open chat's): the picker shows only this computer's folders.
+  // The linked machine the project is made on, by name (the open chat's): no picker here shows its folders.
   foldersOn?: string
   made: (id: string) => void
   close: () => void
@@ -40,9 +40,10 @@ export default function NewProject({ store, projects, chats, foldersOn, made, cl
   const [name, setName] = React.useState("")
   const [about, setAbout] = React.useState("")
   useCantKeep(name.trim() || about.trim() ? "the new project you are filling in" : null)
-  const [w, setW] = React.useState<Where>("p9")
+  // A linked machine's chat may be opened while this is up (Ctrl Tab): a folder picked here before is not for that machine.
+  const [place, setW] = React.useState<Where>("p9"), w = foldersOn && place === "linked" ? "p9" : place
   const [linked, setLinked] = React.useState<string | undefined>(undefined)
-  const [parent, setParent] = React.useState("")
+  const [under, setParent] = React.useState(""), parent = foldersOn ? "" : under
   const [offer, setOffer] = React.useState<{ id: string; title?: string }[]>([])
   const [adopt, setAdopt] = React.useState(false)
   const [err, setErr] = React.useState("")
@@ -101,7 +102,7 @@ export default function NewProject({ store, projects, chats, foldersOn, made, cl
             </label>
             <fieldset role="radiogroup" className="flex min-w-0 flex-col gap-2">
               <legend className="mb-1 text-sm">Where does the work happen?</legend>
-              {foldersOn && <p className="text-xs text-muted-foreground">{`The project is made on ${foldersOn}, where the open chat is. To choose a folder, make it in P9 there: this window shows only this computer's folders.`}</p>}
+              {foldersOn && <p className="text-xs text-muted-foreground">{`The project is made on ${foldersOn}, where the open chat is. To choose a folder, make it in P9 on ${foldersOn}. Its folders can't be shown here.`}</p>}
               {PLACES.filter(([k]) => !foldersOn || k !== "linked").map(([k, title, line]) => (
                 <div key={k} className="flex min-w-0 flex-col gap-1 rounded-lg border border-border p-2.5">
                   <Button type="button" variant="ghost" role="radio" aria-checked={w === k} aria-label={title} onClick={() => { setW(k); setErr("") }}

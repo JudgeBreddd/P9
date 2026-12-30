@@ -181,7 +181,7 @@ export function ProjectPage({ id, read, update, remove, addFile, removeFile, ski
   newSprint?: (id: string, title: string) => Promise<{ status?: number; body?: { sprint?: string; error?: string } }>
   sprintSettings?: (id: string, source: string, setup: string) => Promise<Read>
   projectGithub?: (id: string, unlink: boolean) => Promise<Read | null | undefined>
-  // The linked machine the project is on, by name: the folder pickers show this computer's folders, so none is offered.
+  // The linked machine the project is on, by name: no folder picker here shows its folders, so none is offered.
   foldersOn?: string
   chats: Row[]
   onOpenChat: (id: string) => void
@@ -348,7 +348,7 @@ export function ProjectPage({ id, read, update, remove, addFile, removeFile, ski
   // A refusal shows beside the button that was pressed (the dialog, the settings), not in the header scrolled away.
   const [mkErr, setMkErr] = React.useState(""), [delErr, setDelErr] = React.useState(""), [spErr, setSpErr] = React.useState("")
   const refused = (r: Read) => (ERR as Record<string, string>)[r?.body?.error ?? ""] ?? r?.body?.detail ?? notDone("That did not work", r)
-  const pickThere = `To choose a folder, open this project in P9 on ${foldersOn}: this window shows only this computer's folders.`
+  const pickThere = `To choose a folder, open this project in P9 on ${foldersOn}. Its folders can't be shown here.`
   const [taking, setTaking] = React.useState(false)
   const allow = async (folder: string | null) => {
     setTaking(false); setBusy(true)
@@ -563,7 +563,7 @@ export function ProjectPage({ id, read, update, remove, addFile, removeFile, ski
                 </>
               ) : <p className="text-sm text-muted-foreground">The Git panel uses each chat’s repository.</p>}
               {projectGithub && <Shut when={!!away}><div className="flex flex-wrap gap-2">
-                {foldersOn ? <p className="basis-full text-xs text-muted-foreground">{pickThere}</p> : <Button type="button" variant="outline" size="sm" disabled={githubBusy} onClick={() => void changeGithub(false)}>
+                {foldersOn ? (p.found || p.work.kind === "p9") && <p className="basis-full text-xs text-muted-foreground">{pickThere}</p> : <Button type="button" variant="outline" size="sm" disabled={githubBusy} onClick={() => void changeGithub(false)}>
                   {p.github ? "Change checkout…" : "Link GitHub checkout…"}
                 </Button>}
                 {p.github && <Button type="button" variant="ghost" size="sm" disabled={githubBusy} onClick={() => void changeGithub(true)}>Unlink</Button>}
