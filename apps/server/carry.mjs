@@ -46,5 +46,5 @@ export function decide(state, event) {
 
 // A wake's key: one next actor for this item in this state at this commit.
 export const carryKey = (worker, item, state, commit) => [worker, item, state, commit].join(':');
-// The line on a fix, the same from verdict and from carry. note: the reviewer's own words, quoted by the caller, so last.
-export const fixLine = (item, fixes, commit, note) => `[p9] ${item}: the reviewer asked for a fix (fix ${fixes}) at ${commit}${note ? ". In the reviewer's words: " + note : ''}`;
+// The line on a fix, the same from verdict and from carry. note: the reviewer's own words, quoted by the caller, each line behind a "> ", so none reads as a line of P9's.
+export const fixLine = (item, fixes, commit, note) => `[p9] ${item}: the reviewer asked for a fix (fix ${fixes}) at ${commit}${note ? ". In the reviewer's words:\n" + note.replace(/^/gm, '> ') : ''}`;

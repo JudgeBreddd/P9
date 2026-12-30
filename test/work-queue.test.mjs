@@ -76,7 +76,7 @@ test('Work queue: ready takes the first item not passed, wakes the reviewer, ver
     // O193: in a sprint the fix reaches the worker through carry, a moment after the verdict returns.
     const told = (s) => s[0] === worker && s[1].includes('finding ' + n);
     for (let i = 0; i < 250 && !sent.some(told); i++) await new Promise((r) => setTimeout(r, 20));
-    assert.deepEqual(sent.find(told).slice(1, 3), [`[p9] daemon-1: the reviewer asked for a fix (fix ${n}) at ${at}. In the reviewer's words: finding ${n}`, 'queue']);
+    assert.deepEqual(sent.find(told).slice(1, 3), [`[p9] daemon-1: the reviewer asked for a fix (fix ${n}) at ${at}. In the reviewer's words:\n> finding ${n}`, 'queue']);
   }
   assert.deepEqual(sent.filter((s) => s[0] === lead).map((s) => s[1]), ['[p9] daemon-1 by Daemon got its third fix: give the correction to a larger model.'], 'no model read: no family named');
   const c2 = commit('passed');
