@@ -3,8 +3,10 @@
 // (ids), or an older P9's record's count, which names none. A line closed stays closed while its check's last events come
 // in. The checks said are kept on this machine (p9-archived-said, the newest 50, shared with the old screen), so a reload
 // does not say them again.
-import { archivedWords } from "../helpers-later.mjs"
 import { notices } from "./say"
+
+// The unused-chats check's line: how many it archived, after how long unused, and that nothing was deleted.
+const archivedWords = (n: number, hours: number) => `Archived ${n} chat${n === 1 ? '' : 's'} unused for ${hours < 168 ? hours + ' hours' : hours / 24 + ' days'}. Nothing was deleted: the Archived page brings them back.`
 
 type Check = { hours: number; at: number; ids?: string[]; count?: number }
 const checks = new Map<number, { ids: Set<string>; count: number; shown: boolean }>()
