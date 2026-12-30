@@ -88,3 +88,65 @@ test('Bento switched off right after a redraw: the redraw never waits on the age
   assert.equal(out.redrawn, true, 'the other space is drawn while the agent read is still out');
   assert.equal(out.chats, 4, 'the redraw asked for the agent list once more (agents and setup), without waiting');
 });
+
+// Bento left with a change not saved yet, then opened again: the save goes out as it closes. reopened() makes the change, leaves
+// and opens a new board. P9 here answers the new board's read from before the save, and that answer comes after the save's own.
+// never: the save gets no answer at all.
+const reopened = (page, change, never = false) => page.evaluate(async ({ overview, change, never }) => {
+  const { mountK9 } = await import('/k9/k9.mjs');
+  const items = { 'section:ops': { x: 0, y: 0, w: 6, h: 6 } }, wait = (ms) => new Promise((r) => setTimeout(r, ms));
+  let file = { active: 'Main', layouts: ['Main', 'Wide'].map((name) => ({ name, items, hidden: [], sections: [] })) };
+  let hold = false, readTaken, saveAnswered;
+  const taken = new Promise((r) => { readTaken = r; }), saved = new Promise((r) => { saveAnswered = r; }), order = [];
+  const bridge = { mission: async (action, body) => {
+    if (action === 'overview') {
+      const answer = { status: 200, body: structuredClone({ ...overview, board: file }) };
+      if (hold) { hold = false; order.push('read taken'); readTaken(); if (!never) { await saved; await wait(50); } order.push('read answered'); }
+      return answer;
+    }
+    if (action !== 'board') return { status: 404, body: {} };
+    order.push('save sent');
+    if (never) return new Promise(() => {});
+    await taken; file = structuredClone(body.board); order.push('save answered'); setTimeout(saveAnswered);
+    return { status: 200, body: { action: 'board' } };
+  } };
+  const open = () => { const outer = document.createElement('div'); outer.style.width = '1200px'; document.body.append(outer);
+    return { outer, up: mountK9(outer, { GridStack: window.GridStack, bridge, storage: { getItem: () => null, setItem: () => {} } }) }; };
+  const tile = (outer) => [...outer.querySelectorAll('.grid-stack-item')].find((e) => e.gridstackNode?.id === 'section:ops');
+  const one = open(); await one.up;
+  if (change === 'pick') one.outer.querySelector('[data-k9="switch"][data-i="1"]').click();
+  else { const el = tile(one.outer); el.gridstackNode.grid.update(el, { x: 12 }); }
+  hold = true;
+  one.outer.dispatchEvent(new Event('k9:stop')); one.outer.remove();
+  const from = performance.now(), two = open();
+  const up = await Promise.race([two.up.then(() => true), wait(12000).then(() => false)]), took = performance.now() - from;
+  const shown = () => ({ layout: two.outer.querySelector('[data-k9="switch"][aria-pressed="true"]')?.textContent, x: tile(two.outer)?.gridstackNode.x });
+  const first = shown();
+  if (!never) await wait(1500); // past the time a change waits for its save
+  const said = two.outer.querySelector('.k9-board-note');
+  return { up, took, first, note: said && !said.hidden ? said.textContent : '', order, saves: order.filter((o) => o === 'save sent').length };
+}, { overview, change, never });
+
+for (const [change, want] of [['pick', { layout: 'Wide', x: 0 }], ['move', { layout: 'Main', x: 12 }]]) {
+  test(`Bento left and opened again at once shows the last change: ${change === 'pick' ? 'a picked layout' : 'a moved tile'}`, { timeout: 30000 }, async (t) => {
+    const url = await serve(t);
+    const browser = await chromium.launch(); t.after(() => browser.close());
+    const page = await browser.newPage();
+    await page.goto(url);
+    const out = await reopened(page, change);
+    assert.deepEqual(out.order, ['save sent', 'read taken', 'save answered', 'read answered'], 'the order this test is about');
+    assert.deepEqual(out.first, want, 'the new board draws the change');
+    assert.deepEqual([out.note, out.saves], ['', 1], 'nothing is said to be unsaved, and it is saved once');
+  });
+}
+
+test('Bento opens again though the save of the last change never gets an answer, and shows that change', { timeout: 30000 }, async (t) => {
+  const url = await serve(t);
+  const browser = await chromium.launch(); t.after(() => browser.close());
+  const page = await browser.newPage();
+  await page.goto(url);
+  const out = await reopened(page, 'pick', true);
+  assert.equal(out.up, true, 'the board opens');
+  assert.ok(out.took < 9000, `within a few seconds, not ${Math.round(out.took)} ms`);
+  assert.deepEqual(out.first, { layout: 'Wide', x: 0 }, 'with the change');
+});
