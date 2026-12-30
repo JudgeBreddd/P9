@@ -291,10 +291,10 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # arm64 took the longest of all jobs, so its steps run on two machines: part 1 has the steps up to the worker
-        # setup stop test, part 2 the rest. x64 has no part and runs them all. test/shard.test.mjs holds each step to one run
-        # on each architecture. Named files (dispatch) run once on each.
-        include: ${{ fromJSON(inputs.files && '[{"arch":"x64"},{"arch":"arm64"}]' || '[{"arch":"x64"},{"arch":"arm64","part":1},{"arch":"arm64","part":2}]') }}
+        # One machine for all steps took the longest of all jobs, so each architecture runs them on two: part 1 has the
+        # steps up to the worker setup stop test, part 2 the rest. test/shard.test.mjs holds each step to one run on each
+        # architecture. Named files (dispatch) run once on each.
+        include: ${{ fromJSON(inputs.files && '[{"arch":"x64"},{"arch":"arm64"}]' || '[{"arch":"x64","part":1},{"arch":"x64","part":2},{"arch":"arm64","part":1},{"arch":"arm64","part":2}]') }}
     runs-on: ${{ matrix.arch == 'arm64' && 'windows-11-arm' || 'windows-latest' }}
     timeout-minutes: 30
     defaults:
