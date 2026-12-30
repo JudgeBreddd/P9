@@ -2,8 +2,10 @@
 // majors, the agent engines and Node keep opening at any time and never merge themselves.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readdir, readFile } from 'node:fs/promises';
+import { mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
+import os from 'node:os';
 import path from 'node:path';
+import { execFileSync } from 'node:child_process';
 import { root } from './helpers.mjs';
 
 const cfg = JSON.parse(await readFile(path.join(root, '.github/renovate.json'), 'utf8'));
@@ -50,4 +52,30 @@ test('a workflow names every outside action by its full commit, with the version
   const versions = new Map(outside.map(([, name]) => [name, name.split('@')[0]]));
   assert.equal(versions.size, new Set(versions.values()).size, [...versions.keys()].join('\n'));
   assert.ok(cfg.enabledManagers.includes('github-actions'));
+});
+
+test('an update of a GitHub Action never merges itself; an npm patch or minor still does', () => {
+  // The rules Renovate applies to an update, in order, a later one winning.
+  const applied = (manager, name, type) => Object.assign({}, ...rules.filter((r) => (!r.matchManagers || r.matchManagers.includes(manager)) && (!r.matchUpdateTypes || r.matchUpdateTypes.includes(type))
+    && (!r.matchPackageNames || (r.matchPackageNames.every((n) => n.startsWith('!')) ? !r.matchPackageNames.includes('!' + name) : r.matchPackageNames.includes(name)))));
+  for (const type of ['minor', 'patch', 'digest', 'pin', 'pinDigest', 'major']) {
+    const action = applied('github-actions', 'actions/checkout', type);
+    assert.ok(!action.automerge && !action.addLabels, type);
+    assert.deepEqual([action.groupName, action.schedule], ['actions', ['* 0-3 * * 1']], type);
+  }
+  assert.ok(!cfg.automerge && !cfg.labels && !cfg.addLabels);
+  assert.equal(cfg.minimumReleaseAge, '3 days');
+  for (const type of ['minor', 'patch']) assert.deepEqual([applied('npm', 'hono', type).automerge, applied('npm', 'hono', type).addLabels], [true, ['automerge']], type);
+});
+
+test('the bot review is posted for a PR of npm files, never for one that changes a workflow', async () => {
+  const yaml = await readFile(path.join(root, '.github/workflows/bot-review.yaml'), 'utf8');
+  const step = yaml.slice(yaml.indexOf('        run: |\n') + '        run: |\n'.length).replace(/^ {10}/gm, '');
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'bot-review-'));
+  try {
+    await writeFile(path.join(dir, 'gh'), '#!/bin/bash\ncase "$2" in */events) echo "renovate[bot]" ;; */commits) ;; */files) printf "%s\\n" $FILES ;; */statuses/*) echo POSTED ;; esac\n', { mode: 0o755 });
+    const go = (...files) => execFileSync('bash', ['-ec', step], { encoding: 'utf8', env: { ...process.env, PATH: `${dir}:${process.env.PATH}`, REPO: 'o/r', PR: '1', SHA: 'a'.repeat(40), FILES: files.join(' ') } });
+    assert.match(go('package.json', 'pnpm-lock.yaml'), /^POSTED$/m);
+    for (const files of [['.github/workflows/test.yaml'], ['package.json', '.github/workflows/nightly.yaml'], ['scripts/x.mjs']]) assert.doesNotMatch(go(...files), /POSTED/, files.join());
+  } finally { await rm(dir, { recursive: true, force: true }); }
 });

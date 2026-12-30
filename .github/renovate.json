@@ -1,7 +1,7 @@
 {
   "$schema": "https://docs.renovatebot.com/renovate-schema.json",
   "description": [
-    "O50: dependency updates arrive as PRs by themselves. Since 2026-12-03 (owner: one PR per package, patch and minor merge on green CI with no reviewer) each npm package is its own PR (packages of one monorepo still come together, config:recommended's group:monorepos), so a red one names the one package that broke and the rest still merge. Patch and minor PRs get the 'automerge' label and Renovate merges them once every required check is green; .github/workflows/bot-review.yaml posts the required 'review' status for them (only for Renovate's own commits that touch dependency files). Majors, the agent engines and the Node runtime keep the normal rule: CI green and a non-author verdict that read the changelog.",
+    "O50: dependency updates arrive as PRs by themselves. Since 2026-12-03 (owner: one PR per package, patch and minor merge on green CI with no reviewer) each npm package is its own PR (packages of one monorepo still come together, config:recommended's group:monorepos), so a red one names the one package that broke and the rest still merge. Patch and minor PRs get the 'automerge' label (GitHub Actions do not: a person looks at those) and Renovate merges them once every required check is green; .github/workflows/bot-review.yaml posts the required 'review' status for them (only for Renovate's own commits that touch dependency files). Majors, the agent engines and the Node runtime keep the normal rule: CI green and a non-author verdict that read the changelog.",
     "One rule for every package Renovate offers: a version under 3 days old is held back. No branch and no PR is made for it; it is listed by name under 'Pending Status Checks' on the Dependency Dashboard issue until it is old enough.",
     "Security fixes are not held (Renovate's vulnerability alerts skip the wait; they need Dependabot alerts turned on in the repository settings).",
     "Major updates come apart from the rest (O81, owner, 2026-11-15: \"split + check\"): each major package family is its own PR (the editor packages, Electron, marked, pnpm, peculiar; TypeScript is held below 7, O87; the editor packages below 34, O88), and any other major is its own PR. Before each nightly the coordinator lists the bot's open PRs and gives each major its own plan row, so none waits unseen.",
@@ -31,7 +31,8 @@
       "groupName": "agent engines"
     },
     {
-      "description": "Patch and minor updates merge themselves once every required check is green (2026-12-03). Not the agent engines (a new adapter needs new recorded fixtures, contracts.md) and not the Node runtime (install.sh and the packagers pin its version and checksums by hand). This also covers the weekly GitHub Actions group's minor and patch pins. platformAutomerge is on (O343) and the repository allows auto-merge, so GitHub merges the PR the moment the required checks are green instead of waiting for Renovate's next run, by which time main has moved. These PRs open only at night (the schedule); majors, the agent engines and Node keep opening at any time.",
+      "description": "Patch and minor npm updates merge themselves once every required check is green (2026-12-03). Not the agent engines (a new adapter needs new recorded fixtures, contracts.md) and not the Node runtime (install.sh and the packagers pin its version and checksums by hand). Not GitHub Actions either: their weekly PR waits for a review. platformAutomerge is on (O343) and the repository allows auto-merge, so GitHub merges the PR the moment the required checks are green instead of waiting for Renovate's next run, by which time main has moved. These PRs open only at night (the schedule); majors, the agent engines and Node keep opening at any time.",
+      "matchManagers": ["npm"],
       "matchUpdateTypes": ["minor", "patch"],
       "matchPackageNames": [
         "!@agentclientprotocol/claude-agent-acp",
@@ -45,7 +46,7 @@
       "updateNotScheduled": false
     },
     {
-      "description": "GitHub Actions come as one PR, weekly (Monday before 04:00). A workflow names an action by its full commit with the version in a comment; Renovate moves both together.",
+      "description": "GitHub Actions come as one PR, weekly (Monday before 04:00). A workflow names an action by its full commit with the version in a comment; Renovate moves both together. The PR never merges itself: it has no 'automerge' label, and bot-review.yaml posts no review for a PR that changes a workflow.",
       "matchManagers": ["github-actions"],
       "groupName": "actions",
       "schedule": ["* 0-3 * * 1"]
