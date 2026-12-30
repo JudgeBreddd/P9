@@ -1,6 +1,6 @@
 // Refreshes test/timings.json (seconds per test file, which test/shard.mjs balances the shards by) from a green Tests run's
 // shard logs. A file's time is test/file-limit.mjs's `P9_TIME <file> <ms>` line, the file's wall time.
-// - node scripts/refresh-timings.mjs [run id]: the whole list, from a run of any branch whose 7 shards all ran and
+// - node scripts/refresh-timings.mjs [run id]: the whole list, from a run of any branch whose 8 shards all ran and
 //   finished; with no id, main's newest green push run. A file the run did not time keeps its old time; a file no longer
 //   on disk is dropped.
 // - node scripts/refresh-timings.mjs --add <run id>: only the files a green run of named files timed (a Tests dispatch
@@ -14,7 +14,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 export const SCRIPT = 'node scripts/refresh-timings.mjs';
-export const SHARDS = 7; // test.yaml's shard count (`node test/shard.mjs "$SHARD" 7`); test/timings.test.mjs holds them equal
+export const SHARDS = 8; // test.yaml's shard count (`node test/shard.mjs "$SHARD" 8`); test/timings.test.mjs holds them equal
 export const LIMIT = 10; // shard files --missing leaves untimed: each counts 8 s in test/shard.mjs, so a few do no harm
 
 // fileTimes(log text) -> { 'name.test.mjs': whole seconds, at least 1 }. A file retry-once ran again has two lines, one per full

@@ -257,7 +257,7 @@ const lines = (log, start) => log.split('\n').filter((l) => l.startsWith(start))
 const marked = (log, kind) => lines(log, kind + ' ').map((l) => l.slice(kind.length + 1));
 
 test('retry once: a test that fails once then passes is green with one P9_FLAKE line; one that always fails is red, twice', () => {
-  const flaky = retried('flaky-once.test.mjs');
+  const flaky = retried('flaky-once.test.mjs', [process.execPath, 'scripts/test-in-order.mjs']); // the shards' runner
   assert.equal(flaky.status, 0, flaky.log);
   assert.deepEqual(lines(flaky.log, 'P9_FLAKE'), ['P9_FLAKE test/fixtures/retry/flaky-once.test.mjs:7:1 :: flaky fails once'], flaky.log);
   assert.equal(flaky.summary, '### Passed on retry\n- P9_FLAKE test/fixtures/retry/flaky-once.test.mjs:7:1 :: flaky fails once\n');
