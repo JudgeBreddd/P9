@@ -754,6 +754,86 @@ test('Handover: a stop while the old agent writes hands the message back, a rest
   console.log('PASS Handover waits: send_chat answered first; a stop handed the message back and failed no worker; a restart kept "lost words" as history; Stop All was not held');
 });
 
+// P9 ends every handover's writer and stops every chat. A second chat's writer that is slow to end holds the moment open in
+// which the first one's is gone already: the message that waited for it must see its chat stopping, not go to the new agent.
+// Not on Windows: a writer there is ended at once, with no signal to ignore, so nothing would hold the moment open.
+const HELD = { skip: process.platform === 'win32' && 'no signal to ignore', timeout: 120000 };
+for (const how of ['Stop All', 'its own Stop', 'a restart']) test(`Handover: a message that waits for it never goes to the new agent at ${how}, while another chat's writer is slow to end`, HELD, async (t) => {
+  let instance = await start(t);
+  const id = await create(instance), other = await create(instance);
+  for (const chat of [id, other]) assert.match(await turn(instance, chat, 'first words'), /^echo:first words/);
+  flag(instance, 'handover-hold', true);
+  for (const [n, chat] of [other, id].entries()) {
+    flag(instance, 'handover-stubborn', chat === other);
+    assert.equal((await switchTo(instance, chat, { provider: 'codex' })).status, 200);
+    await send(instance, chat, chat === id ? 'waiting words' : 'other words');
+    for (let i = 0; i < 300 && asked(instance).length <= n; i += 1) await pause(50);
+    assert.equal(asked(instance).length, n + 1, 'the writer was asked');
+  }
+  const prompts = () => lines(instance, 'prompts.log').map((l) => JSON.parse(l)), sent = () => prompts().filter((p) => p.includes('waiting words')).length;
+  if (how === 'a restart') {
+    instance.child.kill('SIGTERM');
+    await once(instance.child, 'exit');
+    flag(instance, 'handover-hold', false);
+    instance = await restart(t, instance, 'state-2');
+    const resumed = () => prompts().filter((p) => p.some((text) => text.includes('P9 restarted while you were at work')) && p.some((text) => text.includes('not answered] waiting words')));
+    for (let i = 0; i < 300 && !resumed().length; i += 1) await pause(50);
+    await pause(1000);
+    assert.equal(resumed().length, 1, 'one restart line, with the message that waited: ' + JSON.stringify(prompts().slice(-3)));
+    assert.equal(sent(), 0, 'the message went to the new agent as P9 stopped');
+    return;
+  }
+  assert.equal((await call(instance, how === 'Stop All' ? '/stop-all' : `/chat/${id}/stop`, 'POST', {})).status, 200);
+  await seen(instance, id, 'unheld');
+  await pause(1000);
+  assert.deepEqual((await events(instance, id)).filter((e) => e.type === 'unheld').map((e) => [e.data.text, e.data.why]), [['waiting words', 'stopped']], 'handed back once');
+  assert.equal(sent(), 0, 'the message went to the new agent');
+  assert.ok(!(await events(instance, id)).some((e) => e.type === 'error'), 'a stop is no error');
+});
+
+test('Handover: a message that waits for it is back in the box when P9 is stopped as soon as Stop All answers', HELD, async (t) => {
+  let instance = await start(t);
+  const id = await create(instance);
+  assert.match(await turn(instance, id, 'first words'), /^echo:first words/);
+  flag(instance, 'handover-hold', true);
+  assert.equal((await switchTo(instance, id, { provider: 'codex' })).status, 200);
+  await send(instance, id, 'waiting words');
+  for (let i = 0; i < 300 && !asked(instance).length; i += 1) await pause(50);
+  assert.equal(asked(instance).length, 1, 'the writer was asked');
+  assert.equal((await call(instance, '/stop-all', 'POST', {})).status, 200);
+  instance.child.kill('SIGTERM');
+  await once(instance.child, 'exit');
+  flag(instance, 'handover-hold', false);
+  instance = await restart(t, instance, 'state-2');
+  await pause(1000);
+  assert.deepEqual((await events(instance, id)).filter((e) => e.type === 'unheld').map((e) => [e.data.text, e.data.why]), [['waiting words', 'stopped']], 'handed back once');
+  assert.ok(!lines(instance, 'prompts.log').some((l) => l.includes('waiting words')), 'the message went to the new agent');
+});
+
+// P9_CONNECT_MS holds the chat's start open past the shutdown's first look at what runs; the other chat's writer, slow to end,
+// keeps the shutdown there until the start is through. /proc: what still runs in this test's own folder.
+test('Handover: a chat that starts while P9 stops and waits for a writer is stopped too', { skip: process.platform !== 'linux' && 'reads /proc', timeout: 120000 }, async (t) => {
+  const instance = await start(t, { env: { P9_CONNECT_MS: '400' } });
+  const late = await create(instance), other = await create(instance);
+  for (const chat of [late, other]) assert.match(await turn(instance, chat, 'first words'), /^echo:first words/);
+  assert.equal((await call(instance, `/chat/${late}/stop`, 'POST', {})).status, 200);
+  for (const name of ['handover-hold', 'handover-stubborn']) flag(instance, name, true);
+  assert.equal((await switchTo(instance, other, { provider: 'codex' })).status, 200);
+  await send(instance, other, 'other words');
+  for (let i = 0; i < 300 && !asked(instance).length; i += 1) await pause(50);
+  assert.equal(asked(instance).length, 1, 'the writer was asked');
+  const from = (await events(instance, late)).at(-1).cursor;
+  call(instance, `/chat/${late}/prompt`, 'POST', { text: 'late words' }).catch(() => {}); // its answer may not come: P9 stops
+  await pause(150);
+  instance.child.kill('SIGTERM');
+  await once(instance.child, 'exit');
+  const left = fs.readdirSync('/proc').filter((pid) => /^\d+$/.test(pid)).filter((pid) => { try { return fs.readlinkSync(`/proc/${pid}/cwd`).startsWith(instance.workspace); } catch { return false; } });
+  assert.deepEqual(left, [], 'an agent outlived P9');
+  const db = new DatabaseSync(ledgerPath(instance), { readOnly: true }); t.after(() => db.close());
+  const ends = db.prepare("SELECT data FROM events WHERE conversation = ? AND type = 'stopped' AND cursor > ?").all(late, from).map((e) => JSON.parse(e.data));
+  assert.deepEqual(ends.map((e) => [e.result, e.quit]), [['stopped', true]], 'the start was through, and P9 stopped it');
+});
+
 test('Handover: a switched linked worker gets its first prompt before a steer during the final parent check', { timeout: 120000 }, async (t) => {
   const [parent, worker] = await Promise.all([
     startPeer(t, 'alpha', null, { agents: true }), startPeer(t, 'bravo', null, { agents: true }),

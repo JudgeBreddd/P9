@@ -1712,6 +1712,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
   // O252's test widens the turn start snapshot's window (test homes only).
   const NOTE_MS = process.env.P9_TEST_HOME && Number(process.env.P9_NOTE_MS) > 0 ? Number(process.env.P9_NOTE_MS) : 0; // tests: widen the note read
   const RELOAD_MS = process.env.P9_TEST_HOME && Number(process.env.P9_RELOAD_MS) > 0 ? Number(process.env.P9_RELOAD_MS) : 0; // tests: widen a reload's start
+  const CONNECT_MS = process.env.P9_TEST_HOME && Number(process.env.P9_CONNECT_MS) > 0 ? Number(process.env.P9_CONNECT_MS) : 0; // tests: widen any other start
   const SHELL_START_MS = process.env.P9_TEST_HOME && Number(process.env.P9_SHELL_START_MS) > 0 ? Number(process.env.P9_SHELL_START_MS) : 0;
   // A P9 tool's ask waits 45 s: agents' MCP clients cut a call at 60 s with a bare "timed out" (Claude Code, Codex).
   const ASK_MS = process.env.P9_TEST_HOME && Number(process.env.P9_ASK_MS) > 0 ? Number(process.env.P9_ASK_MS) : 45000;
@@ -1864,7 +1865,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
     began?.();
     try {
       const got = await writeOnce({ provider: d.fromProfile ? 'profile:' + d.fromProfile.id : d.from, model: d.fromProfile?.model }, HANDOVER_ASK(agentLabel(d.to, d.profile)), cwd, { session: kept, ms: HAND_MS, until });
-      emit(id, 'handover', got.text ? { by: 'agent', text: quoted(got.text).slice(0, AGENT_MAX) } : { by: 'p9', why: closing ? 'interrupted' : sweeping || got.error === 'stopping' || stopped() ? 'stopped' : got.error.replace(/^writer-/, '') }); // Stop All ends the writer before the chat
+      emit(id, 'handover', got.text ? { by: 'agent', text: quoted(got.text).slice(0, AGENT_MAX) } : { by: 'p9', why: closing ? 'interrupted' : got.error === 'stopping' || stopped() ? 'stopped' : got.error.replace(/^writer-/, '') });
     } finally { clearInterval(poll); writing.delete(id); }
     return true; // the prompt waited on the writer: a stop meanwhile hands its message back (dispatch)
   }
@@ -2950,7 +2951,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
       emit(conversation.id, 'error', { message: error.cli }); emit(conversation.id, 'stopped', { result: 'stopped', failed: true });
       throw Object.assign(new Error(error.message), { status: 409, reason: error.message });
     }
-    if (wanted && RELOAD_MS) await wait(RELOAD_MS);
+    if (wanted ? RELOAD_MS : CONNECT_MS) await wait(wanted ? RELOAD_MS : CONNECT_MS);
     // The check above is the one wait before this start registers itself: a start or Stop that came meanwhile wins.
     if (live.has(conversation.id)) return live.get(conversation.id);
     if (stops.has(conversation.id) || wanted?.() === false) throw Object.assign(new Error('stopping'), { status: 409 });
@@ -3549,8 +3550,13 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
     await recovered;
     // A row still cleanup-failed from startup (its scope query failed) is in no map, so it is swept here (release r2 R2-3).
     const stale = db.prepare("SELECT id FROM conversations WHERE state = 'cleanup-failed'").all().map(({ id }) => id);
+    // The chats first: a message that waits for a writer goes to its agent once the writer ends, unless its chat is stopping by then.
+    const owned = () => [...new Set([...live.keys(), ...stops.keys(), ...failed.keys()])];
+    const first = new Set([...owned(), ...stale]), waiting = [...live.values()].filter((s) => s.handing), stopping = [...first].map(stopConversation);
     await Promise.all([...writers].map((p) => endTree(p).catch(() => {})));
-    const results = await Promise.all([...new Set([...live.keys(), ...stops.keys(), ...failed.keys(), ...stale])].map(stopConversation));
+    const results = await Promise.all([...stopping, ...owned().filter((id) => !first.has(id)).map(stopConversation)]);
+    // Each message that waited is back in its box before this answers: a restart right after Stop All would lose its hand-back.
+    for (const end = Date.now() + 1000; waiting.some((s) => s.turn) && Date.now() < end;) await wait(10);
     return results.includes('cleanup-failed') ? 'cleanup-failed' : 'stopped';
   }
 
