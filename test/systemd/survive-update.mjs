@@ -205,8 +205,9 @@ check('a kept turn whose agent dies is not left working', async (t) => {
   await events(second, (e) => e.conversation === id && e.type === 'exited');
   assert.ok(await until(async () => await stateOf(second, id) === 'stopped'), 'stopped once its agent is gone, not ' + await stateOf(second, id));
 });
-check('a kept turn whose end never comes is over after the silence limit, never working for ever', async (t) => {
-  const { second, id } = await midTurn(t, 'gate', 'gating', { env: { P9_UNPROMPTED_MARK_MS: '2000' } });
+for (const [what, words, ms] of [['', 'gate', '2000'], [' with a tool call open', 'gate tool', '500']]) check(`a kept turn${what} whose end never comes is over after the silence limit, never working for ever`, async (t) => {
+  const { second, id } = await midTurn(t, words, 'gating', { env: { P9_UNPROMPTED_MARK_MS: ms } });
+  await wait(1000);
   assert.equal(await stateOf(second, id), 'turn');
   await events(second, ended(id));
   assert.ok(await until(async () => await stateOf(second, id) === 'running', 3000));

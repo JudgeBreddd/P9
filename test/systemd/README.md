@@ -18,11 +18,11 @@ The dev space (maintainers), or a Linux machine where `ls $XDG_RUNTIME_DIR/syste
 throwaway homes. Their scopes carry their own instance name, so a P9 already running on the machine keeps its chats.
 Running them from inside a P9 chat is fine.
 
-## How (about 2 minutes)
+## How (about 3 minutes)
 
 ```sh
 pnpm install --frozen-lockfile        # once per worktree
-node test/systemd/survive-update.mjs  # 14 checks; a word as the first argument runs only the checks whose name has it
+node test/systemd/survive-update.mjs  # 23 checks; a word as the first argument runs only the checks whose name has it
 node --test-name-pattern="Stop ends everything|long poll open stops|Stop and a prompt sent during startup|shutdown during startup recovery|during a slow Stop" test/chat.test.mjs
 ```
 
@@ -53,7 +53,7 @@ proven by `/goal`, which the stand-in keeps only in memory.
 | A desktop (not run as a systemd service, so no update ever writes a pass) | no holder process at all; stopped |
 | No user manager (a container) | no scope; recorded only, as before this change (row O318) |
 
-Last full run: 2026-12-30, a Linux server with a user manager, 22 of 22, plus the 5 `chat.test.mjs` tests.
+Last full run: 2026-12-30, a Linux server with a user manager, 23 of 23, plus the 5 `chat.test.mjs` tests.
 
 ## `memory-limit.mjs`: the memory limit against a real kernel
 

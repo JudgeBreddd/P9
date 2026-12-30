@@ -3937,15 +3937,17 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
   };
   // The turn an update left running in its agent (detach): this chat's turn again, before the connection reads anything, as
   // the holder sends at once what the agent said meanwhile. old.end is its end: the agent's own (oldAnswer), or none when the
-  // agent is gone. An end can be lost with the daemon that left, so the turn never waits for ever: with no update, no tool
-  // call and no ask open for as long as a lost mark may take, it is over; soon: a Stop, or an answer that may not be its own.
+  // agent is gone. An end can be lost with the daemon that left, so the turn never waits for ever: with no update
+  // and no ask open for as long as a lost mark may take, it is over (12 times that with a tool call open, whose end may be
+  // lost too: a silent command may run that long); soon: a Stop, or an answer that may not be its own.
   const keepTurn = (session, id, was) => {
     const { promise: end, resolve } = Promise.withResolvers();
-    let ms = UNPROMPTED_MARK_MS, timer;
+    let ms = UNPROMPTED_MARK_MS, timer, left = 12;
     Object.assign(session, { turn: was.turn, promptSent: was.turn, turnActionTier: was.actionTier, turnProviderTier: was.providerTier, tools: new Set(was.tools) });
-    const over = () => (session.cut !== was.turn && (session.tools.size || session.pending.size) ? old.heard()
+    const over = () => (session.cut !== was.turn && (session.pending.size || (session.tools.size && --left > 0)) ? arm()
       : resolve(old.failed ? { error: old.failed } : { result: { stopReason: session.cut === was.turn ? 'cancelled' : 'end_turn' } }));
-    const old = session.oldTurn = { end, resolve, heard: () => { clearTimeout(timer); timer = setTimeout(over, ms); timer.unref?.(); }, soon: () => { ms = UNPROMPTED_QUIET_MS; old.heard(); } };
+    const arm = () => { clearTimeout(timer); timer = setTimeout(over, ms); timer.unref?.(); };
+    const old = session.oldTurn = { end, resolve, heard: () => { left = 12; arm(); }, soon: () => { ms = UNPROMPTED_QUIET_MS; old.heard(); } };
     old.heard();
     session.exited.then(() => resolve({}));
     end.then(() => clearTimeout(timer));
