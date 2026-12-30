@@ -185,7 +185,7 @@ import { focusOn, settings, zoomNow, zoomTo, type Focus, type Runners, type Sett
 const SettingsWindow = lazy(() => import("./settings"), "SettingsWindow")
 const SafetyUpdateNote = lazy(() => import("./safety-update"), "SafetyUpdateNote")
 import { tellMode } from "./session-mode"
-import { oldFileDraft, readKept, writeKept } from "./kept-drafts.mjs"
+import { landed, oldFileDraft, readKept, writeKept } from "./kept-drafts.mjs"
 const ChatPet = lazy(() => import("./pets"))
 import { SetupHost, firstStart, openSetup, setupStore } from "./setup-open"
 // The add/edit macro form: loaded on the first New or edit press.
@@ -1145,13 +1145,14 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
   const keptWas = React.useRef<Record<string, Draft>>({})
   React.useEffect(() => {
     if (!keepDrafts) return
+    if (keptIds) landed() // set in the same draw as the kept boxes; the write planned before them is cancelled by now
     // A box just emptied (a send) is written at once, so a reload right after Send cannot bring the words back.
     const was = keptWas.current
     keptWas.current = drafts
     if (Object.keys(was).some((id) => !empty(was[id]) && (!drafts[id] || empty(drafts[id])))) return void writeKept(drafts)
     const t = window.setTimeout(() => void writeKept(drafts), 400)
     return () => clearTimeout(t)
-  }, [drafts, keepDrafts])
+  }, [drafts, keepDrafts]) // eslint-disable-line react-hooks/exhaustive-deps
   // The linked project's repository: #N references, View PR and the phone's PRs open GitHubReferences.
   const githubRepo = (snap.projects as { id: string; github?: { repo: string } }[]).find((p) => p.id === activeChat?.projectId)?.github?.repo
   const activeIdRef = React.useRef(activeId)
