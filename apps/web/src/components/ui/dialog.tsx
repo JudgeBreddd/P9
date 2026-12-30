@@ -7,6 +7,19 @@ import { XIcon } from "lucide-react"
 
 const Closing = React.createContext(false)
 
+/**
+ * The ref of a window that leaves the focus where the user put it. When a pressed button goes, Base UI gives the focus to
+ * the window, and a frame later once more without asking where it is by then: on a slow phone that takes it from the text
+ * just tapped, and the browser drops all but the first line of what is typed in then.
+ */
+export function useKeepFocus(ref?: React.Ref<HTMLDivElement>) {
+  return React.useCallback((el: HTMLDivElement | null) => {
+    if (el) el.focus = (o) => { if (document.activeElement === el || !el.contains(document.activeElement)) HTMLElement.prototype.focus.call(el, o) }
+    if (typeof ref === "function") return ref(el)
+    if (ref) ref.current = el
+  }, [ref])
+}
+
 function Dialog({ onOpenChange, ...props }: DialogPrimitive.Root.Props) {
   // A window drawn as `{at && <Dialog open>}` is taken away while it is open and never closes, so its own return of the
   // focus does not run: the keyboard goes back to where it was, unless something else has it by then.
@@ -63,12 +76,14 @@ function DialogContent(now: DialogPrimitive.Popup.Props & {
   const closing = React.useContext(Closing)
   const last = React.useRef(now)
   if (!closing) last.current = now
-  const { className, children, showCloseButton = true, ...props } = last.current
+  const { className, children, showCloseButton = true, ref, ...props } = last.current
+  const box = useKeepFocus(ref)
   return (
     <DialogPortal>
       <DialogOverlay />
       {/* It fades with no zoom: a zoom moves its buttons from under a press made as it opens. */}
       <DialogPrimitive.Popup
+        ref={box}
         data-slot="dialog-content"
         inert={closing}
         className={cn(

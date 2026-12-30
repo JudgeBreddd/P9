@@ -624,6 +624,27 @@ test('/next Files editor: Ask the agent from the Files card shows the message bo
   assert.deepEqual(errors, []);
 });
 
+// The button goes as it is pressed. Its window must not take the focus back a frame later (held here, as on a slow phone):
+// the text tapped meanwhile would lose it, and the browser drops all but the first line of what is put in then.
+test('/next Files editor: after Load disk version the text keeps the focus and every line that goes in', { timeout: 60000 }, async (t) => {
+  const { page, link, errors } = await open(t, { width: 390, height: 844, touch: true });
+  await link('look.css').click();
+  const text = page.locator('[data-slot="file-text"]');
+  await text.fill('mine\n');
+  await page.evaluate(() => { window.saveAnswer = { status: 409, body: { error: 'conflict', diskContent: 'theirs\n', diskHash: 'h9' } }; });
+  await text.press('ControlOrMeta+s');
+  const load = page.getByRole('button', { name: 'Load disk version' });
+  await load.waitFor();
+  await page.evaluate(() => { const real = window.requestAnimationFrame, held = []; window.requestAnimationFrame = (f) => held.push(f); window.frames = () => { window.requestAnimationFrame = real; for (const f of held) f(performance.now()); }; });
+  await load.click();
+  await fileTextIs(page, 'theirs\n');
+  await page.evaluate(() => { const el = document.querySelector('[data-slot="file-text"]'); el.focus(); getSelection().selectAllChildren(el); window.frames(); });
+  assert.equal(await page.evaluate(() => document.activeElement?.dataset.slot), 'file-text', 'the text has the focus');
+  await page.keyboard.insertText('a\nb\n');
+  await fileTextIs(page, 'a\nb\n');
+  assert.deepEqual(errors, []);
+});
+
 test('/next Files editor: a shorter window leaves the text where it was scrolled to, away from the cursor', { timeout: 60000 }, async (t) => {
   const { page, link, ed, errors, settled } = await open(t);
   await link('big.py').click();

@@ -2,7 +2,7 @@
 // answers it or passes it to the user; the user's answer goes to the worker and reaches the lane as an event; archiving
 // the worker closes its Asks. P9 watches a worker's recorded PR and tells the lane when it merges; a goal check that keeps
 // failing is a lane event too. Both of Capcom's prompts can be edited in Settings.
-import test from 'node:test';
+import test, { describe } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -43,6 +43,8 @@ async function setUp(t, instance) {
   return { p, l, w, worker: made.chat, lane, at: ended.cursor };
 }
 
+// Each test has a daemon of its own and mostly waits on it.
+describe('Capcom Asks', { concurrency: 4 }, () => {
 test('Capcom Asks: a worker\'s Ask waits for the back lane; passed on, the user sees it and answers the worker; the lane hears the answer; Capcom\'s chat gets nothing', { timeout: 180000 }, async (t) => {
   const instance = await start(t);
   const { p, l, w, worker, lane, at } = await setUp(t, instance);
@@ -650,4 +652,5 @@ test('Capcom Asks: a worker\'s own worker archived withdraws its open Ask, as a 
   assert.ok(!gone.error, JSON.stringify(gone));
   assert.equal(await state(), 'withdrawn');
   console.log('PASS Capcom Asks: a nested worker\'s Ask closes with it');
+});
 });

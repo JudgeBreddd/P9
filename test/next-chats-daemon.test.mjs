@@ -9,6 +9,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { _electron } from '@playwright/test';
 import { welcomeWords } from '../apps/web/src/next/welcome-words.mjs';
+import { jump } from './next-live-shared.mjs';
 import { closeApp, daemon, http, authenticated, root, versionSeen } from './helpers.mjs';
 
 const fake = path.join(root, 'test/fake-acp-agent.mjs');
@@ -43,7 +44,13 @@ test('/next desktop: the waiting folder: an old item waits quietly, a new one ge
     await writeFile(path.join(paths.directory, 'settings.json'), JSON.stringify({ waiting: '_waiting', registry: 'hub/registry.json', primary: 'AGENTS.md' }));
     return { args: ['--acp-override', fake, '--settings', path.join(paths.directory, 'settings.json')] };
   });
-  const { page, shot } = await open(t, instance);
+  const { app, page, shot } = await open(t, instance);
+  // The waiting folder is read every 20 s: the page's own clock goes on by one read, and this waits for its answer.
+  await app.evaluate(({ ipcMain }) => { const h = ipcMain._invokeHandlers.get('p9:mission'); ipcMain.removeHandler('p9:mission'); global.__reads = 0;
+    ipcMain.handle('p9:mission', async (...args) => { try { return await h(...args); } finally { global.__reads += 1; } }); });
+  const reads = () => app.evaluate(() => global.__reads);
+  const nextRead = async () => { const had = await reads(); await jump(page, 20000); for (let i = 0; i < 100 && await reads() === had; i++) await sleep(50); assert.ok(await reads() > had, 'the waiting folder was not read again'); await sleep(300); };
+  await page.clock.install(); await page.reload(); await page.locator('[data-slot="chat-dock"] textarea').first().waitFor({ timeout: 30000 });
   const bell = page.locator('[data-slot="bell"]'), center = page.locator('[data-slot="notification-center"]'), win = page.locator('[data-slot="review-window"]');
   const rows = center.locator('[data-slot="center-waiting"]'), toast = page.locator('[data-slot="toast"]');
   // Every notice raised, kept after its toast has gone.
@@ -54,13 +61,14 @@ test('/next desktop: the waiting folder: an old item waits quietly, a new one ge
   await page.locator('[data-slot="bell"][aria-label^="Notification Center ("]').waitFor({ timeout: 30000 });
   assert.deepEqual(await centerRows(), ['1 item in _waiting/\nwaiting']);
   assert.equal(await said('need'), 0, 'an item there at the start made a notice');
-  // An item a chat writes: the next read (every 20 s) raises one notice and a bell row.
+  // An item a chat writes: the next read (every 20 s, on the page's own clock) raises one notice and a bell row.
   await writeFile(path.join(instance.workspace, '_waiting/new-question.md'), '# Made by the chat\n\nA.\n');
+  await nextRead();
   await toast.filter({ hasText: '1 item needs you' }).waitFor({ timeout: 30000 });
   await shot('next-waiting-notice');
   assert.deepEqual(await centerRows(), ['1 item needs you\n_waiting/', '1 item in _waiting/\nwaiting'], 'the new item first; no project in its file, so no " · "');
   // The next read finds nothing new: no second notice.
-  await sleep(22000);
+  await nextRead();
   assert.equal(await said('needs you'), 1, 'one notice per new item, not one per read');
   // Its review window: no project, so "N of M" alone; Skip sends it to wait with the old one.
   await bell.click(); await rows.first().click();
@@ -82,6 +90,7 @@ test('/next desktop: the waiting folder: an old item waits quietly, a new one ge
   // A file with no A. line: Save says why, and the file is not touched.
   const noLine = '# No answer line\n\nQ1:\nQ2:\n';
   await writeFile(path.join(instance.workspace, '_waiting/qa-lines.md'), noLine);
+  await nextRead();
   await page.waitForFunction(() => window.__said.filter((s) => s.includes('needs you')).length === 2, null, { timeout: 30000 });
   await bell.click(); await rows.filter({ hasText: 'needs you' }).click(); // a new item's row opens that item
   await win.locator('[data-slot="review-file"]', { hasText: 'Q2:' }).waitFor();
