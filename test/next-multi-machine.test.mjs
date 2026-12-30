@@ -1286,6 +1286,18 @@ test("with the chat of a machine that is away open, what is refused says why in 
   multi.selectChat('c-here'); assert.ok(!says());
 });
 
+test('a reason given while the open chat\'s machine was away goes when the machine is back', async (t) => {
+  const { multi, silent, back } = threeMachines(t), says = () => multi.getState().live.error; multi.selectChat('c-far');
+  for (const ask of [() => multi.pickMachine('c-far', 'here'), () => multi.addChat({ projectId: 'p-far' })]) { silent(); await ask(); assert.match(says(), /Far can't be reached\.$/); back(); assert.ok(!says(), says()); }
+});
+
+test('an old copy of the open chat among the earlier chats here takes no other chat out of the list', async (t) => {
+  const { multi, made, silent } = threeMachines(t), { getState } = made.here, listed = () => multi.getState().chats.map((c) => c.id).sort();
+  made.here.getState = () => ({ ...getState(), past: [{ id: 'c-far' }] }); made.here.moveOf = (id) => (id === 'c-far' ? { state: 'moved' } : null);
+  multi.getState(); multi.selectChat('c-far'); assert.deepEqual(listed(), ['c-far', 'c-here', 'c-third']);
+  silent(); assert.deepEqual(listed(), ['c-far', 'c-here', 'c-third'], 'while its machine is away');
+});
+
 test('with one machine a project not listed yet is on it', async () => {
   const asked = [], here = { subscribe: () => () => {}, allOpenAsks: () => [], getState: () => ({ chats: [], projects: [], archivedProjects: [], openAsks: [], live: {} }), readProject: (id) => { asked.push(id); return { status: 200 }; } }, m = { id: 'here', local: true, name: 'Here', status: 'connected' };
   const multi = createMultiStore(here, { primary: () => m, list: () => [m], get: () => m, transportOf: () => null, subscribe: () => () => {} }); multi.getState();
