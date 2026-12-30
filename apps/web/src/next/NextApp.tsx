@@ -3333,6 +3333,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
                 onScripts={(lead) => setSprintScripts({ project: projectPage, lead })}
                 newSprint={"live" in snap ? (id, title) => (store as unknown as { newSprint: (id: string, t: string) => Promise<{ status?: number; body?: { sprint?: string; error?: string } }> }).newSprint(id, title) : undefined}
                 sprintSettings={"live" in snap ? (id, source, setup) => (store as unknown as { sprintSettings: (id: string, s: string, u: string) => Promise<any> }).sprintSettings(id, source, setup) : undefined}
+                foldersOn={isLive && skillsApi?.here(projectPage) === false ? (snap as { machines?: { id: string; name: string }[] }).machines?.find((m) => m.id === (snap.projects as { id: string; machineId?: string }[]).find((p) => p.id === projectPage)?.machineId)?.name ?? "its machine" : undefined}
                 projectGithub={isLive ? (id, unlink) => (store as unknown as {
                   projectGithub: (id: string, unlink: boolean) => Promise<{ status?: number; body?: { project?: never; error?: string } } | null | undefined>
                 }).projectGithub(id, unlink) : undefined}

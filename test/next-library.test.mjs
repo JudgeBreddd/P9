@@ -345,6 +345,18 @@ test("/next project page: when its machine goes away it says so once, keeps what
   assert.deepEqual(errors, []);
 });
 
+test("/next project page: a linked machine's project offers no folder picker, since it would show this computer's folders, and says where to choose one; one of this computer still does", { timeout: 90000 }, async (t) => {
+  const { page, peer, w, at, button, here, shot, errors } = await barnPage(t), there = at.getByText("To choose a folder, open this project in P9 on Rig: this window shows only this computer's folders.", { exact: true });
+  await button('Unlink').waitFor(); assert.equal(await button('Unlink').isDisabled(), false, 'taking the checkout away needs no picker');
+  assert.equal(await at.getByRole('button', { name: /checkout…$|Browse…|Locate…/ }).count(), 0); assert.equal(await there.count(), 1); await there.scrollIntoViewIfNeeded(); await shot('far-checkout');
+  // Its folder is gone on Rig.
+  Object.assign(peer.projects[0], { found: false, github: null, work: { kind: 'folder', folder: 'barn' } }); w.projects[0].work = { kind: 'folder', folder: 'garden' }; w.projects[0].found = false;
+  const open = async (name) => { await page.keyboard.press('Escape'); await page.getByRole('button', { name: 'Library', exact: true }).first().click(); await page.getByRole('button', { name: 'Open page: ' + name, exact: true }).click(); await at.getByText('Folder not found').waitFor(); };
+  await open('Barn'); assert.equal(await at.getByRole('button', { name: /checkout…$|Locate…/ }).count(), 0); assert.equal(await there.count(), 2); await shot('far-folder');
+  await open('Garden'); await button('Locate…').waitFor(); await button('Link GitHub checkout…').waitFor(); assert.equal(await at.getByText(/open this project in P9 on/).count(), 0);
+  assert.deepEqual(here(), []); assert.deepEqual(errors, []);
+});
+
 test("/next project page: when its machine is unlinked its rows go, it is off, and nothing about it is asked of this computer or sent there", { timeout: 90000 }, async (t) => {
   const { feed, line, here, unlink, on, errors, shot } = await barnPage(t);
   await unlink(); await feed.waitFor({ state: 'detached' }); await shot('unlinked-page');

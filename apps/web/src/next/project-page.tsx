@@ -166,7 +166,7 @@ function Field({ label, value, draft, onDraft, placeholder, max = 400, wrap, onS
   )
 }
 
-export function ProjectPage({ id, read, update, remove, addFile, removeFile, skills, lib, onSprint, onScripts, newSprint, sprintSettings, projectGithub, chats, onOpenChat, onNewChat, onClose, onArchive, locate, folderYes, onOpenFolder, away = null }: {
+export function ProjectPage({ id, read, update, remove, addFile, removeFile, skills, lib, onSprint, onScripts, newSprint, sprintSettings, projectGithub, chats, onOpenChat, onNewChat, onClose, onArchive, locate, folderYes, onOpenFolder, foldersOn, away = null }: {
   id: string
   read: (id: string) => Promise<Read>
   update: (id: string, body: Record<string, string>) => Promise<Read>
@@ -181,6 +181,8 @@ export function ProjectPage({ id, read, update, remove, addFile, removeFile, ski
   newSprint?: (id: string, title: string) => Promise<{ status?: number; body?: { sprint?: string; error?: string } }>
   sprintSettings?: (id: string, source: string, setup: string) => Promise<Read>
   projectGithub?: (id: string, unlink: boolean) => Promise<Read | null | undefined>
+  // The linked machine the project is on, by name: the folder pickers show this computer's folders, so none is offered.
+  foldersOn?: string
   chats: Row[]
   onOpenChat: (id: string) => void
   onNewChat: () => void
@@ -346,6 +348,7 @@ export function ProjectPage({ id, read, update, remove, addFile, removeFile, ski
   // A refusal shows beside the button that was pressed (the dialog, the settings), not in the header scrolled away.
   const [mkErr, setMkErr] = React.useState(""), [delErr, setDelErr] = React.useState(""), [spErr, setSpErr] = React.useState("")
   const refused = (r: Read) => (ERR as Record<string, string>)[r?.body?.error ?? ""] ?? r?.body?.detail ?? notDone("That did not work", r)
+  const pickThere = `To choose a folder, open this project in P9 on ${foldersOn}: this window shows only this computer's folders.`
   const [taking, setTaking] = React.useState(false)
   const allow = async (folder: string | null) => {
     setTaking(false); setBusy(true)
@@ -519,10 +522,11 @@ export function ProjectPage({ id, read, update, remove, addFile, removeFile, ski
                 <div className="font-medium text-foreground">{p.outside === "taken" ? "Folder not allowed" : "Folder not found"}</div>
                 <div className="wrap-anywhere text-muted-foreground">{p.outside === "taken" ? `You took back ${p.work.folder}. This project's chats can't start until you allow it again or choose another folder.`
                   : `${p.work.folder === "" ? "Workspace" : p.work.folder ?? "Its folder"} was moved${p.outside ? ", replaced" : ""} or deleted. New chats in this project can't start until P9 knows where it is.`}</div>
-                {locate && p.work.kind !== "p9" && <div className="mt-1 text-xs text-muted-foreground">If you locate a folder outside the workspace, every chat in this project can work in it until you take it back.</div>}
+                {locate && !foldersOn && p.work.kind !== "p9" && <div className="mt-1 text-xs text-muted-foreground">If you locate a folder outside the workspace, every chat in this project can work in it until you take it back.</div>}
+                {foldersOn && p.work.kind !== "p9" && <div className="mt-1 text-xs text-muted-foreground">{pickThere}</div>}
               </div>
               {p.outside === "taken" && folderYes && <Button type="button" size="sm" disabled={busy} className="shrink-0 pointer-coarse:h-11" onClick={() => void allow(p.work.folder!)}>Allow again</Button>}
-              {locate && p.work.kind !== "p9" && (
+              {locate && !foldersOn && p.work.kind !== "p9" && (
                 <Button type="button" variant="outline" size="sm" className="shrink-0 pointer-coarse:h-11" onClick={async () => {
                   const r = await locate(id)
                   if (r === undefined) return
@@ -559,9 +563,9 @@ export function ProjectPage({ id, read, update, remove, addFile, removeFile, ski
                 </>
               ) : <p className="text-sm text-muted-foreground">The Git panel uses each chat’s repository.</p>}
               {projectGithub && <Shut when={!!away}><div className="flex flex-wrap gap-2">
-                <Button type="button" variant="outline" size="sm" disabled={githubBusy} onClick={() => void changeGithub(false)}>
+                {foldersOn ? <p className="basis-full text-xs text-muted-foreground">{pickThere}</p> : <Button type="button" variant="outline" size="sm" disabled={githubBusy} onClick={() => void changeGithub(false)}>
                   {p.github ? "Change checkout…" : "Link GitHub checkout…"}
-                </Button>
+                </Button>}
                 {p.github && <Button type="button" variant="ghost" size="sm" disabled={githubBusy} onClick={() => void changeGithub(true)}>Unlink</Button>}
               </div></Shut>}
               {githubError && <p role="alert" className="text-xs text-destructive">{githubError}</p>}
