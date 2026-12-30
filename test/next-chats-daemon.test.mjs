@@ -1,7 +1,7 @@
 // /next in the desktop app with a real daemon and the fake agent: the waiting folder (old items quiet, a new one gets one
 // notice, Skip, a file with no answer line), an agent's images (shown from data:, nothing remote fetched), a send while
 // the folder picker is open, and a turn that ends with the window in the background (one notice, none on a replay).
-import test, { describe } from 'node:test';
+import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';
@@ -34,7 +34,6 @@ async function open(t, instance, saved) {
 }
 const row = (page, text) => page.locator('[data-slot="sidebar-thread-card"]', { hasText: text });
 
-describe('chats on a real daemon', { concurrency: 2 }, () => {
 test('/next desktop: the waiting folder: an old item waits quietly, a new one gets one notice, Skip, a file with no answer line is left as it was', { timeout: 120000 }, async (t) => {
   const instance = await daemon(t, undefined, false, async (paths) => {
     const w = paths.workspace;
@@ -742,5 +741,4 @@ test('/next desktop: an empty chat greets by name over a message box in the midd
   await right.locator('[data-slot="chat-welcome"] h2').waitFor({ timeout: 15000 });
   const [low, high] = [await under(), await right.locator('[data-slot="chat-dock"]').evaluate((d) => d.parentElement.getBoundingClientRect().bottom - d.getBoundingClientRect().bottom)];
   assert.ok(Math.abs(low) < 2 && high > room / 4, `left ${low}px, right ${high}px under the box`);
-});
 });
