@@ -20,7 +20,7 @@ import { createAsks, NONE, QUESTION_MAX, OPTION_MAX, OPTIONS_MAX, WHY_MAX, OPEN_
 import { createLimitResume, limitNews } from './limit-resume.mjs';
 import { quote, TOO_LONG } from './macro-tools.mjs';
 import { createLinkChats } from './link-chats.mjs';
-import { decide } from './carry.mjs';
+import { carryKey, decide, fixLine } from './carry.mjs';
 import { flat } from './project-memory.mjs';
 import { usageReport, noRoom } from './limits.mjs';
 import { TIER, AUTO, modeTier, modesIn, modeUnder, CATALOG, AGENT_IDS, SHORT, GOALS, PROFILE_AGENT, FRONT_NAME, PROVIDER_RULE, agentKey } from './agents.mjs';
@@ -1198,7 +1198,7 @@ export function createDelegate({ chat, allowed, tier = () => 1, usage, macros = 
     // No middle man (sprint method rule 1): the reviewer beside it gets the PR in its queue, and an idle one wakes.
     const reviewer = (chat.family?.() ?? []).find((c) => c.parent === info.parent && c.key === 'review' && c.id !== caller && !shelved(c.id));
     if (inSprint(info.parent)) { await carry(info.parent, { type: 'ready', chat: caller, at: value.at }); return { ready: value, ...(reviewer && { queued: reviewer.id }) }; } // O193
-    if (reviewer) reviewLine(reviewer.id, `[p9] Ready for review: ${item}, by ${info.title} (chat ${caller}), commit ${value.commit}. Read its report, then call verdict with that chat and commit.`).catch(() => {});
+    if (reviewer) carriedLine(info.parent, carryKey(caller, item, 'queued', value.commit), reviewer.id, `[p9] Ready for review: ${item}, by ${info.title} (chat ${caller}), commit ${value.commit}. Read its report, then call verdict with that chat and commit.`);
     return { ready: value, ...(reviewer && { queued: reviewer.id }) };
   }
   // O243: the third fix asks the lead for a step up from the model the worker runs on (its live session's, else its newest
@@ -1244,8 +1244,8 @@ export function createDelegate({ chat, allowed, tier = () => 1, usage, macros = 
       carry(worker.parent, { type: 'verdict', chat: caller, at: value.at }).catch(() => {});
     } else if (item && worker?.parent) {
       trail(worker.parent);
-      const said = args.result === 'pass' ? `[p9] ${item} passed review at ${args.commit}. Start your next item.` : `[p9] ${item}: the reviewer asked for a fix (fix ${review.fixes}) at ${args.commit}: ${args.note}`;
-      reviewLine(args.chat, said).catch(() => {});
+      if (args.result === 'pass') reviewLine(args.chat, `[p9] ${item} passed review at ${args.commit}. Start your next item.`).catch(() => {});
+      else carriedLine(worker.parent, carryKey(args.chat, item, 'fix', args.commit), args.chat, fixLine(item, review.fixes, args.commit, chat.quoted(args.note)));
       if (review.fixes === 3 && args.result === 'fix') reviewLine(worker.parent, thirdFix(item, worker)).catch(() => {});
     }
     return { verdict: value, ...(review && { review }) };
@@ -1281,6 +1281,8 @@ export function createDelegate({ chat, allowed, tier = () => 1, usage, macros = 
   // P9's own line on a review, for the chat's next turn. Outside the store of the tool call it comes from (as notify, below),
   // or a line still waiting for a busy chat was dropped once the caller's turn was over.
   const reviewLine = async (id, text) => authority.exit(() => chat.prompt?.(id, { text, when: 'queue' }, undefined, 'p9'));
+  // One sent past carry (the sprint is paused): once P9 took it, carry's key for it is spent, or carry sends it again after Resume.
+  const carriedLine = (lead, key, id, text) => reviewLine(id, text).then((sent) => { if (sent?.status < 300) chat.setSprint(lead, { carry: { ...(chat.sprint(lead).carry ?? {}), [key]: Date.now() } }); }, () => {});
   // One carry at a time per lead, so two events close together never both read the record before either writes it.
   const carrying = new Map();
   // FIX1 (Reviewer): the event's time is taken when it happens (ready and verdict pass their record's own), before any wait.
@@ -1300,7 +1302,7 @@ export function createDelegate({ chat, allowed, tier = () => 1, usage, macros = 
     const workers = await Promise.all(family.filter((c) => c.key !== 'review').map(async (c) => {
       const s = chat.sprint(c.id), reviews = {};
       for (const [item, r] of Object.entries(s.reviews ?? {})) reviews[item] = { ...r, onMain: Boolean(folder && r.commit && await merged(folder, r.commit)), ...(open && { open: open.has(r.commit) }) };
-      return { id: c.id, title: c.title, busy: busy(c.id), ready: Boolean(s.ready && !s.verdict), reviews, note: s.verdict && { commit: s.verdict.commit, text: s.verdict.note } };
+      return { id: c.id, title: c.title, busy: busy(c.id), ready: Boolean(s.ready && !s.verdict), reviews, note: s.verdict && { commit: s.verdict.commit, text: chat.quoted(s.verdict.note) } };
     }));
     if (!inSprint(lead)) return;
     const record = chat.sprint(lead), woken = { ...(record.carry ?? {}) };

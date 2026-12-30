@@ -42,7 +42,7 @@ function world(t, { paused = false, withReviewer = true, started = true } = {}) 
     let ready;
     const restarted = new Promise((resolve) => { ready = resolve; });
     const chat = {
-      lock: () => ({ on: false }), list: () => family.map((c) => ({ ...c, archived: archived.has(c.id) })), family: () => family,
+      quoted: (text) => text, lock: () => ({ on: false }), list: () => family.map((c) => ({ ...c, archived: archived.has(c.id) })), family: () => family,
       info: (id) => { const c = family.find((x) => x.id === id); return c && { provider: 'claude', mode: 'Auto', ...c, state: states.get(id) }; },
       activeTaskTurn: (id) => (states.get(id) === 'turn' || taskTurn.has(id) ? 'turn-1' : null),
       sprint: (id) => store.get(id) ?? {}, setSprint: (id, patch) => store.set(id, { ...(store.get(id) ?? {}), ...patch }),
@@ -73,7 +73,7 @@ test('O193: an item\'s whole life (ready, fix, ready, pass) wakes reviewer, work
   assert.deepEqual(w.order(), ['reviewer', 'worker', 'reviewer', 'worker', 'lead'], JSON.stringify(w.prompts));
   assert.equal(w.prompts[3][1], `[p9] B1 passed review at ${c2}. Start your next item.`);
   assert.equal(w.prompts[4][1], `[p9] B1 by Kid passed at ${c2}: merge it.`);
-  assert.equal(w.prompts[1][1], `[p9] B1: the reviewer asked for a fix (fix 1) at ${c1}: see the test`);
+  assert.equal(w.prompts[1][1], `[p9] B1: the reviewer asked for a fix (fix 1) at ${c1}. In the reviewer's words: see the test`);
   w.merge(); // merged: the passed record is stale, and a restart wakes nobody
   await w.make().boot();
   assert.equal(w.prompts.length, 5);
@@ -135,7 +135,7 @@ test('O193: ready with no reviewer tells the lead; a paused sprint gets only wha
   await held.verdict(plain, c2, 'pass'); await plain.end(lead);
   await held.make().boot();
   assert.deepEqual(held.order(), ['reviewer', 'worker', 'reviewer', 'worker'], 'today\'s prompts: the ready line, the fix and the pass to the worker');
-  assert.equal(held.store.get(lead)?.carry, undefined, 'nothing is recorded in a paused sprint');
+  assert.deepEqual(Object.keys(held.store.get(lead)?.carry ?? {}), [`${worker}:B1:queued:${c1}`, `${worker}:B1:fix:${c1}`, `${worker}:B1:queued:${c2}`], 'what went out in the pause is not sent again after Resume');
 });
 
 test('O193: a run P9 never prompted that ends with no ready and nothing sent to the lead wakes the lead at its end, once', { timeout: 30000 }, async (t) => {
