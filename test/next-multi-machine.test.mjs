@@ -8,7 +8,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { archivedWords } from '../apps/web/src/helpers.mjs';
 import { http, authenticated } from './helpers.mjs';
-import { A, B, T0, bridge, chunk, ev, openDist } from './next-live-shared.mjs';
+import { A, B, LIST, T0, bridge, chunk, ev, openDist } from './next-live-shared.mjs';
 import { chatRoutes } from '../apps/desktop/chat-routes.mjs';
 import { createLiveStore } from '../apps/web/src/next/live-store.mjs';
 import { createFakeStore } from '../apps/web/src/next/fake-store.mjs';
@@ -1307,17 +1307,21 @@ test('with one machine a project not listed yet is on it', async () => {
 // Every call of the store with words first that name no chat, project or Ask: an agent, a macro, a schedule, a waiting message, a folder or an answer.
 const NO_ID = ['canHandOff', 'startedIn', 'pickDir', 'toggleMacro', 'macroOutput', 'toggleFavoriteModel', 'jobs', 'runSchedule', 'jobRuns', 'heldEdit', 'editText', 'saveHeld', 'answerMode', 'answerSwitch', 'setServer', 'stopTask'];
 // The rest: words in an object, one that is about the whole P9, and the sample data's own three about a project.
-const OBJECTS = ['addWorkspaceScript', 'gitAct', 'gitWrite', 'initWorkspaceGit', 'memoryLines', 'toggleWorkspaceScript'];
+const OBJECTS = ['addWorkspaceScript', 'gitAct', 'gitWrite', 'initWorkspaceGit', 'memory', 'memoryLines', 'toggleWorkspaceScript'];
 // What a refused call about a chat gives back where that is not the daemon's answer, as its caller reads it.
 const AWAY = "Far can't be reached.", GIVES = { imageOf: '', moveOf: null, paths: null, linkPreview: null, pickProject: false, saveGoal: false, chatAction: AWAY.slice(0, -1), handoff: { error: 'machine-away', message: AWAY },
   sendMessage: false, haltChat: false, toggleThreadState: false, answerApproval: false, answerQuestion: false };
+// Set by the page's own code and never about a chat: named one by one, so a new one is looked at.
+const SETS = ['setDrawn', 'setNoticeFormatter', 'setOthers', 'setModelConfig'];
+// What an old copy of a chat that moved away still gives while the chat's machine is away.
+const READS = ['moveOf', 'imageOf', 'paths', 'linkPreview', 'showEarlier', 'dismissUnseen'];
 // Three machines as above, each store with every call of the real one, so a call added later is asked here too.
 function everyCall(t) {
   const real = createLiveStore(createFakeStore(), async () => ({ status: 503, body: {} })), d = threeMachines(t), reached = []; real.stop();
   const firstWord = (f) => /^(?:async\s+)?(?:([\w$]+)\s*=>|[\w$]*\s*\(\s*([\w$]*))/.exec(f.toString())?.slice(1).find(Boolean);
-  const own = ['view', 'selectChat', 'reveal', 'keepListed', 'answerAsk', 'searchChats', 'addChat', 'createProject', 'setSelectedProject', 'setFocus', 'skills', 'addSkill', 'skillText', 'setSkill', 'removeSkill', 'chatFile', 'dismissUnseen'];
-  const names = Object.keys(real).filter((k) => typeof real[k] === 'function' && real[k].length && !/^(on[A-Z]|set[A-Z](?!erver)|subscribe)/.test(k) && !own.includes(k) && !(k in PROJECT_CALLS && k !== 'chatCall'));
-  const dress = () => { for (const [name, st] of Object.entries(d.made)) for (const k of [...names.filter((k) => k !== 'moveOf'), ...NO_ID, 'answerAsk', 'view']) st[k] = (...a) => { reached.push([name, k, a[0]]); return k === 'view' ? { getState: () => ({ chats: [] }), subscribe: () => () => {}, sendMessage: () => reached.push([name, 'in the pane']) } : Promise.resolve({ status: 200 }); }; };
+  const own = ['view', 'selectChat', 'reveal', 'keepListed', 'answerAsk', 'searchChats', 'addChat', 'createProject', 'setSelectedProject', 'setFocus', 'skills', 'addSkill', 'skillText', 'setSkill', 'removeSkill', 'chatFile'];
+  const names = Object.keys(real).filter((k) => typeof real[k] === 'function' && (real[k].length || firstWord(real[k])) && !/^(on[A-Z]|subscribe$|getState$)/.test(k) && !SETS.includes(k) && !own.includes(k) && !(k in PROJECT_CALLS && k !== 'chatCall'));
+  const dress = () => { for (const [name, st] of Object.entries(d.made)) for (const k of [...names.filter((k) => k !== 'moveOf'), ...NO_ID, 'answerAsk', 'view']) st[k] = (...a) => { reached.push([name, k, a[0]]); return k === 'view' ? { getState: () => ({ chats: [] }), subscribe: () => () => {}, sendMessage: () => reached.push([name, 'in the pane']), onReplaced: () => () => {}, heldEdit: () => null, canHandOff: () => false } : Promise.resolve({ status: 200 }); }; };
   // moveOf says whether a store holds the chat: it is read to find a chat's machine too, so it is looked at on its own.
   const hold = () => { for (const [name, st] of Object.entries(d.made)) st.moveOf = (id) => id === 'c-' + name ? { state: 'idle', on: name } : undefined; };
   dress(); hold();
@@ -1335,6 +1339,7 @@ for (const open of ['here', 'third']) test(`every call about a chat goes to its 
   assert.equal(multi.moveOf('c-far'), null);
   void multi.sendMessage('c-far', 'x'); assert.equal(multi.getState().live.error, `Not sent. ${AWAY}`);
   reached.length = 0; const pane = multi.view('c-far', () => {}); assert.equal(pane.sendMessage('c-far', 'x'), false, "split view's pane of it"); assert.deepEqual(reached.filter(([, k]) => k !== 'view'), []);
+  assert.deepEqual([typeof pane.onReplaced(() => {}), pane.heldEdit('h'), pane.canHandOff('claude')], ['function', null, false], 'a call there that names no chat gives its own kind of answer');
   assert.deepEqual([await land('c-here'), await land('c-third')], ['here', 'third'], 'the others go on');
   back(); assert.equal(await land('c-far'), 'far', 'back');
   unlink(); assert.equal(await land('c-far'), 'refused');
@@ -1356,11 +1361,50 @@ test('a call with an id nobody can place is refused with several machines, and i
 test('an Ask is answered on its own machine or nowhere, with the reason', async (t) => {
   const { multi, made, silent, back, unlink, reached } = everyCall(t); multi.selectChat('c-here');
   made.far.allOpenAsks = () => [{ id: 'a-far', chat: 'c-far', state: 'open' }]; multi.getState();
-  const answer = async () => { reached.length = 0; const r = await multi.answerAsk('a-far', 'Yes', 'list'); return [r === false, ...reached.map(([n]) => n)]; };
+  const answer = async (via = 'list') => { reached.length = 0; const r = await multi.answerAsk('a-far', 'Yes', via); return [r === false, ...reached.map(([n]) => n)]; };
   assert.deepEqual(await answer(), [false, 'far']);
-  silent(); assert.deepEqual(await answer(), [true]); assert.equal(multi.getState().live.error, `Not answered. ${AWAY}`);
+  silent(); assert.deepEqual([await answer(), await answer('chat')], [[true], [true]]); assert.equal(multi.getState().live.error, `Not answered. ${AWAY}`);
   back(); made.far.allOpenAsks = () => [{ id: 'a-far', chat: 'c-far', state: 'open' }]; multi.getState(); assert.deepEqual(await answer(), [false, 'far']);
   unlink(); assert.deepEqual(await answer(), [true]);
+});
+
+for (const read of ['slow', 'failed']) test(`an Ask in the open chat is answered from its block while the read of the open Asks is ${read}, on that chat's machine alone; one of another machine's chat is not sent`, async (t) => {
+  let end; const slow = new Promise((done) => { end = done; });
+  const make = (id, title) => bridge({ list: [{ ...LIST[0], id, title }], history: [ev(1, id, 'user', { text: 'Hello' }), ev(2, id, 'ask', { id: 'ask-' + title, chat: id, question: 'Ship it?', options: ['Yes'], state: 'open', folder: '/w', at: new Date(T0).toISOString() })],
+    act: (action, body) => action === 'asks' ? read === 'slow' ? slow : { status: 503, body: {} } : action === 'answerAsk' ? { status: 200, body: { ask: { id: body.id, chat: id, question: 'Ship it?', state: 'answered' } } } : null });
+  const own = make(A, 'here'), far = make(B, 'far'), machines = [{ id: 'desk', name: 'Desk', local: true, status: 'connected' }, { id: 'rig', name: 'Rig', local: false, status: 'connected' }];
+  const multi = createMultiStore(createLiveStore(createFakeStore(), own.bridge, 5000).start(), { primary: () => machines[0], list: () => machines, get: (id) => machines.find((m) => m.id === id) ?? null, connectable: () => machines, picked: () => null, stop() {}, transportOf: () => far.bridge, subscribe: () => () => {} });
+  t.after(() => { multi.stop(); own.push(); far.push(); end({ status: 503, body: {} }); }); multi.subscribe(() => {});
+  const sent = () => [own, far].map((b) => b.calls.filter(([action]) => action === 'answerAsk').map(([, body]) => body.id));
+  await waitFor(() => multi.getState().chats.some((c) => c.id === B), 'the far chat in the list'); multi.selectChat(B);
+  await waitFor(() => multi.getState().chats.find((c) => c.id === B)?.messages?.length, 'the far chat read');
+  assert.equal(multi.answerAsk('ask-here', 'Yes', 'chat'), false); assert.deepEqual(sent(), [[], []]);
+  assert.equal(multi.answerAsk('ask-far', 'Yes', 'list'), false, 'not from its block'); assert.deepEqual(sent(), [[], []]);
+  assert.equal(multi.answerAsk('ask-far', 'Yes', 'chat'), true); assert.deepEqual(sent(), [[], ['ask-far']]); assert.ok(!multi.getState().live.error);
+});
+
+test('why a stop, a send or an answer was refused goes when a later one is passed on, and when a machine is back', async (t) => {
+  const { multi, made, silent, back } = everyCall(t), says = () => multi.getState().live.error; multi.selectChat('c-here'); silent();
+  const refused = () => { multi.haltChat('c-far'); assert.equal(says(), `Not stopped. ${AWAY}`); };
+  made.here.allOpenAsks = () => [{ id: 'a-here', chat: 'c-here', state: 'open' }];
+  for (const later of [() => multi.haltChat('c-third'), () => multi.sendMessage('c-here', 'x'), () => multi.answerAsk('a-here', 'Yes', 'list'), () => multi.view('c-third', () => {}).sendMessage('c-third', 'x')]) { refused(); await later(); assert.ok(!says(), later.toString()); }
+  refused(); multi.schedules('c-here'); assert.ok(says(), 'a read is no such call');
+  back(); assert.ok(!says(), 'back');
+});
+
+for (const listed of [true, false]) test(`a chat that moved from this machine, its old copy still ${listed ? 'listed' : 'held'} here: with its new machine away it is not changed here; the newest place wins`, async (t) => {
+  const { multi, made, about, land, silent, back, unlink } = everyCall(t), changes = about.filter((k) => !READS.includes(k)), at = { here: 'moved', far: 'idle' };
+  const list = (name) => { const { getState } = made[name]; made[name].getState = () => { const s = getState(); return at[name] ? { ...s, chats: [...s.chats, { id: 'c-m' }] } : s; }; };
+  const hold = () => { for (const name of ['here', 'far']) { const { moveOf } = made[name]; made[name].moveOf = (id) => id === 'c-m' ? at[name] && { state: at[name] } : moveOf(id); } };
+  const again = () => { back(); hold(); list('far'); multi.getState(); };
+  if (listed) list('here'); hold(); list('far'); multi.selectChat('c-third'); multi.getState(); assert.equal(await land('c-m', changes), 'far');
+  silent(); multi.getState(); assert.equal(await land('c-m', changes), 'refused'); assert.equal((await multi.schedules('c-m')).body.detail, AWAY);
+  if (listed) { assert.equal(multi.selectChat('c-m'), true); assert.equal(multi.moveOf('c-m').state, 'moved', 'the old copy still says where the chat is'); assert.equal(await land('c-m', changes), 'refused', 'the old copy open'); multi.selectChat('c-third'); }
+  again(); assert.equal(await land('c-m', changes), 'far', 'back'); unlink(); assert.equal(await land('c-m', changes), 'refused', 'unlinked');
+  if (!listed) return;
+  again(); at.far = null; multi.getState(); assert.equal(await land('c-m', changes), 'here', 'its machine is there and has no such chat');
+  Object.assign(at, { here: 'idle', far: 'moved' }); multi.getState(); assert.equal(await land('c-m', changes), 'here', 'moved back');
+  silent(); multi.getState(); assert.equal(await land('c-m', changes), 'here', 'moved back, the other machine away');
 });
 
 test("calls that name no chat stay the open chat's machine's, or this computer's, while another machine is silent", async (t) => {

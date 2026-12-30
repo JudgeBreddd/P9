@@ -61,6 +61,8 @@ const GIVES = {
   imageOf: () => '', moveOf: () => null, paths: async () => null, linkPreview: async () => null, pickProject: async () => false, saveGoal: async () => false,
   chatAction: async (why) => why.replace(/\.$/, ''), handoff: async (message) => ({ error: 'machine-away', message }),
 };
+// What an old copy of a chat that moved away still gives while the chat's machine is away: it is read, and not changed.
+const READS = new Set(['moveOf', 'imageOf', 'paths', 'linkPreview', 'showEarlier', 'dismissUnseen']);
 
 export function createMultiStore(primaryStore, catalog, { sendCap, preload, usage, pickFolder, desktopMachine = (machine) => ({ count: 0, name: machine.name }), linked = async () => false, named = () => true, createStore = createLiveStore } = {}) {
   const listeners = new Set();
@@ -231,6 +233,7 @@ export function createMultiStore(primaryStore, catalog, { sendCap, preload, usag
         if (!secondaries.has(m.id)) {
           const transport = catalog.transportOf(m.id);
           if (transport) {
+            farSay = null; // back, as above
             const line = lineTo(transport);
             const st = createStore(createFakeStore(), line.call, sendCap, preload, usage, pickFolder, true);
             st.setNoticeFormatter?.(formatNotice(() => m.id), m.id);
@@ -295,8 +298,10 @@ export function createMultiStore(primaryStore, catalog, { sendCap, preload, usag
   function keepHomes(ofChats) {
     for (const [id, machineId] of ofChats) if (id && !projectOwner.has(id)) homeIs(id, machineId);
     for (const [id, machineId] of projectOwner) homeIs(id, machineId);
-    for (const [id, machineId] of [...chatOwner, ...askOwner]) homeIs(id, machineId, chatHomes);
+    for (const [id, machineId] of [...chatOwner, ...askOwner]) if (!oldCopy(id, machineId)) homeIs(id, machineId, chatHomes);
   }
+  // This machine's copy moved away, and the chat's home is another machine: the copy does not take its place.
+  function oldCopy(id, machineId) { return chatHomes.has(id) && (chatHomes.get(id) ?? primaryId()) !== machineId && rank(storeFor(machineId), id) === 0; }
 
   function getState(cardToo = true) {
     const machines = catalog.list();
@@ -444,29 +449,31 @@ export function createMultiStore(primaryStore, catalog, { sendCap, preload, usag
     if (owner && storeFor(owner)) return owner;
     for (const [mId, st] of allStores()) {
       const s = st.getState(false);
-      if (s.chats?.some((c) => c.id === chatId) || s.past?.some((c) => c.id === chatId) || st.moveOf?.(chatId)) { // moveOf: held there, and not listed
-        chatOwner.set(chatId, mId); homeIs(chatId, mId, chatHomes);
+      if (s.chats?.some((c) => c.id === chatId) || s.past?.some((c) => c.id === chatId)) {
+        chatOwner.set(chatId, mId);
         return mId;
       }
     }
     return null;
   };
 
-  // Where a chat or an Ask was last listed; null when that machine has no store now, or nothing says yet which it is.
-  // With one machine there is no other to mistake it for.
-  const homeStore = (id) => {
-    if (chatHomes.has(id)) return chatHomes.get(id) === null ? primaryStore : storeFor(chatHomes.get(id));
+  // Where a chat, an Ask or a project was last listed; null when that machine has no store now, or nothing says yet which
+  // it is. With one machine there is no other to mistake it for.
+  const homeStore = (id, of = chatHomes) => {
+    if (of.has(id)) return of.get(id) === null ? primaryStore : storeFor(of.get(id));
     return catalog.list().length < 2 ? primaryStore : null;
   };
   // The store of the machine a chat is on, or null. The open chat of a machine that is away has the one set aside for it.
-  const chatStore = (chatId) => {
+  // Only an old copy is listed: it is the chat's store for a read, or once the chat's machine has said it has no such chat.
+  const chatStore = (chatId, read) => {
     const owner = findChatOwner(chatId);
-    if (owner) return storeFor(owner);
-    return aside?.entry.store.getState(false).activeChatId === chatId ? aside.entry.store : homeStore(chatId);
+    if (owner) return read || !oldCopy(chatId, owner) || homeStore(chatId)?.getState(false).live?.ready ? storeFor(owner) : null;
+    if (aside?.entry.store.getState(false).activeChatId === chatId) return aside.entry.store;
+    if (!chatHomes.has(chatId)) for (const [mId, st] of allStores()) if (st.moveOf?.(chatId)) { homeIs(chatId, mId, chatHomes); break; } // held there, not listed
+    return homeStore(chatId);
   };
 
-  // The store of the machine a project is on; null when that machine has none now, or nothing says yet which it is.
-  // With one machine there is no other to mistake it for.
+  // The store of the machine a project is on, or null.
   const projectStore = (projectId) => {
     const owner = projectOwner.get(projectId);
     if (owner && storeFor(owner)) return storeFor(owner);
@@ -477,8 +484,7 @@ export function createMultiStore(primaryStore, catalog, { sendCap, preload, usag
         return st;
       }
     }
-    if (homes.has(projectId)) return homes.get(projectId) === null ? primaryStore : storeFor(homes.get(projectId));
-    return catalog.list().length < 2 ? primaryStore : null;
+    return homeStore(projectId, homes);
   };
   // Why a machine that is listed has no store: it is still tried, or it said why not.
   const noStore = (m) => m.status === 'connecting' ? `Connecting to ${m.name}…` : tried(m) || m.status === 'connected' ? `${m.name} can't be reached.` : m.status === 'outdated' ? `The P9 on ${m.name} is too old. Update it.` : `${m.name} asks for a sign-in.`;
@@ -498,6 +504,9 @@ export function createMultiStore(primaryStore, catalog, { sendCap, preload, usag
     farSay = `${SAID[call]} ${why}`; emit();
     return false;
   };
+
+  // A send, a stop or an answer is passed on: why the last one was not is old.
+  const passed = (call) => { if (farSay && SAID[call]) { farSay = null; emit(); } };
 
   const askStore = (askId) => {
     const owner = askOwner.get(askId);
@@ -595,8 +604,11 @@ export function createMultiStore(primaryStore, catalog, { sendCap, preload, usag
       return st.chatCall(chatId, action, body);
     },
     answerAsk(askId, text, via) {
-      const st = askStore(askId);
-      return st ? st.answerAsk(askId, text, via) : refuse('answerAsk', askId);
+      // Answered from its block before the Asks are read: it came with the open chat, whose store sends only for one it holds.
+      const st = askStore(askId) ?? (via === 'chat' && !chatHomes.has(askId) ? ownerStore() : null);
+      if (!st) return refuse('answerAsk', askId);
+      passed('answerAsk');
+      return st.answerAsk(askId, text, via);
     },
     async searchChats(q, o) {
       if (!secondaries.size) return primaryStore.searchChats?.(q, o);
@@ -706,11 +718,11 @@ export function createMultiStore(primaryStore, catalog, { sendCap, preload, usag
     // Split view's other pane reads its chat's own store, so what the merged state adds for the box is added here: the
     // chat's machine and the machines, for its chip, and the folder picker only on this page's own machine.
     // That machine's store may end and another take its place while the pane is kept, so it is looked up at each use; with none, a call
-    // there is refused.
+    // about the chat is refused, as below.
     view(chatId, pick) {
       let st, v;
       const now = () => {
-        const next = chatStore(chatId) ?? st ?? ownerStore();
+        const next = chatStore(chatId, true) ?? st ?? ownerStore();
         if (next !== st) { st = next; v = st.view(chatId, pick); }
         return v;
       };
@@ -723,7 +735,9 @@ export function createMultiStore(primaryStore, catalog, { sendCap, preload, usag
         follow(); listeners.add(moved);
         return () => { listeners.delete(moved); off(); };
       };
-      return new Proxy({}, { get: (_, k) => (k === 'getState' ? getState : k === 'subscribe' ? subscribe : typeof now()[k] === 'function' && !chatStore(chatId) ? () => refuse(k, chatId) : v[k]) });
+      const about = (k, id) => id && typeof id === 'string' && !NO_ID.has(k) && (SAID[k] || !(k in api));
+      const ask = (k) => (...a) => { if (about(k, a[0]) && !chatStore(chatId, READS.has(k))) return refuse(k, chatId); passed(k); return now()[k](...a); };
+      return new Proxy({}, { get: (_, k) => (k === 'getState' ? getState : k === 'subscribe' ? subscribe : typeof now()[k] === 'function' ? ask(k) : v[k]) });
     },
     stop() {
       stopped = true;
@@ -756,7 +770,8 @@ export function createMultiStore(primaryStore, catalog, { sendCap, preload, usag
         // The ID says whose call it is. A project not listed yet is known by the call: one of PROJECT_CALLS, or a chatCall
         // the sprint screens mark as a project's (phone-chat.mjs projectCall).
         const ofProject = !chatOwner.has(id) && !chatHomes.has(id) && (homes.has(id) || PROJECT_CALLS.has(prop) || args[3] === 'project');
-        const to = ofProject ? projectStore(id) : chatStore(id);
+        const to = ofProject ? projectStore(id) : chatStore(id, READS.has(prop));
+        if (to) passed(prop);
         return to ? to[prop](...args) : ofProject ? Promise.resolve(refused(whyAway(id))) : refuse(prop, id);
       };
     },
