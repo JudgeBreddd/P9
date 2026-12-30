@@ -1,6 +1,6 @@
 import * as React from "react"
 import { flushSync } from "react-dom"
-import { Later, lazy } from "./lazy"
+import { GithubSoon, Later, lazy } from "./lazy"
 import {
   ArchiveIcon,
   ArchiveRestoreIcon,
@@ -1232,7 +1232,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
   React.useEffect(() => {
     if (!rowGo) return
     if (Date.now() - rowGo.at > 5000) return void setRowGo(null)
-    if (rowGo.pr || rowGo.id !== activeId) return
+    if (rowGo.pr !== undefined || rowGo.id !== activeId) return
     const ask = openAsks.find((a) => !a.from)?.id
     const m = activeChat?.messages.findLast((x: ChatMessage) => x.ask && !x.ask.chosen && !x.ask.sending)
     const el = ask ? document.querySelector(`[data-ask-block="${CSS.escape(ask)}"]`) : m && document.querySelector(`[data-msg="${CSS.escape(m.id)}"]`)
@@ -1241,6 +1241,12 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
     else return
     setRowGo(null)
   })
+  React.useEffect(() => {
+    if (!rowGo) return
+    const late = setTimeout(() => setRowGo(null), 5000)
+    return () => clearTimeout(late)
+  }, [rowGo])
+  React.useEffect(() => { if (snap.focus !== "chat" || page || projectPage) setRowGo(null) }, [snap.focus, page, projectPage]) // left the chat: nothing opens over the next page
   const rowPr = rowGo?.id === activeId && Date.now() - rowGo.at <= 5000 ? rowGo.pr : undefined
   // An Ask's texts carry the links a message of the asking chat would: its folders, its access. On the phone's saved screen
   // a path waits for the fresh list. #N is the PR of the asking chat's repository. The open chat's view reads that same repository: it opens here.
@@ -4147,7 +4153,8 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
       requestAnimationFrame(() => { const box = composerBox(); box?.focus(); box?.setSelectionRange(box.value.length, box.value.length) })
     },
   }
-  const githubView = githubRepo && activeId && <React.Suspense fallback={null}>
+  // Pressed while the view's code loads: kept as a sidebar row's PR number is, and opened as the view mounts.
+  const githubView = githubRepo && activeId && <React.Suspense fallback={<GithubSoon pane={!!pane} open={(pr) => setRowGo({ id: activeId, pr, at: Date.now() })} />}>
     <GithubReferences key={activeId + githubRepo} first={rowPr} took={() => setRowGo(null)} take={pane ? undefined : (n) => openSide(refTab(n) as SideTab)} {...githubPlace} />
   </React.Suspense>
 
