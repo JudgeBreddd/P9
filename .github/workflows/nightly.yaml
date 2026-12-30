@@ -236,9 +236,8 @@ jobs:
           test "$(git show HEAD:package.json | node -e 'process.stdout.write(JSON.parse(require("fs").readFileSync(0)).version)')" = "$VERSION"
       # A rerun of failed jobs keeps the gate's old answers, so whether this build may still go out is asked again, live.
       # Already public (a retry after the feed check failed): nothing is written, and the feed check below runs.
-      # A tag pushed with this run's token starts no other
-      # workflow. It goes up right before the release does, so the releases feed lists it without files for seconds only,
-      # and it comes off again when the release is still a draft after that.
+      # A tag pushed with this run's token starts no other workflow. It goes up right before the release does, so the
+      # releases feed lists it without files for seconds only, and it comes off again when the release is still a draft after that.
       - name: Publish, unless a newer release went out or main moved past this build
         run: |
           state=$(gh release view "$TAG" -R "$GITHUB_REPOSITORY" --json isDraft,url,targetCommitish -q '"\(.isDraft) \(.url) \(.targetCommitish)"')
@@ -294,8 +293,12 @@ jobs:
       # Also on a retry: the source a server takes from the public tag is this build's.
       - name: The public tag holds the version commit's files
         run: |
-          git fetch -q --depth=1 origin "refs/tags/$TAG" || { echo "::error::$TAG is public, but its tag could not be read"; exit 1; }
-          test "$(git rev-parse 'FETCH_HEAD^{tree}')" = "$(git rev-parse 'HEAD^{tree}')" || { echo "::error::$TAG is public, but its tag is on $(git rev-parse FETCH_HEAD), whose files are not this build's"; exit 1; }
+          for i in 1 2 3; do
+            if [ "$i" -gt 1 ]; then sleep 10; fi
+            if git fetch -q --depth=1 origin "refs/tags/$TAG"; then read=true; break; fi
+          done
+          test "${read:-}" = true || { echo "::error::$TAG is public, but its tag could not be read. Rerun the failed jobs"; exit 1; }
+          test "$(git rev-parse 'FETCH_HEAD^{tree}')" = "$(git rev-parse 'HEAD^{tree}')" || { echo "::error::$TAG is public, but its tag is on $(git rev-parse FETCH_HEAD), whose files are not this build's. A rerun will not help: look at the tag"; exit 1; }
       # What an installed app reads: the releases feed's newest entry, then that release's feed files. GitHub's cache can
       # lag a minute or two, so each URL gets up to 20 tries, each request cut off at 30 s and 15 s apart (about 15 min
       # for one URL at worst). They all share the job's 25 min limit.

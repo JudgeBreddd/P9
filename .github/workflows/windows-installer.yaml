@@ -1361,10 +1361,13 @@ jobs:
       # An empty id would download everything the run has.
       - name: Every Windows and Linux build handed its files over
         env:
-          IDS: ${{ needs.installer.outputs.x64 }} ${{ needs.installer.outputs.arm64 }} ${{ needs.appimage.outputs.files }}
+          WINDOWS_X64: ${{ needs.installer.outputs.x64 }}
+          WINDOWS_ARM64: ${{ needs.installer.outputs.arm64 }}
+          LINUX_X64: ${{ needs.appimage.outputs.files }}
         run: |
-          read -ra ids <<< "$IDS"
-          test ${#ids[@]} = 3 || { echo "::error::A Windows or Linux build did not name the files it handed over (${ids[*]:-none}): run all jobs again"; exit 1; }
+          for build in WINDOWS_X64 WINDOWS_ARM64 LINUX_X64; do
+            [[ ${!build} =~ ^[0-9]+$ ]] || { echo "::error::The $build build did not name the files it handed over: run all jobs again"; exit 1; }
+          done
       - uses: actions/download-artifact@v8
         with:
           artifact-ids: ${{ needs.installer.outputs.x64 }}

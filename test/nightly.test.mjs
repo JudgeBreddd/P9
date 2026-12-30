@@ -640,7 +640,7 @@ case "$*" in
   api*) cd "${draft}"; [ -z "$EXTRA" ] || touch "$EXTRA"; echo "[$(stat -c '{"name":"%n","size":%s}' * | paste -sd,)]" ;;
 esac
 `, { mode: 0o755 });
-      const { code = 0, stdout } = await run('bash', ['-ec', blocks.map(block => `(${block}\n)`).join('\n')], { cwd: dir, env: { ...process.env, PATH: `${dir}:${process.env.PATH}`, TAG: 'v1.0.0', NOTES: '', IDS: '1 2 3', REF: head, GITHUB_REPOSITORY: 'o/r', LOST, EXTRA } }).catch(error => error);
+      const { code = 0, stdout } = await run('bash', ['-ec', blocks.map(block => `(${block}\n)`).join('\n')], { cwd: dir, env: { ...process.env, PATH: `${dir}:${process.env.PATH}`, TAG: 'v1.0.0', NOTES: '', WINDOWS_X64: '1', WINDOWS_ARM64: '2', LINUX_X64: '3', REF: head, GITHUB_REPOSITORY: 'o/r', LOST, EXTRA } }).catch(error => error);
       return [code, [...stdout.matchAll(/::error::(.*)/g)].map(m => m[1])];
     } finally { await rm(dir, { recursive: true, force: true }); }
   };
@@ -686,8 +686,8 @@ test('publish: an already public release is only checked; a draft goes out only 
       const at = (...args) => run('git', ['-C', origin, ...args]).then(r => r.stdout.trim());
       const before = await at('for-each-ref', '--format=%(objectname)', tag);
       // Each step is a shell of its own, as on GitHub.
-      const shell = `bash -ec "$COMMIT"; bash -ec "$PUBLISH"; ${movedAfter ? 'git push -qf origin "$HEAD_SHA:refs/tags/$TAG"; ' : ''}${goneAfter ? 'git push -q origin ":refs/tags/$TAG"; ' : ''}bash -ec "$CHECK"`;
-      const result = await run('bash', ['-ec', shell], { cwd: work, env: { ...process.env, PATH: `${dir}:${process.env.PATH}`, TAG: 'v0.1.9-beta.23', VERSION: '0.1.9-beta.23', NOTES: '["One change"]', COMMIT: commit, PUBLISH: publish, CHECK: check,
+      const shell = `bash -ec "$COMMIT"; bash -ec "$PUBLISH"; ${movedAfter ? 'git push -qf origin "$HEAD_SHA:refs/tags/$TAG"; ' : ''}${goneAfter ? 'git push -q origin ":refs/tags/$TAG"; ' : ''}bash -ec "$SHAKY_GIT$CHECK"`;
+      const result = await run('bash', ['-ec', shell], { cwd: work, env: { ...process.env, PATH: `${dir}:${process.env.PATH}`, TAG: 'v0.1.9-beta.23', VERSION: '0.1.9-beta.23', NOTES: '["One change"]', COMMIT: commit, PUBLISH: publish, CHECK: check, SHAKY_GIT: env.SHAKY ? 'git() { if [ "$1" = fetch ] && [ -z "$once" ]; then once=1; return 1; fi; command git "$@"; }\n' : '',
         HELD: held(['x64', 'arm64']), STAMP: 'nightly version commit for', RUNNER_TEMP: dir, HEAD_SHA: main, TARGET: main, BASE: main, GITHUB_REPOSITORY: 'o/r', ON_MAIN: 'ahead', COMPARE: 'ahead', ...env } })
         .then(r => ({ ...r, code: 0 }), error => error);
       const after = await at('for-each-ref', '--format=%(objectname)', tag);
@@ -703,10 +703,13 @@ test('publish: an already public release is only checked; a draft goes out only 
   // Its tag has to hold the version commit's files, on a retry and right after publishing.
   for (const tagged of ['main', 'other files']) {
     const wrong = await go({ DRAFT: 'false', tagged, RELEASES: releases([['v0.1.9-beta.23', false]]) });
-    assert.deepEqual([wrong.code, wrong.edits, wrong.after], [1, [], wrong.before], tagged); assert.match(wrong.stdout, /::error::v0\.1\.9-beta\.23 is public, but its tag is on /, tagged);
+    assert.deepEqual([wrong.code, wrong.edits, wrong.after], [1, [], wrong.before], tagged); assert.match(wrong.stdout, /::error::v0\.1\.9-beta\.23 is public, but its tag is on .*A rerun will not help/, tagged);
   }
   const untagged = await go({ DRAFT: 'false', RELEASES: releases([['v0.1.9-beta.23', false]]) });
-  assert.equal(untagged.code, 1); assert.match(untagged.stdout, /its tag could not be read/);
+  assert.equal(untagged.code, 1); assert.match(untagged.stdout, /its tag could not be read\. Rerun the failed jobs/); assert.deepEqual(untagged.waits, ['sleep 10', 'sleep 10']);
+  // One failed read is tried again.
+  const shaky = await go({ DRAFT: 'false', tagged: 'version', SHAKY: '1', RELEASES: releases([['v0.1.9-beta.23', false]]) });
+  assert.deepEqual([shaky.code, shaky.waits], [0, ['sleep 10']]);
   // A rerun after stable v0.1.9 went out: refused, the draft named, nothing written.
   const late = await go({ DRAFT: 'true', COMPARE: 'behind', RELEASES: releases([['v0.1.9-beta.22', false], ['v0.1.9', false], ['v0.1.9-beta.23', true]]) });
   assert.equal(late.code, 1); assert.deepEqual(late.edits, []);
@@ -776,8 +779,11 @@ test('the release takes each build\'s own upload by the id its job gives, kept a
   const uploads = ['installer', 'appimage', 'mac-x64'].map(name => steps(jobs[name]).filter(s => /^ +id: handed$/m.test(s)));
   assert.deepEqual(uploads.map(found => found.map(s => /name: (\S+)/.exec(s)[1].replace(/\$.*/, ''))), [['feed-windows-'], ['feed-linux-x64'], ['feed-mac-']]);
   for (const [s] of uploads) assert.ok(Number(/retention-days: (\d+)/.exec(s)?.[1]) >= 30, s);
-  const [named] = runBlocks(yaml, 'did not name the files');
-  for (const [IDS, code] of [['11 22 33', 0], ['11  33', 1], ['  ', 1]]) assert.equal(await run('bash', ['-ec', named], { env: { ...process.env, IDS } }).then(() => 0, error => error.code), code, IDS);
+  const [named] = runBlocks(yaml, 'did not name the files it handed over');
+  for (const [ids, code] of [[['11', '22', '33'], 0], [['11 12', '', '33'], 1], [['11', '', '33'], 1], [['', '', ''], 1], [['11', '22', 'x'], 1]]) {
+    const [WINDOWS_X64, WINDOWS_ARM64, LINUX_X64] = ids;
+    assert.equal(await run('bash', ['-ec', named], { env: { ...process.env, WINDOWS_X64, WINDOWS_ARM64, LINUX_X64 } }).then(() => 0, error => error.code), code, ids.join());
+  }
 });
 
 test('a release build restores and saves no package cache', async () => {
