@@ -166,7 +166,7 @@ export function useItems(lib: Lib, tab: Tab, only: string | null) {
     const all = archivedLast(ref.current.flatMap((s) => got[s.key]?.items ?? []), new Set(shut.split(",")))
     return only ? all.filter((x) => x.project === only) : all
   }, [got, tab, only, shape, shut, tab === "projects" && lib.projects, tab === "projects" && lib.chats]) // eslint-disable-line react-hooks/exhaustive-deps
-  const down = [...new Set((tab === "projects" ? lib.machines : from.map((s) => s.machine)).filter((m) => m.down || m.lost))] // not read now: said at once, in quiet words until it is lost
+  const down = (only && tab !== "projects" ? [machineOf(lib, only)] : lib.machines).filter((m) => m.down || m.lost) // not read now: said at once, in quiet words until it is lost. From the machines, not the sources: a lost one lists no projects
   const say = [...down.map((m) => !m.lost ? `Connecting to ${m.local ? "P9 on this computer" : m.name}…` : `${m.local ? "P9 on this computer" : m.name} can't be reached. ${items.some((x) => x.machine === m || x.machine.id === m.id) ? "What it had when last read is shown." : "What it keeps is not shown."}`),
     ...from.flatMap((s) => (got[s.key]?.bad && !down.includes(s.machine) ? [(lib.machines.length > 1 && s.key.startsWith("m:") ? s.machine.name + ": " : "") + got[s.key].bad!] : []))]
   return { items, say, reading: from.filter((s) => !got[s.key] && !down.includes(s.machine)).map((s) => s.what) }
@@ -343,14 +343,17 @@ export function Rows({ items, lib, w, label }: { items: Item[]; lib: Lib; w: Win
 }
 
 // A project's page: its schedules or its macros, the Library's own rows for that one project.
-export function ProjectItems({ lib, project, tab }: { lib: Lib; project: { id: string; name: string }; tab: "schedules" | "macros" | PageTab }) {
+export function ProjectItems({ lib: all, project, tab }: { lib: Lib; project: { id: string; name: string }; tab: "schedules" | "macros" | PageTab }) {
+  // A lost machine lists no projects: this one is kept as last listed, so its lists still name its machine and are not read from this computer.
+  const now = projectOf(all, project.id), kept = React.useRef(now); if (now) kept.current = now
+  const lib = now || !kept.current ? all : { ...all, archived: [...all.archived, kept.current] }
   const { items, say, reading } = useItems(lib, tab, project.id), w = useWindows(lib), title = { macros: "Macros", schedules: "Schedules", decisions: "Decisions", pageIdeas: "Ideas" }[tab]
   const macros = items.flatMap((x) => (x.kind === "macro" ? [x.raw] : []))
   return (
     <section aria-label={title} data-slot={"project-" + tab} className="flex flex-col gap-1">
       <div className="flex items-center gap-2">
         <h2 className="text-xs font-medium tracking-wide text-muted-foreground uppercase">{title} {!!items.length && <span className="ml-1 font-normal">{items.length}</span>}</h2>
-        {tab !== "decisions" && <Button type="button" variant="ghost" size="xs" className="ml-auto text-muted-foreground" disabled={tab === "macros" && !!reading.length}
+        {tab !== "decisions" && <Button type="button" variant="ghost" size="xs" className="ml-auto text-muted-foreground" disabled={machineOf(lib, project.id).down || (tab === "macros" && !!reading.length)}
           onClick={() => (tab === "pageIdeas" ? w.words(newIdea(lib, project.id)) : tab === "macros" ? w.macro({ ...project, macros }, null) : w.job(null, project.id))}>{tab === "pageIdeas" ? "Add idea" : tab === "macros" ? "New macro" : "New job"}</Button>}
       </div>
       {say.map((s) => <p key={s} role="status" className="text-xs text-muted-foreground">{s}</p>)}

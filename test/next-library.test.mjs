@@ -271,6 +271,32 @@ test('/next Library: a machine that is away says so, and the others work', { tim
   await lib.locator('[data-slot="library-say"]').getByText(/Rig can't be reached/).waitFor({ timeout: 60000 }); await shot('away');
   assert.equal(await page.getByRole('button', { name: 'Edit: Water timer', exact: true }).isDisabled(), false);
   if (await row('Feed').count()) assert.equal(await page.getByRole('button', { name: 'Edit: Feed', exact: true }).isDisabled(), true, 'a row of a machine that is away can be changed');
+  // Once its store is stopped its projects are no longer listed; the line stays on every tab until it answers.
+  await row('Feed').waitFor({ state: 'detached', timeout: 20000 }); await shot('away-later');
+  const said = lib.locator('[data-slot="library-say"]').getByText("Rig can't be reached. What it keeps is not shown.", { exact: true });
+  const missing = [];
+  for (const id of ['macros', 'projects', 'schedules', 'skills', 'ideas', 'rules']) { await tab(id).click(); await said.waitFor({ timeout: 3000 }).catch(() => missing.push(id)); }
+  assert.deepEqual(missing, [], 'tabs that do not say it');
+  await tab('macros').click(); peer.down = false;
+  await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+  await row('Feed').waitFor({ timeout: 30000 }); await said.waitFor({ state: 'detached' });
+  assert.deepEqual(errors, []);
+});
+
+test("/next project page: when its machine goes away its lists say so and keep what they had, and show nothing of this computer's", { timeout: 90000 }, async (t) => {
+  const BARN = uid(50);
+  const peer = { ...world(), id: 'rig', name: 'Rig', projects: [project(BARN, 'Barn')], chats: [], jobs: [], prompts: [], macros: { [BARN]: [macro(uid(51), 'Feed')] }, skills: {} };
+  const { page, opener, errors, shot } = await open(t, { peer });
+  await opener.click(); await page.getByRole('button', { name: 'Open page: Barn', exact: true }).click();
+  const macros = page.locator('[data-slot="project-macros"]'), feed = macros.locator('[data-slot="library-row"]').filter({ hasText: 'Feed' }); await feed.waitFor();
+  peer.down = true;
+  await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+  await macros.getByText(/Rig can't be reached/).waitFor({ timeout: 60000 });
+  await page.waitForTimeout(5000); // its store is stopped a second or two after that is said
+  await shot('away-page');
+  for (const list of ['decisions', 'pageIdeas', 'schedules', 'macros']) assert.equal(await page.locator(`[data-slot="project-${list}"]`).getByText(/^Rig can't be reached/).count(), 1, list + ' does not say it');
+  assert.equal(await feed.count(), 1, 'the macros it had are gone');
+  for (const name of ['Add idea', 'New job', 'New macro']) assert.equal(await page.locator('[data-slot="project-page"]').getByRole('button', { name, exact: true }).isDisabled(), true, name + ' would go to this computer');
   assert.deepEqual(errors, []);
 });
 
