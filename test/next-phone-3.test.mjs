@@ -724,15 +724,12 @@ test('a phone\'s /next starts a chat on a provider profile from an empty chat\'s
   await tab.waitFor({ timeout: 15000 });
   await tab.click();
   await shot(page, 'phone-next-profile-menu');
-  // The rows still move after the tab is pressed, so a press now could land on the model above.
-  const model = page.getByText('kimi-k3:cloud', { exact: true }).first(); await model.waitFor();
-  await page.locator('[data-slot="model-menu-popover"]').evaluate((el) => Promise.all(el.getAnimations({ subtree: true }).map((a) => a.finished.catch(() => {}))));
-  await model.click();
-  const made = async () => (await server.desk('/chat')).body.conversations?.find((c) => c.profile?.name === 'Far Cloud');
+  await page.getByText('kimi-k3:cloud', { exact: true }).first().click();
+  // The profile's name alone makes a chat on its first model; the model picked after it replaces that chat.
+  const made = async () => (await server.desk('/chat')).body.conversations?.find((c) => c.profile?.name === 'Far Cloud' && c.profile.model === 'kimi-k3:cloud');
   for (let i = 0; i < 50 && !(await made()); i++) await page.waitForTimeout(200);
   const chat = await made();
-  assert.ok(chat, 'a chat on the profile was made');
-  assert.equal(chat.profile.model, 'kimi-k3:cloud');
+  assert.ok(chat, 'a chat on the picked model of the profile was made');
   await page.waitForFunction(() => document.querySelector('[data-slot="chat-dock"] textarea')?.value === 'for the far cloud', null, { timeout: 10000 });
   await page.waitForTimeout(700);
   const kept = await page.evaluate(() => new Promise((resolve) => { const o = indexedDB.open('p9-next-drafts', 2); o.onsuccess = () => { const st = o.result.transaction('chats').objectStore('chats'), v = st.getAll(), k = st.getAllKeys(); k.transaction.oncomplete = () => { o.result.close(); resolve(Object.fromEntries(k.result.map((key, n) => [key, v.result[n].text]))); }; }; }));
