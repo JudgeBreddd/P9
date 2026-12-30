@@ -9,6 +9,7 @@ import { chmod, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promis
 import os from 'node:os';
 import path from 'node:path';
 import { root } from './helpers.mjs';
+import { SHARDS } from '../scripts/refresh-timings.mjs';
 
 const BUNDLE = 'test/next-bundle.test.mjs';
 
@@ -46,7 +47,7 @@ test('CI runs next-bundle alone after its shard, and a failure in either part fa
 
   const all = (await readdir(path.join(root, 'test'))).filter((name) => name.endsWith('.test.mjs')).map((name) => 'test/' + name).sort();
   const ran = [];
-  for (let shard = 0; shard < 7; shard++) {
+  for (let shard = 0; shard < SHARDS; shard++) {
     const { code, calls, args, out } = step({ SHARD: String(shard) });
     assert.equal(code, 0, `shard ${shard}: ${out}`);
     calls.forEach((c, i) => {
@@ -61,7 +62,7 @@ test('CI runs next-bundle alone after its shard, and a failure in either part fa
   // C2 (O287): the convention tests run in the quick job instead.
   const quick = execFileSync(process.execPath, ['test/shard.mjs', 'quick'], { cwd: root, encoding: 'utf8' }).trim().split(' ');
   assert.ok(quick.length && quick.every((f) => all.includes(f) && !ran.includes(f)), `the quick tests run in no shard: ${quick}`);
-  assert.deepEqual([...ran, ...quick].sort(), all, 'every test file runs once: across the 7 shards or in quick');
+  assert.deepEqual([...ran, ...quick].sort(), all, 'every test file runs once: across the shards or in quick');
 
   // A dispatched list (Run workflow with files): the same split.
   const named = { FILES: `test/shard.test.mjs ${BUNDLE} test/file-limit.test.mjs`, SHARD: '0' };
@@ -84,4 +85,53 @@ test('CI runs next-bundle alone after its shard, and a failure in either part fa
   assert.deepEqual(q.calls, [BUNDLE, ...QFILES]);
   QFILES.forEach((f, i) => assert.ok(q.args[i + 1].includes(`--test-name-pattern=${execFileSync(process.execPath, ['test/shard.mjs', 'pattern', f], { cwd: root, encoding: 'utf8' }).trim()}`), q.args[i + 1]));
   assert.match(await readFile(summary, 'utf8'), /Quarantined tests \(not blocking\)/);
+});
+
+// The shards above cover every file only if CI starts every one of them, and arm64's steps are split over two machines.
+// This reads test.yaml's matrices and each Windows step's condition the way GitHub evaluates them.
+const evaluate = (expr, inputs, matrix = {}) => new Function('inputs', 'matrix', 'fromJSON', 'cancelled', `return (${expr});`)(inputs, matrix, JSON.parse, () => false);
+test('CI starts every shard, and runs every Windows test step once on x64 and once on arm64', async () => {
+  const yaml = await readFile(path.join(root, '.github/workflows/test.yaml'), 'utf8');
+  const shards = /^        shard: \$\{\{ (fromJSON\(.*\)) \}\}$/m.exec(yaml)[1];
+  assert.deepEqual(evaluate(shards, {}), Array.from({ length: SHARDS }, (_, i) => i));
+  assert.deepEqual(evaluate(shards, { files: 'test/a.test.mjs' }), [0]);
+
+  const job = yaml.slice(yaml.indexOf('\n  windows:\n'), yaml.indexOf('\n  tests:\n')), legs = /^        include: \$\{\{ (fromJSON\(.*\)) \}\}$/m.exec(job)[1];
+  const steps = job.split(/^      - /m).slice(1).filter((step) => step.includes('node --test')).map((step) => ({ name: /^name: (.*)$/m.exec(step)[1], cond: /^        if: \$\{\{ (.*) \}\}$/m.exec(step)[1] }));
+  assert.equal(steps.length, job.match(/node --test /g).length, 'each test command has a step of its own');
+  assert.ok(steps.length > 10, `the Windows test steps: ${steps.length}`);
+  for (const [inputs, due] of [[{}, (name) => name !== 'The chosen Windows tests'], [{ files: 'test/a.test.mjs' }, (name) => name === 'The chosen Windows tests']]) {
+    for (const { name, cond } of steps) {
+      const ran = evaluate(legs, inputs).filter((leg) => evaluate(cond, inputs, leg)).map((leg) => leg.arch);
+      assert.deepEqual(ran, due(name) ? ['x64', 'arm64'] : [], `${name}, with ${JSON.stringify(inputs)}`);
+    }
+  }
+});
+
+test('test-in-order starts the files in the order given, runs each once, and fails when one fails', { timeout: 60000 }, async (t) => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'p9-order-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const started = path.join(dir, 'started');
+  const names = ['c', 'a', 'b'], files = names.map((name) => path.join(dir, `${name}.test.mjs`));
+  for (const [i, file] of files.entries()) await writeFile(file, `import { appendFileSync } from 'node:fs';\nimport test from 'node:test';\nappendFileSync(${JSON.stringify(started)}, '${names[i]}');\n`
+    + `test('kept ${names[i]}', () => { if (process.env.BREAK === '${names[i]}') throw new Error('broken here'); });\ntest('left out', () => { throw new Error('skipped by its name'); });\n`);
+  const run = (extra, env = {}) => {
+    const clean = { ...process.env, ...env };
+    delete clean.NODE_TEST_CONTEXT; // set inside a test file; the child would skip running files
+    const r = spawnSync(process.execPath, ['scripts/test-in-order.mjs', '--test', '--test-concurrency=1', '--test-reporter=spec', '--test-reporter-destination=stdout',
+      '--test-reporter=./test/file-limit.mjs', '--test-reporter-destination=stderr', '--test-skip-pattern=^(left out)$', ...extra], { cwd: root, env: clean, encoding: 'utf8' });
+    return { code: r.status, out: r.stdout + r.stderr };
+  };
+  const ok = run(files);
+  assert.equal(ok.code, 0, ok.out);
+  assert.equal(readFileSync(started, 'utf8'), 'cab', 'each file once, in the order given');
+  assert.match(ok.out, /^P9_RUN_DONE$/m, ok.out);
+  assert.match(ok.out, /pass 3/, 'the spec summary is written out:\n' + ok.out);
+  const broken = run(['--test-force-exit', ...files], { BREAK: 'a' });
+  assert.equal(broken.code, 1, broken.out);
+  assert.match(broken.out, /failing tests:[\s\S]*broken here/, 'a forced exit keeps the whole report:\n' + broken.out);
+  const gone = run([...files, path.join(dir, 'gone.test.mjs')]);
+  assert.notEqual(gone.code, 0, 'a file that is not there fails the run:\n' + gone.out);
+  const flag = run(['--test-only', ...files]);
+  assert.notEqual(flag.code, 0, 'a flag it does not know is refused, not dropped:\n' + flag.out);
 });
