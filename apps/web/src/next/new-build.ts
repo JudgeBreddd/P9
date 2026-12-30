@@ -23,7 +23,7 @@ const TYPED = '[data-typed]:not([type=checkbox],[type=radio],[type=range],[type=
 const wait = (ms: number) => new Promise<null>((r) => setTimeout(r, ms, null))
 const sending = () => (writesOut.n || writesOut.going?.() ? ["what is being sent or stopped right now"] : [])
 /** Keeps the drafts, and answers what loading the page again would lose, in words. It always answers. */
-async function look(): Promise<string[]> {
+export async function look(): Promise<string[]> {
   // Asked before too: what goes back in its box while the drafts are written is not in them.
   const before = sending()
   const kept: string[] = await Promise.race([keepUnsaved(), wait(5000)]).catch(() => null) ?? ["your unsent messages (P9 could not keep them)"]
@@ -45,8 +45,9 @@ export function useBack<T>(name: string | null, first: T | (() => T)) {
   return [v, set] as const
 }
 
-/** The load on its way, and whether one before it did not get through (the lines say both). */
-export let loading: Promise<string[]> | null = null, late = false
+/** What a line that offers the load says: what that loses, in words, whether it is on its way, and that it did not get through. */
+export type Load = { lost: string[]; going?: boolean; late?: boolean }
+let loading: Promise<Load> | null = null
 /** Loads the page again on the same chat and view, unless that loses something not in said: then it answers all of it, in
  * words, to be said beside the button. The page takes no input meanwhile, so nothing is typed or sent that would be cut off. */
 export const load = (said: string[] = []) => loading ??= (async () => {
@@ -58,13 +59,12 @@ export const load = (said: string[] = []) => loading ??= (async () => {
       store.setItem(PICKS, JSON.stringify(writesOut.picksNow?.() ?? {}))
       store.setItem(VIEW, JSON.stringify(Object.fromEntries([...back, ...now])))
     } catch { lost.push("the mode, model, effort or speed picked for a next message") }
-    if (lost.some((what) => !said.includes(what))) return lost
+    if (lost.some((what) => !said.includes(what))) return { lost }
     if (/^[0-9a-f-]{36}$/i.test(shownChat.id ?? "")) history.replaceState(history.state, "", "#chat=" + shownChat.id)
     location.reload()
     await wait(30_000)
-    late = true
     window.stop() // still here: a load that came later would cut off what is typed from now on
-    return lost
+    return { lost, late: true }
   } finally {
     for (const key of [PICKS, VIEW]) try { store.removeItem(key) } catch { /* no storage */ }
     document.body.inert = false; at?.focus?.(); loading = null
@@ -73,12 +73,3 @@ export const load = (said: string[] = []) => loading ??= (async () => {
 
 /** Whether the server has a new build: null when not, else what loading it would lose, in words. */
 export const newBuild = async () => (await otherBuild()) ? look() : null
-/** After an update the user started here: loads the new build when nothing is lost. show draws the line: with what is lost, or
- * while it loads. Once a load did not get through, only the user's press tries again. */
-export async function loadUpdate(show: (lost: string[]) => void) {
-  const lost = await look()
-  if (lost.length || late) return show(lost)
-  const going = load()
-  show([])
-  show(await going)
-}

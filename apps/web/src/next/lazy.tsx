@@ -1,6 +1,6 @@
 import * as React from "react"
 import { Button } from "@/components/ui/button"
-import { late, load, loading, newBuild } from "./new-build"
+import { type Load, load, newBuild } from "./new-build"
 
 // React.lazy keeps a failed import for good, and /next has no error boundary, so a part whose code did not load (a
 // dropped connection, a phone holding an older build) used to take the whole window down. With this lazy a failed load
@@ -53,13 +53,19 @@ export function GithubSoon({ pane, open }: { pane: boolean; open: (n: number) =>
 
 const SAID = "flex flex-wrap items-center gap-2 p-2 text-left text-sm text-muted-foreground"
 /** A new build is there, and the press loads it. lost: what that loses, in words; then: what the user does, and why. The press
- * looks again: what the line did not name yet is named first. quiet: it stands in an area that is read out already. */
-export function Updated({ lost: first, then, quiet, children }: { lost: string[]; then: string; quiet?: boolean; children?: React.ReactNode }) {
-  const [lost, setLost] = React.useState(first)
-  const press = () => { const going = load(lost); setLost([...lost]); void going.then((l) => setLost([...l])) } // each draws anew: loading and late are not state
+ * looks again: what the line did not name yet is named first. quiet: it stands in an area that is read out already. self: after
+ * an update started here it loads without a press when nothing is lost, lost being each new look; not again once that did not
+ * get through. */
+export function Updated({ lost: first, then, quiet, self, children }: { lost: string[]; then: string; quiet?: boolean; self?: boolean; children?: React.ReactNode }) {
+  const [{ lost, going, late }, set] = React.useState<Load>({ lost: first })
+  const go = (lost: string[]) => { set({ lost, going: true }); void load(lost).then(set) }
+  React.useEffect(() => {
+    if (!self || going) return
+    if (first.length || late) set({ lost: first, late }); else go(first)
+  }, [first]) // eslint-disable-line react-hooks/exhaustive-deps
   return <div role={quiet ? undefined : "alert"} data-slot="p9-updated" className={SAID}>
-    <span>P9 was updated. {then}.{lost.length > 0 && ` A reload loses ${lost.join(", and ")}.`}{late && !loading && " The server did not answer in time."}</span>
-    <Button type="button" variant="outline" size="xs" onClick={press}>{loading ? "Reloading…" : "Reload"}</Button>
+    <span>P9 was updated. {then}.{lost.length > 0 && ` A reload loses ${lost.join(", and ")}.`}{late && " The server did not answer in time."}</span>
+    <Button type="button" variant="outline" size="xs" onClick={() => go(lost)}>{going ? "Reloading…" : "Reload"}</Button>
     {children}
   </div>
 }

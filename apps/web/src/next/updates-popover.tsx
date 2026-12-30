@@ -10,7 +10,7 @@ import { Row, DesktopUpdate, PhoneUpdate, UpToDate } from "./settings"
 import { Box, onPhone } from "./settings-core"
 import { PING_NOTE } from "../helpers.mjs"
 
-import { loadUpdate } from "./new-build"
+import { look as lookOver } from "./new-build"
 import { Updated } from "./lazy"
 import { behind, chat, type Program } from "./programs"
 import { fleetLines } from "./fleet-rows.mjs"
@@ -97,7 +97,7 @@ function FleetList({ first }: { first: Fleet }) {
     setLost(r.status !== 200)
     if (r.status !== 200) return
     // A phone loads the new version's page once the P9 it is signed in to runs it; with something it would lose, it says so and tries again at the next look.
-    if (onPhone() && r.body.machines[0].products.p9.version !== first.machines[0].products.p9.version) void loadUpdate(setStays)
+    if (onPhone() && r.body.machines[0].products.p9.version !== first.machines[0].products.p9.version) void lookOver().then(setStays)
     setView(r.body)
   }, [first])
   React.useEffect(() => {
@@ -121,7 +121,7 @@ function FleetList({ first }: { first: Fleet }) {
         {lines.some((l) => l.need) && <Button size="sm" disabled={busy || !!sent} onClick={() => press("all")}>Update all</Button>}
       </div>
       {(said || lost) && <p role="alert" className="py-2 text-xs text-destructive">{said ?? "No answer from P9 right now. It may be restarting; this keeps checking."}</p>}
-      {stays && <Updated key={stays.join()} lost={stays} then="Reload to use the new version" />}
+      {stays && <Updated self lost={stays} then="Reload to use the new version" />}
       {away && <DesktopUpdate title="P9 on this computer" />}
       {lines.map((l) => (
         <div key={l.id} data-slot="fleet-product" data-product={l.id}>

@@ -3,7 +3,7 @@
 // (the focus modes, the send limits, the New Chat switch) are kept as they are. Pets: pets.tsx, a lazy chunk.
 import * as React from "react"
 import { lazy, Updated } from "./lazy"
-import { loadUpdate, useBack } from "./new-build"
+import { look as lookOver, useBack } from "./new-build"
 import { ChevronDownIcon, CircleCheckIcon } from "lucide-react"
 import { Button, buttonVariants } from "@/components/ui/button"
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog"
@@ -297,7 +297,7 @@ export function PhoneUpdate() {
   const [stays, setStays] = React.useState<string[] | null>(null) // what stopped that load
   React.useEffect(() => {
     if (follow) from.current = follow.from
-    else if (o && from.current && o.version !== from.current) void loadUpdate(setStays)
+    else if (o && from.current && o.version !== from.current) void lookOver().then(setStays)
   }, [o, follow])
   const start = async () => {
     if (!o?.latest || !confirm(`Update P9 on this server to ${o.latest}?\n\nThis server runs P9 ${o.version}. It waits for running turns to finish, then restarts. Cancel leaves it on ${o.version}.`)) return
@@ -326,7 +326,7 @@ export function PhoneUpdate() {
       {!act && (running || follow) && <Button variant="outline" size="sm" disabled>Updating…</Button>}
       {o && !lost && !o.newer && !running && !follow && <UpToDate />}
     </Row>
-    {stays && <Updated key={stays.join()} lost={stays} then="Reload to use the new version" />}
+    {stays && <Updated self lost={stays} then="Reload to use the new version" />}
   </>)
 }
 

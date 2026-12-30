@@ -99,9 +99,12 @@ export function createMultiStore(primaryStore, catalog, { sendCap, preload, usag
     return out;
   };
 
+  // The one set aside too: what a load of the page, or a restart, would lose is asked of each store that still has it.
+  const everyStore = () => [...allStores().map(([, st]) => st), ...(aside ? [aside.entry.store] : [])];
   const ownerStore = () => storeFor(activeOwner) ?? (aside?.id === activeOwner ? aside.entry.store : primaryStore);
   // Its store ends. The line is cut first and the store stopped a little later: a stopped store puts nothing back in a box.
   const end = (entry, why) => {
+    entry.store.keepPicks?.();
     entry.line.cut(why);
     entry.unsub();
     // ponytail: 1.5 s, past the 1 s a send waits between two tries.
@@ -589,12 +592,9 @@ export function createMultiStore(primaryStore, catalog, { sendCap, preload, usag
         : (results[0]?.r ?? { status: 503, body: { error: 'daemon-unavailable' } });
     },
     // Every machine's, not the open chat's machine's alone: the page asks them what an update's restart would lose.
-    allOpenAsks: () => allStores().flatMap(([, st]) => st.allOpenAsks?.() ?? []),
-    editsLeft: () => allStores().some(([, st]) => st.editsLeft?.()),
-    going: () => allStores().some(([, st]) => st.going?.()),
-    heldFiles: () => allStores().some(([, st]) => st.heldFiles?.()),
-    picksNow: () => Object.assign({}, ...allStores().map(([, st]) => st.picksNow?.())),
-    questionOpen: (id) => allStores().some(([, st]) => st.questionOpen?.(id)),
+    allOpenAsks: () => everyStore().flatMap((st) => st.allOpenAsks?.() ?? []),
+    picksNow: () => Object.assign({}, ...everyStore().map((st) => st.picksNow?.())),
+    ...Object.fromEntries(['editsLeft', 'going', 'heldFiles', 'questionOpen'].map((k) => [k, (id) => everyStore().some((st) => st[k]?.(id))])),
     // Skills: a project's are on its machine. The ones for all projects are this page's own P9's (id null) or, with a
     // machine's ID, that linked machine's, whichever machine the open chat is on.
     ...Object.fromEntries(['skills', 'addSkill', 'skillText', 'setSkill', 'removeSkill'].map((k) => [k, (id, ...rest) => {

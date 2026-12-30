@@ -2,6 +2,8 @@
 // (next-new-build-shared.mjs). On a phone and in a desktop-wide browser.
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import path from 'node:path';
+import { writeFile } from 'node:fs/promises';
 import { openPage, SCREENS } from './next-new-build-shared.mjs';
 import { shot } from './next-phone-shared.mjs';
 
@@ -55,8 +57,8 @@ for (const [screen, size] of SCREENS) {
     assert.equal(await page.evaluate(() => sessionStorage.getItem('p9-picks-back')), null, 'kept for one load');
   });
 
-  test(`/next on a ${screen} over an update: a mode and effort picked again after the page saved its chat list come back, though that list ends on them`, { timeout: 120000 }, async (t) => {
-    const { app, page, context, plain, nav, box, mode, says, reload } = await openPage(t, size, 'new-build-saved-' + screen);
+  test(`/next on a ${screen} over an update: a mode and effort picked again after the page saved its chat list come back, though that list ends on them, and so does a model the agent offers only since`, { timeout: 120000 }, async (t) => {
+    const { app, server, page, context, plain, nav, box, mode, says, reload } = await openPage(t, size, 'new-build-saved-' + screen);
     const effort = async (name) => {
       const pop = page.locator('[data-slot="model-menu-popover"]');
       await page.locator('[data-slot="model-menu-trigger"]').first().click();
@@ -70,6 +72,15 @@ for (const [screen, size] of SCREENS) {
     await page.getByText('echo:one', { exact: true }).waitFor({ timeout: 20000 });
     await page.waitForTimeout(1500);
     await mode(usual); await effort('low'); await send('two');
+    // The agent offers one more model, which another chat reports; this one last ran before.
+    await server.desk(`/chat/${plain}/stop`, 'POST');
+    await writeFile(path.join(server.workspace, 'models.json'), JSON.stringify([{ value: 'default', name: 'Default' }, { value: 'newest', name: 'Newest' }]));
+    const other = (await server.desk('/chat', 'POST', { provider: 'claude', title: 'Other' })).body.conversation;
+    await server.desk(`/chat/${other}/prompt`, 'POST', { text: 'hello other' });
+    const newest = page.locator('[data-slot="model-menu-popover"] [cmdk-item]').filter({ hasText: 'Newest' });
+    await page.locator('[data-slot="model-menu-trigger"]').first().click();
+    await newest.click({ timeout: 20000 });
+    for (let i = 0; i < 3 && await newest.isVisible(); i++) { await page.keyboard.press('Escape'); await page.waitForTimeout(300); }
     await mode('Plan'); await effort('high'); await box.fill('three');
     await app.update();
     await nav('Usage').click();
@@ -82,7 +93,7 @@ for (const [screen, size] of SCREENS) {
     let sent; await context.route((url) => url.pathname === `/chat/${plain}/prompt`, async (r) => { sent = r.request().postDataJSON(); await r.continue(); });
     await box.press('Enter');
     await page.getByText('echo:three', { exact: true }).waitFor({ timeout: 15000 });
-    assert.deepEqual([sent.text, sent.mode, sent.config?.effort], ['three', 'Plan', 'high']);
+    assert.deepEqual([sent.text, sent.mode, sent.model, sent.config?.effort], ['three', 'Plan', 'newest', 'high']);
   });
 
   test(`/next on a ${screen} over an update: a queued message's file is named, as only this page holds it for a Take back`, { timeout: 120000 }, async (t) => {
@@ -265,8 +276,16 @@ test('/next: a part that fails while the server does not answer says so within a
   assert.ok(Date.now() - from < 7000, `it took ${Date.now() - from} ms`);
 });
 
+// The server's page comes late, as on a slow line or a busy server. What the button says is written down by the page itself: the
+// test's own looks would wait for the load.
+const SAID = () => { const seen = new Set(); new MutationObserver(() => { const b = [...document.querySelectorAll('[data-slot="p9-updated"] button')].find((b) => b.offsetParent); if (b) { seen.add(b.textContent); localStorage.setItem('said', JSON.stringify([...seen])); } }).observe(document.body, { subtree: true, childList: true, characterData: true }); };
+const isPage = (url) => url.pathname === '/next/';
+const slowPage = (context, ms) => context.route(isPage, async (r) => { if (r.request().isNavigationRequest()) await new Promise((f) => setTimeout(f, ms)); await r.continue().catch(() => {}); });
+// The 30 s a load may take pass sooner.
+const soon = (page) => page.evaluate(() => { const real = window.setTimeout; window.setTimeout = (f, ms, ...a) => real(f, ms === 30000 ? 2000 : ms, ...a); });
+
 // The phone's P9 row (Updates) loads by itself once the server runs the new version, unless that loses something.
-test('/next: the Updates row that saw its update through names what a load would lose, and loads on Reload', { timeout: 120000 }, async (t) => {
+test('/next: the Updates row that saw its update through names what a load would lose, loads by itself once nothing is lost, not again when that did not get through, and then on Reload', { timeout: 120000 }, async (t) => {
   const { app, page, context, loads, says, failed } = await openPage(t, SCREENS[0][1], 'new-build-row'), field = await plainField(page);
   let body = { version: '0.1.10', supported: true, latest: '0.2.0', newer: true, job: { id: 'u1', phase: 'restarting', version: '0.2.0', turns: 0 } };
   await context.route('**/update', (r) => r.fulfill({ json: body }));
@@ -281,13 +300,19 @@ test('/next: the Updates row that saw its update through names what a load would
   await page.waitForTimeout(1500);
   assert.equal(loads(), 0);
   await shot(page, 'new-build-phone-row');
+  let asked = 0; page.on('request', (q) => { if (q.isNavigationRequest()) asked++; });
+  await slowPage(context, 60_000); await soon(page); await page.evaluate(SAID);
+  await field.evaluate((el) => { el.value = ''; });
+  const again = () => page.evaluate(() => { document.dispatchEvent(new Event('visibilitychange')); }); // shown again: the row asks for the version
+  body = { ...body, latest: '0.2.1' }; await again();
+  await says('P9 was updated. Reload to use the new version. The server did not answer in time.');
+  assert.deepEqual(await page.evaluate(() => JSON.parse(localStorage.getItem('said'))), ['Reloading…', 'Reload']);
+  for (const latest of ['0.2.2', '0.2.3']) { body = { ...body, latest }; await again(); await page.waitForTimeout(700); }
+  assert.deepEqual([asked, loads()], [1, 0], 'one try by itself');
+  await context.unroute(isPage);
   await Promise.all([page.waitForEvent('load', { timeout: 15000 }), failed.getByRole('button', { name: 'Reload' }).click()]);
 });
 
-// The server's page comes late, as on a slow line or a busy server. What the button says is written down by the page itself: the
-// test's own looks would wait for the load.
-const SAID = () => { const seen = new Set(); new MutationObserver(() => { const b = [...document.querySelectorAll('[data-slot="p9-updated"] button')].find((b) => b.offsetParent); if (b) { seen.add(b.textContent); localStorage.setItem('said', JSON.stringify([...seen])); } }).observe(document.body, { subtree: true, childList: true, characterData: true }); };
-const slowPage = (context, ms) => context.route((url) => url.pathname === '/next/', async (r) => { if (r.request().isNavigationRequest()) await new Promise((f) => setTimeout(f, ms)); await r.continue().catch(() => {}); });
 for (const [screen, size] of SCREENS) test(`/next on a ${screen} over an update: Reload says Reloading… while a slow server answers, and that it did not when it gives the page back`, { timeout: 120000 }, async (t) => {
   const { app, page, context, nav, box, loads, failed, says } = await openPage(t, size, 'new-build-slow-' + screen);
   await box.fill('half a thought');
@@ -297,11 +322,15 @@ for (const [screen, size] of SCREENS) test(`/next on a ${screen} over an update:
   await page.evaluate(SAID);
   const button = failed.getByRole('button', { name: 'Reload' });
   await slowPage(context, 60_000);
-  await page.evaluate(() => { const real = window.setTimeout; window.setTimeout = (f, ms, ...a) => real(f, ms === 30000 ? 3000 : ms, ...a); }); // the 30 s pass sooner
+  await soon(page);
   await button.click({ noWaitAfter: true });
   await says(OPEN + ' The server did not answer in time.');
   assert.deepEqual([await page.evaluate(() => JSON.parse(localStorage.getItem('said'))), loads(), await page.evaluate(() => document.body.inert)], [['Reloading…', 'Reload'], 0, false]);
   await shot(page, `new-build-${screen}-late`);
+  await nav('Library').click();
+  await says(OPEN); // another line says nothing of a press on the first
+  await nav('Usage').click();
+  await says(OPEN);
   await context.unrouteAll({ behavior: 'ignoreErrors' });
   await slowPage(context, 2500);
   await Promise.all([page.waitForEvent('load', { timeout: 15000 }), button.click()]);
