@@ -1277,6 +1277,15 @@ test("a project not listed yet: one just made is on the machine it was made on, 
   silent(); assert.equal(await land('p-far'), 'third');
 });
 
+test("with the chat of a machine that is away open, what is refused says why in words: New chat, a new project, a pick of another machine", async (t) => {
+  const { multi, silent, sent } = threeMachines(t); multi.selectChat('c-far'); silent(); const says = () => multi.getState().live.error;
+  assert.equal(says(), "Far can't be reached.");
+  await multi.addChat({ projectId: 'p-far' }); assert.equal(says(), "No chat was started. Far can't be reached.");
+  sent.length = 0; const r = await multi.createProject({ name: 'New' }); assert.deepEqual([r.status, r.body.detail, sent], [503, "Far can't be reached.", []]);
+  assert.equal(await multi.pickMachine('c-far', 'here'), false); assert.equal(says(), "This chat can't change machines now. Far can't be reached.");
+  multi.selectChat('c-here'); assert.ok(!says());
+});
+
 test('with one machine a project not listed yet is on it', async () => {
   const asked = [], here = { subscribe: () => () => {}, allOpenAsks: () => [], getState: () => ({ chats: [], projects: [], archivedProjects: [], openAsks: [], live: {} }), readProject: (id) => { asked.push(id); return { status: 200 }; } }, m = { id: 'here', local: true, name: 'Here', status: 'connected' };
   const multi = createMultiStore(here, { primary: () => m, list: () => [m], get: () => m, transportOf: () => null, subscribe: () => () => {} }); multi.getState();
@@ -1296,7 +1305,7 @@ function everyCall(t) {
   const firstWord = (f) => /^(?:async\s+)?(?:([\w$]+)\s*=>|[\w$]*\s*\(\s*([\w$]*))/.exec(f.toString())?.slice(1).find(Boolean);
   const own = ['view', 'selectChat', 'reveal', 'keepListed', 'answerAsk', 'searchChats', 'addChat', 'createProject', 'setSelectedProject', 'setFocus', 'skills', 'addSkill', 'skillText', 'setSkill', 'removeSkill', 'chatFile', 'dismissUnseen'];
   const names = Object.keys(real).filter((k) => typeof real[k] === 'function' && real[k].length && !/^(on[A-Z]|set[A-Z](?!erver)|subscribe)/.test(k) && !own.includes(k) && !(k in PROJECT_CALLS && k !== 'chatCall'));
-  const dress = () => { for (const [name, st] of Object.entries(d.made)) for (const k of [...names.filter((k) => k !== 'moveOf'), ...NO_ID, 'answerAsk', 'view']) st[k] = (...a) => { reached.push([name, k, a[0]]); return k === 'view' ? { getState: () => ({ chats: [] }), subscribe: () => () => {} } : Promise.resolve({ status: 200 }); }; };
+  const dress = () => { for (const [name, st] of Object.entries(d.made)) for (const k of [...names.filter((k) => k !== 'moveOf'), ...NO_ID, 'answerAsk', 'view']) st[k] = (...a) => { reached.push([name, k, a[0]]); return k === 'view' ? { getState: () => ({ chats: [] }), subscribe: () => () => {}, sendMessage: () => reached.push([name, 'in the pane']) } : Promise.resolve({ status: 200 }); }; };
   // moveOf says whether a store holds the chat: it is read to find a chat's machine too, so it is looked at on its own.
   const hold = () => { for (const [name, st] of Object.entries(d.made)) st.moveOf = (id) => id === 'c-' + name ? { state: 'idle', on: name } : undefined; };
   dress(); hold();
@@ -1313,7 +1322,7 @@ for (const open of ['here', 'third']) test(`every call about a chat goes to its 
   assert.notEqual(typeof multi.imageOf('c-far', 'x'), 'object', 'a picture is drawn from what comes back at once');
   assert.equal(multi.moveOf('c-far'), null);
   void multi.sendMessage('c-far', 'x'); assert.equal(multi.getState().live.error, `Not sent. ${AWAY}`);
-  reached.length = 0; assert.equal(multi.view('c-far', () => {}), null, 'split view has no pane for it'); assert.deepEqual(reached, []);
+  reached.length = 0; const pane = multi.view('c-far', () => {}); assert.equal(pane.sendMessage('c-far', 'x'), false, "split view's pane of it"); assert.deepEqual(reached.filter(([, k]) => k !== 'view'), []);
   assert.deepEqual([await land('c-here'), await land('c-third')], ['here', 'third'], 'the others go on');
   back(); assert.equal(await land('c-far'), 'far', 'back');
   unlink(); assert.equal(await land('c-far'), 'refused');

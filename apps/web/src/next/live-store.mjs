@@ -1254,7 +1254,7 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
   // The head cursor first, then the list: any event after the head applies on top of the list's chats (the old jump's order).
   // Every chat goes back to a stub; the shown one reads its newest events again (show). False (and why) when a read failed.
   const readNow = async () => {
-    waiting();
+    waiting(); const before = new Set(chats.keys());
     let got; while (!(got = await headAndList()) && !stopped);
     if (stopped) return true;
     const [head, l] = got;
@@ -1270,6 +1270,7 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
       if (o?.loaded && isRemotePhone()) Object.assign(s, { events: o.events, held: o.held ?? [], more: o.more, early: o.early, loaded: true, stale: true });
       chats.set(c.id, s);
     }
+    for (const [id, s] of was) if (!before.has(id) && !chats.has(id)) chats.set(id, s); // made while the list was read
     openedHere(chats.get(active)); // opened while the daemon could not be told
     cachedConvs = l.body.conversations ?? [];
     saveCache();
@@ -1297,7 +1298,7 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
   let catching = null;
   const catchUp = () => catching ||= (async () => {
     const open = chats.get(active);
-    if (await readNow() && !stopped) { reached(); waiting(8); card.refresh(); loadProjects(); readArchived(); if (chats.has(active)) show(active); else if (open) lose(open); else if (!closed) show(shownChat.typed ? null : pick()); }
+    if (await readNow() && !stopped) { reached(); waiting(8); card.refresh(); loadProjects(); readArchived(); if (chats.has(active)) show(active); else if (open && open.id === active) lose(open); else if (!closed) show(shownChat.typed ? null : pick()); }
   })().finally(() => { catching = null; });
   const run = async () => {
     // Hydrate phone cache immediately so reopening on a slow cellular link paints in milliseconds while fresh data syncs.
@@ -1328,7 +1329,7 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
     if (!isRemotePhone()) { loadProjects(); loadAgents(); loadProfiles(); }
     readArchived();
     // A New chat already asked for, with words typed: no other chat is shown first, the words stay in view until it opens.
-    if (open && !chats.has(active)) lose(open); else show(userPicked && chats.has(active) ? active : newWait && shownChat.typed ? null : stillOpen() ?? pick()); flushNew();
+    if (open && open.id === active && !chats.has(active)) lose(open); else show(userPicked && chats.has(active) ? active : newWait && shownChat.typed ? null : stillOpen() ?? pick()); flushNew();
     setTimeout(() => { if (!stopped) clicks().catch(() => {}); }, 2000); // after the first paint and the first reads
     let first = true, woke = false;
     // The live poll: failed for GRACE, it says so above the chat (what is drawn stays) until one goes through.
@@ -1548,6 +1549,8 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
     // The chat's quick note: args {} reads it, { text, rev } saves it (quick-note-state.mjs holds the box's state).
     quickNote: (id, args) => call('quickNote', { id, ...args }),
     selectChat(chatId) { if (!chats.has(chatId)) return false; openChat(chatId); return true; },
+    // A chat of another machine was opened: a deleted one kept open here for its words goes.
+    leave() { if (chats.get(active)?.away) { show(null); closed = true; } },
     // A chat with something unsent in its box is listed, one stopped before anything was sent (quiet) too. False: no such chat.
     keepListed(chatId) { const c = chats.get(chatId); if (!c || hidden.has(chatId)) return false; if (c.quiet) { c.quiet = false; emit(); } return true; },
     // The bell's x and Dismiss all: one chat a call (multi-store.mjs routes it by the id), drawn once for them all.
