@@ -267,13 +267,16 @@ test('/next Library: a damaged macros file and one that does not answer say so a
 
 test('/next Library: a machine that is away says so, and the others work', { timeout: 90000 }, async (t) => {
   const peer = { ...world(), id: 'rig', name: 'Rig', projects: [project(uid(50), 'Barn')], chats: [], jobs: [], prompts: [], macros: { [uid(50)]: [macro(uid(51), 'Feed')] }, skills: {} };
-  const { page, lib, tab, row, opener, errors, shot } = await open(t, { peer });
+  const { page, lib, tab, row, opener, errors, shot } = await open(t, { peer, clock: true });
   await opener.click(); await tab('macros').click(); await row('Feed').waitFor(); await row('Water timer').waitFor();
   peer.down = true;
   await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange'))); // the page is looked at again, so Rig is asked at once
   await lib.locator('[data-slot="library-say"]').getByText('Connecting to Rig…', { exact: true }).waitFor();
   assert.equal(await lib.getByText(/can't be reached/).count(), 0, 'not said before its 30 s');
-  await lib.locator('[data-slot="library-say"]').getByText(/Rig can't be reached/).waitFor({ timeout: 60000 }); await shot('away');
+  // The line stands for one second of the page's time, then it goes; so this looks at every half second.
+  const lost = lib.locator('[data-slot="library-say"]').getByText(/Rig can't be reached/);
+  let half = 0; while (!await lost.count() && half < 120) { half++; await page.clock.runFor(500); await page.waitForTimeout(15); }
+  assert.ok(half > 40 && half < 120, `said after its 30 s, not at ${half / 2} s`); await shot('away');
   assert.equal(await page.getByRole('button', { name: 'Edit: Water timer', exact: true }).isDisabled(), false);
   if (await row('Feed').count()) assert.equal(await page.getByRole('button', { name: 'Edit: Feed', exact: true }).isDisabled(), true, 'a row of a machine that is away can be changed');
   assert.deepEqual(errors, []);
