@@ -1,7 +1,7 @@
 // A signed-in phone is the owner (SECURITY.md § Phone): the routes below answer it as they answer the desktop. Each
 // refuses a caller with no session, a foreign Origin, no CSRF token, a revoked phone, a chat's MCP token and a linked
 // machine's token, and a revoke in the middle of a git write stops that write.
-import test from 'node:test';
+import test, { describe } from 'node:test';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { createServer } from 'node:http';
@@ -101,6 +101,8 @@ async function turnedAway(server, method, route, body, { session, mcp, link }) {
   assert.ok([401, 403].includes(socket.status), `${name}: an MCP token on the desktop's socket got ${socket.status}`);
 }
 
+// Each test has its own daemon (and browser), so two run side by side.
+describe('a phone\'s access', { concurrency: 2 }, () => {
 test('a signed-in phone gets the desktop\'s answer on every opened route, and nobody else gets one', { timeout: 180000 }, async (t) => {
   const { server, project, chat, session, site } = await start(t);
   const mcp = await mcpToken(server, chat), link = (await linkPeer(t, server)).token;
@@ -737,7 +739,8 @@ test('at 390 px a phone lets a device in, removes one, links a machine and appro
   page.on('pageerror', (e) => errors.push(e.message));
   const settings = async () => {
     await page.getByText('echo:hello', { exact: true }).waitFor({ timeout: 30000 });
-    await page.getByRole('button', { name: 'Open threads sidebar', exact: true }).click();
+    // A finger: a notice lies over this button for 6 s after a machine was linked, and a mouse resting on one keeps it up.
+    await page.getByRole('button', { name: 'Open threads sidebar', exact: true }).tap();
     await page.getByRole('button', { name: 'Settings', exact: true }).click();
     await settingsPage(page, 'Remote Connect');
   };
@@ -1155,4 +1158,5 @@ test('at 390 px a phone makes a sprint, adds a script, starts it, watches it, cl
   await fits('folder-sprint-review');
   await both(page, 'phone-folder-sprint');
   assert.deepEqual(errors, []);
+});
 });
