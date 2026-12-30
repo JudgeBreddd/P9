@@ -374,3 +374,11 @@ export async function inView(page, at) {
 export const lowerEntry = (file, n, kept) => (n ? `'${file}': ${n},` : `delete '${file}': ${kept},`);
 export const lineList = (lines) => (lines.length > 20 ? `${lines.slice(0, 5).join(', ')} and ${lines.length - 5} more: look at the lines your own diff adds` : lines.join(', '));
 export const matchingLines = (text, pattern) => text.split('\n').flatMap((line, i) => (line.match(pattern) ? [i + 1] : []));
+
+// For the .catch of a wait on a window that connects to a remote: the error with what the window showed, what the main
+// process answers and how often ssh was asked (calls, the stand-in ssh's log), as a timeout alone does not say who was late.
+export const sayWindow = (page, calls) => async (error) => {
+  const soon = (ask) => Promise.race([ask.catch((e) => e.message), new Promise((r) => setTimeout(r, 5000, 'no answer in 5 s'))]);
+  const [shows, says] = await Promise.all([soon(page.evaluate(() => document.body.innerText)), soon(page.evaluate(() => window.p9.getStatus()))]);
+  throw new Error(`${error.message}\nthe window shows: ${JSON.stringify(String(shows).slice(0, 1500))}\nthe main process says: ${JSON.stringify(says)}\nssh calls: ${(await calls()).length}`);
+};
