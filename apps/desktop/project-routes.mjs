@@ -79,8 +79,9 @@ export const projectRoutes = (uuid) => {
     schedules: ({ id, ...rest }) => uuid(id) && only(rest) && ['GET', `/chat/${id}/schedules`],
     saveSchedule: ({ id, schedule, ...rest }) => uuid(id) && body(schedule) && only(rest) && ['POST', `/chat/${id}/schedules`, schedule],
     removeSchedule: ({ id, schedule, by, ...rest }) => uuid(id) && uuid(schedule) && ['you', 'agent'].includes(by) && only(rest) && ['DELETE', `/chat/${id}/schedules/${schedule}?` + new URLSearchParams({ by })],
-    // The Library page: every chat's scheduled prompts; Run now on a job or one of the person's own.
+    // The Library page: every chat's scheduled prompts; Remove all on the archived chats'; Run now on a job or one of the person's own.
     allSchedules: ({ ...rest }) => only(rest) && ['GET', '/schedules'],
+    clearSchedules: ({ ids, ...rest }) => Array.isArray(ids) && ids.length > 0 && ids.length <= 1000 && ids.every(uuid) && only(rest) && ['POST', '/schedules/remove', { ids }],
     runSchedule: ({ schedule, ...rest }) => uuid(schedule) && only(rest) && ['POST', `/schedules/${schedule}/run`],
     // Scheduled jobs, set in no chat: no job lists them, a job's id removes it, a job's fields save it.
     jobs: ({ job, ...rest }) => only(rest) && (job === undefined ? ['GET', '/jobs'] : uuid(job) ? ['DELETE', `/jobs/${job}`] : body(job) && ['POST', '/jobs', job]),

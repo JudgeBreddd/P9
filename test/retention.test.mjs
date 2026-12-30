@@ -125,3 +125,51 @@ test('a chat changed after a run read the list is read again before it is marked
   assert.equal(db.prepare("SELECT COUNT(*) AS n FROM prefs WHERE key LIKE 'purging:%'").get().n, 0, 'nothing left marked');
   db.close();
 });
+
+test('an archived chat goes with its own schedules, one full period after the update that lets it; a schedule to or from another chat keeps both', async () => {
+  const { deleteOld } = await import('../apps/server/retention.mjs'), { createSchedules } = await import('../apps/server/schedules.mjs');
+  const ledger = openLedger(':memory:'), { db } = ledger, old = Date.now() - 60 * DAY, ids = ['own', 'plain', 'from', 'to', 'other', 'stuck'];
+  const s = createSchedules({ db, fire: async () => ({ sent: true }) }), at = new Date(Date.now() + 3600_000).toISOString();
+  for (const id of ids) {
+    db.prepare("INSERT INTO conversations (id, provider, title, state, created, archived) VALUES (?, 'claude', ?, 'idle', ?, ?)").run(id, id, old, id === 'other' ? 0 : 1);
+    db.prepare("INSERT INTO events (conversation, type, data, at) VALUES (?, 'user', '{}', ?)").run(id, old);
+  }
+  s.save('user:own', { text: 'mine', at }, 'own'); s.save('own', { text: 'its agent', every: 60 }, 'own'); s.save('stuck', { text: 'stuck', every: 60 }, 'stuck');
+  s.save('from', { text: 'from', every: 60 }, 'other'); s.save('other', { text: 'to', every: 60 }, 'to');
+  const left = () => s.all().map((x) => x.text).sort(), chats = () => db.prepare('SELECT id FROM conversations ORDER BY id').all().map((r) => r.id);
+  const chat = { deleteAfter: () => 30, pinned: () => false, list: () => db.prepare('SELECT id, archived, created FROM conversations').all().map((c) => ({ ...c, archived: c.archived === 1, used: old })),
+    projects: { chats: { delete: async (id) => { if (id === 'stuck' && !chat.well) throw new Error('would not stop'); ledger.remove(id); db.prepare('DELETE FROM prefs WHERE key = ?').run('purging:' + id); return { status: 200 }; } } } };
+  assert.deepEqual(await deleteOld({ chat, ledger }), ['plain'], 'the update itself took a chat with schedules');
+  assert.deepEqual(left(), ['from', 'its agent', 'mine', 'stuck', 'to']);
+  assert.deepEqual(await deleteOld({ chat, ledger, now: Date.now() + 29 * DAY }), []);
+  // One whose delete fails halfway keeps its schedules until a later run finishes it.
+  assert.deepEqual(await deleteOld({ chat, ledger, now: Date.now() + 31 * DAY }), ['own']);
+  assert.deepEqual([chats(), left()], [['from', 'other', 'stuck', 'to'], ['from', 'stuck', 'to']]);
+  chat.well = true;
+  assert.deepEqual(await deleteOld({ chat, ledger, now: Date.now() + 31 * DAY }), ['stuck']);
+  assert.deepEqual([chats(), left()], [['from', 'other', 'to'], ['from', 'to']]);
+  s.stop(); db.close();
+});
+
+test('an archived chat moving or moved to another machine is left whole by the cleanup, also one an earlier run marked', async () => {
+  const { deleteOld } = await import('../apps/server/retention.mjs'), ledger = openLedger(':memory:'), { db } = ledger, old = Date.now() - 60 * DAY;
+  const states = { gone: 'idle', moving: 'moving', moved: 'moved', marked: 'moved', later: 'idle' };
+  for (const [id, state] of Object.entries(states)) {
+    db.prepare("INSERT INTO conversations (id, provider, title, state, created, archived) VALUES (?, 'claude', ?, ?, ?, 1)").run(id, id, state, old);
+    for (const type of ['user', 'update']) db.prepare("INSERT INTO events (conversation, type, data, at) VALUES (?, ?, '{}', ?)").run(id, type, old);
+  }
+  db.prepare("INSERT INTO prefs (key, value) VALUES ('purging:marked', 'on')").run();
+  const events = (id) => db.prepare('SELECT COUNT(*) AS n FROM events WHERE conversation = ?').get(id).n;
+  const list = Object.keys(states).map((id) => ({ id, archived: true, created: old, used: old }));
+  // The delete as projects.mjs has it: refused for these two states. The first one lets a move of another begin meanwhile.
+  const chat = { deleteAfter: () => 30, list: () => list, pinned: () => false, projects: { chats: { delete: async (id) => {
+    if (['moving', 'moved'].includes(db.prepare('SELECT state FROM conversations WHERE id = ?').get(id).state)) return { status: 409 };
+    ledger.remove(id); db.prepare('DELETE FROM prefs WHERE key = ?').run('purging:' + id);
+    if (id === 'gone') db.prepare("UPDATE conversations SET state = 'moving' WHERE id = 'later'").run();
+    return { status: 200 };
+  } } } };
+  assert.deepEqual(await deleteOld({ chat, ledger }), ['gone']);
+  assert.deepEqual(['moving', 'moved', 'marked', 'later'].map(events), [2, 2, 2, 2], 'a chat whose delete is refused lost its history');
+  assert.deepEqual(db.prepare("SELECT key FROM prefs WHERE key LIKE 'purging:%'").all().map((r) => r.key), ['purging:marked'], 'one was marked, so it could not be brought back');
+  db.close();
+});

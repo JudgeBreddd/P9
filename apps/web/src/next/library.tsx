@@ -6,7 +6,7 @@ import { Input } from "@/components/ui/input"
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
 import { LIBRARY } from "@/components/ui/sidebar-nav"
 import { Pick } from "./settings"
-import { Rows, machineOf, useItems, useWindows, type Lib, type Tab } from "./library-rows"
+import { Rows, ScheduleRows, machineOf, useItems, useWindows, type Lib, type Tab } from "./library-rows"
 import { newIdea } from "./memory"
 
 const TABS: [Tab, string][] = [["projects", "Projects"], ["schedules", "Schedules"], ["macros", "Macros"], ["skills", "Skills"], ["ideas", "Ideas"], ["rules", "Rules"]]
@@ -61,16 +61,16 @@ export default function Library({ lib, onClose }: { lib: Lib | null; onClose: ()
 }
 
 function Panel({ tab, lib, project, q }: { tab: Tab; lib: Lib; project: string; q: string }) {
-  const { items, say, reading } = useItems(lib, tab, project || null), w = useWindows(lib)
+  const { items, say, reading } = useItems(lib, tab, project || null), w = useWindows(lib), List = tab === "schedules" ? ScheduleRows : Rows
   const want = React.useDeferredValue(q.trim().toLowerCase())
   const hits = React.useMemo(() => { const parts = want.split(/\s+/); return want ? items.filter((x) => parts.every((s) => x.hay.includes(s))) : items }, [items, want])
   // A read still out after a second is named, so a slow machine is not mistaken for an empty one.
   const [slow, setSlow] = React.useState(false)
   React.useEffect(() => { const t = setTimeout(() => setSlow(true), 1000); return () => clearTimeout(t) }, [])
   return (<>
-    {[...say, w.did].filter(Boolean).map((s) => <p key={s} role="status" data-slot="library-say" className="py-1 text-xs text-muted-foreground wrap-anywhere">{s}</p>)}
+    {[...say, w.did].filter(Boolean).map((s) => <p key={s} role="status" data-slot="library-say" {...(s === w.did && { "data-did": "", tabIndex: -1 })} className="py-1 text-xs text-muted-foreground wrap-anywhere">{s}</p>)}
     {!!reading.length && (slow || !items.length) && <p role="status" className="py-1 text-xs text-muted-foreground">{slow ? `Still reading ${reading.length > 2 ? `${reading.length} lists` : reading.join(" and ")}.` : "Reading…"}</p>}
-    {hits.length ? <Rows items={hits} lib={lib} w={w} label={TABS.find(([id]) => id === tab)![1]} />
+    {hits.length ? <List items={hits} lib={lib} w={w} label={TABS.find(([id]) => id === tab)![1]} />
       : items.length ? <p data-slot="library-empty" className="py-3 text-sm text-muted-foreground">Nothing here matches “{want}”.</p>
       : !reading.length && !say.length && <p data-slot="library-empty" className="py-3 text-sm text-muted-foreground">{project && tab !== "projects" ? `None in ${lib.projects.find((p) => p.id === project)?.name}. ` : ""}{EMPTY[tab]}</p>}
     {w.node}

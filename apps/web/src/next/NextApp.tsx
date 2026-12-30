@@ -48,6 +48,7 @@ import {
 
 import { cn } from "@/lib/utils"
 import { AskCard } from "@/components/ui/ask-card"
+import ApprovalCard from "./approval-card"
 import type { Artifact } from "./artifact-view"
 import type { SideTab, SideTabs } from "./side-panel"
 import type { Att, Back, Change, ChatMessage, ChatThread, Draft, FileNode, Kept, Quote } from "./chat-types"
@@ -3685,23 +3686,16 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
                               /></React.Suspense>
                             </AskCard>
                           ) : (
-                            <AskCard
+                            <ApprovalCard
+                              ask={msg.ask}
+                              text={msg.text}
                               eyebrow={msg.ask.sending ? "Sending your answer…" : msg.ask.from ? "Worker needs approval" : "Needs your decision"}
-                              question={msg.ask.said?.text ?? msg.ask.question}
-                              options={msg.ask.options}
                               onAnswer={
                                 msg.ask.sending || liveSaved
                                   ? undefined
                                   : (choice: string) => activeChat && store.answerApproval(activeChat.id, msg.id, choice)
                               }
                             >
-                              {msg.ask.said?.missing && <p className="mt-1.5 text-xs text-warning">P9 was not given all of what this would do.</p>}
-                              {msg.ask.said && (
-                                <details data-ask-command className="mt-1.5 text-xs text-muted-foreground">
-                                  <summary>In the words of “{msg.ask.said.by}”. Show command</summary>
-                                  <pre className="mt-1.5 max-h-60 overflow-auto font-mono whitespace-pre-wrap break-words text-foreground">{[msg.ask.question, msg.text].filter(Boolean).join("\n\n")}</pre>
-                                </details>
-                              )}
                               {workerHint(msg.ask.from)}
                               {msg.ask.plan && !msg.ask.from && (
                                 <Button type="button" variant="outline" size="xs" className="mt-1.5" onClick={() => openArtifact(planView(msg.ask!.plan!))}>
@@ -3713,7 +3707,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
                                   {queuedHere ? QUEUED_HINT : "Sending a message declines this and sends the message instead."}
                                 </p>
                               )}
-                            </AskCard>
+                            </ApprovalCard>
                           )
                         )}
                       </div>
@@ -4376,7 +4370,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
             </DialogFooter>
           </DialogContent>
         </Dialog>
-        <Later asked={!!(workerNotes || renaming || deleting || phone)} unask={() => { setWorkerNotes(null); setRenaming(null); setDeleting(null); setPhone(null) }}><ChatDialogs phone={phone} setPhone={setPhone} openPhone={openPhone} workerNotes={workerNotes} setWorkerNotes={setWorkerNotes} renaming={renaming} setRenaming={setRenaming} deleting={deleting} setDeleting={setDeleting} chatAct={chatAct} /></Later>
+        <Later asked={!!(workerNotes || renaming || deleting || phone)} unask={() => { setWorkerNotes(null); setRenaming(null); setDeleting(null); setPhone(null) }}><ChatDialogs phone={phone} setPhone={setPhone} openPhone={openPhone} workerNotes={workerNotes} setWorkerNotes={setWorkerNotes} renaming={renaming} setRenaming={setRenaming} deleting={deleting} setDeleting={setDeleting} chatAct={chatAct} calls={store as any} /></Later>
         {/* A picture full size, centred: a click anywhere or Esc closes it; arrows and swipes step through the chat's. */}
         {picture && <React.Suspense fallback={null}><PictureView at={picture} srcOf={(key) => store.imageOf?.(activeId, key) ?? ""} onAt={(at) => setPicture((p) => p && { ...p, at })} onClose={() => setPicture((p) => p && { ...p, open: false })} /></React.Suspense>}
         {/* An artifact, in its frame; Esc or the close button closes it (after a click in the frame, only the button). */}
