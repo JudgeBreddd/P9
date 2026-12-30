@@ -45,7 +45,7 @@
       "updateNotScheduled": false
     },
     {
-      "description": "GitHub Actions come as one PR, weekly (Monday before 04:00).",
+      "description": "GitHub Actions come as one PR, weekly (Monday before 04:00). A workflow names an action by its full commit with the version in a comment; Renovate moves both together.",
       "matchManagers": ["github-actions"],
       "groupName": "actions",
       "schedule": ["* 0-3 * * 1"]

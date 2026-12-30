@@ -2,7 +2,7 @@
 // majors, the agent engines and Node keep opening at any time and never merge themselves.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readFile } from 'node:fs/promises';
+import { readdir, readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { root } from './helpers.mjs';
 
@@ -33,4 +33,18 @@ test('editor patch and minor updates come as one PR', () => {
   const editor = rules.find((r) => r.groupName === 'editor');
   assert.deepEqual(editor?.matchUpdateTypes, ['minor', 'patch']);
   assert.deepEqual(editor.matchPackageNames, ['@codingame/**', 'vscode']);
+});
+
+test('a workflow names every outside action by its full commit, with the version Renovate reads beside it', async () => {
+  const dir = path.join(root, '.github/workflows'), used = [];
+  for (const file of await readdir(dir)) {
+    for (const [, name] of (await readFile(path.join(dir, file), 'utf8')).matchAll(/^\s*(?:- )?["']?uses["']?\s*:\s*(.*)$/gm)) used.push([file, name]);
+  }
+  const outside = used.filter(([, name]) => !name.startsWith('./'));
+  assert.ok(outside.length > 50, `found ${outside.length}`);
+  assert.deepEqual(outside.filter(([, name]) => !/^[\w.-]+\/[\w./-]+@[0-9a-f]{40} # v\d+\.\d+\.\d+$/.test(name)), []);
+  // One version of an action everywhere.
+  const versions = new Map(outside.map(([, name]) => [name, name.split('@')[0]]));
+  assert.equal(versions.size, new Set(versions.values()).size, [...versions.keys()].join('\n'));
+  assert.ok(cfg.enabledManagers.includes('github-actions'));
 });

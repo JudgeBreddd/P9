@@ -110,11 +110,11 @@ jobs:
       TAG: ${{ inputs.tag }}
       P9_ARCH: ${{ matrix.arch }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ inputs.ref || github.sha }}
-      - uses: pnpm/action-setup@v6
-      - uses: actions/setup-node@v7
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 26.15.1
           cache: pnpm
@@ -142,7 +142,7 @@ jobs:
         if: env.TAG != ''
         shell: bash
       # For the feed job, which puts them on the release. This runner's latest.yml names only its own installer: that job merges both. Kept 30 days, as long as GitHub allows a rerun: a feed retry reuses it.
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: env.TAG != ''
         with:
           name: feed-windows-${{ matrix.arch }}
@@ -162,7 +162,7 @@ jobs:
           # BL11: the web-only packages are devDependencies, so app.asar carries only what the desktop loads.
           ls -l dist/windows/*-unpacked/resources/app.asar
       # The check build, to download from the run's page and install by hand (a tester's laptop).
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: env.TAG == '' && inputs.only != 'rollback'
         with:
           name: windows-installer-${{ matrix.arch }}
@@ -522,7 +522,7 @@ jobs:
           Start-Sleep 3
           if ((Get-Daemon).Count -gt 0 -or (Get-ScheduledTask -TaskName 'P9 Foundation' -ErrorAction SilentlyContinue)) { throw 'the uninstaller left the daemon or the task' }
           Write-Output 'uninstall after the update: no daemon, no task'
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always() && env.TAG == '' && inputs.only != 'rollback'
         with:
           name: editor-check-windows-${{ matrix.arch }}
@@ -1120,7 +1120,7 @@ jobs:
           if (-not (Test-Path (Join-Path $p9 "installers\$good.exe"))) { throw "the $good installer is not kept" }
           Get-Process 'P9 Event Horizon' -ErrorAction SilentlyContinue | Stop-Process -Force
           Write-Output "$good updated itself to $bad, which failed 2 starts and went back to $good on its own; the notice showed"
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always() && env.TAG == '' && matrix.arch == 'x64'
         with:
           name: rollback-evidence
@@ -1141,11 +1141,11 @@ jobs:
     env:
       TAG: ${{ inputs.tag }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ inputs.ref || github.sha }}
-      - uses: pnpm/action-setup@v6
-      - uses: actions/setup-node@v7
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 26.15.1
           cache: pnpm
@@ -1224,7 +1224,7 @@ jobs:
           grep -q 'tmux from the AppImage: placed' "$home/.local/share/p9/service-install.log"
           echo "$sha  $home/.local/share/p9/bin/tmux" | sha256sum -c
           "$home/.local/share/p9/bin/tmux" -V
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: env.TAG != ''
         with:
           name: feed-linux-x64
@@ -1234,7 +1234,7 @@ jobs:
             dist/linux/latest-linux.yml
           if-no-files-found: error
           retention-days: 30
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: env.TAG == ''
         with:
           name: linux-appimage-x64
@@ -1263,11 +1263,11 @@ jobs:
       TAG: ${{ inputs.tag }}
       P9_ARCH: ${{ matrix.arch }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ inputs.ref || github.sha }}
-      - uses: pnpm/action-setup@v6
-      - uses: actions/setup-node@v7
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 26.15.1
           cache: pnpm
@@ -1288,7 +1288,7 @@ jobs:
           P9_PING_URL: ${{ secrets.P9_PING_URL }}
       - name: Install it, use it, update it
         run: node scripts/mac-check.mjs
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
           name: mac-check-${{ matrix.arch }}
@@ -1298,7 +1298,7 @@ jobs:
           retention-days: 14
       - run: cat "dist/mac/SHA256SUMS-mac-$P9_ARCH" dist/mac/latest-mac.yml
       # Last, so it exists only for a chip whose build passed: the feed job puts only such a chip's files on the release.
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: feed-mac-${{ matrix.arch }}
           path: |
@@ -1328,15 +1328,15 @@ jobs:
     env:
       TAG: ${{ inputs.tag }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ inputs.ref || github.sha }}
           persist-credentials: false
-      - uses: actions/setup-node@v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 26.15.1
           package-manager-cache: false
-      - uses: actions/download-artifact@v8
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           pattern: feed-*
           path: feed

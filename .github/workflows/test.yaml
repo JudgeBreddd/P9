@@ -81,7 +81,7 @@ jobs:
     outputs:
       heavy: ${{ steps.changed.outputs.heavy }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
       # A PR that changes only Markdown (not LICENSES.md, docs/guide.md or third-party/, which tests read) skips the heavy jobs.
@@ -105,8 +105,8 @@ jobs:
           if ! timeout 30s python3 scripts/count-code.py . HEAD^1 HEAD >> "$GITHUB_STEP_SUMMARY"; then
             echo 'PR code size could not be measured.' >> "$GITHUB_STEP_SUMMARY"
           fi
-      - uses: pnpm/action-setup@v6
-      - uses: actions/setup-node@v7
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 26.15.1
           cache: pnpm
@@ -147,9 +147,9 @@ jobs:
       # three at a time); this makes the next one say why.
       ELECTRON_ENABLE_LOGGING: 1
     steps: &linux-steps
-      - uses: actions/checkout@v7
-      - uses: pnpm/action-setup@v6
-      - uses: actions/setup-node@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 26.15.1
           cache: pnpm
@@ -247,7 +247,7 @@ jobs:
       # The output the result rests on, kept on every run (a failure too), not only in the job log.
       - name: Test output
         if: always()
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: tests-log-${{ matrix.shard }}
           path: ${{ runner.temp }}/tests.log
@@ -255,7 +255,7 @@ jobs:
           if-no-files-found: warn
       - name: Screenshots (evidence runs)
         if: always() && inputs.evidence
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: evidence-${{ matrix.shard }}
           path: ${{ runner.temp }}/evidence
@@ -301,9 +301,9 @@ jobs:
       run:
         shell: pwsh
     steps:
-      - uses: actions/checkout@v7
-      - uses: pnpm/action-setup@v6
-      - uses: actions/setup-node@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 26.15.1
           cache: pnpm
@@ -385,7 +385,7 @@ jobs:
           exit $LASTEXITCODE
       - name: Test output
         if: always()
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: tests-log-windows-${{ matrix.arch }}${{ matrix.part && format('-{0}', matrix.part) || '' }}
           path: ${{ runner.temp }}/evidence/tests.log
@@ -436,7 +436,7 @@ jobs:
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Boot a bare Ubuntu 24.04
         run: bash scripts/bare-machine.sh boot
       - name: Install P9 on it and list what it lacked
@@ -452,7 +452,7 @@ jobs:
         run: set -o pipefail; bash scripts/bare-machine.sh boot && bash scripts/bare-machine.sh install desktop 2>&1 | tee "$RUNNER_TEMP/install-desktop.log"
       - name: Evidence
         if: always()
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: bare-${{ matrix.runner }}
           path: |
@@ -478,9 +478,9 @@ jobs:
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v7
-      - uses: pnpm/action-setup@v6
-      - uses: actions/setup-node@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 26.15.1
       # Retried: a GitHub/npm 50x during install (Electron's zip comes from github.com) failed whole runs (2026-11-08 outage).
@@ -524,7 +524,7 @@ jobs:
           if ($failed) { throw "$failed program(s) did not start with PATH cut to Windows' folders" }
       - name: Evidence
         if: always()
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: bare-${{ matrix.runner }}
           path: ${{ runner.temp }}/bare-windows
