@@ -623,7 +623,7 @@ test('a phone\'s /next Updates popover updates P9: a failed build, a failed chec
   await otherBuild(page);
   // Words in a field nothing keeps: the page says that it stays old, and the user loads it.
   const field = page.locator('#plain');
-  await page.evaluate(() => { const el = Object.assign(document.createElement('input'), { id: 'plain' }); el.style.cssText = 'position:fixed;top:0;left:0;z-index:99'; document.querySelector('[data-slot="updates"]').append(el); });
+  await page.evaluate(() => { const el = Object.assign(document.createElement('input'), { id: 'plain' }); el.style.cssText = 'position:fixed;top:0;left:0;opacity:0'; document.querySelector('[data-slot="updates"]').append(el); });
   await field.fill('words nobody keeps');
   answer = { status: 200, body: { version: TO, supported: true, latest: TO, newer: false } };
   const stays = win.locator('[data-slot="p9-updated"]');

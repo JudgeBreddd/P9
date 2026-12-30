@@ -169,7 +169,7 @@ test('a signed-in phone has the same list, from its real daemon, and loads again
   await page.reload(); await open(); await pop.getByText('1 machine needs it', { exact: false }).waitFor();
   await otherBuild(page);
   // Words in a field nothing keeps: the list says that the page stays old. Once they are gone it loads by itself.
-  await page.evaluate(() => { const el = Object.assign(document.createElement('input'), { id: 'plain' }); el.style.cssText = 'position:fixed;top:0;left:0;z-index:99'; document.querySelector('[data-slot="updates"]').append(el); });
+  await page.evaluate(() => { const el = Object.assign(document.createElement('input'), { id: 'plain' }); el.style.cssText = 'position:fixed;top:0;left:0;opacity:0'; document.querySelector('[data-slot="updates"]').append(el); });
   await page.locator('#plain').fill('words nobody keeps');
   now = view([at('current'), at('current')]);
   await pop.getByText('P9 was updated. Reload to use the new version. A reload loses what you typed on this page.', { exact: true }).waitFor({ timeout: 25000 });

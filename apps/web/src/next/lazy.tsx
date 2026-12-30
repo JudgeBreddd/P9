@@ -29,7 +29,7 @@ export function Later({ asked, unask, children }: { asked: boolean; unask: () =>
   return late && <Unask.Provider value={unask}><div className={asked ? "fixed right-4 bottom-28 z-50" : "hidden"}><React.Suspense fallback={null}>{children}</React.Suspense></div></Unask.Provider>
 }
 
-const SAID = "flex flex-wrap items-center gap-2 p-2 text-sm text-muted-foreground"
+const SAID = "flex flex-wrap items-center gap-2 p-2 text-left text-sm text-muted-foreground"
 /** A new build is there and only the user loads it. lost: what that loses, in words; then: what the user does, and why. */
 export function Updated({ lost, then, children }: { lost: string[]; then: string; children?: React.ReactNode }) {
   return <div role="alert" data-slot="p9-updated" className={SAID}>
