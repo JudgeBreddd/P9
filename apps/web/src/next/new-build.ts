@@ -1,5 +1,5 @@
 // A page left open while P9 updated: the files of its build are gone, so a part it had not loaded yet cannot load. It then
-// says so, with Reload, which keeps the drafts, the picks and the view, and names first what it cannot keep.
+// says so, with Reload, which keeps the drafts and the view, and names first what it cannot keep.
 import * as React from "react"
 import { keepUnsaved, shownChat, writesOut } from "./phone-chat.mjs"
 
@@ -27,11 +27,11 @@ export async function look(): Promise<string[]> {
   // Asked before too: what goes back in its box while the drafts are written is not in them.
   const before = sending()
   const kept: string[] = await Promise.race([keepUnsaved(), wait(5000)]).catch(() => null) ?? ["your unsent messages (P9 could not keep them)"]
-  return [...new Set([...before, ...sending(), ...kept, ...([...document.querySelectorAll<HTMLInputElement>(TYPED)].some((el) => el.value?.trim()) ? ["what you typed on this page"] : [])])]
+  return [...new Set([...before, ...sending(), ...(writesOut.picked?.() ? ["the mode, model, effort or speed picked for a next message"] : []), ...kept, ...([...document.querySelectorAll<HTMLInputElement>(TYPED)].some((el) => el.value?.trim()) ? ["what you typed on this page"] : [])])]
 }
 
 // What was on screen, by name, for the page that comes after this one. A value is taken once its part is really drawn.
-const VIEW = "p9-view-back", PICKS = "p9-picks-back" // PICKS: read by live-store.mjs
+const VIEW = "p9-view-back"
 const now = new Map<string, unknown>(), back = new Map<string, unknown>()
 try { for (const v of Object.entries(JSON.parse(sessionStorage.getItem(VIEW) ?? "{}"))) back.set(...v); sessionStorage.removeItem(VIEW) } catch { /* no storage: nothing was kept */ }
 /** React.useState for what is on screen: it comes back after load. name: null keeps nothing. */
@@ -55,10 +55,7 @@ export const load = (said: string[] = []) => loading ??= (async () => {
   document.body.inert = true
   try {
     const lost = await look()
-    try {
-      store.setItem(PICKS, JSON.stringify(writesOut.picksNow?.() ?? {}))
-      store.setItem(VIEW, JSON.stringify(Object.fromEntries([...back, ...now])))
-    } catch { lost.push("the mode, model, effort or speed picked for a next message") }
+    try { store.setItem(VIEW, JSON.stringify(Object.fromEntries([...back, ...now]))) } catch { /* no room: the chat comes back, its windows closed */ }
     if (lost.some((what) => !said.includes(what))) return { lost }
     if (/^[0-9a-f-]{36}$/i.test(shownChat.id ?? "")) history.replaceState(history.state, "", "#chat=" + shownChat.id)
     location.reload()
@@ -66,7 +63,7 @@ export const load = (said: string[] = []) => loading ??= (async () => {
     window.stop() // still here: a load that came later would cut off what is typed from now on
     return { lost, late: true }
   } finally {
-    for (const key of [PICKS, VIEW]) try { store.removeItem(key) } catch { /* no storage */ }
+    try { store.removeItem(VIEW) } catch { /* no storage */ }
     document.body.inert = false; at?.focus?.(); loading = null
   }
 })()

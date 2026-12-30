@@ -1173,7 +1173,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
       s.heldFiles?.() ? "the files of a queued message, if you take it back" : null,
       questionLeft((id) => !!s.questionOpen?.(id)) ? "your answer to an agent's question" : null])]
     cantKeep.add(left)
-    if (!pane) Object.assign(writesOut, { going: () => (store as any).going?.(), picksNow: () => (store as any).picksNow?.() })
+    if (!pane) Object.assign(writesOut, { going: () => (store as any).going?.(), picked: () => (store as any).picked?.() })
     return () => { cantKeep.delete(left) }
   }, [pane, store])
   // Words typed with no chat open go to the chat the first list opens, in the draw that shows it. Once: with none opened (no

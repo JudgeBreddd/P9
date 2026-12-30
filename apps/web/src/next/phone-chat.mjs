@@ -50,8 +50,8 @@ export function toLogin() {
 }
 
 // What a load of the page would cut off (new-build.ts). n: how many of its writes are on their way (a message, an answer, a
-// form). going, picksNow: the store's (NextApp sets them): whether words are between a box and the server, and the picks.
-export const writesOut = /** @type {{ n: number, going?: () => boolean, picksNow?: () => object }} */ ({ n: 0 });
+// form). going, picked: the store's (NextApp sets them): whether words are between a box and the server, and whether a chat has a pick.
+export const writesOut = /** @type {{ n: number, going?: () => boolean, picked?: () => boolean }} */ ({ n: 0 });
 
 // One request from a phone's /next to this origin (or a peer machine's baseUrl): a write carries the CSRF token and an
 // operation ID (op, else a new one), a 401 signs in again on the primary origin. Cross-origin writes never fall back to

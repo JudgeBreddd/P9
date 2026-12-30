@@ -262,18 +262,6 @@ const sprintOf = c => c.parent ? { task: c.task ?? null, ready: c.ready ?? null,
 const stubOf = c => ({ sprint: sprintOf(c), taken: null, id: c.id, quiet: c.sent === false && !c.wasArchived && ['stopped', 'moved'].includes(c.state), past: !!c.imported, agent: c.provider, title: c.title, named: !!c.named, project: c.project ?? null, folder: c.folder ?? '',
   created: c.created, state: c.state === 'turn' ? 'running' : c.state ?? 'idle', prompted: c.state === 'turn', used: c.used, said: Object.hasOwn(c, 'said') ? c.said : c.used, raised: c.raised ?? null, pinned: !!c.pinned, repo: c.repo ?? null, archived: !!c.archived, askable: !!c.askable, prWake: c.prWake, links: c.links ?? [], front: !!c.front, forks: c.forks ?? false, parent: c.parent ?? null, far: c.far?.chat ?? null, sprintClosed: !!c.sprintClosed, goal: c.goal ?? null, limit: c.limit ?? null, profile: c.profile ?? null, ...(c.profile?.model && { model: c.profile.model }),
   pending: c.waiting ? 'question' : null, working: c.state === 'turn' || !!c.unprompted, tasks: c.tasks ?? 0, taskList: c.taskList ?? [], turnAt: c.state === 'turn' || c.unprompted ? c.turnAt ?? null : null, events: [], loaded: false });
-// The picks of a page that loaded again (new-build.ts load), each put back once, in the chat it was made in and only while that
-// is on the same agent. They stay in storage until a chat list is in, so a sign-in or a second load on the way there loses none;
-// after that a linked machine's list, which comes later, finds them here.
-const PICKS = 'p9-picks-back';
-let kept; try { kept = JSON.parse(sessionStorage.getItem(PICKS)); } catch {}
-kept ??= {};
-// saved: a chat drawn from the phone's saved list, which holds an older state: one on another agent there waits for the real list.
-const putPicks = (s, saved) => {
-  const p = kept[s.id], same = p?.key === agentKey(s.agent, s.profile);
-  if (same || !saved) delete kept[s.id];
-  if (same) Object.assign(s, p.picks);
-};
 // The daemon's page of live events (ledger.mjs after()): one this full means more were left for the next read.
 const PAGE = 500;
 const NOT_RESUMED = 'Not changed', LIMIT_WHY = { 'waiting-for-user': 'this chat waits for your answer first', 'turn-running': 'this chat is working already', 'sprint-paused': 'its sprint is paused', 'agent-lock-on': 'the agent lock is on',
@@ -748,29 +736,27 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
   // ponytail: the first Fast-mode picker is the Speed toggle, and no row is marked Default yet.
   // The chat's lists as the old screen reads them: a profile chat has its one model; otherwise its
   // own report, with the agent's newer list's options when that is newer. A pick the lists no longer offer, or one that is
-  // what the chat reported it is on, is no pick: it is not shown pending and not sent. Only the chat as the daemon has it can
-  // say either (isRead): the phone's saved one is older, and one not read yet has only the agent's list, which another chat reported.
-  const isRead = s => ready && s.loaded && !s.stale;
+  // what the chat reported it is on, is no pick: it is not shown pending and not sent.
   const live = s => {
-    const a = s.agent, kept = lastModels[a], m = s.profile?.model, read = isRead(s);
+    const a = s.agent, kept = lastModels[a], m = s.profile?.model;
     const pm = s.profile && fresh(s) && profiles.find(p => p.id === s.profile.id)?.models?.filter(x => typeof x === 'string') || null;
     const own = s.profile ? m ? { current: m, options: (pm ? pm.includes(m) ? pm : [m, ...pm] : [m]).map(x => ({ value: x, name: x })) } : null
       : s.models && kept && (s.modelsAt || 0) < (listsAt[a] || 0) ? { current: s.models.current, options: kept.options } : s.models || kept || null;
-    const got = s.profile ? s.pickers : s.pickers ?? lastPickers[a], known = read && got, pk = got || [], options = own?.options ?? [];
+    const pk = (s.profile ? s.pickers : s.pickers ?? lastPickers[a]) || [], options = own?.options ?? [];
     // Only the chat's own report says what it is on: the agent's list says what can be picked (a new chat starts on the
     // agent's default, not on what another chat last reported).
-    const mine = s.profile ? m : s.models?.current, modelPick = s.modelPick && (!read || (s.modelPick !== mine || s.taken?.[''] !== mine && busy(s)) && (!own || options.some(o => o.value === s.modelPick))) ? s.modelPick : null, pick = known ? {} : { ...s.pick }; // no list yet: nothing says it is not offered
+    const mine = s.profile ? m : s.models?.current, modelPick = s.modelPick && (s.modelPick !== mine || s.taken?.[''] !== mine && busy(s)) && options.some(o => o.value === s.modelPick) ? s.modelPick : null, pick = {};
     for (const p of pk) { const v = s.pick?.[p.id]; if (v !== undefined && (!s.pickers || v !== p.current || s.taken?.[p.id] !== v && busy(s)) && p.options.some(o => o.value === v)) pick[p.id] = v; }
     // A stored pick the lists no longer offer (its picker by id, or its option, is gone) is lost: settle moves it to the
     // notice.
-    const lostModel = read && s.modelPick && s.modelPick !== mine && own && !options.some(o => o.value === s.modelPick) ? s.modelPick : null;
-    const lostIds = Object.keys(s.pick ?? {}).filter(k => known && !pk.some(p => p.id === k && p.options.some(o => o.value === s.pick[k])));
+    const lostModel = s.modelPick && s.modelPick !== mine && own && !options.some(o => o.value === s.modelPick) ? s.modelPick : null;
+    const lostIds = Object.keys(s.pick ?? {}).filter(k => !pk.some(p => p.id === k && p.options.some(o => o.value === s.pick[k])));
     const lost = [...new Set([...Object.values(s.unoffered ?? {}).map(n => n.v), lostModel, ...lostIds.map(k => s.pick[k])].filter(Boolean))];
     // The mode: the chat's own (its 'mode' event; an unsent one that has reported none starts as a new chat does, startMode;
     // a sent one whose mode is not in the events read keeps the daemon's saved mode, so none is shown or sent), and a pick
     // of one its agent lists (GET /agents) that it is not on. An agent whose modes have no Plan (Codex) gets its Plan from its collaboration picker's plan option, on top of
     // that mode (the old Mode pill's planOn), so it is shown, picked and left through that picker.
-    const modePick = s.modePick && (!read || s.modePick !== s.mode && modes[a]?.includes(s.modePick) !== false) ? s.modePick : null;
+    const modePick = s.modePick && s.modePick !== s.mode && modes[a]?.includes(s.modePick) ? s.modePick : null;
     const planP = !modes[a]?.includes('Plan') ? pk.find(p => pickerKind(p) === 'collab') : null, plan = planP && (planP.options.find(o => /plan/i.test(o.value)) || planP.options.find(o => /plan/i.test(o.name)));
     const planOn = !!plan && (pick[planP.id] ?? (s.pickers && planP.current)) === plan.value;
     const own0 = s.mode || (!s.sent && s.more === undefined ? startMode(a) : undefined), modeNow = planOn ? 'Plan' : modePick || own0;
@@ -796,7 +782,7 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
     const choices = p => p ? p.options.map(o => ({ value: o.value, label: dflt(a, p, o) })) : [];
     const v = modelPick || mine, named = x => options.find(o => o.value === x)?.name || x;
     const next = [modelPick && named(modelPick), modePick, ...[eff, fast, planP].filter(p => p && pick[p.id] !== undefined).map(p => p.options.find(o => o.value === pick[p.id])?.name || pick[p.id])].filter(Boolean);
-    const st = s?.profile ? '' : listState[a], gone = own && isRead(s) && v && !options.some(o => o.value === v) ? s.model || v : '';
+    const st = s?.profile ? '' : listState[a], gone = own && v && !options.some(o => o.value === v) ? s.model || v : '';
     const status = st === 'loading' ? `Reading ${name}'s models…`
       : st === 'failed' ? (options.length ? `Could not read ${name}'s models just now. This is the last list it reported.` : `Could not read ${name}'s models. Is ${name} signed in?`) : '';
     const readP9Permissions = s ? async () => {
@@ -864,9 +850,7 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
   // is not kept, so a later list cannot bring it back unasked. The notice ends when that setting is picked again or a send
   // is taken. Each notice is its own entry ({ v }), so a send ends only the ones it went without, not a later drop of the
   // same value. The shared handler is main's: it ends only a pick the chat reports it is on.
-  // Until the chat is read (isRead), nothing ends, drops or changes one.
   const settle = (s, was = picks(s)) => {
-    if (!isRead(s)) return void Object.assign(s, was);
     if (s.modePick && s.modePick === s.mode) s.modePick = null;
     if (!was.modelPick && !Object.keys(was.pick).length) return;
     s.modelPick = was.modelPick !== s.models?.current || s.taken?.[''] !== was.modelPick && busy(s) ? was.modelPick : null;
@@ -942,10 +926,10 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
   // Codex's Plan is a pick of its collaboration picker, and any other mode turns it off (the old setMode); Plan is not kept for
   // new chats.
   const setMode = (s, m) => {
-    const { planP, plan, planOn } = live(s), to = v => { s.pick = { ...s.pick }; if (isRead(s) && s.pickers && v === planP.current) delete s.pick[planP.id]; else s.pick[planP.id] = v; };
+    const { planP, plan, planOn } = live(s), to = v => { s.pick = { ...s.pick }; if (s.pickers && v === planP.current) delete s.pick[planP.id]; else s.pick[planP.id] = v; };
     if (plan && m === 'Plan') return to(plan.value);
     if (planOn) to(planP.options.find(o => o !== plan).value);
-    s.modePick = m; store('p9-mode:' + s.agent, m);
+    s.modePick = m === s.mode ? null : m; store('p9-mode:' + s.agent, m);
   };
   const TIERS = ['Reads only: changes nothing.', 'Asks before each action.', 'Edits files.', 'Acts with a reviewer.'];
   const picks = s => ({ modelPick: s.modelPick, pick: { ...s.pick } });
@@ -1299,12 +1283,10 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
       const o = was.get(c.id), s = stubOf(c);
       seenHeld(o);
       if (o && agentKey(o.agent, o.profile) === agentKey(s.agent, s.profile)) for (const k of ['modelPick', 'pick', 'modePick']) if (o[k] !== undefined) s[k] = o[k]; // not a chat switched meanwhile: they were the other agent's
-      putPicks(s);
       // Keep cached/loaded events on screen while the fresh tail loads in the background so reopening never flashes blank.
       if (o?.loaded && isRemotePhone()) Object.assign(s, { events: o.events, held: o.held ?? [], more: o.more, early: o.early, loaded: true, stale: true });
       chats.set(c.id, s);
     }
-    if (!peer) try { sessionStorage.removeItem(PICKS); } catch {}
     for (const [id, s] of was) if (!before.has(id) && !chats.has(id)) chats.set(id, s); // made while the list was read
     openedHere(chats.get(active)); // opened while the daemon could not be told
     cachedConvs = l.body.conversations ?? [];
@@ -1347,7 +1329,6 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
             s.loaded = true; s.stale = true; s.more = t.more;
             cachedTails.set(c.id, t);
           }
-          putPicks(s, true); // after its events: an old one that reports the picked value would drop the pick
           chats.set(c.id, s);
         }
         cachedConvs = cached.conversations; savedList = true;
@@ -1932,10 +1913,8 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
     going: () => [stops, halts, later, parked, swaps].some(m => m.size) || [...sending.values()].some(Boolean) || [...chats.values()].some(s => s.held?.some(h => coming.has(h.id))),
     // Whether a queued message has files: this page alone holds them for a Take back.
     heldFiles: () => [...carry.values()].some(c => c.files?.length),
-    // What every chat's next message is set to go with, for the page after this one (putPicks); a moved one's goes from elsewhere.
-    picksNow: () => ({ ...kept, ...Object.fromEntries([...chats.values()].filter(s => s.state !== 'moved' && (s.modePick || s.modelPick || Object.keys(s.pick ?? {}).length)).map(s => [s.id, { key: agentKey(s.agent, s.profile), picks: { modePick: s.modePick, ...picks(s) } }])) }),
-    // This store ends, its machine away: the picks wait for that machine's next one.
-    keepPicks() { Object.assign(kept, this.picksNow()); },
+    // Whether a chat's next message is set to go with a mode, model, effort or speed picked here: only this page knows it.
+    picked: () => [...chats.values()].some(s => { if (s.archived || s.state === 'moved') return false; const { modelPick, modePick, pick } = live(s); return !!(modelPick || modePick || Object.keys(pick).length); }),
     // Whether the question of this card still waits for its answer.
     questionOpen: id => !!asked(askerOf(id), id, 'question') && !answered.has(id.replace(':ask:', ':')),
     editHeld(chatId, held, text) {
@@ -2046,7 +2025,7 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
       return true;
     },
     // A pick in the model menu, for the open chat: kept until the chat reports it (the old screen's pillPick). Picking what
-    // the chat itself reported it is on clears the pick (settle). On a started chat, another agent's model asks, then switches the
+    // the chat itself reported it is on clears the pick. On a started chat, another agent's model asks, then switches the
     // chat to that agent (switch-store.mjs).
     setModelConfig(patch) {
       const s = chats.get(active); if (!s) return;
@@ -2061,11 +2040,11 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
         else if (other || modelId !== s.profile.model && live(s).options.some(o => o.value === modelId)) replace(s, { agentId, modelId });
         return;
       }
-      const { options, pk } = live(s); s.unoffered = { ...s.unoffered };
-      if (patch.modelId !== undefined && options.some(o => o.value === patch.modelId)) { s.modelPick = patch.modelId; delete s.unoffered['']; }
+      const { options, pk, mine } = live(s); s.unoffered = { ...s.unoffered };
+      if (patch.modelId !== undefined && options.some(o => o.value === patch.modelId)) { s.modelPick = patch.modelId === mine && !busy(s) ? null : patch.modelId; delete s.unoffered['']; }
       for (const [k, kind] of [['effort', 'effort'], ['speed', 'model']]) {
         const p = patch[k] !== undefined && pk.find(x => pickerKind(x) === kind);
-        if (p && p.options.some(o => o.value === patch[k])) { s.pick = { ...s.pick }; delete s.unoffered[p.id]; s.pick[p.id] = patch[k]; }
+        if (p && p.options.some(o => o.value === patch[k])) { s.pick = { ...s.pick }; delete s.unoffered[p.id]; if (s.pickers && patch[k] === p.current && !busy(s)) delete s.pick[p.id]; else s.pick[p.id] = patch[k]; }
       }
       if (patch.permission === 'Plan' && live(s).plan) setMode(s, 'Plan');
       else if (patch.permission !== undefined && modes[s.agent]?.includes(patch.permission)) {
