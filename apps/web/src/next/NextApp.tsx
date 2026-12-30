@@ -1,6 +1,6 @@
 import * as React from "react"
 import { flushSync } from "react-dom"
-import { Later, lazy } from "./lazy"
+import { GithubSoon, Later, lazy } from "./lazy"
 import {
   ArchiveIcon,
   ArchiveRestoreIcon,
@@ -926,6 +926,8 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
       remove: (id: string | null, n: string) => st.removeSkill(id, n), add: (id: string | null, f: string) => st.addSkill(id, f),
       pick: () => st.pickDir("Choose the skill's folder", "Add", "skill"), here: (id: string | null) => (st as unknown as { skillsHere?: (id: string | null) => boolean }).skillsHere?.(id) ?? true }
   }, [store])
+  // A linked machine's name; undefined for this computer. Its folders are in none of this window's pickers.
+  const farName = (id?: string) => (snap as { machines?: { id: string; name: string; local?: boolean }[] }).machines?.find((m) => m.id === id && !m.local)?.name
   const deleteProject = React.useCallback((id: string) => (store as unknown as { deleteProject: (id: string) => Promise<{ status?: number; body?: { moved?: string[] } }> }).deleteProject(id), [store])
   const runners = React.useCallback(() => (store as { runners?: () => Runners }).runners?.() ?? { agents: [], profiles: [] }, [store])
   // Words typed with no chat open keep their box when another window's chat comes in: it is shown once it is picked. The chat
@@ -1238,7 +1240,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
   React.useEffect(() => {
     if (!rowGo) return
     if (Date.now() - rowGo.at > 5000) return void setRowGo(null)
-    if (rowGo.pr || rowGo.id !== activeId) return
+    if (rowGo.pr !== undefined || rowGo.id !== activeId) return
     const ask = openAsks.find((a) => !a.from)?.id
     const m = activeChat?.messages.findLast((x: ChatMessage) => x.ask && !x.ask.chosen && !x.ask.sending)
     const el = ask ? document.querySelector(`[data-ask-block="${CSS.escape(ask)}"]`) : m && document.querySelector(`[data-msg="${CSS.escape(m.id)}"]`)
@@ -1247,6 +1249,12 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
     else return
     setRowGo(null)
   })
+  React.useEffect(() => {
+    if (!rowGo) return
+    const late = setTimeout(() => setRowGo(null), 5000)
+    return () => clearTimeout(late)
+  }, [rowGo])
+  React.useEffect(() => { if (snap.focus !== "chat" || page || projectPage) setRowGo(null) }, [snap.focus, page, projectPage]) // left the chat: nothing opens over the next page
   const rowPr = rowGo?.id === activeId && Date.now() - rowGo.at <= 5000 ? rowGo.pr : undefined
   // An Ask's texts carry the links a message of the asking chat would: its folders, its access. On the phone's saved screen
   // a path waits for the fresh list. #N is the PR of the asking chat's repository. The open chat's view reads that same repository: it opens here.
@@ -2839,6 +2847,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
     const noteCall = (chatId: string) => (args: { text?: string; rev?: number }) => (store as unknown as { quickNote: (id: string, a: typeof args) => Promise<unknown> }).quickNote(chatId, args)
     const repoSet = typeof activeChat?.repo === "string"
     const github = (snap.projects as { id: string; github?: { repo: string } }[]).find((p) => p.id === activeChat?.projectId)?.github
+    const far = farName((activeChat as { machineId?: string } | null)?.machineId)
     const pickRepo = (clear?: boolean) => void (store as { pickRepo?: (id: string, clear?: boolean) => Promise<void> }).pickRepo?.(snap.activeChatId!, clear)
     // One checklist, opened by right-clicking the card or by the button in its header (keyboard users).
     const cardChecklist = (M: {
@@ -2879,8 +2888,8 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
         {isLive && snap.activeChatId && !github && (
           <>
             <M.Separator />
-            <M.Item onClick={() => pickRepo()} className="text-xs">
-              {repoSet ? `Git repository: ${activeChat!.repo || "Workspace"}. Change…` : "Different git repository folder…"}
+            <M.Item disabled={!!far} onClick={() => pickRepo()} className="text-xs">
+              {repoSet ? `Git repository: ${activeChat!.repo || "Workspace"}. ${far ? `Change it in P9 on ${far}.` : "Change…"}` : far ? `Different git repository folder: choose it in P9 on ${far}.` : "Different git repository folder…"}
             </M.Item>
             {repoSet && (
               <M.Item onClick={() => pickRepo(true)} className="text-xs">
@@ -3402,6 +3411,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
                 onScripts={(lead) => setSprintScripts({ project: projectPage, lead })}
                 newSprint={"live" in snap ? (id, title) => (store as unknown as { newSprint: (id: string, t: string) => Promise<{ status?: number; body?: { sprint?: string; error?: string } }> }).newSprint(id, title) : undefined}
                 sprintSettings={"live" in snap ? (id, source, setup) => (store as unknown as { sprintSettings: (id: string, s: string, u: string) => Promise<any> }).sprintSettings(id, source, setup) : undefined}
+                foldersOn={isLive && skillsApi?.here(projectPage) === false ? farName((snap.projects as { id: string; machineId?: string }[]).find((p) => p.id === projectPage)?.machineId) ?? "its machine" : undefined}
                 projectGithub={isLive ? (id, unlink) => (store as unknown as {
                   projectGithub: (id: string, unlink: boolean) => Promise<{ status?: number; body?: { project?: never; error?: string } } | null | undefined>
                 }).projectGithub(id, unlink) : undefined}
@@ -4154,7 +4164,8 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
       requestAnimationFrame(() => { const box = composerBox(); box?.focus(); box?.setSelectionRange(box.value.length, box.value.length) })
     },
   }
-  const githubView = githubRepo && activeId && <React.Suspense fallback={null}>
+  // Pressed while the view's code loads: kept as a sidebar row's PR number is, and opened as the view mounts.
+  const githubView = githubRepo && activeId && <React.Suspense fallback={<GithubSoon pane={!!pane} open={(pr) => setRowGo({ id: activeId, pr, at: Date.now() })} />}>
     <GithubReferences key={activeId + githubRepo} first={rowPr} took={() => setRowGo(null)} take={pane ? undefined : (n) => openSide(refTab(n) as SideTab)} {...githubPlace} />
   </React.Suspense>
 
@@ -4421,7 +4432,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
         {serverFolders && <React.Suspense fallback={null}><RemoteFolders pick={serverFolders} /></React.Suspense>}
         {newProject && (
           <React.Suspense fallback={null}>
-            <NewProject store={store as unknown as import("./new-project").NewProjectStore} projects={snap.projects} chats={chats}
+            <NewProject store={store as unknown as import("./new-project").NewProjectStore} projects={snap.projects} chats={chats} foldersOn={isLive ? farName((activeChat as { machineId?: string } | null)?.machineId) : undefined}
               made={(id) => {
                 setNewProject(false)
                 // Made from a new chat's Project line: the chat joins it and stays open; else the project's page opens.

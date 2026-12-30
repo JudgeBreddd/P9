@@ -342,6 +342,8 @@ test('/next Files editor: a phone\'s key row sits above the keyboard, types as a
 test('/next Files editor: Ask the agent puts the selected lines in the message box, leaves the file open beside it and sends nothing', { timeout: 60000 }, async (t) => {
   const { page, link, ed, text, errors, settled, shot } = await open(t);
   const ask = ed.getByRole('button', { name: 'Ask the agent' }), box = page.getByRole('textbox', { name: 'Message composer' });
+  // The box gets the cursor, behind its text, a frame after the text: in the middle of an emptying it would undo the selection.
+  const cursor = () => page.waitForFunction(() => document.activeElement?.getAttribute('aria-label') === 'Message composer');
   await box.fill('Why this?');
   await link('small.py').click();
   await ed.locator('.cc-keyword').first().waitFor();
@@ -355,7 +357,7 @@ test('/next Files editor: Ask the agent puts the selected lines in the message b
   await ask.click();
   assert.equal(await ed.count(), 1, 'the file stays open beside the box');
   assert.equal(await box.inputValue(), 'Why this?\n`small.py` lines 1-2:\n```python\ndef step(count):\n    return count\n```\n');
-  await page.waitForFunction(() => document.activeElement?.getAttribute('aria-label') === 'Message composer');
+  await cursor();
   // One whole line selected down to the start of the next is that line; an edit not saved is said; a fence in the text gets a longer one.
   await box.fill('');
   await link('note.md').click();
@@ -366,6 +368,7 @@ test('/next Files editor: Ask the agent puts the selected lines in the message b
   await ask.click();
   assert.equal(await ed.count(), 1, 'the file stays open beside the box');
   assert.equal(await box.inputValue(), '`note.md` line 1 (with changes not saved yet):\n````markdown\n```# Title\n````\n');
+  await cursor();
   // A read-only file can be asked about too.
   await box.fill('');
   await link('locked.py').click();
@@ -373,6 +376,7 @@ test('/next Files editor: Ask the agent puts the selected lines in the message b
   await text.press('ControlOrMeta+a');
   await ask.click();
   assert.match(await box.inputValue(), /^`locked\.py` line/);
+  await cursor();
   // A project's own file is named inside its project only, so the text says whose it is.
   await box.fill('');
   await filesPane(page);
