@@ -47,7 +47,7 @@ type Project = {
   sprint?: { source: string; setup: string } // every sprint's Clone from and Setup command
 }
 type Row = { id: string; title: string; updated: string; state: string; archived: boolean; projectId: string | null; pinned?: boolean }
-type Read = { status?: number; body?: { project?: Project; error?: string; moved?: string[]; files?: Project["files"] } }
+type Read = { status?: number; body?: { project?: Project; error?: string; detail?: string; moved?: string[]; files?: Project["files"] } }
 
 // What the daemon's refusals mean, in the old page's words.
 const FILE_ERR: Record<string, string> = {
@@ -166,7 +166,7 @@ function Field({ label, value, draft, onDraft, placeholder, max = 400, wrap, onS
   )
 }
 
-export function ProjectPage({ id, read, update, remove, addFile, removeFile, skills, lib, onSprint, onScripts, newSprint, sprintSettings, projectGithub, chats, onOpenChat, onNewChat, onClose, onArchive, locate, folderYes, onOpenFolder }: {
+export function ProjectPage({ id, read, update, remove, addFile, removeFile, skills, lib, onSprint, onScripts, newSprint, sprintSettings, projectGithub, chats, onOpenChat, onNewChat, onClose, onArchive, locate, folderYes, onOpenFolder, away = null }: {
   id: string
   read: (id: string) => Promise<Read>
   update: (id: string, body: Record<string, string>) => Promise<Read>
@@ -194,6 +194,7 @@ export function ProjectPage({ id, read, update, remove, addFile, removeFile, ski
   folderYes?: (id: string, folder: string | null) => Promise<Read | null | undefined>
   // Open: the work folder in the Files pane, for a folder inside the workspace (the pane walks the workspace only).
   onOpenFolder?: (dir: string) => void
+  away?: string | null // why nothing can be changed now: the project's machine does not answer or is not linked (multi-store projectAway)
 }) {
   const [got, setGot] = React.useState<{ id: string; project?: Project; gone?: boolean; failed?: boolean; deleted?: { name: string; moved: number } } | null>(null)
   const [all, setAll] = React.useState(false)
@@ -231,12 +232,22 @@ export function ProjectPage({ id, read, update, remove, addFile, removeFile, ski
     return () => { live = false; clearTimeout(cap) }
   }, [id, read, tries])
   const p = got?.id === id ? got.project : undefined
+  // Its machine is back: read again, quietly over what is shown.
+  const wasAway = React.useRef(away)
+  React.useEffect(() => {
+    const back = !!wasAway.current && !away; wasAway.current = away
+    if (!back) return
+    if (!p) return setTries((n) => n + 1)
+    let live = true
+    void read(id).then((r) => { if (!live) return; if (r?.status === 200 && r.body?.project) adopt(r.body.project); else if (r?.status === 404) setGot({ id, gone: true }) })
+    return () => { live = false }
+  }, [away]) // eslint-disable-line react-hooks/exhaustive-deps
   const adopt = (project: Project) => setGot((g) => (g?.id === project.id ? { ...g, project } : g))
   // A save's answer takes only the field it saved: an answer that comes late carries the other fields as they were when
   // it was sent, and would put back instructions (or a name) saved since.
   const adoptKey = (project: Project, k: "name" | "about" | "instructions" | "needsLabel" | "prMerge") => setGot((g) => (g?.id === project.id && g.project ? { ...g, project: { ...g.project, [k]: project[k] } } : g))
   const said = (r: Read) => { const plain = (ERR as Record<string, string>)[r?.body?.error ?? ""]
-    return plain ? `Not saved. ${plain}` : `Not saved: ${r?.body?.error ?? (r?.status ? "P9 answered " + r.status : "no answer from P9")}.` }
+    return plain ? `Not saved. ${plain}` : r?.body?.detail ? `Not saved. ${r.body.detail}` : `Not saved: ${r?.body?.error ?? (r?.status ? "P9 answered " + r.status : "no answer from P9")}.` }
 
   // Saves of each field still out: a value put back while one is out is sent too, or that save (or its retry, live-store
   // updateProject) would land after it.
@@ -334,7 +345,7 @@ export function ProjectPage({ id, read, update, remove, addFile, removeFile, ski
   const [naming, setNaming] = React.useState<string | null>(null)
   // A refusal shows beside the button that was pressed (the dialog, the settings), not in the header scrolled away.
   const [mkErr, setMkErr] = React.useState(""), [spErr, setSpErr] = React.useState("")
-  const refused = (r: Read) => (ERR as Record<string, string>)[r?.body?.error ?? ""] ?? `That did not work (${r?.body?.error ?? r?.status ?? "no answer from P9"}).`
+  const refused = (r: Read) => (ERR as Record<string, string>)[r?.body?.error ?? ""] ?? r?.body?.detail ?? `That did not work (${r?.body?.error ?? r?.status ?? "no answer from P9"}).`
   const [taking, setTaking] = React.useState(false)
   const allow = async (folder: string | null) => {
     setTaking(false); setBusy(true)
@@ -385,7 +396,7 @@ export function ProjectPage({ id, read, update, remove, addFile, removeFile, ski
   }
   // Added files: read here and sent as base64, one at a time; the daemon never replaces a name already there.
   const takeFiles = (files?: Project["files"]) => { if (files) setGot((g) => (g?.id === id && g.project ? { ...g, project: { ...g.project, files } } : g)) }
-  const fileErr = (r: Read) => FILE_ERR[r?.body?.error ?? ""] ?? r?.body?.error ?? (r?.status ? "P9 answered " + r.status : "no answer from P9")
+  const fileErr = (r: Read) => FILE_ERR[r?.body?.error ?? ""] ?? r?.body?.detail?.replace(/\.$/, "") ?? r?.body?.error ?? (r?.status ? "P9 answered " + r.status : "no answer from P9")
   const addFiles = async (list: File[]) => {
     if (!p) return
     const why: string[] = []
@@ -418,7 +429,7 @@ export function ProjectPage({ id, read, update, remove, addFile, removeFile, ski
     const r = await remove(p.id)
     setBusy(false); setAsking(false)
     if (r?.status === 200) { drafts.delete(p.id); for (const key in TYPED) typed.delete(typedAt(p.id, key)); setGot({ id, deleted: { name: p.name, moved: r.body?.moved?.length ?? 0 } }) }
-    else setNote(`Not deleted: ${r?.body?.error ?? (r?.status ? "P9 answered " + r.status : "no answer from P9")}.`)
+    else setNote(r?.body?.detail ? `Not deleted. ${r.body.detail}` : `Not deleted: ${r?.body?.error ?? (r?.status ? "P9 answered " + r.status : "no answer from P9")}.`)
   }
   const kids = chats.filter((c) => c.projectId === id && !c.archived)
   const lines = (p?.instructions ?? "").split("\n")
@@ -427,30 +438,32 @@ export function ProjectPage({ id, read, update, remove, addFile, removeFile, ski
   return (
     <div data-slot="project-page" className="mt-6 flex flex-col gap-6" onDragOver={(e) => e.stopPropagation()} onDrop={(e) => { e.preventDefault(); e.stopPropagation() }}>
       <div className="flex flex-wrap items-start gap-x-3 gap-y-1">
-        {p && <IconPicker icon={p.icon} color={p.color} onPick={(body) => void pick(body)} />}
+        {p && <fieldset disabled={!!away} className="contents"><IconPicker icon={p.icon} color={p.color} onPick={(body) => void pick(body)} /></fieldset>}
         <div className="min-w-0 flex-1">
           {p ? (
             <h1 className="text-lg font-medium text-foreground">
-              <Field label="Project name" max={120} {...field(p, "name")} className="truncate text-lg md:text-lg" />
+              <fieldset disabled={!!away} className="contents"><Field label="Project name" max={120} {...field(p, "name")} className="truncate text-lg md:text-lg" /></fieldset>
             </h1>
           ) : (
             <h1 className="truncate text-lg font-medium text-foreground">{got?.id === id && got.deleted ? got.deleted.name : got?.id === id && got.gone ? "Project not found" : "Project"}</h1>
           )}
         </div>
         {p && (
-          <Button type="button" size="sm" title="Starts in the work folder, with the instructions" onClick={onNewChat}>
+          <Button type="button" size="sm" title="Starts in the work folder, with the instructions" disabled={!!away} onClick={onNewChat}>
             <PlusIcon /> New chat
           </Button>
         )}
         <Button type="button" variant="ghost" size="sm" onClick={onClose}>Done</Button>
         {(p || note) && (
           <div className="basis-full md:pl-11">
-            {p && <Field label="What it is about" wrap max={4000} {...field(p, "about")} placeholder="What it's for" className="min-h-0 resize-none text-sm text-muted-foreground placeholder:text-muted-foreground/60" />}
+            {p && <fieldset disabled={!!away} className="contents"><Field label="What it is about" wrap max={4000} {...field(p, "about")} placeholder="What it's for" className="min-h-0 resize-none text-sm text-muted-foreground placeholder:text-muted-foreground/60" /></fieldset>}
             {note && <p role="status" className="mt-1 text-xs text-destructive">{note}</p>}
             {unsaved("name", "about")}
           </div>
         )}
       </div>
+
+      {away && !got?.deleted && <p role="status" data-slot="project-away" className="text-sm text-foreground">{away}{p && !away.endsWith("…") && " What was last read stays here. Nothing can be changed until its machine is back."}</p>}
 
       {got?.id !== id ? (
         <p role="status" className="text-sm text-muted-foreground">Reading the project…</p>
@@ -460,13 +473,14 @@ export function ProjectPage({ id, read, update, remove, addFile, removeFile, ski
         </p>
       ) : got.gone ? (
         <p role="status" className="text-sm text-muted-foreground">This project was deleted or archived.</p>
-      ) : got.failed ? (
+      ) : got.failed && away ? null : got.failed ? (
         <p role="status" className="text-sm text-muted-foreground">
           Could not read this project.{" "}
           <Button type="button" variant="link" size="xs" className="h-auto p-0" onClick={() => setTries((n) => n + 1)}>Try again</Button>
         </p>
       ) : p && (
         <>
+          <fieldset disabled={!!away} className="contents">
           {p.found ? (
             <>
             <div data-slot="project-folder" className="flex items-center gap-2 text-sm text-muted-foreground">
@@ -607,8 +621,9 @@ export function ProjectPage({ id, read, update, remove, addFile, removeFile, ski
           </section>
 
           {skills && <React.Suspense fallback={null}><ProjectSkills id={id} api={skills} initial={p.skills} scope="this project" /></React.Suspense>}
+          </fieldset>
 
-          {lib && <React.Suspense fallback={null}><ProjectItems lib={lib} project={p} tab="decisions" /><ProjectItems lib={lib} project={p} tab="pageIdeas" /><ProjectItems lib={lib} project={p} tab="schedules" /><ProjectItems lib={lib} project={p} tab="macros" /></React.Suspense>}
+          {lib && <React.Suspense fallback={null}><ProjectItems lib={lib} project={p} away={!!away} tab="decisions" /><ProjectItems lib={lib} project={p} away={!!away} tab="pageIdeas" /><ProjectItems lib={lib} project={p} away={!!away} tab="schedules" /><ProjectItems lib={lib} project={p} away={!!away} tab="macros" /></React.Suspense>}
 
           <section aria-labelledby="pj-chats" className="flex flex-col gap-1">
             <h2 id="pj-chats" className="text-xs font-medium tracking-wide text-muted-foreground uppercase">
@@ -626,6 +641,7 @@ export function ProjectPage({ id, read, update, remove, addFile, removeFile, ski
             )}
           </section>
 
+          <fieldset disabled={!!away} className="contents">
           {(!!p.sprints?.length || (!!newSprint && !!p.sprint)) && (
             <section aria-labelledby="pj-sprints" className="flex flex-col gap-1">
               <div className="flex items-center gap-2">
@@ -672,7 +688,7 @@ export function ProjectPage({ id, read, update, remove, addFile, removeFile, ski
               )}
             </section>
           )}
-          <React.Suspense fallback={null}><FolderSprints project={p.id} /></React.Suspense>
+          {!away && <React.Suspense fallback={null}><FolderSprints project={p.id} /></React.Suspense>}
           <Dialog open={naming !== null} onOpenChange={(o) => { if (!o && !busy) { setNaming(null); setMkErr("") } }}>
             <DialogContent data-slot="new-sprint">
               <DialogTitle>New sprint</DialogTitle>
@@ -692,6 +708,7 @@ export function ProjectPage({ id, read, update, remove, addFile, removeFile, ski
             {onArchive && p && <Button type="button" variant="ghost" size="xs" className="mr-4 px-0 text-muted-foreground" title="Leaves the panel with its chats; Archived projects in the sidebar puts it back" onClick={() => onArchive({ id: p.id, name: p.name })}>Archive project</Button>}
             <Button type="button" variant="ghost" size="xs" className="px-0 text-muted-foreground hover:text-destructive" onClick={() => setAsking(true)}>Delete project…</Button>
           </div>
+          </fieldset>
           <Dialog open={asking} onOpenChange={(o) => { if (!busy) setAsking(o) }}>
             <DialogContent className="sm:max-w-md">
               <DialogTitle>Delete “{p.name}”?</DialogTitle>

@@ -298,44 +298,86 @@ test('/next Library: a machine that is away says so, and the others work', { tim
 
 // Rig with one project, Barn, and its page open. here: what this computer's own P9 was asked about Barn.
 const barnPage = async (t) => {
-  const BARN = uid(50), w = world();
-  const peer = { ...world(), id: 'rig', name: 'Rig', projects: [project(BARN, 'Barn')], chats: [], jobs: [], prompts: [], macros: { [BARN]: [macro(uid(51), 'Feed')] }, skills: {} };
-  const o = await open(t, { w, peer, clock: true }), { page } = o;
+  const BARN = uid(50), LEAD = uid(80), w = world(), care = { name: 'coop-care', description: 'Care for the coop', on: false };
+  const peer = { ...world(), id: 'rig', name: 'Rig', chats: [], prompts: [], macros: { [BARN]: [macro(uid(51), 'Feed')] }, skills: { [BARN]: [care] },
+    projects: [{ ...project(BARN, 'Barn'), about: 'Hens', instructions: 'Lock the door.', files: [{ name: 'plan.txt', size: 3 }], github: { repo: 'x/y', folder: '/w/barn' }, sprint: { source: '', setup: '' }, sprints: [{ lead: LEAD, title: 'Ship it', prep: true, chats: [] }], skills: [care] }],
+    jobs: [{ id: uid(52), text: 'Barn digest', paused: false, nextRun: soon(3), everyMinutes: 1440, start: { provider: 'claude', project: BARN, mode: 'Ask' } }],
+    lines: [{ id: 'b1', kind: 'idea', project: BARN, words: 'Paint it red', topic: 'paint', checked: true, said: T0, sent: [], from: null }] };
+  const o = await open(t, { w, peer, clock: true }), { page } = o, at = page.locator('[data-slot="project-page"]');
+  page.on('dialog', (d) => d.accept());
   await o.opener.click(); await page.getByRole('button', { name: 'Open page: Barn', exact: true }).click();
-  const macros = page.locator('[data-slot="project-macros"]'), feed = macros.locator('[data-slot="library-row"]').filter({ hasText: 'Feed' }); await feed.waitFor();
-  const button = (name) => page.locator('[data-slot="project-page"]').getByRole('button', { name, exact: true });
-  return { ...o, peer, feed, button, said: (list, words) => page.locator(`[data-slot="project-${list}"]`).getByText(words), here: () => w.seen.filter((x) => JSON.stringify(x).includes(BARN)),
-    look: () => page.evaluate(() => { document.dispatchEvent(new Event('visibilitychange')); window.dispatchEvent(new Event('focus')); }) };
+  const feed = page.locator('[data-slot="project-macros"] [data-slot="library-row"]').filter({ hasText: 'Feed' }); await feed.waitFor(); await at.getByText('coop-care').first().waitFor();
+  const look = () => page.evaluate(() => { document.dispatchEvent(new Event('visibilitychange')); window.dispatchEvent(new Event('focus')); });
+  return { ...o, w, peer, feed, at, look, button: (name) => at.getByRole('button', { name, exact: true }), here: () => w.seen.filter((x) => JSON.stringify(x).includes(BARN)), line: at.locator('[data-slot="project-away"]'),
+    lose: async () => { peer.down = true; await look(); await silent(page, 45); await look(); await silent(page, 5); }, // 30 s until it is said, then its store is stopped
+    unlink: async () => {
+      await page.getByRole('button', { name: 'Settings', exact: true }).first().click(); await page.getByRole('button', { name: 'Remote Connect' }).click();
+      const gone = page.getByRole('button', { name: /(Remove|Unlink) machine Rig/ }); await gone.click(); await gone.waitFor({ state: 'detached' }); await page.keyboard.press('Escape'); await look(); await silent(page, 3);
+    },
+    // What can still be pressed or typed in on the page.
+    on: () => at.locator('button, input, textarea').evaluateAll((all) => all.filter((x) => !x.matches(':disabled') && x.getAttribute('aria-disabled') !== 'true').map((x) => x.getAttribute('aria-label') || x.textContent.trim())) };
 };
-const LISTS = ['decisions', 'pageIdeas', 'schedules', 'macros'], ADDS = ['Add idea', 'New job', 'New macro'];
+const LISTS = ['decisions', 'pageIdeas', 'schedules', 'macros'], ADDS = ['Add idea', 'New job', 'New macro', 'New chat', 'Add files', 'New sprint', 'Delete project…'];
+const GONE = "Rig can't be reached. What was last read stays here. Nothing can be changed until its machine is back.";
 
-test("/next project page: when its machine goes away its lists say so and keep what they had, nothing is asked of this computer, and all of it works again when it is back", { timeout: 90000 }, async (t) => {
-  const { page, peer, feed, button, said, here, look, errors, shot } = await barnPage(t);
-  peer.down = true; await look();
-  await silent(page, 45); await look(); await silent(page, 5); // 30 s until it is said, then its store is stopped
-  await shot('away-page');
-  for (const list of LISTS) assert.equal(await said(list, /^Rig can't be reached/).count(), 1, list + ' does not say it');
-  assert.equal(await feed.count(), 1, 'the macros it had are gone');
-  for (const name of ADDS) assert.equal(await button(name).isDisabled(), true, name + ' would go to this computer');
+test("/next project page: when its machine goes away it says so once, keeps what it had and what was typed, and is off; nothing is asked of this computer; all of it works again when it is back", { timeout: 90000 }, async (t) => {
+  const { page, peer, feed, at, line, button, here, lose, look, on, errors, shot } = await barnPage(t), words = at.getByRole('textbox', { name: 'Instructions' });
+  await button('Edit').click(); await words.waitFor(); peer.down = true; await words.fill('Lock both doors.');
+  await lose(); await shot('away-page');
+  assert.equal(await line.textContent(), GONE);
+  assert.equal(await at.getByText(/can't be reached|Connecting to/).count(), 1, 'it is said more than once');
+  assert.equal(await feed.count(), 1, 'the macros it had are gone'); assert.equal(await at.getByText('plan.txt').count(), 1);
+  assert.deepEqual((await on()).filter((x) => x !== 'Done' && !/^(Feed|Barn digest|Paint it red)/.test(x)), [], 'these can still be pressed'); // a row opens to be read
+  assert.equal(await at.getByRole('button', { name: 'Browse…' }).count(), 0);
+  assert.equal(await words.inputValue(), 'Lock both doors.');
   peer.macros[uid(50)][0].name = 'Feed the hens'; peer.down = false; await look();
   for (let s = 0; s < 40 && !(await feed.filter({ hasText: 'Feed the hens' }).count()); s++) await silent(page, 1);
   assert.equal(await feed.filter({ hasText: 'Feed the hens' }).count(), 1, 'the lists are not read again'); await silent(page, 2);
-  for (const list of LISTS) assert.equal(await said(list, /can't be reached|Connecting to/).count(), 0, list + ' still says it');
+  assert.equal(await line.count(), 0, 'it still says it');
   for (const name of ADDS) assert.equal(await button(name).isDisabled(), false, name + ' is still off');
+  assert.equal(await words.inputValue(), 'Lock both doors.'); await button('Save').first().click();
+  await waitFor(() => peer.projects[0].instructions === 'Lock both doors.', 'the words reach Rig');
   assert.deepEqual(here(), [], 'this computer was asked about it');
   assert.deepEqual(errors, []);
 });
 
-test("/next project page: when its machine is unlinked its rows go, and nothing about it is asked of this computer or sent there", { timeout: 90000 }, async (t) => {
-  const { page, feed, button, said, here, look, errors, shot } = await barnPage(t);
-  page.on('dialog', (d) => d.accept());
-  await page.getByRole('button', { name: 'Settings', exact: true }).first().click(); await page.getByRole('button', { name: 'Remote Connect' }).click();
-  await page.getByRole('button', { name: /(Remove|Unlink) machine Rig/ }).click();
-  await page.getByRole('button', { name: /(Remove|Unlink) machine Rig/ }).waitFor({ state: 'detached' }); await page.keyboard.press('Escape');
-  await feed.waitFor({ state: 'detached' }); await look(); await silent(page, 3); await shot('unlinked-page');
-  for (const list of LISTS) assert.equal(await said(list, 'This project is no longer listed here.').count(), 1, list + ' does not say it');
-  for (const name of ADDS) assert.equal(await button(name).isDisabled(), true, name + ' would go to this computer');
+test("/next project page: when its machine is unlinked its rows go, it is off, and nothing about it is asked of this computer or sent there", { timeout: 90000 }, async (t) => {
+  const { feed, line, here, unlink, on, errors, shot } = await barnPage(t);
+  await unlink(); await feed.waitFor({ state: 'detached' }); await shot('unlinked-page');
+  assert.equal(await line.textContent(), 'The machine this project is on is no longer linked. What was last read stays here. Nothing can be changed until its machine is back.');
+  assert.deepEqual((await on()).filter((x) => x !== 'Done'), [], 'these can still be pressed');
   assert.deepEqual(here(), [], 'this computer was asked about it');
+  assert.deepEqual(errors, []);
+});
+
+for (const how of ['silent', 'unlinked']) test(`/next project page: opened again while its machine is ${how} it says that, not that the project was deleted`, { timeout: 90000 }, async (t) => {
+  const { page, lib, opener, peer, at, line, feed, here, lose, unlink, look, errors, shot } = await barnPage(t);
+  await (how === 'silent' ? lose() : unlink());
+  await opener.click(); await lib.getByRole('button', { name: 'Done' }).click(); await line.waitFor(); await silent(page, 2); await shot('again-' + how);
+  assert.equal(await line.textContent(), how === 'silent' ? "Rig can't be reached." : 'The machine this project is on is no longer linked.');
+  assert.equal(await at.getByText(/deleted|not found|Could not read/i).count(), 0);
+  if (how === 'silent') { peer.down = false; await look(); for (let s = 0; s < 40 && !(await feed.count()); s++) await silent(page, 1); await feed.waitFor(); assert.equal(await line.count(), 0); }
+  assert.deepEqual(here(), [], 'this computer was asked about it');
+  assert.deepEqual(errors, []);
+});
+
+// Each window a project's page opens, opened before its machine goes away and used after. kept: where its words still are.
+const by = (page, name) => page.getByRole('dialog').getByRole('button', { name, exact: true });
+const WINDOWS = {
+  'New job': { open: 'New job', type: (page) => page.locator('[data-slot="jobs"] textarea[name="text"]').fill('Count the eggs'), go: (page) => by(page, 'Add').click(), kept: ['[data-slot="jobs"] textarea[name="text"]', 'Count the eggs'], says: /^Not saved: this project's machine is away\./ },
+  'Edit job': { open: 'Edit: Barn digest', type: (page) => page.locator('[data-slot="jobs"] textarea[name="text"]').fill('Count the eggs'), go: (page) => by(page, 'Save').click(), kept: ['[data-slot="jobs"] textarea[name="text"]', 'Count the eggs'], says: /^Not saved: this project's machine is away\./ },
+  'Edit macro': { open: 'Edit: Feed', type: (page) => page.locator('input[name="name"]').fill('Feed two'), go: (page) => by(page, 'Save').click(), kept: ['input[name="name"]', 'Feed two'], says: /Rig can't be reached\.$/ },
+  'Run macro in a new chat': { open: 'Run: Feed', go: (page) => by(page, 'New chat').click(), says: /^No chat was started\. Rig can't be reached\.$/ },
+  'Send idea to a new chat': { open: 'Send to chat: Paint it red', go: (page) => page.getByRole('dialog').getByRole('button', { name: /^New chat/ }).click(), says: /^No chat was started\. Rig can't be reached\.$/ },
+  'New sprint': { open: 'New sprint', type: (page) => page.getByRole('textbox', { name: 'Sprint title' }).fill('Two'), go: (page) => by(page, 'Make it').click(), kept: ['[aria-label="Sprint title"]', 'Two'], says: /^Rig can't be reached\.$/ },
+  'Delete project': { open: 'Delete project…', go: (page) => by(page, 'Delete project').click(), says: /^Not deleted\. Rig can't be reached\.$/ },
+};
+for (const [name, x] of Object.entries(WINDOWS)) test(`/next project page: a window opened before its machine went away sends nothing to this computer, says why and keeps its words: ${name}`, { timeout: 90000 }, async (t) => {
+  const { page, button, here, lose, errors } = await barnPage(t);
+  await button(x.open).click(); await page.getByRole('dialog').first().waitFor(); await x.type?.(page);
+  await lose(); await x.go(page); await page.getByText(x.says).first().waitFor();
+  if (x.kept) assert.equal(await page.locator(x.kept[0]).inputValue(), x.kept[1]);
+  await silent(page, 3); assert.deepEqual(here(), [], 'this computer was asked');
   assert.deepEqual(errors, []);
 });
 

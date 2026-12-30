@@ -72,7 +72,7 @@ export default function MacroForm({ project, macro, ask, pickChat, save, remove,
     setBusy(true)
     const r = await go().finally(() => setBusy(false))
     if (r.status === 200) return r.body
-    setErr((FORM_WHY as Record<string, string>)[r.body?.error] ?? `${fail} (${r.body?.error || r.status}).`)
+    setErr((FORM_WHY as Record<string, string>)[r.body?.error] ?? (r.body?.detail ? `${fail}: ${r.body.detail}` : `${fail} (${r.body?.error || r.status}).`))
     return null
   }
   const doSave = async () => {

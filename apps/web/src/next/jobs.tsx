@@ -44,7 +44,7 @@ export default function JobForm({ projects, project, macro, job, close }: { proj
   const [kind, setKind] = React.useState<"prompt" | "macro">(job?.script || macro ? "macro" : "prompt"), runs = kind === "macro"
   const [text, setText] = React.useState(job && !job.script ? job.text : "")
   useCantKeep(!runs && text !== (job?.text ?? "") ? "the scheduled job you are writing" : null)
-  const [proj, setProj] = React.useState(() => job?.start?.project ?? job?.script?.project ?? (projects.some((p) => p.id === project) ? project! : projects[0]?.id ?? ""))
+  const [proj, setProj] = React.useState(() => job?.start?.project ?? job?.script?.project ?? (project || (projects[0]?.id ?? "")))
   const [at, setAt] = React.useState(() => local(job && !job.clock ? job.nextRun : Date.now() + 3600000))
   const [every, setEvery] = React.useState(() => repeatOf(job))
   const [minutes, setMinutes] = React.useState(String(job?.everyMinutes ?? 30))
@@ -54,7 +54,9 @@ export default function JobForm({ projects, project, macro, job, close }: { proj
   const [err, setErr] = React.useState("")
   // While a save is out the form is shut (fields off, Escape and outside clicks refused).
   const [busy, setBusy] = React.useState(false)
-  const store = (projects.find((p) => p.id === proj) ?? projects[0])?.store, agents = store?.startable() ?? []
+  // The picked project's own machine, never another's: with none, its machine is away. known: its name, once it is not offered.
+  const picked0 = projects.find((p) => p.id === proj), known = React.useRef(picked0); if (picked0) known.current = picked0
+  const store = picked0?.store, agents = store?.startable() ?? [], away = !!proj && !store
   // The project's command macros, read again for another project. want: the one picked, by id.
   const [want, setWant] = React.useState(job?.script?.macro ?? macro ?? "")
   const [read, setRead] = React.useState<{ of: string; macros?: Macro[]; bad?: string } | null>(null)
@@ -71,9 +73,10 @@ export default function JobForm({ projects, project, macro, job, close }: { proj
   const asks = JSON.stringify(args.map((a) => (typeof a === "string" ? a : a.label))), given = typed.of === want && typed.asks === asks ? typed.vals : []
   // A choice starts on its first; one kept from before that the macro no longer offers does too.
   const vals = args.map((a, i) => { const v = given[i] ?? ""; return typeof a === "string" || a.choices.includes(v) ? v : a.choices[0] ?? "" })
-  const off = !projects.length ? (runs ? "Add a project first: a macro belongs to one." : "Add a project first: each run starts its chat in one.") : !runs && !agents.length ? "No agent can start a chat here." : ""
+  const off = away ? "" : !projects.length ? (runs ? "Add a project first: a macro belongs to one." : "Add a project first: each run starts its chat in one.") : !runs && !agents.length ? "No agent can start a chat here." : ""
   const submit = async () => {
     if (busy || off) return
+    if (away) return setErr("Not saved: this project's machine is away. What you wrote stays here.")
     const { no, job: body } = jobBody({ x: job, at, every, minutes, clock, ...(runs ? { script: { project: proj, macro: picked, inputs: vals, minutes: stop } } : { text, start: { provider: agent, project: proj, ...pick } }) })
     if (no) return setErr(no)
     setBusy(true)
@@ -103,13 +106,13 @@ export default function JobForm({ projects, project, macro, job, close }: { proj
                 <ToggleGroupItem value="macro">Run a macro</ToggleGroupItem>
               </ToggleGroup>
             )}
-            {off && <p className="text-xs text-muted-foreground">{off}</p>}
+            {(off || away) && <p role="status" className="text-xs text-muted-foreground">{off || "This project's machine is away. The job can be saved once it is back."}</p>}
             <fieldset disabled={busy || !!off} className="flex min-w-0 flex-col gap-3">
               {!runs && <label className="flex flex-col gap-1 text-sm">Prompt
                 <Textarea name="text" maxLength={TEXT_MAX} rows={3} autoFocus value={text} onChange={(e) => change(setText)(e.target.value)} />
               </label>}
               <div className="flex items-center justify-between gap-2 text-sm"><span>Project</span>
-                <Pick label="Project" value={proj} off={false} change={change(toProject)} choices={projects.map((p) => [p.id, p.name] as [string, string])} />
+                <Pick label="Project" value={proj} off={false} change={change(toProject)} choices={[...(away ? [[proj, known.current?.name ?? "Its machine is away"] as [string, string]] : []), ...projects.map((p) => [p.id, p.name] as [string, string])]} />
               </div>
               {runs && <>
                 <div className="flex items-center justify-between gap-2 text-sm"><span>Macro</span>
