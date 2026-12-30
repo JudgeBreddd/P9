@@ -1,7 +1,7 @@
 // Switching a chat to another agent (POST /chat/:id/switch): the chat keeps its thread, the new agent starts with the
 // chat's next message and gets the handover once, an agent it ran on before gets its own session back with only what
 // happened since, the mode never widens, and every refusal writes nothing.
-import test from 'node:test';
+import test, { describe } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -53,6 +53,7 @@ const plans = async (instance, ready) => {
 };
 const BIG = CATALOG.find((a) => a.id === 'claude').ladder[2]; // a model the stand-in agent lists that is not its default
 
+describe('switching a chat\'s agent', { concurrency: 3 }, () => {
 test('Switch: Claude to Codex and back keeps the thread; the new agent gets the handover once, the old one its own session and only what came since', { timeout: 180000 }, async (t) => {
   const instance = await start(t);
   const id = await create(instance);
@@ -855,4 +856,4 @@ test('Handover: an agent signed out, or with none of its plan left, is not asked
   assert.ok(!handed(instance)[0].includes(BY('Claude')), handed(instance)[0]);
   console.log('PASS Handover not asked: out of plan (no-room), signed out; no answer in 1.5 s went on with P9\'s own after ' + (Date.now() - began) + ' ms');
 });
-
+});
