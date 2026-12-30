@@ -3,7 +3,7 @@
 // A fake gh on PATH serves the runs, jobs and logs from a fixture folder.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { closeSync, mkdtempSync, openSync, readdirSync, readFileSync, rmSync, writeFileSync, chmodSync } from 'node:fs';
+import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync, chmodSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
@@ -328,18 +328,28 @@ test('retry once: a file that ends with code 0 in the middle of its tests runs o
     const once = retried('ends-early.test.mjs', runner, { EARLY_ONCE: '1' });
     assert.equal(once.status, 0, name + ': the second run finished\n' + once.log);
     assert.match(once.log, /P9_PASS test\/fixtures\/retry\/ends-early\.test\.mjs:\d+:1 :: never runs/, name);
-    assert.equal(once.summary, '### Passed on retry\n- test/fixtures/retry/ends-early.test.mjs ended without a summary, then finished\n', name);
+    assert.equal(once.summary, '### Passed on retry\n- test/fixtures/retry/ends-early.test.mjs ended without a summary (0 of its tests had passed), then finished (3 passed)\n', name);
   }
 });
-test('retry once: a line written while a test\'s long line is half out stands on a line of its own', () => {
-  // One file for both outputs, as CI's 2>&1.
-  const dir = mkdtempSync(join(tmpdir(), 'retry-lines-')), log = join(dir, 'log'), fd = openSync(log, 'a');
-  try {
-    const r = spawnSync(process.execPath, ['scripts/retry-once.mjs', process.execPath, 'test/fixtures/retry/long-line-runner.mjs', '--test'], { cwd: ROOT, stdio: ['ignore', fd, fd] });
-    assert.equal(r.status, 0);
-    assert.deepEqual(readFileSync(log, 'utf8').split('\n'), ['P9_PASS test/a.test.mjs:1:1 :: passes meanwhile', 'P9_RUN_DONE',
-      `P9_SHOT picture ${'a'.repeat(1000)}${'b'.repeat(1000)}`, 'last words, no line end', '']);
-  } finally { closeSync(fd); rmSync(dir, { recursive: true, force: true }); }
+test('retry once: a file that loses its summary only on its retry stays green, and the job summary says so', () => {
+  const r = retried('ends-early-on-retry.test.mjs');
+  assert.equal(r.status, 0, r.log);
+  assert.equal(r.summary, '### Passed on retry\n- P9_FLAKE test/fixtures/retry/ends-early-on-retry.test.mjs:9:1 :: fails first\n'
+    + '- test/fixtures/retry/ends-early-on-retry.test.mjs ended without a summary on its retry (1 of its tests had passed)\n');
+});
+// Both outputs into one pipe that is read late, as CI's 2>&1 into tee: a line over 64 KB does not fit in it at once.
+const piped = (reader) => spawnSync('bash', ['-c', `set -o pipefail; "$0" scripts/retry-once.mjs "$0" test/fixtures/retry/long-line-runner.mjs --test 2>&1 | ${reader}`, process.execPath],
+  { cwd: ROOT, encoding: 'utf8', timeout: 30000 });
+test('retry once: a line written while a test\'s long line is half out stands on a line of its own, also in a slow pipe', { skip: process.platform === 'win32' && 'a bash pipe' }, () => {
+  const r = piped('(sleep 1; cat)');
+  assert.equal(r.status, 0, r.stderr);
+  assert.deepEqual(r.stdout.split('\n').map((l) => l.replace(/(.)\1{99,}/g, (run, c) => `${c}*${run.length}`)), ['P9_PASS test/a.test.mjs:1:1 :: passes meanwhile',
+    'P9_SHOT picture a*1000b*150000', 'P9_PASS test/a.test.mjs:2:1 :: passes after', 'P9_RUN_DONE', 'last words, no line end', '']);
+});
+test('retry once: it ends, and not green, when the reader of its output goes away', { skip: process.platform === 'win32' && 'a bash pipe' }, () => {
+  const r = piped('head -c 10');
+  assert.equal(r.error, undefined, 'it hung');
+  assert.notEqual(r.status, 0);
 });
 // Only Linux kills a file at the per-file limit; elsewhere the fixture would hang until its own 30 s deadline.
 test('retry once stays red for a file the per-file limit killed', { skip: process.platform !== 'linux' && 'the per-file limit kills only on Linux' }, () => {

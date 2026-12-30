@@ -16,6 +16,8 @@ The one place for these rules. Workflow and script comments say only what their 
   finished; a timeout, a hook or file-level error, or a run that did not finish stays red at once. A pass on the retry
   is green and writes `P9_FLAKE <file>:<line>:<column> :: <title>` to the log and the job summary. A test that fails
   twice, or any test of a file that fails on the retry, fails the job.
+  A file whose process ended with code 0 but without its summary (`P9_NO_SUMMARY`: it may have stopped in the middle of
+  its tests) runs once more too: red if it ends that way again, green and named in the job summary if it finishes.
 - **No hand rerun as the fix.** A rerun of a whole run costs a full run and hides the cause. When a
   job is red after the retry:
   1. The failing test covers code the PR changed: fix it in the PR.

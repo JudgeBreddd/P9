@@ -13,8 +13,9 @@
 // A file whose process ended with code 0 but without its summary (P9_NO_SUMMARY) may have stopped in the middle of its tests,
 // or only lost that last message. It runs once more too, and is green only when that run has its summary.
 // Anything else stays red as it was, with both runs in the log.
-// Output is passed on in whole lines: a P9_ line written in the middle of a test's long line (a picture) would be lost to
-// whoever reads the log by lines, and CI's job log cuts long lines.
+// Output is passed on in whole lines, each written out before the next one starts: a P9_ line in the middle of a test's long
+// line (a picture) would be lost to whoever reads the log by lines, and CI's job log cuts long lines. CI gives both outputs
+// one pipe, which holds 64 KB, so the rest of a longer line waits here while the other output could still write.
 // node scripts/retry-once.mjs <command ... --test [flags] files>
 import { spawn } from 'node:child_process';
 import { appendFileSync, existsSync, statSync } from 'node:fs';
@@ -26,12 +27,13 @@ const head = command.slice(0, at + 1), flags = command.slice(at + 1).filter((arg
 const reporters = flags.some((f) => f.startsWith('--test-reporter')) ? []
   : ['--test-reporter=spec', '--test-reporter-destination=stdout', '--test-reporter=./test/file-limit.mjs', '--test-reporter-destination=stderr'];
 
+let written = Promise.resolve(); // everything passed on so far, both outputs
 function run(list) {
   return new Promise((resolve) => {
     const child = spawn(head[0], [...head.slice(1), ...reporters, ...flags, ...list], { stdio: ['inherit', 'pipe', 'pipe'] });
     let err = '', errored = false;
     const rest = { stdout: [], stderr: [] };
-    const pass = (name, chunks) => { const out = Buffer.concat(chunks); if (name === 'stderr') err += out; process[name].write(out); };
+    const pass = (name, chunks) => { const out = Buffer.concat(chunks); if (name === 'stderr') err += out; written = written.then(() => new Promise((next) => process[name].write(out, () => next()))); };
     for (const name of ['stdout', 'stderr']) {
       child[name].on('data', (d) => {
         const end = d.lastIndexOf(10) + 1;
@@ -41,7 +43,8 @@ function run(list) {
       child[name].on('end', () => { if (rest[name].length) pass(name, [...rest[name], Buffer.from('\n')]); });
     }
     child.on('error', (e) => { errored = true; err += `✖ retry-once: ${e.message}\n`; });
-    child.on('close', (code, signal) => {
+    child.on('close', async (code, signal) => {
+      await written;
       const lines = err.split(/\r?\n/);
       resolve({ code: code ?? 1, done: !errored && !signal && lines.includes('P9_RUN_DONE'), lines });
     });
@@ -51,6 +54,8 @@ const marked = (lines, mark) => lines.filter((l) => l.startsWith(mark + ' ')).ma
 
 // A run that finished with no failure but tests' own, and each of these files finished in it.
 const clean = (r, list) => r.done && !marked(r.lines, 'P9_FAIL_FILE').length && list.every((f) => marked(r.lines, 'P9_FILE_DONE').includes(f));
+// Tests declared in the file itself: far fewer than in a full run says it stopped early, all of them that Node lost the summary.
+const ownPasses = (r, f) => marked(r.lines, 'P9_PASS').filter((l) => l.startsWith(f + ':')).length;
 
 const first = await run(files);
 // Off Linux the per-file limit names a file without killing it, so a run with a P9_FAIL_FILE can still exit 0: it is red.
@@ -65,7 +70,9 @@ if ((first.code === 0 ? cut.length : failed.length && entries.length) && clean(f
   code = second.code === 0 && !(clean(second, cut) && failed.every((f) => passed.has(f))) ? 1 : second.code;
   if (code === 0) {
     const parents = marked(first.lines, 'P9_FAIL_PARENT').filter((p) => passed.has(p));
-    const lines = [...[...failed, ...parents].map((f) => 'P9_FLAKE ' + f), ...cut.map((f) => `${f} ended without a summary, then finished`)];
+    const lines = [...[...failed, ...parents].map((f) => 'P9_FLAKE ' + f),
+      ...cut.map((f) => `${f} ended without a summary (${ownPasses(first, f)} of its tests had passed), then finished (${ownPasses(second, f)} passed)`),
+      ...marked(second.lines, 'P9_NO_SUMMARY').map((f) => `${f} ended without a summary on its retry (${ownPasses(second, f)} of its tests had passed)`)];
     console.log(lines.join('\n'));
     if (process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY, `### Passed on retry\n${lines.map((l) => '- ' + l).join('\n')}\n`);
   } else console.log(`retry-once: failed again${second.code === 0 ? ' (a test that failed first did not pass, a file ended without its summary again, or the run was not clean)' : ''}`);
