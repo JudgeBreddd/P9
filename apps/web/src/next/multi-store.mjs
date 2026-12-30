@@ -214,7 +214,7 @@ export function createMultiStore(primaryStore, catalog, { sendCap, preload, usag
           aside.entry.line.use(catalog.transportOf(m.id));
           secondaries.set(m.id, aside.entry);
           wereLost.delete(m.id);
-          aside = null;
+          aside = farSay = null; // a reason given while it was away is not true any more
         }
         if (!secondaries.has(m.id)) {
           const transport = catalog.transportOf(m.id);
@@ -314,6 +314,7 @@ export function createMultiStore(primaryStore, catalog, { sendCap, preload, usag
     askOwner.clear();
 
     const mergedChats = [];
+    const unlist = (id) => { const at = mergedChats.findIndex((c) => c.id === id); if (at >= 0) mergedChats.splice(at, 1); }; // an earlier chat has an owner and no row
     const gone = new Map();
     // chatsIn: every listed machine's chats are in the list (none connecting, offline, too old or not read yet), so a chat
     // that is not there is gone. Until then a kept box whose chat is missing may be another machine's, and is not dropped.
@@ -335,7 +336,7 @@ export function createMultiStore(primaryStore, catalog, { sendCap, preload, usag
         const other = chatOwner.get(c.id);
         if (other !== undefined) {
           if (rank(st, c.id) <= rank(storeFor(other), c.id)) continue;
-          mergedChats.splice(mergedChats.findIndex((row) => row.id === c.id), 1);
+          unlist(c.id);
         }
         chatOwner.set(c.id, mId);
         mergedChats.push({
@@ -374,7 +375,7 @@ export function createMultiStore(primaryStore, catalog, { sendCap, preload, usag
     const left = away && setAside(activeState.activeChatId) && activeState.chats?.find((c) => c.id === activeState.activeChatId);
     if (left) {
       // A copy that moved away to that machine is no place to go on: it is not shown, and owns nothing meanwhile.
-      if (chatOwner.delete(left.id)) mergedChats.splice(mergedChats.findIndex((c) => c.id === left.id), 1);
+      if (chatOwner.delete(left.id)) unlist(left.id);
       const m = catalog.get(aside.id) ?? aside.entry.was;
       mergedChats.push({ ...left, folderPick: false, machineId: aside.id, machineName: m.name, machineIcon: m.icon, machineKind: m.kind, away });
     }
