@@ -1230,7 +1230,9 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
     if (shape && held?.shape === shape && held.size + size <= MAX_EVENT && held.text.length + piece.length <= READ_MAX
       && !(held.text.length < WARN.length && warns(held.text + piece))) { held.text += piece; held.size += size; return; }
     flushChunks(conversation);
-    if (type === 'unheld' && !['resumed', 'replaced', 'noted', 'removed', 'dropped'].includes(data.why)) for (const hook of unsentHooks) { try { hook(conversation, data.text); } catch {} }
+    // stopped: the chat itself was stopped or its agent died. Sent again, a line to an agent that dies at each start would go
+    // without end, each time with a turn of the lead, which is told of the failure. A Stop on a turn says cancelled or turn-stopping.
+    if (type === 'unheld' && !['resumed', 'replaced', 'noted', 'removed', 'dropped', 'stopped'].includes(data.why)) for (const hook of unsentHooks) { try { hook(conversation, data.text); } catch {} }
     if (type === 'turn-end') visualImages(conversation); // its pictures go before the end that closes the reply
     if (!shape) return write(conversation, type, data, also, strict);
     const timer = setTimeout(() => flushChunks(conversation), CHUNK_MS);

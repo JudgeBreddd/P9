@@ -278,6 +278,7 @@ const connection = acp.connectAgent(stream, {
     // uuid-sessions: IDs shaped like the real Claude adapter's (Hand off types one into a shell, so it takes only those).
     if (!params.sessionId.startsWith('fake-') && !existsSync('uuid-sessions')) throw new Error('unknown session');
     if (projects() && !transcript(params.sessionId)) throw new Error('No conversation found with session ID: ' + params.sessionId);
+    if (existsSync('dies-resumed')) setTimeout(() => process.exit(3), 300); // an agent that dies at each start, once its session is open
     provider('resume', params);
     systemText = systemOf(params);
     cwd = 'resume:' + params.cwd; folder = params.cwd;

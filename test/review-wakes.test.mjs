@@ -69,8 +69,8 @@ function repository(folder) {
 }
 
 // A lead with a worker and a reviewer, each with its tools, and the worker's repository.
-async function trio(t) {
-  const instance = await start(t);
+async function trio(t, env) {
+  const instance = await start(t, env);
   await call(instance, '/file-protection', 'POST', { on: false });
   const project = (await call(instance, '/projects', 'POST', { name: 'Wakes', work: { kind: 'new', parent: '', name: 'wakes' } })).body.project.id;
   const lead = await agent(t, instance, { mode: 'Auto', project });
@@ -144,6 +144,21 @@ test('a verdict of fix goes out once more after a Stop on the busy worker, at th
   await once(o.instance, o.w, words);
   await again(o.instance, o.lead);
   await once(o.instance, o.w, words);
+});
+
+// The start snapshot takes 700 ms and the agent dies at 300, so no request leaves P9. The lead is told, and the end of that
+// turn of its own is the sprint's next event.
+test('a ready to a reviewer whose agent dies at each start is sent once, and the lead runs once', { timeout: 150000 }, async (t) => {
+  const o = await trio(t, { P9_SHELL_START_MS: '700' }), c = o.commit(), over = await o.works();
+  assert.equal((await call(o.instance, `/chat/${o.r}/stop`, 'POST')).status, 200);
+  fs.writeFileSync(path.join(o.instance.workspace, 'dies-resumed'), '');
+  const at = await cursor(o.instance);
+  await o.ready(c); await over();
+  await until(o.instance, (e) => e.conversation === o.lead.conversation && e.type === 'turn-end', at);
+  await pause(12000);
+  const ends = (await events(o.instance, o.lead.conversation)).filter((e) => e.type === 'turn-end' && e.cursor > at).length;
+  assert.deepEqual([(await lines(o.instance, o.r, 'commit ' + c)).length, ends], [1, 1], 'requests and turns of the lead');
+  assert.ok((await events(o.instance, o.r)).some((e) => e.type === 'unheld' && e.data.why === 'stopped' && e.data.text.includes(c)), 'the request left P9');
 });
 
 test('a sprint\'s own line on a ready reaches a busy lead after the worker\'s turn', { timeout: 150000 }, async (t) => {
