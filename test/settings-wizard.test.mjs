@@ -62,7 +62,9 @@ test('/next wizard on a real daemon: Claude signs in through its own CLI, the 10
     ipcMain._invokeHandlers.set('p9:chat', (event, action, ...rest) => { if (action === 'setup') globalThis.setupChecks++; return handler(event, action, ...rest); });
   });
   const checks = () => app.evaluate(() => globalThis.setupChecks);
-  await page.clock.install(); await page.reload(); // the wizard opened itself with the window, its timer on the real clock
+  await wiz.waitFor({ timeout: 30000 }); // it opens itself on the first start only, and that is marked just before
+  await page.evaluate(() => localStorage.removeItem('p9-walked')); // so the reload is a first start again
+  await page.clock.install(); await page.reload(); // now the wizard's timer is on the page's clock
   await wiz.waitFor({ timeout: 30000 });
   // The wizard opens on its first step and moves on once the setup read answers; read the step after that.
   await wiz.and(page.locator('[data-step="pick"], [data-step="agents"]')).waitFor({ timeout: 15000 });
