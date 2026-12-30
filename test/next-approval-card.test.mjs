@@ -16,6 +16,8 @@ const CARDS = {
   'fields': [{ title: 'ls build', kind: 'execute', rawInput: { command: 'ls build', cwd: '/workspace/example', dangerouslyDisableSandbox: true } }],
   'long-title': [{ title: 'Add nine scripts to the sprint?\n' + Array.from({ length: 40 }, (_, i) => `script ${i}: checks one part of the example`).join('\n') }],
   'edit': [{ toolCallId: 'e1', title: 'Edit notes.md', rawInput: { file_path: '/workspace/example/notes.md' } }],
+  'edit-passed-on': [{ toolCallId: 'e1', title: 'Edit notes.md', rawInput: { file_path: '/workspace/example/notes.md' } }],
+  'many-files': [{ title: 'Edit files', kind: 'edit', locations: Array.from({ length: 300 }, (_, i) => ({ path: `/workspace/example/part-${i}.md` })), content: [{ type: 'diff', path: '/workspace/example/part-0.md', oldText: 'old', newText: 'new' }] }],
   'passed-on': [{ title: 'npm install', kind: 'execute', rawInput: { command: 'npm install', cwd: '/workspace/example', dangerouslyDisableSandbox: true } }, 'Reason: it runs outside the sandbox'],
   'long-change': [{ title: 'Edit files', kind: 'edit', locations: [{ path: '/workspace/example/other.md' }], content: [{ type: 'diff', path: '/workspace/example/notes.md', oldText: 'old', newText: Array.from({ length: 300 }, (_, i) => 'line ' + i).join('\n') }] }],
 };
@@ -47,7 +49,7 @@ test('/next: an approval card shows the lines the reason quotes, the fields and 
   let cursor = 10;
   // Draws one card, on both widths; look checks it while it is up.
   const draw = async (name, look, extra) => {
-    const [toolCall, reason] = CARDS[name], request = 'r-' + name;
+    const [toolCall, reason] = CARDS[name], request = 'r-' + name + (extra?.said ? '-said' : '');
     await page.evaluate((e) => window.push(e), ev(++cursor, A, 'approval', { request, toolCall, options, ...askText(toolCall, reason), files: askFiles(toolCall), ...extra }));
     const ask = page.locator(`[data-msg$=":ask:${request}"]`);
     await ask.locator('[data-slot="ask-card"]').waitFor({ timeout: 15000 });
@@ -56,7 +58,7 @@ test('/next: an approval card shows the lines the reason quotes, the fields and 
       await ask.scrollIntoViewIfNeeded();
       await page.waitForTimeout(300);
       await ask.getByRole('button', { name: 'Yes', exact: true }).scrollIntoViewIfNeeded();
-      await shot(`${name}-${size}`);
+      await shot(`${request.slice(2)}-${size}`);
       assert.ok(await ask.evaluate((el) => el.scrollWidth <= el.clientWidth), `${name}: the card is wider than the ${size}`);
     }
     await look?.(ask);
@@ -92,18 +94,36 @@ test('/next: an approval card shows the lines the reason quotes, the fields and 
   });
   await draw('long-change', async (ask) => {
     assert.match(await ask.innerText(), /\/workspace\/example\/notes\.md\n− old\n\+ line 0/);
-    assert.equal(await ask.locator('[data-ask-left]').innerText(), 'Only the first lines of this change are shown. 102 more lines left out.');
+    assert.equal(await ask.locator('[data-ask-left]').innerText(), 'Only the first 200 lines of this change are shown. 102 more lines left out.');
     assert.equal(await ask.locator('[data-slot="ask-card"] [data-ask-files]').innerText(), 'Files: /workspace/example/notes.md, /workspace/example/other.md');
   });
   await draw('long-title', async (ask) => {
     assert.match(await ask.locator('[data-slot="ask-card"]').innerText(), /Add nine scripts to the sprint\?[^]*script 39/);
     assert.equal(await ask.locator('[data-ask-command]').count(), 0);
   });
-  await page.evaluate((e) => window.push(e), ev(++cursor, A, 'update', { sessionUpdate: 'tool_call', toolCallId: 'e1', title: 'Edit notes.md', kind: 'edit', status: 'pending', content: [{ type: 'diff', path: '/workspace/example/notes.md', oldText: 'old', newText: 'new' }] }));
+  await draw('many-files', async (ask) => {
+    assert.match(await ask.locator('[data-ask-files]').textContent(), /part-299\.md$/);
+    assert.ok(await ask.evaluate((el) => el.offsetHeight < innerHeight), 'the card with 300 files is higher than the phone');
+  });
+  // Three edits at once, two of one file, and the steps hidden: the card holds the change of its own call.
+  for (const [i, file] of ['notes', 'notes', 'other'].entries()) await page.evaluate((e) => window.push(e), ev(++cursor, A, 'update', { sessionUpdate: 'tool_call', toolCallId: 'e' + (i + 1), title: `Edit ${file}.md`, kind: 'edit', status: 'pending', content: [{ type: 'diff', path: `/workspace/example/${file}.md`, oldText: 'old ' + (i + 1), newText: 'new ' + (i + 1) }] }));
+  await page.getByRole('button', { name: 'Hide steps' }).click();
   await draw('edit', async (ask) => {
-    assert.equal(await ask.locator('[data-ask-told]').innerText(), 'The change is in the step above.');
-    assert.equal(await ask.getByText('P9 was not given all').count(), 0);
+    assert.match(await ask.innerText(), /− old 1\n\+ new 1/);
+    assert.doesNotMatch(await ask.innerText(), /new [23]|P9 was not given all/);
   }, { missing: true });
+  const said = { by: 'Lead', text: 'Changes one line of the notes.' };
+  await draw('edit-passed-on', async (ask) => {
+    const whole = ask.locator('[data-ask-command]');
+    assert.equal(await whole.locator('summary').innerText(), 'In the words of “Lead”. Show the whole request');
+    assert.match(await whole.locator('pre').textContent(), /− old 1\n\+ new 1/);
+  }, { missing: true, said: { ...said, missing: true } });
+  await draw('long-change', async (ask) => {
+    const part = ask.locator('[data-ask-command]');
+    assert.equal(await part.locator('summary').innerText(), 'In the words of “Lead”. Show the request, as much as P9 kept');
+    await part.locator('summary').click();
+    assert.match(await part.innerText(), /Copy what P9 kept/);
+  }, { said });
   await draw('passed-on', async (ask) => {
     assert.ok(await ask.locator('[data-ask-fields]').isVisible() && await ask.locator('[data-ask-why]').isVisible(), 'the fields and the reason stand outside the fold');
     assert.match(await ask.locator('[data-ask-fields]').innerText(), /dangerouslyDisableSandbox: true/);

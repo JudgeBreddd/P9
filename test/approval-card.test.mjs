@@ -9,10 +9,10 @@ import { toMessages } from '../apps/web/src/next/live-store.mjs';
 
 const RM = 'rm -rf "$OUT/cache"', filler = (n) => Array.from({ length: n }, (_, i) => `echo "step ${i} of the build"`);
 const long = (at) => { const lines = filler(700); lines.splice(at, 0, RM); return lines.join('\n'); };
-const card = (toolCall, reason, told) => {
+const card = (toolCall, reason, row, extra) => {
   const s = { events: [], working: true }, files = askFiles(toolCall);
-  if (told) applyEvent(s, { cursor: 0, type: 'update', at: 0, data: { sessionUpdate: 'tool_call', status: 'pending', ...told } });
-  applyEvent(s, { cursor: 1, type: 'approval', at: 1, data: { request: 'r', toolCall, options: [{ optionId: 'y', name: 'Yes', kind: 'allow_once' }], ...askText(toolCall, reason), files } });
+  if (row) applyEvent(s, { cursor: 0, type: 'update', at: 0, data: { sessionUpdate: 'tool_call', status: 'pending', ...row } });
+  applyEvent(s, { cursor: 1, type: 'approval', at: 1, data: { request: 'r', toolCall, options: [{ optionId: 'y', name: 'Yes', kind: 'allow_once' }], ...askText(toolCall, reason), files, ...extra } });
   return toMessages({ ...s, id: 'x' }).at(-1);
 };
 
@@ -62,6 +62,7 @@ test('approval card: the fields sent with a command are listed, one a line', () 
   const rawInput = { command: 'ls', description: 'List', cwd: '/w', timeout: 5000, dangerouslyDisableSandbox: true, note: 'a\ncwd: /safe' };
   assert.deepEqual(askText({ title: 'ls', rawInput }), { why: 'List', more: 'cwd: /w\ntimeout: 5000\ndangerouslyDisableSandbox: true\nnote: "a\\ncwd: /safe"' });
   assert.equal(card({ title: 'ls', rawInput }).ask.more.split('\n').length, 4);
+  assert.deepEqual(askText({ title: 'ls', rawInput: { command: 'ls', cwd: undefined } }), {}, 'a field with no value is left out');
 });
 
 test('approval card: a change names its file, says how many lines are left out, and every file is listed once', () => {
@@ -83,16 +84,23 @@ test('approval card: a rename lists both names once, and a file whose name start
   assert.deepEqual(card({ title: 'Edit /w/notes.md.bak', kind: 'edit', locations: [{ path: '/w/notes.md' }] }).ask.files, ['/w/notes.md']);
 });
 
-test('approval card: a short quoted word marks the line where it stands alone, not the words that hold it', () => {
+test('approval card: a short quoted word marks the lines where it stands alone before the words that hold it', () => {
   const words = ['docker run --rm x', 'confirm', 'format', 'terraform plan', 'permission', 'normal'].map((w) => `${w}\n${'x\n'.repeat(300)}`).join('');
-  assert.deepEqual(flagged(words + 'rm -rf /w/out', 'It has `rm`').places.map((p) => p.hit + p.tail), ['rm -rf /w/out']);
-  assert.equal(flagged(words, 'It has `rm`').places.length, 5, 'inside words only when it stands alone nowhere');
+  const { places, more } = flagged(words + 'rm -rf /w/out', 'It has `rm`');
+  assert.equal(places.at(-1).hit + places.at(-1).tail, 'rm -rf /w/out', 'the last of seven places, listed before those inside words');
+  assert.deepEqual([places.length, more], [5, 2], 'those inside words fill the room left, and the rest is counted');
+  const push = flagged('echo force\n' + 'x\n'.repeat(300) + 'git push --force', 'It has `force`');
+  assert.deepEqual([push.places.map((p) => p.line), push.more], [[1, 302], 0]);
 });
 
-test('approval card: an edit whose change is in its call\'s row points there; one with no change anywhere does not', () => {
+test('approval card: an edit whose change is in its call\'s row shows it; one with no change anywhere says so', () => {
   const call = { toolCallId: 'e1', title: 'Edit a.md', rawInput: { file_path: '/w/a.md' } }, diff = [{ type: 'diff', path: '/w/a.md', oldText: 'a', newText: 'b' }];
-  assert.equal(card(call, '', { toolCallId: 'e1', title: 'Edit a.md', kind: 'edit', content: diff }).ask.told, true);
-  assert.equal(card(call, '', { toolCallId: 'e2', title: 'Edit a.md', kind: 'edit', content: diff }).ask.told, undefined);
+  const shown = (id, content) => { const m = card(call, '', { toolCallId: id, title: 'Edit a.md', kind: 'edit', content }, { missing: true }); return [m.text, m.ask.left, m.ask.missing]; };
+  assert.deepEqual(shown('e1', diff), ['− a\n+ b', undefined, undefined]);
+  assert.deepEqual(shown('e2', diff), ['', undefined, true]);
+  // The row keeps 200 lines and no count of the rest.
+  const [text, left] = shown('e1', [{ ...diff[0], newText: 'x\n'.repeat(300) }]);
+  assert.deepEqual([text.split('\n').length, left], [200, true]);
 });
 
 test('approval card: a request with a change and a command keeps the command', () => {

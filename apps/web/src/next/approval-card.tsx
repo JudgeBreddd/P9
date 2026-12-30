@@ -6,6 +6,7 @@ import { copyOf } from "./message-text"
 import type { ChatMessage } from "./chat-types"
 
 const count = (n: number, what: string) => `${n.toLocaleString("en-US")} ${what}${n === 1 ? "" : "s"}`
+const CUT = /\n\(cut here: (\d+) characters in all\)$/m // the daemon's line under a text past its limit (askText in chat.mjs)
 const code = "mt-1.5 max-h-60 overflow-auto font-mono text-xs whitespace-pre-wrap break-words text-foreground"
 
 // A long command or input: the lines the reason quotes, or its first ones, and how much there is in all.
@@ -39,10 +40,9 @@ export default function ApprovalCard({ ask, text, eyebrow, onAnswer, children }:
   const { said, why, input, more, files } = ask
   // The title is folded only when it is the command: any other title is the question itself.
   const body = input ?? (ask.isCommand ? ask.question : ""), long = isLong(body), kind = ask.isCommand ? "command" : "input"
-  // An input past the daemon's limit ends in a line with its real length (askText in chat.mjs).
-  const all = Number(/\n\(cut here: (\d+) characters in all\)$/.exec(body)?.[1] ?? body.length), whole = all === body.length
   // What the fold holds: all of a request the worker's lead passed on, since the card then opens with the lead's words.
   const inside = said ? [ask.question, text, why, input, more].filter(Boolean).join("\n\n") : body, what = said ? "request" : kind
+  const all = Number(CUT.exec(body)?.[1] ?? body.length), whole = said ? !(ask.left || ask.missing || CUT.test(inside)) : all === body.length
   return (
     <AskCard eyebrow={eyebrow} question={said?.text ?? (long && !input ? "Run a long command?" : ask.question)} options={ask.options} onAnswer={onAnswer}>
       {why && <p data-ask-why className="mt-1.5 text-xs whitespace-pre-wrap break-words text-muted-foreground">{why}</p>}
@@ -55,10 +55,9 @@ export default function ApprovalCard({ ask, text, eyebrow, onAnswer, children }:
           <pre className={code}>{inside}</pre>
         </details>
       )}
-      {!!files?.length && <p data-ask-files className="mt-1.5 text-xs break-all">{files.length === 1 ? "File" : "Files"}: {files.join(", ")}</p>}
-      {!!ask.left && <p data-ask-left className="mt-1.5 text-xs text-(--status-amber)">Only the first lines of this change are shown. {count(ask.left, "more line")} left out.</p>}
-      {ask.told ? <p data-ask-told className="mt-1.5 text-xs text-muted-foreground">The change is in {ask.from ? "the worker’s chat, in the step above its request" : "the step above"}.</p>
-        : (ask.missing || said?.missing) && <p className="mt-1.5 text-xs text-(--status-amber)">P9 was not given all of what this would do.</p>}
+      {!!files?.length && <p data-ask-files className="mt-1.5 max-h-60 overflow-auto text-xs break-all">{files.length === 1 ? "File" : "Files"}: {files.join(", ")}</p>}
+      {!!ask.left && <p data-ask-left className="mt-1.5 text-xs text-(--status-amber)">Only the first 200 lines of this change are shown.{ask.left !== true && ` ${count(ask.left, "more line")} left out.`}</p>}
+      {ask.missing && <p className="mt-1.5 text-xs text-(--status-amber)">P9 was not given all of what this would do.</p>}
       {children}
     </AskCard>
   )

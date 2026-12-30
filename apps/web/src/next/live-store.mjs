@@ -96,11 +96,13 @@ const keepJob = (k, at) => { try { localStorage.setItem(JOBS_SAID, JSON.stringif
 export const planMd = s => (s.events?.find(e => e.t === 'plan')?.entries ?? []).map(([st, t]) => `- [${st === 'completed' ? 'x' : ' '}] ${t}${st === 'in_progress' ? ' *(in progress)*' : ''}`).join('\n');
 
 // What an approval's card shows beside its title (approval-card.tsx). A tool's input is left out where a plan or a change
-// already shows it, a command never. told: its call's own row has the change.
-const approvalParts = (e, s) => {
-  const isCommand = typeof e.toolCall?.rawInput?.command === 'string', told = !e.diff?.length && s.events.some(x => x.t === 'tool' && x.id === e.toolCall?.toolCallId && x.diff);
-  return { ...Object.fromEntries(['why', 'reason', ...(isCommand || !(e.plan || e.diff?.length) ? ['input'] : []), 'more', 'missing', 'left'].filter(k => e[k]).map(k => [k, e[k]])), ...(e.files?.length && { files: e.files }), ...(isCommand && { isCommand }), ...(told && { told }) };
+// already shows it, a command never. row: the change is its call's row's, cut there at 200 lines with no count of the rest.
+const approvalParts = (e, row) => {
+  const isCommand = typeof e.toolCall?.rawInput?.command === 'string', left = row ? row.length >= 200 : e.left, missing = !row && (e.missing || e.said?.missing);
+  return { ...Object.fromEntries(['why', 'reason', ...(isCommand || !(e.plan || e.diff?.length) ? ['input'] : []), 'more'].filter(k => e[k]).map(k => [k, e[k]])), ...(e.files?.length && { files: e.files }), ...(isCommand && { isCommand }), ...(left && { left }), ...(missing && { missing }) };
 };
+// The change in an approval's own call's row, for a request that brings none.
+const rowChange = (e, s) => !e.diff?.length && e.toolCall?.toolCallId && s.events.find(x => x.t === 'tool' && x.id === e.toolCall.toolCallId && x.diff)?.diff || null;
 // One chat's rebuilt events as /next's messages: a run of tool rows is one steps group; notices, warnings, errors and
 // reports are a divider line; an approval or a question is an ask (answered in PR 3). A thought is a Thinking row
 // on its own row, closed, its text inside (the old screen's Thinking block); the plan goes on the goal bar (planSteps).
@@ -225,7 +227,7 @@ export function toMessages(s, titleOf = () => null, skip = null, div = null) {
     // ponytail: as plain text, not a drawn diff; Claude's plan also opens as Markdown in the Plan view (ask.plan).
     // Only open asks are in s.events (answered drops them), drawn last: a subagent's ask leaves the parent working, and
     // later work would push it out of sight (the old screen pins it under the transcript).
-    else if (e.t === 'approval' || e.t === 'question') open.push({ id: `${s.id}:ask:${e.request}`, role: 'assistant', author, text: e.plan ?? ((e.diff ?? []).map(([k, l]) => k === 'file' || k === 'hunk' ? l : (k === 'add' ? '+ ' : k === 'del' ? '− ' : '  ') + l).join('\n')), ask: { ...(e.said && { said: e.said }), ...(e.t === 'question' ? { question: e.title, fields: e.fields, unsupported: e.unsupported } : { question: e.title, options: labels(e.options ?? []), ...(e.plan && { plan: e.plan }), ...approvalParts(e, s) }), ...(e.at && { at: e.at }) } });
+    else if (e.t === 'approval' || e.t === 'question') { const row = rowChange(e, s); open.push({ id: `${s.id}:ask:${e.request}`, role: 'assistant', author, text: e.plan ?? ((row ?? e.diff ?? []).map(([k, l]) => k === 'file' || k === 'hunk' ? l : (k === 'add' ? '+ ' : k === 'del' ? '− ' : '  ') + l).join('\n')), ask: { ...(e.said && { said: e.said }), ...(e.t === 'question' ? { question: e.title, fields: e.fields, unsupported: e.unsupported } : { question: e.title, options: labels(e.options ?? []), ...(e.plan && { plan: e.plan }), ...approvalParts(e, row) }), ...(e.at && { at: e.at }) } }); }
   });
   // The lane's line sits directly above the newest front reply (none yet: at the end) and holds the back lane's newest 10
   // turns, and every entry from another chat or P9.

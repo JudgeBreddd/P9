@@ -1402,7 +1402,8 @@ sprint. A worker is an ordinary chat: you can open it, type in it and stop it.
   talked round by text its worker passed on, can let one bad command run at a time, as you, and a delete can't be undone. To be asked yourself, keep the
   parent in Manual or turn on Keep asking.
   What the parent leaves to you (`answer_chat` with `forUser`) stays the worker's own approval, in the worker's chat and in the
-  parent's. It opens with the parent's one sentence, marked as its words, with the command behind Show command, and stays until
+  parent's. It opens with the parent's one sentence, marked as its words, with the request behind Show the whole request
+  (Show the request, as much as P9 kept, when P9 has only part of it), and stays until
   you answer or the call ends. The tool call returns at once. Every answer is recorded in the worker's chat with the chat that
   gave it and its reason. You can always answer there yourself; the first answer counts.
   A worker on a linked machine is not covered: you are asked for each of those (§ Child chats on a linked machine).

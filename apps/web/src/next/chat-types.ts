@@ -64,8 +64,7 @@ type ChatMessage = {
     isCommand?: boolean // what is asked is a command, not a tool's input
     more?: string // the fields sent with a command, one a line
     files?: string[] // every file the request names
-    told?: boolean // the change is not in the request, but in the row of its call
-    left?: number // lines of the change left out
+    left?: number | true // lines of the change left out; true: not counted
     missing?: boolean // an edit whose change P9 was not given
     plan?: string // Claude's plan-mode plan an approval asks about, Markdown (Open plan)
     at?: number // when it was asked (the card's Waiting on you says how long)

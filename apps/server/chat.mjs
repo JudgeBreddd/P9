@@ -376,7 +376,7 @@ export function askText(call, reason) {
   // A command is the input: one the title already shows is not repeated as JSON either.
   const input = isCommand ? said(command, MAX_COMMAND) : Object.keys(raw).length ? said(JSON.stringify(raw, null, 2), 20000) : '';
   // One line a field: a line break cannot make one pass for another.
-  const more = isCommand ? cut(Object.entries(rest).map(([k, v]) => `${clear(k)}: ${clear(v)}`).join('\n'), 20000) : '';
+  const more = isCommand ? cut(Object.entries(rest).filter(([, v]) => v !== undefined).map(([k, v]) => `${clear(k)}: ${clear(v)}`).join('\n'), 20000) : '';
   return { ...(why && { why }), ...(because && { reason: because }), ...(input && { input }), ...(more && { more }) };
 }
 
