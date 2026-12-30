@@ -58,6 +58,14 @@ type ChatMessage = {
     chosen?: string
     from?: string // a worker's ask drawn in the chat that started it: the worker's title (the answer goes to the worker)
     said?: { by: string; text: string; missing?: boolean } // the chat that started this one left the approval to the user, with its one sentence; missing: P9 was not told all of what it would do
+    why?: string // an approval: the tool's own description of the call, then why the agent asked
+    reason?: string // the second of those alone: what it quotes picks the lines a long command shows
+    input?: string // the command or input, when the title does not show it
+    isInput?: boolean // what is asked is a tool's input, not a command
+    more?: string // the fields sent with a command, one a line
+    files?: string[] // paths the request names that its change does not show
+    left?: number // lines of the change left out
+    missing?: boolean // an edit whose change P9 was not given
     plan?: string // Claude's plan-mode plan an approval asks about, Markdown (Open plan)
     at?: number // when it was asked (the card's Waiting on you says how long)
   }

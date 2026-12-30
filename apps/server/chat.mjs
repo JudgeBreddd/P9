@@ -361,15 +361,21 @@ function agentImages(update) {
 // call's input: whole up to MAX_INPUT as JSON, else its command (a Codex list as its shell line) as { command } (or the JSON as text), cut to fit MAX_INPUT.
 const measured = new WeakMap();
 // What an approval card says beside the tool's name: why (the tool's own description of the call and, when a hook or a
-// rule asked, its reason) and input (the whole command or input, shown on expand). Plain text; empty parts are left out.
+// rule asked, its reason), reason (that reason alone, so the agent's own words never pick the lines the card shows), input
+// (the whole command or input) and more (the fields sent with a command). Plain text; empty parts are left out.
+const MAX_COMMAND = 128 * 1024; // the longest command Linux takes as one argument, so one that can run is kept whole
 export function askText(call, reason) {
   const raw = call?.rawInput && typeof call.rawInput === 'object' ? call.rawInput : {}, title = String(call?.title ?? '');
-  const said = (v) => typeof v === 'string' && v.trim() && v.trim() !== title.trim() ? v.trim() : '';
-  const why = [said(raw.description), said(reason)].filter(Boolean).join('\n');
-  // A command is the input: one the title already shows is not repeated as JSON either.
-  const input = typeof raw.command === 'string' ? said(raw.command) : Object.keys(raw).length ? said(JSON.stringify(raw, null, 2)) : '';
   const cut = (text, max) => text.length > max ? text.slice(0, max) + `\n(cut here: ${text.length} characters in all)` : text;
-  return { ...(why && { why: cut(why, 4000) }), ...(input && { input: cut(input, 20000) }) };
+  const said = (v, max) => typeof v === 'string' && v.trim() && v.trim() !== title.trim() ? cut(v.trim(), max) : '';
+  const because = said(reason, 4000), why = [said(raw.description, 4000), because].filter(Boolean).join('\n');
+  const { command, ...rest } = raw, isCommand = typeof command === 'string';
+  if (typeof rest.description === 'string') delete rest.description; // it is in why, or is the title
+  // A command is the input: one the title already shows is not repeated as JSON either.
+  const input = isCommand ? said(command, MAX_COMMAND) : Object.keys(raw).length ? said(JSON.stringify(raw, null, 2), 20000) : '';
+  // One line a field: a text with a line break in it is quoted, so it cannot pass for another field.
+  const more = isCommand ? cut(Object.entries(rest).map(([k, v]) => `${k}: ${typeof v === 'string' && !/[\r\n\u2028\u2029]/.test(v) ? v : JSON.stringify(v)}`).join('\n'), 20000) : '';
+  return { ...(why && { why }), ...(because && { reason: because }), ...(input && { input }), ...(more && { more }) };
 }
 
 // The whole request as the chat that started the worker judges it: the title, why, the input, what the call would change and
@@ -383,8 +389,9 @@ export function askWhole(request) {
 const isDiff = (c) => c?.type === 'diff';
 // A request that would change a file. Claude's names only the file and leaves the kind out; its Read names one too.
 const EDITS = new Set(['edit', 'delete', 'move']);
-const isEdit = ({ toolCall: call, _meta }) => EDITS.has(call?.kind) || (Array.isArray(call?.content) && call.content.some(isDiff)) || call?.rawInput?.notebook_path !== undefined
-  || (call?.rawInput?.file_path !== undefined && _meta?.claudeCode?.toolName !== 'Read');
+const isEdit = ({ toolCall: call, _meta }) => { const raw = call?.rawInput, tool = String(_meta?.claudeCode?.toolName ?? '');
+  // An MCP tool's file_path is only a field of its input, which comes whole.
+  return EDITS.has(call?.kind) || (Array.isArray(call?.content) && call.content.some(isDiff)) || (!tool.startsWith('mcp__') && (raw?.notebook_path !== undefined || (raw?.file_path !== undefined && tool !== 'Read'))); };
 // Claude's tools whose input its adapter does not pass on whole: a sandbox's network request holds only a host, the others
 // lose their text. The list belongs to the pinned adapter: check it at each update of it.
 const NOT_WHOLE = new Set(['SandboxNetworkAccess', 'ExitPlanMode', 'Edit', 'Write']);
@@ -3009,13 +3016,14 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
       if (kind === 'question' && session.copy) return resolve({ action: 'cancel' });
       const id = randomUUID(), form = kind === 'question' ? formSpec(request.requestedSchema) : undefined;
       const withdraw = () => { if (!session.pending.has(id)) return; session.pending.get(id).resolve(null); emit(conversation.id, 'answered', { request: id, answer: { outcome: { outcome: 'cancelled' } } }); };
-      session.pending.set(id, { kind, request, known: kind === 'approval' && askKnown(request), form, withdraw, resolve: (answer) => {
+      const known = kind === 'approval' && askKnown(request);
+      session.pending.set(id, { kind, request, known, form, withdraw, resolve: (answer) => {
         session.pending.delete(id);
         signal?.removeEventListener('abort', withdraw);
         resolve(answer ?? (kind === 'approval' ? { outcome: { outcome: 'cancelled' } } : { action: 'cancel' }));
       } });
       const card = kind === 'approval'
-        ? { request: id, toolCall: trim(request.toolCall), options: request.options, ...askText(request.toolCall, askReason(request)) }
+        ? { request: id, toolCall: trim(request.toolCall), options: request.options, ...askText(request.toolCall, askReason(request)), ...(!known && isEdit(request) && { missing: true }) }
         : { request: id, message: request.message, schema: request.requestedSchema, form };
       session.pending.get(id).card = card;
       emit(conversation.id, kind, card);
@@ -4927,10 +4935,11 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
     },
     readAsk: (id, request, reader) => live.get(id)?.pending.get(request)?.readers?.has(reader) === true,
     // The parent chat leaves an approval to the user: the same card again under the same request, opening with its sentence.
+    // Without its change: the window keeps the first card's, so a large one is stored once.
     forUser(id, request, by, text) {
       const pending = live.get(id)?.pending.get(request);
       if (pending?.kind !== 'approval') return false;
-      emit(id, 'approval', { ...pending.card, said: { by, text, ...(!pending.known && { missing: true }) } });
+      emit(id, 'approval', { ...pending.card, toolCall: { title: pending.card.toolCall?.title }, said: { by, text, ...(!pending.known && { missing: true }) } });
       return true;
     },
     // from (answer_chat): the parent chat whose agent answered; kept in the answered event, with by (its name) and why.

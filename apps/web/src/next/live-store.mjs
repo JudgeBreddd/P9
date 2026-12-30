@@ -95,6 +95,9 @@ const keepJob = (k, at) => { try { localStorage.setItem(JOBS_SAID, JSON.stringif
 // view's kind plan strikes its label.
 export const planMd = s => (s.events?.find(e => e.t === 'plan')?.entries ?? []).map(([st, t]) => `- [${st === 'completed' ? 'x' : ' '}] ${t}${st === 'in_progress' ? ' *(in progress)*' : ''}`).join('\n');
 
+// What an approval's card shows beside its title (approval-card.tsx). isInput: a tool's input, not a command.
+// With a plan or a change drawn above it, the input would only repeat that.
+const approvalParts = e => ({ ...Object.fromEntries(['why', 'reason', ...(e.plan || e.diff?.length ? [] : ['input']), 'more', 'missing', 'left'].filter(k => e[k]).map(k => [k, e[k]])), ...(e.files?.length && { files: e.files }), ...(e.toolCall?.rawInput && typeof e.toolCall.rawInput.command !== 'string' && { isInput: true }) });
 // One chat's rebuilt events as /next's messages: a run of tool rows is one steps group; notices, warnings, errors and
 // reports are a divider line; an approval or a question is an ask (answered in PR 3). A thought is a Thinking row
 // on its own row, closed, its text inside (the old screen's Thinking block); the plan goes on the goal bar (planSteps).
@@ -219,7 +222,7 @@ export function toMessages(s, titleOf = () => null, skip = null, div = null) {
     // ponytail: as plain text, not a drawn diff; Claude's plan also opens as Markdown in the Plan view (ask.plan).
     // Only open asks are in s.events (answered drops them), drawn last: a subagent's ask leaves the parent working, and
     // later work would push it out of sight (the old screen pins it under the transcript).
-    else if (e.t === 'approval' || e.t === 'question') open.push({ id: `${s.id}:ask:${e.request}`, role: 'assistant', author, text: e.plan ?? ((e.diff ?? []).map(([k, l]) => k === 'file' || k === 'hunk' ? l : (k === 'add' ? '+ ' : k === 'del' ? '− ' : '  ') + l).join('\n') || [e.why, e.input].filter(Boolean).join('\n\n')), ask: { ...(e.said && { said: e.said }), ...(e.t === 'question' ? { question: e.title, fields: e.fields, unsupported: e.unsupported } : { question: e.title, options: labels(e.options ?? []), ...(e.plan && { plan: e.plan }) }), ...(e.at && { at: e.at }) } });
+    else if (e.t === 'approval' || e.t === 'question') open.push({ id: `${s.id}:ask:${e.request}`, role: 'assistant', author, text: e.plan ?? ((e.diff ?? []).map(([k, l]) => k === 'file' || k === 'hunk' ? l : (k === 'add' ? '+ ' : k === 'del' ? '− ' : '  ') + l).join('\n')), ask: { ...(e.said && { said: e.said }), ...(e.t === 'question' ? { question: e.title, fields: e.fields, unsupported: e.unsupported } : { question: e.title, options: labels(e.options ?? []), ...(e.plan && { plan: e.plan }), ...approvalParts(e) }), ...(e.at && { at: e.at }) } });
   });
   // The lane's line sits directly above the newest front reply (none yet: at the end) and holds the back lane's newest 10
   // turns, and every entry from another chat or P9.

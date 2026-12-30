@@ -63,6 +63,14 @@ export const senderName = (id, title, titleOf = () => null) =>
 
 export const mergeRun = (s, run) => { s.mruns = mergeRuns(s.mruns || [], run); };
 const toolDiff = content => { const rows = diffRows(content, 200); return rows.length ? rows : null; };
+// What an approval's card shows of its change: diff (its first 200 lines, each file named), left (how many more there are)
+// and files (the paths the request names that those lines do not).
+const askDiff = call => {
+  const list = x => Array.isArray(x) ? x : [], all = diffRows(list(call?.content), Infinity, true), diff = all.slice(0, 200), raw = call?.rawInput;
+  const seen = new Set(diff.filter(([k]) => k === 'file').map(([, p]) => p));
+  const files = [...list(call?.content).filter(c => c?.type === 'diff' && !seen.has(c.path)).flatMap(c => [c.path, c._meta?.from]), ...list(call?.locations).map(l => l?.path), raw?.file_path, raw?.notebook_path];
+  return { diff, left: all.length - diff.length, files: [...new Set(files)].filter(p => typeof p === 'string' && p && !seen.has(p)) };
+};
 // Chat files: the files an edit call (Write, Edit, NotebookEdit; ACP kind edit, both adapters) wrote, from its rawInput, locations
 // and diffs, as the agent named them (absolute, or relative to the chat's folder). Created: a diff that made its file (diffCreated), else a Write.
 // Deleted: a v2 diff that removed it (diffDeleted); an update with no diff for it keeps the mark it had,
@@ -286,7 +294,10 @@ export function applyEvent(s, ev, into, on = {}) {
       else if (d.sessionUpdate === 'plan') { const entries = (Array.isArray(d.entries) ? d.entries : []).map(x => { const m = x?._meta, needs = typeof m?.['p9/needs'] === 'string' ? m['p9/needs'].slice(0, 200) : null, link = typeof m?.['p9/link'] === 'string' && /^https:\/\//.test(m['p9/link']) ? m['p9/link'] : null; /* the front chat's Status bar: what a worker needs from the user, and its PR */ return needs || link ? [String(x?.status), String(x?.content ?? ''), { ...(needs && { needs }), ...(link && { link }) }] : [String(x?.status), String(x?.content ?? '')]; }), plan = s.events.find(e => e.t === 'plan'); if (plan) plan.entries = entries; else s.events.push({ t: 'plan', entries }); }
       break;
     // The same request again: the chat that started this one left it to the user, and it now opens with said (its sentence).
-    case 'approval': s.events = s.events.filter(e => e.t !== 'approval' || e.request !== d.request); s.events.push({ ...d, t: 'approval', at: ev.at, title: d.toolCall?.title || 'Tool call', diff: toolDiff(d.toolCall?.content) || [], options: d.options.map(o => [o.optionId, o.name, o.kind]), plan: planText(d.toolCall) }); s.pending = 'approval'; break;
+    // It comes without the change, so the first card stays and only gains the sentence.
+    case 'approval': { const was = s.events.find(e => e.t === 'approval' && e.request === d.request);
+      s.events = s.events.filter(e => e !== was);
+      s.events.push(was && d.said ? { ...was, said: d.said, at: ev.at } : { ...d, t: 'approval', at: ev.at, title: d.toolCall?.title || 'Tool call', ...askDiff(d.toolCall), options: d.options.map(o => [o.optionId, o.name, o.kind]), plan: planText(d.toolCall) }); s.pending = 'approval'; break; }
     case 'question': {
       // The daemon's form (formSpec in chat.mjs) is the one P9 renders and checks; null means P9 cannot show it faithfully.
       // A required choice starts unpicked; an optional one starts on "No answer" (left out of the reply).

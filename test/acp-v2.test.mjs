@@ -381,11 +381,11 @@ test('a closed session\'s tool calls are forgotten by the translator', async () 
 
 test('an approval card names what the call wants: a Monitor gets its description and whole command, a shell call whose title is its command gets no copy of it', () => {
   const command = 'while true; do gh pr checks 1; sleep 60; done';
-  assert.deepEqual(askText({ title: 'Monitor', rawInput: { description: 'CI done-states', timeout_ms: 1800000, command } }), { why: 'CI done-states', input: command });
+  assert.deepEqual(askText({ title: 'Monitor', rawInput: { description: 'CI done-states', timeout_ms: 1800000, command } }), { why: 'CI done-states', input: command, more: 'timeout_ms: 1800000' });
   const hook = 'Reason: the hook asks before a force push', codexAsk = { toolCall: { title: command, rawInput: { command }, _meta: { description: hook } } };
-  assert.deepEqual(askText(codexAsk.toolCall, askReason(codexAsk)), { why: hook });
+  assert.deepEqual(askText(codexAsk.toolCall, askReason(codexAsk)), { why: hook, reason: hook });
   const claudeAsk = { _meta: { jetbrains: { air: { permission: { description: hook } } } }, toolCall: { title: command, rawInput: { command } } };
-  assert.deepEqual(askText(claudeAsk.toolCall, askReason(claudeAsk)), { why: hook }, "Claude's reason rides on the request, not the tool call");
+  assert.deepEqual(askText(claudeAsk.toolCall, askReason(claudeAsk)), { why: hook, reason: hook }, "Claude's reason rides on the request, not the tool call");
   assert.deepEqual(askText({ title: 'Tool call' }), {});
   assert.deepEqual(askText({ title: 'Read', rawInput: { file_path: '/w/a.md' } }), { input: '{\n  "file_path": "/w/a.md"\n}' });
 });

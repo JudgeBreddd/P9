@@ -1392,8 +1392,7 @@ sprint. A worker is an ordinary chat: you can open it, type in it and stop it.
     new cell), or the input of a tool that Claude's adapter names and passes on whole. Any other request, of any agent, is yours, and
     P9 says it was not given all of it. So a sandbox's request for network access that shows only the address is yours. What the agent told of the call
     before it asked does not count. Known limit: Codex's edits and tool calls and Claude's Edit only name
-    what they told before, so each of those that asks is yours. So is a Claude Write whose old text its adapter could not read,
-    and an MCP tool with a `file_path`, which P9 takes for an edit.
+    what they told before, so each of those that asks is yours. So is a Claude Write whose old text its adapter could not read.
   - `sudo`, `doas`, `pkexec` and `gh pr merge`, written plainly in a command or anywhere in a tool's input (except a command's
     description, and not in an edit), are left to you. This catches a slip and is no protection: a script, a variable or another name gets past it.
   - P9's own questions, marked user-only, are never answered by an agent.

@@ -53,6 +53,7 @@ import type { SideTab, SideTabs } from "./side-panel"
 import type { Att, Back, Change, ChatMessage, ChatThread, Draft, FileNode, Kept, Quote } from "./chat-types"
 import { composerIn, copyOf, HeldEdit, keepBoxFocus, markBox, Markdown, named, NearView, NO_NAMES, QueuedLine, QuoteBox, ReplyLine, replyNodes, sawPaths, sentBody, type HeldEdits } from "./message-text"
 const QuestionForm = lazy(() => import("./question-form"), "QuestionForm")
+const ApprovalCard = lazy(() => import("./approval-card"))
 const QUEUED_HINT = "A message sent now waits on this phone and goes once you answer this."
 import { Button } from "@/components/ui/button"
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogTitle } from "@/components/ui/dialog"
@@ -3616,23 +3617,16 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
                               /></React.Suspense>
                             </AskCard>
                           ) : (
-                            <AskCard
+                            <React.Suspense fallback={null}><ApprovalCard
+                              ask={msg.ask}
+                              text={msg.text}
                               eyebrow={msg.ask.sending ? "Sending your answer…" : msg.ask.from ? "Worker needs approval" : "Needs your decision"}
-                              question={msg.ask.said?.text ?? msg.ask.question}
-                              options={msg.ask.options}
                               onAnswer={
                                 msg.ask.sending || liveSaved
                                   ? undefined
                                   : (choice: string) => activeChat && store.answerApproval(activeChat.id, msg.id, choice)
                               }
                             >
-                              {msg.ask.said?.missing && <p className="mt-1.5 text-xs text-warning">P9 was not given all of what this would do.</p>}
-                              {msg.ask.said && (
-                                <details data-ask-command className="mt-1.5 text-xs text-muted-foreground">
-                                  <summary>In the words of “{msg.ask.said.by}”. Show command</summary>
-                                  <pre className="mt-1.5 max-h-60 overflow-auto font-mono whitespace-pre-wrap break-words text-foreground">{[msg.ask.question, msg.text].filter(Boolean).join("\n\n")}</pre>
-                                </details>
-                              )}
                               {workerHint(msg.ask.from)}
                               {msg.ask.plan && !msg.ask.from && (
                                 <Button type="button" variant="outline" size="xs" className="mt-1.5" onClick={() => openArtifact(planView(msg.ask!.plan!))}>
@@ -3644,7 +3638,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
                                   {queuedHere ? QUEUED_HINT : "Sending a message declines this and sends the message instead."}
                                 </p>
                               )}
-                            </AskCard>
+                            </ApprovalCard></React.Suspense>
                           )
                         )}
                       </div>
