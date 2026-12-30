@@ -718,7 +718,7 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
   const taskRows = s => (s?.state === 'stopped' ? [] : s?.taskList ?? []).map(t => ({ id: t.id, title: t.title, kind: t.kind, status: 'running',
     elapsed: Number.isFinite(t.at) ? 'since ' + new Date(t.at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) : 'running' }));
   // openAsks: a front chat lists its workers' Asks too, each with the worker's title (from).
-  const getState = (cardToo = true) => ({ ...base.getState(), ...((cardToo ? card.view(chats.get(active)) : null) ?? noCard()), tasks: taskRows(chats.get(active)), chats: rows(), past: pastRows(), activeChatId: active, userName, noteStamp, openAsks: asksFor(chats.get(active)).map(a => ({ ...askOf(a), ...(a.chat !== active && { from: chats.get(a.chat)?.title ?? 'A worker' }) })), projects, archivedProjects: shelved, front: front && { on: front.on === true, name: String(front.name ?? ''), open: [...chats.values()].find(c => c.front && !c.archived)?.id ?? null }, fileRoot: fileRootOf(chats.get(active)), live: { error: line() ?? newSay, ready, saved: savedList && !ready, offline: unreached(), lost: lost(), slow: slow(), told: !!down, away: globalThis.navigator?.onLine === false, memory: memory && formatNotice({ key: 'health:working', txt: memory }, true).txt }, switchAsk: sw?.ask(active) ?? null, modeAsk: ask?.id === active ? { title: `Turn on ${ask.mode} for ${menu(chats.get(active)).agents.find(a => a.id === railOf(chats.get(active)))?.name}?`, text: LOOSE[ask.mode] } : null, ...menu(chats.get(active)) });
+  const getState = (cardToo = true) => ({ ...base.getState(), ...((cardToo ? card.view(chats.get(active)) : null) ?? noCard()), tasks: taskRows(chats.get(active)), chats: rows(), past: pastRows(), activeChatId: active, userName, noteStamp, openAsks: asksFor(chats.get(active)).map(a => ({ ...askOf(a), ...(a.chat !== active && { from: chats.get(a.chat)?.title ?? 'A worker' }) })), projects, archivedProjects: shelved, front: front && { on: front.on === true, name: String(front.name ?? ''), open: [...chats.values()].find(c => c.front && !c.archived)?.id ?? null }, fileRoot: fileRootOf(chats.get(active)), live: { error: line() ?? newSay, ready, listed: projectsIn, saved: savedList && !ready, offline: unreached(), lost: lost(), slow: slow(), told: !!down, away: globalThis.navigator?.onLine === false, memory: memory && formatNotice({ key: 'health:working', txt: memory }, true).txt }, switchAsk: sw?.ask(active) ?? null, modeAsk: ask?.id === active ? { title: `Turn on ${ask.mode} for ${menu(chats.get(active)).agents.find(a => a.id === railOf(chats.get(active)))?.name}?`, text: LOOSE[ask.mode] } : null, ...menu(chats.get(active)) });
   // The model menu, for the open chat, as the old screen's Model and Effort pills read it: the chat's own lists (its 'config'
   // event), else its agent's last (model-lists.mjs); a pick waits on the chat (modelPick, pick) and goes with its next send.
   // ponytail: the first Fast-mode picker is the Speed toggle, and no row is marked Default yet.
@@ -1129,7 +1129,7 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
   // The daemon's projects, read again when they may have changed; a failed read keeps the last list and tries again.
   // Asked again while a read is out, it reads once more after it: that read may have left before the change.
   // shelved: the archived projects, for the sidebar's Archived projects (Unarchive puts one back).
-  let shelved = [];
+  let shelved = [], projectsIn = false;
   const loadProjects = () => { if (projectsRead) { projectsAgain = true; return projectsRead; } return projectsRead = (async () => {
     do {
       projectsAgain = false;
@@ -1142,7 +1142,7 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
             const before = bindings.get(p.id), after = p.github;
             return before?.folder !== after?.folder || before?.repo !== after?.repo;
           }).map(p => p.id));
-          projects = r.body.projects.filter(p => !p.archived).map(p => ({ id: p.id, name: p.name, folder: p.folder, work: p.work, ...(p.github && { github: p.github }), ...(p.needsLabel && { needsLabel: p.needsLabel }), ...(p.icon && { icon: p.icon }), ...(p.color && { color: p.color }) }));
+          projectsIn = true; projects = r.body.projects.filter(p => !p.archived).map(p => ({ id: p.id, name: p.name, folder: p.folder, work: p.work, ...(p.github && { github: p.github }), ...(p.needsLabel && { needsLabel: p.needsLabel }), ...(p.icon && { icon: p.icon }), ...(p.color && { color: p.color }) }));
           shelved = r.body.projects.filter(p => p.archived).map(p => ({ id: p.id, name: p.name, ...(p.icon && { icon: p.icon }), ...(p.color && { color: p.color }) }));
           savedProjects.clear(); saveCache(); // a renamed project, or a chat moved to another
           for (const chat of chats.values()) if (changed.has(chat.project)) card.gitMoved(chat);

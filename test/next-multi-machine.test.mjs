@@ -1223,6 +1223,66 @@ test('skills and the bell\'s x: a project\'s go to its machine, the ones for all
   assert.deepEqual(cleared, [['here', 'c-here'], ['far', 'c-far']]);
 });
 
+// Every call of the store about one project, with what follows the project's id.
+const PROJECT_CALLS = { readProject: [], updateProject: [{ name: 'x' }], deleteProject: [], locateProject: ['/x'], projectFolder: ['/x'], projectGithub: [false], addProjectFile: ['a.txt', ''], removeProjectFile: ['a.txt'], newSprint: ['S'], sprintSettings: ['', ''],
+  skills: [], addSkill: ['/s'], skillText: ['s'], setSkill: ['s', true], removeSkill: ['s'], projectMacros: [], saveMacro: ['m', 'r', {}], deleteMacro: ['m', 'r'], projectMemory: [], chatCall: ['sprintStatus', {}, 'project'] };
+// This page's machine and two linked ones, each with its own project and chat; land: which machines a project's calls reach.
+function threeMachines(t) {
+  const lives = {}, lists = { here: ['p-here'], far: ['p-far'], third: ['p-third'] }, sent = [], made = {}; let changed = () => {};
+  const store = (name) => { lives[name] = { ready: true, offline: false }; let say = () => {}; const to = (r) => (...a) => { sent.push([name, ...a]); return r; };
+    return made[name] = { start() { return this; }, stop() {}, subscribe: (fn) => { say = fn; return () => {}; }, say: () => say(made[name].getState()), allOpenAsks: () => [], selectChat: () => true, heardAt: () => Date.now(),
+      getState: () => ({ chats: [{ id: 'c-' + name, projectId: 'p-of-chat-' + name }], activeChatId: 'c-' + name, projects: lists[name].map((id) => ({ id })), archivedProjects: [], openAsks: [], live: lives[name] }),
+      addChat: to(null), startable: to([{ id: 'claude' }]), onNoList: to({ status: 200 }), pickDir: to('/picked'), createProject: to({ status: 201, body: { project: { id: 'p-made' } } }), ...Object.fromEntries(Object.keys(PROJECT_CALLS).map((k) => [k, to({ status: 200 })])) }; };
+  const all = ['here', 'far', 'third'].map((id) => ({ id, name: id[0].toUpperCase() + id.slice(1), local: id === 'here', status: 'connected', error: null })), order = ['far', 'third']; let machines = [...all];
+  const multi = createMultiStore(store('here'), { primary: () => all[0], list: () => machines, get: (id) => machines.find((m) => m.id === id) ?? null, transportOf: () => () => {}, subscribe: (fn) => { changed = fn; return () => {}; }, connectable: () => machines, picked: () => null, pick() {} },
+    { createStore: () => store(order.shift() ?? 'far') });
+  t.after(() => multi.stop()); multi.getState();
+  const land = async (id) => {
+    const at = {}, note = (k, r) => { (at[[...new Set(sent.splice(0).map(([n]) => n))].join() || 'refused'] ??= []).push(k); return r; }; sent.length = 0;
+    for (const [k, args] of Object.entries(PROJECT_CALLS)) { const r = note(k, await multi[k](id, ...args)); if (at.refused?.includes(k)) assert.deepEqual([r.status, r.body.error, !!r.body.unsure, typeof r.body.detail], [503, 'machine-away', false, 'string'], k); }
+    note('addChat', await multi.addChat({ projectId: id })); note('newChatAgents', multi.newChatAgents(id));
+    return Object.keys(at).join();
+  };
+  return { multi, land, lists, sent, made,
+    silent() { Object.assign(all[1], { status: 'offline', error: 'Cannot reach machine' }); lives.far = { ready: true, offline: true, lost: true, told: true }; made.far.say(); multi.getState(); },
+    back() { Object.assign(all[1], { status: 'connected', error: null }); machines = [...all]; changed(); multi.getState(); },
+    unlink() { machines = machines.filter((m) => m.id !== 'far'); changed(); multi.getState(); } };
+}
+
+for (const open of ['here', 'third']) test(`a project's calls go to its own machine or nowhere, while that machine is silent or unlinked and after, with a chat of ${open === 'here' ? 'this machine' : 'a third machine'} open`, async (t) => {
+  const { multi, land, silent, back, unlink, sent } = threeMachines(t); multi.selectChat('c-' + open);
+  assert.deepEqual([await land('p-far'), multi.projectAway('p-far')], ['far', null]);
+  silent();
+  assert.deepEqual([await land('p-far'), multi.projectAway('p-far'), multi.skillsHere('p-far')], ['refused', "Far can't be reached.", false]);
+  assert.match(multi.getState().live.error, /^No chat was started\. Far can't be reached\.$/);
+  assert.equal(await land('p-of-chat-far'), 'refused', 'a project known only from its chat');
+  assert.equal((await multi.skills('far')).body.error, 'machine-away', "the silent machine's own skills, in Settings");
+  assert.deepEqual([await land('p-here'), await land('p-third')], ['here', 'third'], 'the others go on');
+  sent.length = 0; await multi.onNoList('p-here'); await multi.onNoList('p-third'); assert.equal((await multi.onNoList('p-far')).body.error, 'machine-away');
+  assert.deepEqual(sent.map(([n]) => n), ['here', 'third'], 'a call this test and the store do not list goes by the project');
+  back(); assert.deepEqual([await land('p-far'), multi.projectAway('p-far')], ['far', null], 'back');
+  unlink(); assert.deepEqual([await land('p-far'), multi.projectAway('p-far')], ['refused', 'The machine this project is on is no longer linked.']);
+  assert.equal((await multi.skills('far')).body.detail, 'This machine is no longer linked.');
+  back(); assert.deepEqual([await land('p-far'), multi.projectAway('p-far')], ['far', null], 'linked again');
+});
+
+test("a project not listed yet: one just made is on the machine it was made on, one a chat names is on the chat's, any other is on none; one that moved is where it is listed now", async (t) => {
+  const { multi, land, lists, sent, silent } = threeMachines(t);
+  multi.selectChat('c-far'); await multi.createProject({ name: 'New' }); assert.equal(sent.at(-1)[0], 'far');
+  multi.selectChat('c-here'); assert.equal(await land('p-made'), 'far');
+  assert.equal(await land('p-of-chat-third'), 'third');
+  assert.deepEqual([await land('p-nobody'), multi.projectAway('p-nobody')], ['refused', 'P9 does not know yet which machine this project is on.']);
+  sent.length = 0; assert.equal(await multi.pickDir('A title'), '/picked'); assert.equal(sent[0][0], 'here', "a call about no project is the open chat's machine's");
+  lists.third.push('p-far'); lists.far = []; multi.getState(); assert.equal(await land('p-far'), 'third', 'moved');
+  silent(); assert.equal(await land('p-far'), 'third');
+});
+
+test('with one machine a project not listed yet is on it', async () => {
+  const asked = [], here = { subscribe: () => () => {}, allOpenAsks: () => [], getState: () => ({ chats: [], projects: [], archivedProjects: [], openAsks: [], live: {} }), readProject: (id) => { asked.push(id); return { status: 200 }; } }, m = { id: 'here', local: true, name: 'Here', status: 'connected' };
+  const multi = createMultiStore(here, { primary: () => m, list: () => [m], get: () => m, transportOf: () => null, subscribe: () => () => {} }); multi.getState();
+  await multi.readProject('p-new'); assert.deepEqual([asked, multi.projectAway('p-new')], [['p-new'], null]); multi.stop();
+});
+
 test('expandAddress: a bare MagicDNS name or a scheme-less ts.net name becomes an https address; nothing else gets looser', () => {
   const at = (raw) => expandAddress(raw, 'tail1234.ts.net');
   assert.equal(at('my-server'), 'https://my-server.tail1234.ts.net');
