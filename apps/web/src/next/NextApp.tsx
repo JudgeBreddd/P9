@@ -185,7 +185,7 @@ import { focusOn, settings, zoomNow, zoomTo, type Focus, type Runners, type Sett
 const SettingsWindow = lazy(() => import("./settings"), "SettingsWindow")
 const SafetyUpdateNote = lazy(() => import("./safety-update"), "SafetyUpdateNote")
 import { tellMode } from "./session-mode"
-import { landed, chatOf, oldFileDraft, readKept, writeKept } from "./kept-drafts.mjs"
+import { MINE, chatOf, goes, landed, oldFileDraft, readKept, writeKept } from "./kept-drafts.mjs"
 const ChatPet = lazy(() => import("./pets"))
 import { SetupHost, firstStart, openSetup, setupStore } from "./setup-open"
 // The add/edit macro form: loaded on the first New or edit press.
@@ -1105,15 +1105,17 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
   // kept: the boxes read and not on screen yet (null: not read). sentEarly: what each chat sent before its own came in.
   // composing: the field the keyboard is putting a word together in.
   const [kept, setKept] = React.useState<[string, Draft][] | null>(null), sentEarly = React.useRef(new Set<string>()), composing = React.useRef<{ el: EventTarget | null } | null>(null), endWord = React.useRef<() => void>(() => {})
-  // Whose box a kept one is. That of no chat went to the chat the first list opened, else to the one open now.
-  const keptFor = (id: string) => {
-    let to = id || (listOpened === undefined ? "" : listOpened ?? snap.activeChatId ?? "")
+  // The box a kept one joins: that of no chat goes to the chat the first list opened, or with that one gone to the one open then.
+  const keptFor = (key: string) => {
+    let to = chatOf(key) || (listOpened === undefined ? "" : (chats.some((c) => c.id === listOpened) && listOpened) || (snap.activeChatId ?? ""))
     while (movedRef.current.has(to)) to = movedRef.current.get(to)!
     return to
   }
+  // The records whose words went into another box, in the draw that shows them there (kept-drafts.mjs goes), and how many are noted.
+  const [came, setCame] = React.useState<[string, string][]>([]), noted = React.useRef(0)
   // The screen's boxes put in storage; what is kept for a box and not in it yet stays as it is there, beside it.
   const save = React.useRef(() => Promise.resolve([] as unknown[]))
-  save.current = () => writeKept(draftsRef.current, keptFor, (id: string) => !kept || (!id && listOpened === undefined) || kept.some(([k]) => keptFor(k) === id))
+  save.current = () => writeKept(draftsRef.current, (id: string) => !kept || (!id && listOpened === undefined) || kept.some(([k]) => k === id || keptFor(k) === id))
   React.useEffect(() => {
     if (!keepDrafts) return
     let on = true
@@ -1126,12 +1128,12 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
     endWord.current = compose
     const words = ["compositionstart", "compositionend", "blur"]
     for (const w of words) document.addEventListener(w, compose, true)
-    const rank = (k: string) => (k !== chatOf(k) ? 0 : k ? 2 : 1)
+    const order = (k: string) => (k !== chatOf(k) ? 2 + k.split("\n")[1] : k ? "0" : "1")
     void (readKept() as Promise<Record<string, Draft>>).then((read) => {
       // A kept quote chip takes a new key: this window's count started again at 0. What a killed page left beside them comes
-      // first here, then the box of no chat, so that a chat's own draft is put before both. Drawn at once, so no key falls
-      // between.
-      if (on) flushSync(() => setKept(Object.entries(read).sort(([a], [b]) => rank(a) - rank(b)).map(([k, d]) => [chatOf(k), { ...d, quotes: d.quotes?.map((q) => ({ ...q, key: ++quoteNo.current })) }])))
+      // first here, the newest at the front, then the box of no chat, so that a chat's own draft is put before them all. Drawn
+      // at once, so no key falls between.
+      if (on) flushSync(() => setKept(Object.entries(read).sort(([a], [b]) => (order(a) < order(b) ? 1 : -1)).map(([k, d]) => [k, { ...d, quotes: d.quotes?.map((q) => ({ ...q, key: ++quoteNo.current })) }])))
     })
     const now = (e: Event) => { if (document.visibilityState === "hidden") { compose(e); void save.current() } }
     const left = () => void save.current()
@@ -1159,12 +1161,13 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
   if (listOpened === undefined && keepDrafts && liveReady) {
     const w = drafts[""], id = snap.activeChatId ?? null
     setListOpened(id)
+    if (w && id) setCame((all) => [...all, [MINE, id]])
     if (w && id) setDrafts(({ "": _, ...all }) => ({ ...all, [id]: all[id] ? joinBox(all[id], w) : w }))
   } else if (kept?.length && listShown) {
     const busy = !!firstSend || (!!composing.current?.el && composing.current.el === composerBox())
-    const wait = kept.filter(([id]) => (!id && listOpened === undefined) || (busy && keptFor(id) === activeId)), come = kept.filter((k) => !wait.includes(k))
+    const wait = kept.filter(([k]) => (!chatOf(k) && listOpened === undefined) || (busy && keptFor(k) === activeId)), come = kept.filter((k) => !wait.includes(k))
     if (come.length) {
-      holdCaret(); setKept(wait); setKeptIds(come.map(([id]) => id))
+      holdCaret(); setKept(wait); setKeptIds((ids) => [...(ids ?? []), ...come.map(([k]) => chatOf(k))]); setCame((all) => [...all, ...come.map(([k]): [string, string] => [k, keptFor(k)])])
       setDrafts((all) => {
         const next = { ...all }
         // Words sent before their older copy came in do not come back.
@@ -1196,6 +1199,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
   React.useEffect(() => {
     if (!keepDrafts) return
     if (kept) landed()
+    while (noted.current < came.length) goes(...came[noted.current++])
     // A box just emptied (a send) is written at once, so a reload right after Send cannot bring the words back; one that kept
     // words just came into, too.
     const was = keptWas.current, joined = keptSeen.current !== kept
@@ -1414,6 +1418,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
     const move = (all: Record<string, Draft>) => { const { [old]: was, ...rest } = all; return was ? { ...rest, [id]: was } : all }
     draftsRef.current = move(draftsRef.current)
     setDrafts(move)
+    for (const k of [old, old + MINE]) if (!keptSeen.current?.some(([x]) => x === k)) goes(k, id)
     movedRef.current.set(old, id); panelTabs.moveChat(old, id)
     const ideas = counted.current.get(old) ?? []
     if (counted.current.delete(old)) counted.current.set(id, ideas)
