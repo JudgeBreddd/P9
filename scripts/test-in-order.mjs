@@ -24,16 +24,22 @@ process.argv.splice(1, 1); // as under `node --test`: test/file-limit.mjs reads 
 // Each file's own process gets the flags as they were given, as the command line hands them on.
 const execArgv = [...(values['test-force-exit'] ? ['--test-force-exit'] : []),
   ...['test-name-pattern', 'test-skip-pattern'].flatMap((flag) => values[flag].map((pattern) => `--${flag}=${pattern}`))];
+process.exitCode = 1; // until the whole run's own summary says success
+let written;
+const setup = async (stream) => { // run() waits for this before it starts a file, so file-limit.mjs sees every file start
+  const loaded = await Promise.all(reporters.map(async (name) => builtin[name] ?? (await import(pathToFileURL(path.resolve(name)).href)).default));
+  written = Promise.all(loaded.map((reporter, i) => {
+    const out = stream.compose(reporter);
+    out.pipe(process[to[i]], { end: false });
+    return finished(out);
+  }));
+};
 const stream = run({ files, concurrency: Number(values['test-concurrency']) || true,
-  timeout: Number(values['test-timeout']) || undefined, execArgv });
-stream.on('test:summary', (data) => { if (!data.success) process.exitCode = 1; });
+  timeout: Number(values['test-timeout']) || undefined, execArgv, setup });
+stream.on('test:summary', ({ file, success }) => { if (!file) process.exitCode = success ? 0 : 1; });
 for (const signal of ['SIGINT', 'SIGTERM']) process.on(signal, () => process.exit(1)); // the reporter's exit handler names what was left
-await Promise.all(reporters.map(async (name, i) => {
-  const reporter = builtin[name] ?? (await import(pathToFileURL(path.resolve(name)).href)).default;
-  const out = stream.compose(reporter);
-  out.pipe(process[to[i]], { end: false });
-  await finished(out);
-}));
+await finished(stream, { writable: false });
+await written;
 // --test-force-exit ends this process too, once all it wrote is out.
 if (values['test-force-exit']) {
   await Promise.all([process.stdout, process.stderr].map((s) => new Promise((resolve) => s.write('', resolve))));

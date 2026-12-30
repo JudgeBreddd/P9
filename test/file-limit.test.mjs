@@ -49,6 +49,35 @@ test('a hung test file names itself in the log and the files after it still repo
   assert.equal(code, 1, 'the run fails:\n' + out);
 });
 
+// The runner attaches its reporters before it starts a file, so one that loads a moment late (an await at its top) still sees
+// every file start. And it is green only on the whole run's own summary: a run that never came to it is not.
+test('a reporter that loads late still stops a hung file, and a run without its final summary is not green', { timeout: 60000, skip: process.platform !== 'linux' && 'the per-file limit is on the Linux CI Tests line' }, async (t) => {
+  const flags = await ciFlags();
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'p9-late-reporter-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const late = path.join(dir, 'late.mjs'), early = path.join(dir, 'early.mjs'), hung = path.join(dir, 'hung.test.mjs'), ok = path.join(dir, 'ok.test.mjs');
+  await writeFile(late, 'await new Promise((resolve) => setImmediate(resolve));\n' + await readFile(path.join(root, 'test', 'file-limit.mjs'), 'utf8'));
+  await writeFile(early, 'export default async function* (events) { for await (const event of events) { process.stdout.write(`first event ${event.type}\\n`); process.exit(); } }\n');
+  await writeFile(hung, "import test from 'node:test';\nimport { spawnSync } from 'node:child_process';\ntest('blocks the event loop', () => { spawnSync('sleep', ['10']); });\n");
+  await writeFile(ok, "import test from 'node:test';\ntest('ok', () => {});\n");
+  const env = { ...process.env, P9_FILE_LIMIT_S: '2' };
+  delete env.NODE_TEST_CONTEXT;
+  const run = async (args) => {
+    const child = spawn(process.execPath, [RUNNER, '--test', ...args], { cwd: root, env });
+    let out = '';
+    for (const from of [child.stdout, child.stderr]) from.on('data', (chunk) => { out += chunk; });
+    return { code: await new Promise((resolve) => child.on('close', (status, signal) => resolve(status ?? signal))), out };
+  };
+  const lateFlags = flags.map((flag) => flag === '--test-reporter=./test/file-limit.mjs' ? `--test-reporter=${late}` : flag);
+  assert.notDeepEqual(lateFlags, flags, 'the late reporter took the place of the real one');
+  const stopped = await run([...lateFlags, hung]);
+  assert.match(stopped.out, /✖ \S*hung\.test\.mjs still running after 2 s \(per-file limit/, `the hung file named; exit ${stopped.code}:\n${stopped.out}`);
+  assert.equal(stopped.code, 1, stopped.out);
+  const cut = await run(['--test-force-exit', `--test-reporter=${early}`, '--test-reporter-destination=stdout', ok]);
+  assert.match(cut.out, /first event/, cut.out);
+  assert.equal(cut.code, 1, 'the run ended by itself before its summary:\n' + cut.out);
+});
+
 // Dogfood 3.5 red (CI 43790793989): a shard's runner ended before its summary, so the failed test showed a bare ✖ and its
 // assertion was never printed. A failure must reach the log when it happens, not only in the end-of-run summary.
 test('a failed test prints its assertion when it fails, even if the runner then dies before its summary', { timeout: 60000, skip: process.platform !== 'linux' && 'the reporter is on the Linux CI Tests line' }, async (t) => {
