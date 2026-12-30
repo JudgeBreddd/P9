@@ -13,7 +13,7 @@ import JobForm, { type Job, type JobStore } from "./jobs"
 import { ORDER, type Macro, type MacroProject } from "./macro-form"
 import { Said, WordsWindow, ideaText, memoActs, newIdea, readMemory, type Memo } from "./memory"
 import { AddSkill, SkillWindow, why as skillWhy, type Skill, type SkillsApi } from "./project-skills"
-import { refusal } from "../helpers.mjs"
+import { notDone, refusal } from "../helpers.mjs"
 
 type Answer = { status?: number; body?: any }
 type Prompt = { id: string; text: string; paused: boolean; nextRun: string; everyMinutes?: number; last?: string; by: "you" | "agent"; chat: string; home: string; title: string; project: string | null; start?: { provider: string } }
@@ -31,7 +31,7 @@ export type LibStore = JobStore & {
   saveSchedule: (chat: string, schedule: object) => Promise<Answer>
   removeSchedule: (chat: string, id: string, by: string) => Promise<Answer>
 }
-export type Machine = { id: string | null; name: string; local: boolean; down: boolean; lost?: boolean; why?: string; store: LibStore | null } // why: it answers, but cannot be used (its P9 is too old, sign-in needed)
+export type Machine = { id: string | null; name: string; local: boolean; down: boolean; lost?: boolean; listed?: boolean; why?: string; store: LibStore | null } // why: it answers, but cannot be used (its P9 is too old, sign-in needed)
 export type Project = { id: string; name: string; folder?: string; machineId?: string }
 type Chat = { id: string; title: string; projectId?: string | null; projectName?: string; archived?: boolean; updated?: string; usedAt?: number; worker?: boolean; parentId?: string | null; machineId?: string }
 // What NextApp hands the Library page and a project's page. stamp: the lists are read again when it changes; bump changes it.
@@ -193,8 +193,10 @@ export function useWindows(lib: Lib) {
   const pick = (chat: string | null) => { close(); if (at && "run" in at) lib.runMacro(at.project, at.run, chat); else if (at && "idea" in at) lib.sendIdea(at.idea, at.project, at.machine, chat, ideaText(at.idea, chat, lib)) }
   // An archived project is offered only for its own job, or from its own page.
   const own = at && "job" in at ? at.job?.start?.project ?? at.job?.script?.project ?? at.project : null
+  // The job's machine as it is now, once it has listed its projects: only then is one it does not list gone.
+  const of = at && "job" in at && at.job && at.machine && lib.machines.find((m) => m.id === at.machine!.id)
   const node = (<>
-    {at && "job" in at && <JobForm job={at.job} project={at.project} macro={at.macro} home={at.job && at.machine && !at.machine.down ? at.machine.store : null} close={(saved) => { close(); if (saved) lib.bump() }}
+    {at && "job" in at && <JobForm job={at.job} project={at.project} macro={at.macro} home={of && !of.down && of.listed !== false ? of.store : null} close={(saved) => { close(); if (saved) lib.bump() }}
       projects={[...lib.projects, ...lib.archived.filter((p) => p.id === own)].flatMap((p) => { const m = machineOf(lib, p.id); return m.store && (at.machine ? m.id === at.machine.id : !m.down) ? [{ id: p.id, name: p.name + (lib.machines.length > 1 ? " · " + m.name : ""), store: m.store }] : [] })} />}
     {at && ("run" in at || "idea" in at) && (
       <Dialog open onOpenChange={(o) => { if (!o) close() }}>
@@ -286,7 +288,7 @@ const Row = React.memo(function Row({ x, at, many, down }: { x: Item; at: React.
     const r = await p.catch((): Answer => ({}))
     setBusy(false)
     if (r === OPEN) return setOpen(true)
-    if (r.status !== 200) setErr(r.body?.error === "outcome-unknown" ? "No answer yet: it may still go through." : `${a.fail}: ${words(r)}.`)
+    if (r.status !== 200) setErr(notDone(a.fail, r))
     else at.current!.w.setDid(a.done ?? "")
     // The row is about to go: the keyboard goes on from the one after it.
     if (r.status === 200 && a.gone) ((li.current?.nextElementSibling ?? li.current?.previousElementSibling)?.querySelector("button"))?.focus()

@@ -38,6 +38,8 @@ async function answer(w, method, url, body) {
   const { pathname: at, searchParams: q } = new URL(url, 'http://x'), ok = (b) => ({ status: 200, body: b }), no = (status, error) => ({ status, body: { error } });
   if (w.down) return no(503, 'daemon-unavailable');
   (w.seen ??= []).push([method, at, body]);
+  // unsure: a change to such a path is made, but its answer is lost, however often it is asked for.
+  if (method !== 'GET' && w.unsure?.test(at)) { await answer({ ...w, unsure: null, seen: [], asked: [] }, method, url, body); return no(409, 'outcome-unknown'); }
   if (method !== 'GET') w.asked.push([method, at, body]);
   if (w.old && at === '/machine') return no(404, 'not-found');
   let m;
@@ -95,7 +97,7 @@ async function answer(w, method, url, body) {
     if (m[3]) list.splice(list.indexOf(one), 1); else if (one) one.on = body.on;
     return ok({ skills: list });
   }
-  if ((m = /^\/projects\/([^/]+)$/.exec(at))) { const p = w.projects.find((x) => x.id === m[1]); if (method !== 'GET') Object.assign(p, body); return ok({ project: p }); }
+  if ((m = /^\/projects\/([^/]+)(\/delete)?$/.exec(at))) { const p = w.projects.find((x) => x.id === m[1]); if (!p) return no(404, 'unknown-project'); if (m[2] || method === 'DELETE') { w.projects.splice(w.projects.indexOf(p), 1); return ok({ moved: [] }); } if (method !== 'GET') Object.assign(p, body); return ok({ project: p }); }
   return new Promise(() => {});
 }
 const routes = chatRoutes(['claude', 'codex']);
@@ -373,13 +375,13 @@ const WINDOWS = {
   'Send idea to a new chat': { open: 'Send to chat: Paint it red', go: (page) => page.getByRole('dialog').getByRole('button', { name: /^New chat/ }).click(), says: /^No chat was started\. Rig can't be reached\.$/ },
   'Add idea': { open: 'Add idea', type: (page) => page.getByRole('dialog').getByRole('textbox').first().fill('Sell the eggs'), go: async (page) => { assert.equal(await page.getByRole('dialog').getByRole('button', { name: 'Project of this idea' }).textContent(), 'Barn'); await by(page, 'Save').click(); }, kept: ['[role="dialog"] textarea', 'Sell the eggs'], says: /^Not saved: / },
   'New sprint': { open: 'New sprint', type: (page) => page.getByRole('textbox', { name: 'Sprint title' }).fill('Two'), go: (page) => by(page, 'Make it').click(), kept: ['[aria-label="Sprint title"]', 'Two'], says: /^Rig can't be reached\.$/ },
-  'Delete project': { open: 'Delete project…', go: (page) => by(page, 'Delete project').click(), kept: ['[role="dialog"] [role="alert"]', null], says: /^Not deleted\. Rig can't be reached\.$/ },
+  'Delete project': { open: 'Delete project…', go: (page) => by(page, 'Delete project').click(), kept: ['[role="dialog"] [role="alert"]', null], says: /^Not deleted: Rig can't be reached\.$/ },
 };
 for (const [name, x] of Object.entries(WINDOWS)) test(`/next project page: a window opened before its machine went away sends nothing to this computer, says why and keeps its words: ${name}`, { timeout: 90000 }, async (t) => {
   const { page, button, here, lose, errors, shot } = await barnPage(t);
   await button(x.open).click(); await page.getByRole('dialog').first().waitFor(); await x.type?.(page);
   await lose(); await x.go(page); await page.getByText(x.says).first().waitFor();
-  if (x.kept?.[1]) assert.equal(await page.locator(x.kept[0]).inputValue(), x.kept[1]); else if (x.kept) assert.equal(await page.locator(x.kept[0]).textContent(), "Not deleted. Rig can't be reached.", 'the window closed, or does not say it');
+  if (x.kept?.[1]) assert.equal(await page.locator(x.kept[0]).inputValue(), x.kept[1]); else if (x.kept) assert.equal(await page.locator(x.kept[0]).textContent(), "Not deleted: Rig can't be reached.", 'the window closed, or does not say it');
   await shot('window-' + name.replace(/ /g, '-'));
   await silent(page, 3); assert.deepEqual(here(), [], 'this computer was asked');
   assert.deepEqual(errors, []);
@@ -391,6 +393,7 @@ for (const phone of [false, true]) for (const secs of [1, 6, 45]) test(`/next pr
   const w = world(), clock = secs === 45; Object.assign(w.projects[0], { about: 'Beds', instructions: 'Water early.', github: { repo: 'x/y', folder: '/w/garden' }, needsLabel: 'mine' });
   const { page, press, opener, errors, shot } = await open(t, { w, phone, clock }), at = page.locator('[data-slot="project-page"]'), wait = (s) => (clock ? silent(page, s) : page.waitForTimeout(s * 1000));
   await press(opener); await press(page.getByRole('button', { name: 'Open page: Garden', exact: true })); await at.locator('[data-slot="project-macros"]').waitFor();
+  // The four lists are left out: their buttons go off in a short silence too, and each list says Connecting to….
   const off = () => at.locator('button, input, textarea').evaluateAll((all) => all.filter((x) => x.matches(':disabled') && !x.closest('[data-slot="project-items"]')).filter((x) => x.textContent.trim() !== 'Add skill').map((x) => x.getAttribute('aria-label') || x.textContent.trim()));
   assert.deepEqual(await off(), [], 'a page whose machine answers has something off');
   for (const [name, key] of [['Project name', 'name'], ['What it is about', 'about'], ['Label for Needs me', 'needsLabel'], ['Instructions', 'instructions']]) {
@@ -429,9 +432,47 @@ for (const linked of [false, true]) test(`/next Library: a job whose project was
   const w = world(); w.jobs[0].start.project = uid(99); const { page, opener, tab, errors, shot } = await open(t, { w, ...(linked && { peer: { ...world(), id: 'rig', name: 'Rig', projects: [project(uid(50), 'Barn')], chats: [], prompts: [], jobs: [], lines: [], macros: {}, skills: {} } }) });
   await opener.click(); await tab('schedules').click(); await page.getByRole('button', { name: 'Edit: Morning digest', exact: true }).click();
   const form = page.locator('[data-slot="jobs"]'); await form.getByText('This project is no longer there. Pick another one.', { exact: true }).waitFor(); assert.equal(await form.getByText(/away/).count(), 0); await shot('job-project-gone');
-  await form.locator('textarea[name="text"]').fill('Evening digest'); await form.getByRole('button', { name: 'Project', exact: true }).click(); await page.getByRole('menuitemradio', { name: /^Kitchen/ }).or(page.getByRole('option', { name: /^Kitchen/ })).first().click();
+  await form.locator('textarea[name="text"]').fill('Evening digest'); await form.getByRole('button', { name: 'Save', exact: true }).click(); await form.getByText('Not saved: pick another project first.', { exact: true }).waitFor();
+  assert.deepEqual([w.jobs[0].text, w.asked.filter(([, at]) => at === '/jobs')], ['Morning digest', []], 'it was sent with the deleted project');
+  await form.getByRole('button', { name: 'Project', exact: true }).click(); await page.getByRole('menuitemradio', { name: /^Kitchen/ }).or(page.getByRole('option', { name: /^Kitchen/ })).first().click();
   await form.getByRole('button', { name: 'Save', exact: true }).click(); await form.waitFor({ state: 'detached' });
   assert.deepEqual([w.jobs[0].text, w.jobs[0].start.project], ['Evening digest', KITCHEN]); assert.deepEqual(errors, []);
+});
+
+for (const linked of [false, true]) test(`/next Library: a job whose deleted project was the only one on its machine asks for a project, and does not say a machine is away, ${linked ? 'two machines' : 'one machine'}`, { timeout: 90000 }, async (t) => {
+  const w = world(); w.projects = []; const { page, opener, tab, errors, shot } = await open(t, { w, ...(linked && { peer: { ...world(), id: 'rig', name: 'Rig', projects: [project(uid(50), 'Barn')], chats: [], prompts: [], jobs: [], lines: [], macros: {}, skills: {} } }) });
+  await opener.click(); await tab('schedules').click(); await page.getByRole('button', { name: 'Edit: Morning digest', exact: true }).click();
+  const form = page.locator('[data-slot="jobs"]'); await form.locator('textarea[name="text"]').waitFor(); await shot('job-no-project');
+  assert.deepEqual(await form.getByRole('status').allTextContents(), ['Add a project first: each run starts its chat in one.']); assert.equal(await form.getByText(/away|no longer there/).count(), 0);
+  assert.deepEqual(errors, []);
+});
+
+test('/next project page: a job window open while its machine is lost and comes back does not say the project is gone before the machine has listed its projects', { timeout: 90000 }, async (t) => {
+  const { page, peer, button, lose, look, errors } = await barnPage(t), form = page.locator('[data-slot="jobs"]'); let list;
+  await button('Edit: Barn digest').click(); await form.waitFor(); await lose(); await form.getByText("This project's machine is away. The job can be saved once it is back.", { exact: true }).waitFor();
+  peer.listed = new Promise((done) => { list = done; }); peer.seen = []; peer.down = false; await look();
+  for (let s = 0; s < 40; s++) { await silent(page, 1); assert.equal(await form.getByText('This project is no longer there.').count(), 0, 'it says the project is gone'); if (peer.seen.some(([, at]) => at === '/projects') && s > 20) break; }
+  assert.ok(peer.seen.some(([, at]) => at === '/projects'), 'the machine did not come back');
+  list(); for (let s = 0; s < 20 && await form.getByText(/away/).count(); s++) await silent(page, 1);
+  assert.equal(await form.getByText(/away|no longer there/).count(), 0); assert.deepEqual(errors, []);
+});
+
+test('/next project page: a change whose answer is lost says it may still go through, and a delete pressed again after it is taken as deleted', { timeout: 120000 }, async (t) => {
+  const { w, page, opener, errors, shot } = await open(t, { clock: true }), at = page.locator('[data-slot="project-page"]'), UNSURE = 'No answer yet: it may still go through.';
+  const lost = async (where) => { const line = where.getByText(UNSURE, { exact: true }).first(); for (let s = 0; s < 100 && !(await line.count()); s++) await silent(page, 1); assert.equal(await line.count(), 1, 'it does not say it'); assert.deepEqual(await page.getByText(/: outcome-unknown|Not saved|Not added|Not deleted/).allTextContents(), []); };
+  await opener.click(); await page.getByRole('button', { name: 'Open page: Garden', exact: true }).click(); const name = at.getByRole('textbox', { name: 'Project name', exact: true }); await name.waitFor();
+  w.unsure = /^\/projects\/[0-9a-f-]{36}(\/delete)?$/; await name.fill('Garden two'); await name.press('Enter'); await lost(at); assert.equal(w.projects[0].name, 'Garden two');
+  await at.getByRole('button', { name: 'Delete project…', exact: true }).click(); const ask = page.getByRole('dialog'); await ask.getByRole('button', { name: 'Delete project', exact: true }).click(); await lost(ask); await shot('delete-unsure');
+  assert.ok(!w.projects.some((p) => p.id === GARDEN)); w.unsure = null;
+  await ask.getByRole('button', { name: 'Delete project', exact: true }).click(); await ask.waitFor({ state: 'detached' }); await at.getByText('Deleted.', { exact: true }).waitFor();
+  assert.deepEqual(errors, []);
+});
+
+test('/next Library: a project that could not be archived says why in words', { timeout: 90000 }, async (t) => {
+  const { w, page, opener, errors } = await open(t, { clock: true });
+  await opener.click(); const press = page.getByRole('button', { name: 'Archive: Garden', exact: true }); await press.waitFor(); w.down = true; await press.click();
+  const note = page.locator('[data-slot="row-note"]'); for (let s = 0; s < 100 && !(await note.count()); s++) await silent(page, 1);
+  assert.match(await note.textContent(), /^That did not work: P9 did not answer\./); assert.deepEqual(errors, []);
 });
 
 test('/next project page: opened before the projects are listed it says Reading, not that the project is no longer listed', { timeout: 90000 }, async (t) => {

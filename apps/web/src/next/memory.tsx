@@ -6,7 +6,7 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogTitle } f
 import { Textarea } from "@/components/ui/textarea"
 import { Pick, Row } from "./settings"
 import { Rows, machineOf, useItems, useWindows, type Lib, type LibStore, type Machine } from "./library-rows"
-import { refusal } from "../helpers.mjs"
+import { notDone } from "../helpers.mjs"
 
 type Chat = { id: string; title: string }
 export type Sent = Chat & { at: number; here?: boolean } // a chat an idea was put in, the newest first; here: the idea's own P9 has it
@@ -112,7 +112,7 @@ export function WordsWindow({ at, lib, close }: { at: Words; lib: Lib; close: (s
     setBusy(true); setErr("")
     const r = await at.save(at.own ? text : text.trim(), project).catch((): Answer => ({}))
     setBusy(false)
-    if (r.status === 200) { store(at.keep, null); close(true) } else setErr(`Not saved: ${refusal(r)}.`)
+    if (r.status === 200) { store(at.keep, null); close(true) } else setErr(notDone("Not saved", r))
   }
   return (
     <Dialog open onOpenChange={(o) => { if (!o && !busy) close(false) }}>
