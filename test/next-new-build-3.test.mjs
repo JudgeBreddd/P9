@@ -3,6 +3,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { setTimeout as wait } from 'node:timers/promises';
+import { lastModels, lastPickers, listsAt } from '../apps/web/src/model-lists.mjs';
 import { A, B, HISTORY, LIST, bridge, ev, opened, waitFor } from './next-live-shared.mjs';
 
 // The page the loader runs in. kept: its session storage; full: that refuses a write.
@@ -178,6 +179,7 @@ const phone = async (t, tail, saved, { list = LIST, history = HISTORY, lists } =
   for (const [k, value] of Object.entries(as)) Object.defineProperty(globalThis, k, { configurable: true, writable: true, value });
   t.after(() => { for (const [k, d] of was) if (d) Object.defineProperty(globalThis, k, d); else delete globalThis[k]; });
   const { createLiveStore } = await import('../apps/web/src/next/live-store.mjs?' + t.name.replace(/\W/g, '')), { createSeededFakeStore } = await import('../apps/web/src/next/demo-store.mjs');
+  for (const known of [lastModels, lastPickers, listsAt]) for (const a in known) delete known[a]; // shared by every store of this file
   let open; const listed = new Promise((r) => { open = r; });
   const b = bridge({ list, history, lists, act: (a) => a === 'agents' ? { status: 200, body: { agents: [{ id: 'claude', name: 'Claude', modes: option('Manual', 'Plan') }, { id: 'codex', name: 'Codex', modes: option('Manual', 'Plan') }] } } : a === 'prompt' && { status: 202, body: {} } });
   const s = createLiveStore(createSeededFakeStore(), async (a, body) => { if (a === 'list') await listed; return b.bridge(a, body); }, 5000);
@@ -189,7 +191,7 @@ const NOW = [...HISTORY.slice(0, -1), ...ran(9, 'Manual', 'quick', 'low')], OLD 
 for (const [what, tail, saved, over = {}] of [
   ['with no saved list', null, null, { lists: () => ({ claude: { state: 'ok', at: 9.9e12, model: model('quick'), pickers: [effort('low')] } }) }],
   ['over a saved state that ends on them', OLD, LIST],
-  ['over a saved state that had them once', [...ran(2, 'Plan', 'deep', 'high'), ...HISTORY.slice(2, -1), ...ran(9, 'Manual', 'quick', 'low')], LIST],
+  ['over a saved state with a change of agent in it', [HISTORY[0], ev(2, A, 'switched', { from: 'codex', to: 'claude' }), ...HISTORY.slice(2, -1), ...ran(9, 'Manual', 'quick', 'low')], LIST],
   ['over a saved chat with no messages kept, and no model list yet', null, LIST],
   ['over a saved chat on another agent', OLD, LIST.map((c) => (c.id === A ? { ...c, provider: 'codex' } : c))],
 ]) test(`live store: the mode, model and effort picked come back ${what}, once, in their chat, and go with the message`, async (t) => {

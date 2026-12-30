@@ -37,8 +37,9 @@ for (const [screen, size] of SCREENS) {
     await context.addCookies(cookies);
     await context.route(list, (r) => { if (r.request().method() !== 'GET') return r.continue(); refused++; return r.abort(); });
     await page.goto(server.origin + '/next/');
-    await page.waitForTimeout(1500);
+    for (let i = 0; !refused && i < 150; i++) await page.waitForTimeout(100);
     assert.ok(refused > 0, 'the chats were asked for');
+    await page.waitForTimeout(500);
     await context.unroute(list);
     await page.reload();
     await nav('Chat').waitFor({ timeout: 20000 });
