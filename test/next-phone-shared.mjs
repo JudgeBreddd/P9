@@ -13,8 +13,8 @@ export async function setup(paths) {
   return { args: ['--settings', path.join(paths.directory, 'settings.json'), '--acp-override', path.join(root, 'test/fake-acp-agent.mjs')] };
 }
 
-// CI keeps no picture, so it takes none.
-export const shot = async (page, name) => { if (process.env.GITHUB_ACTIONS) return; await page.waitForTimeout(300); const png = await page.screenshot({ type: 'png' }); console.log('P9_SHOT ' + name + ' ' + png.toString('base64')); };
+// CI keeps no picture, so it takes none. It still waits, as steps after a picture lean on that.
+export const shot = async (page, name) => { await page.waitForTimeout(300); if (process.env.GITHUB_ACTIONS) return; const png = await page.screenshot({ type: 'png' }); console.log('P9_SHOT ' + name + ' ' + png.toString('base64')); };
 
 // Light, then back to dark for the plain name.
 export const both = async (page, name) => {
