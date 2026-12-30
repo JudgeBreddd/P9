@@ -107,6 +107,8 @@ export function chatFailed(action, body, ms, macro) {
   if (action === 'prompt' && body?.error === 'outcome-unknown') return 'Still not sure your message arrived: P9 has not finished it after ' + (ms >= 120000 ? Math.round(ms / 60000) + ' minutes' : Math.round(ms / 1000) + ' seconds') + (macro ? `. Check the chat before ${macro === 'button' ? 'pressing the button' : 'running the macro'} again.` : '. It is back in the box; check the chat before sending it again.');
   if (action === 'prompt' && (body?.error === 'macro-changed' || body?.error === 'unknown-macro')) return 'Not sent: this macro changed or is gone since the card read it. The menu shows it as it is now.'; // U11 (#645 B5)
   if (action === 'prompt' && /^turn-[rs]/.test(body?.error)) return macro ? `Not sent: the agent is busy. ${macro === 'button' ? 'Press the button' : 'Run the macro'} again when it is free.` : 'Not sent: the agent is busy; it is back in the box.';
+  // The link was cut while it was on its way (multi-store.mjs lineTo).
+  if (action === 'prompt' && body?.error === 'machine-away') return body.detail + ' If this message had already left, it may have arrived.' + (macro ? '' : ' It is back in the box.');
   if (body?.error === 'profile-gone') return 'This chat\'s provider profile was removed in Settings. The chat can be read, not continued.';
   if (body?.error !== 'daemon-unavailable') return null;
   const who = body.host ? 'P9 on ' + body.host : 'P9 on this computer', minutes = Math.round(ms / 60000);

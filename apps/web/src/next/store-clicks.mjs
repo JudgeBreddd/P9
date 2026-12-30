@@ -19,13 +19,14 @@ const PROJECT_ASK = { title: 'Use this folder for the project?', verb: 'Use this
 export const storeClicks = ({ call, chats, card, refused, macroSaid, clicked, edits, keepEdit, closeEdit, editGone, editNote, emit, EDIT, GOAL_FAIL, draw, gone, askInputs, preview }) => ({
   async chatAction(chatId, what, v) {
     const s = chats.get(chatId); if (!s) return 'not-found';
+    s.ownDelete = what === 'delete'; // then the next chat opens; one deleted elsewhere opens none
     const id = chatId, r = await ({
       move: () => call('moveChat', { id, project: v ?? null }), rename: () => call('renameChat', { id, title: v }),
       pin: () => call('pinChat', { id, on: v }), archive: () => call('archiveChat', { id, archived: v }),
       askable: () => call('askableChat', { id, on: v }), prWake: () => call('prWakeChat', { id, on: v }), unlink: () => call('unlinkChat', { id, chat: v }), delete: () => call('deleteChat', { id }),
       repo: () => call('repoChat', { id, folder: v ?? null }),
     })[what]();
-    if (r?.status !== 200 && r?.body?.error !== 'not-linked') return r?.body?.error ?? String(r?.status ?? 'no-answer'); // not-linked: gone already
+    if (r?.status !== 200 && r?.body?.error !== 'not-linked') return s.ownDelete = false, r?.body?.error ?? String(r?.status ?? 'no-answer'); // not-linked: gone already
     const b = r.body ?? {};
     if (what === 'unlink') { for (const [a, z] of [[s, v], [chats.get(v), id]]) if (a) a.links = (a.links ?? []).filter(x => x !== z); }
     else if (what === 'move') s.project = v ?? null; else if (what === 'rename') { s.title = b.title ?? v; s.named = true; }
