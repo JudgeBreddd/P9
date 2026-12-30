@@ -1,7 +1,7 @@
 // What a chat that started a worker hears when that worker's plan runs out, on a real daemon: one note in the end line's
 // place, the wait in list_chats and wait_chat, a stop that ends it, one late wake at most, and a brief that still gets its
 // /goal after the resume.
-import test from 'node:test';
+import test, { describe } from 'node:test';
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
 import { DatabaseSync } from 'node:sqlite';
@@ -18,6 +18,8 @@ const open = async (instance, a, title, text = LIMIT, provider = 'codex') => {
   return chat;
 };
 
+// Each test has its own daemon and mostly waits on it, so several run side by side.
+describe('a worker at its limit', { concurrency: 4 }, () => {
 test('a parent gets one note at its worker\'s limit, no wake while it waits, and one at the resume', { timeout: 180000 }, async (t) => {
   const WAKE = 5000, instance = await start(t, { P9_WAKE_AFTER_MS: String(WAKE), P9_LIMIT_CHECK_MS: '200' });
   await call(instance, '/limit-resume', 'POST', { on: true });
@@ -185,4 +187,5 @@ test("a /goal held over a limit is kept over a restart, and is not sent once cle
   due(instance, ids.Kept);
   await until(instance, (e) => e.conversation === ids.Kept && e.data?.content?.text === 'goal sent');
   assert.deepEqual(await goals('Kept'), ['/goal Old goal of Kept']);
+});
 });
