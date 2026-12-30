@@ -3133,7 +3133,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
       oldAnswer: (m) => {
         const old = session.oldTurn;
         if (old && (m?.result?.stopReason || (m?.sessionId && m.error))) old.resolve(m);
-        else if (old && m?.error) { old.failed = m.error; old.soon(); }
+        else if (old && m?.error) { old.failed = m.error; old.soon(); old.last = true; }
         else if (!old && !m?.sessionId && m?.result?.stopReason) unpromptedEnd(session, conversation.id, true);
       },
       // O190: a result from a run Claude Code started itself (OWN_RUNS) is stored as a 'usage' event, which the ledger adds
@@ -3946,15 +3946,16 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
   // the holder sends at once what the agent said meanwhile. old.end is its end: the agent's own (oldAnswer), or none when the
   // agent is gone. An end can be lost with the daemon that left, so the turn never waits for ever: with no update
   // and no ask open for KEPT_SILENT_MS, it is over (4 times that with a tool call open, whose end may be
-  // lost too: a silent command may run that long); soon: a Stop, or an answer that may not be its own.
+  // lost too: a silent command may run that long); soon: a Stop, or an answer that may not be its own. last: that answer was an
+  // error and nothing came after it, so no open tool call is waited for; an agent that goes on is still in its turn.
   const keepTurn = (session, id, was) => {
     const { promise: end, resolve } = Promise.withResolvers();
-    let ms = KEPT_SILENT_MS, timer, left = 4;
+    let ms = KEPT_SILENT_MS, timer, left;
     Object.assign(session, { turn: was.turn, promptSent: was.turn, turnActionTier: was.actionTier, turnProviderTier: was.providerTier, tools: new Set(was.tools) });
-    const over = () => (session.cut !== was.turn && (session.pending.size || (!old.failed && session.tools.size && --left > 0)) ? arm()
+    const over = () => (session.cut !== was.turn && (session.pending.size || (!old.last && session.tools.size && --left > 0)) ? arm()
       : resolve(old.failed ? { error: old.failed } : { result: { stopReason: session.cut === was.turn ? 'cancelled' : 'end_turn' } }));
     const arm = () => { clearTimeout(timer); timer = setTimeout(over, ms); timer.unref?.(); };
-    const old = session.oldTurn = { end, resolve, heard: () => { left = 4; arm(); }, soon: () => { ms = UNPROMPTED_QUIET_MS; old.heard(); } };
+    const old = session.oldTurn = { end, resolve, heard: () => { old.last = false; left = 4 * KEPT_SILENT_MS / ms; arm(); }, soon: () => { ms = UNPROMPTED_QUIET_MS; old.heard(); } };
     old.heard();
     session.exited.then(() => resolve({}));
     end.then(() => clearTimeout(timer));

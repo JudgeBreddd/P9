@@ -16,8 +16,8 @@ const QUIET = 1000, SILENT = 3000; // the wait after an error, and the one with 
 const TURN = randomUUID();
 
 // A chat with an open turn, and the P9 that takes it back. agent: what the scripted agent does; before(db, id): on the ledger
-// in between. tools: the turn's open tool calls; pool: an agent of ACP 2 that holds several chats.
-async function takenBack(t, { prompts = ['hello'], before, tools = [], pool = false } = {}) {
+// in between. tools: the turn's open tool calls; pool: an agent of ACP 2 that holds several chats; silent: another silence limit.
+async function takenBack(t, { prompts = ['hello'], before, tools = [], pool = false, silent = SILENT } = {}) {
   const first = await boot(t, { P9_ACP_VERSION: pool ? '2' : '1' });
   const id = (await call(first, '/chat', 'POST', { provider: 'claude' })).body.conversation;
   for (const text of prompts) {
@@ -61,7 +61,7 @@ async function takenBack(t, { prompts = ['hello'], before, tools = [], pool = fa
   await new Promise((resolve) => server.listen(path.join(dir, unit.slice(-36) + '.sock'), resolve));
   t.after(() => { socket?.destroy(); server.close(); });
   const start = async () => {
-    const extra = { args: [...first.extra.args, ...(pool ? ['--acp-share', 'claude'] : [])], env: { ...first.extra.env, XDG_RUNTIME_DIR: runtime, INVOCATION_ID: 'test', P9_UNPROMPTED_QUIET_MS: String(QUIET), P9_UNPROMPTED_MARK_MS: String(SILENT / 3) } };
+    const extra = { args: [...first.extra.args, ...(pool ? ['--acp-share', 'claude'] : [])], env: { ...first.extra.env, XDG_RUNTIME_DIR: runtime, INVOCATION_ID: 'test', P9_UNPROMPTED_QUIET_MS: String(QUIET), P9_UNPROMPTED_MARK_MS: String(silent / 3) } };
     const p9 = await restart(t, { ...first, extra }, 's2');
     const state = async () => (await rows(p9)).find((c) => c.id === id).state;
     for (let i = 0; !['turn', 'running'].includes(await state()); i += 1) { assert.ok(i < 100, 'not taken back: ' + await state()); await pause(50); }
@@ -112,11 +112,23 @@ kept('an error in a kept turn shows after the quiet time, though a tool call was
   assert.ok(Date.now() - from < SILENT, 'only after ' + (Date.now() - from) + ' ms');
 });
 
+kept('an error the agent goes on after is not the end of a kept turn while a tool call is open', async (t) => {
+  const { agent, start } = await takenBack(t, { tools: ['open-1'] }), { state, over, seen } = await start();
+  agent.send({ id: 2, error: { code: -32603, message: 'no such mode' } }); // another request of the last P9
+  agent.say('still going');
+  await pause(QUIET * 5);
+  assert.equal(await state(), 'turn', JSON.stringify((await seen()).map((e) => e.type)));
+  agent.ends();
+  const { hit } = await over();
+  assert.equal(hit.type, 'turn-end');
+  assert.ok(!(await seen()).some((e) => e.type === 'error'), 'the error of another request is shown');
+});
+
 kept('Stop on a chat with a kept turn in a shared agent that is slow to close: no end line comes later', async (t) => {
-  const { id, agent, start } = await takenBack(t, { pool: true }), { p9, seen } = await start();
+  const { id, agent, start } = await takenBack(t, { pool: true, silent: SILENT * 3 }), { p9, seen } = await start();
   agent.slowClose = true;
   await call(p9, `/chat/${id}/stop`, 'POST'); // its result is about the scope, which this agent has none of
-  await pause(SILENT + 1500);
+  await pause(SILENT * 3 + 1500);
   const types = (await seen()).map((e) => e.type), at = types.lastIndexOf('stopped');
   assert.ok(at >= 0, JSON.stringify(types));
   assert.deepEqual(types.slice(at + 1).filter((x) => x === 'turn-end' || x === 'error'), []);
@@ -137,7 +149,7 @@ kept('a message sent now before an update goes out when the kept turn ends cance
 });
 
 kept('the end of a kept turn in a shared agent is heard after more than it may hold back', async (t) => {
-  const { agent, start } = await takenBack(t, { pool: true });
+  const { agent, start } = await takenBack(t, { pool: true, silent: SILENT * 3 });
   agent.first = () => { for (let i = 0; i < 700; i += 1) agent.say('x'); agent.ends(); }; // before its first answer
   const { over, seen } = await start(), from = Date.now();
   await over();
