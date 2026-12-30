@@ -1777,6 +1777,7 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
     jobs: (job) => sure(call('jobs', { job })),
     // The Library page's reads and its Run now (next/library-rows.tsx).
     allSchedules: () => sure(call('allSchedules', {})),
+    clearSchedules: (ids) => sure(call('clearSchedules', { ids })),
     runSchedule: (schedule) => sure(call('runSchedule', { schedule })),
     // What P9 remembers (next/memory.tsx): the rules, the ideas, and one project's decisions and ideas.
     memory: (body = {}) => sure(call('memory', body)),

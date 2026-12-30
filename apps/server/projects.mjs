@@ -12,6 +12,7 @@ import path from 'node:path';
 import { createDirectory, listDirectory, lockedName } from '../../packages/files/index.mjs';
 import { MARKED, hashOf, isPlan, seenKey, writerKey } from './sprint-files.mjs';
 import { stillAuthorized } from './authority.mjs';
+import { hasOwned } from './ledger.mjs';
 import { info, place } from './chat-notes.mjs';
 import { MAX_LISTED, NAME, card, drop, listIn, onOf, publish, stage, walk } from './skills.mjs';
 
@@ -678,22 +679,24 @@ export function createProjects({ home, workspace, folderCheck, outsideCheck, db,
       const group = new Set([id, top]); for (const c of group) for (const r of under.all(c)) group.add(r.id);
       for (const c of group) if (byCheck(c)) this.archive(c, { archived: false });
     },
-    // The chat stops first; then its row and events go, with any sent photo no other chat names (photos are
+    // The chat stops first; then its row, events and schedules go, with any sent photo no other chat names (photos are
     // content-addressed, so one may be in several chats). One 'deleted' event tells every window, and the watcher and
     // memory, which drop the chat's rows (O35); it carries what the chat had spent, which stays in the usage totals.
     // O29 (threat model row O29): empty: true is the Agent pill's switch, which deletes only a chat never sent to: no user or
-    // held event and no turn under way (its user event is written after the turn starts). Checked before the stop and again
-    // with nothing awaited before its rows go, so a message that lands meanwhile keeps the chat. Without it, as before.
+    // held event and no turn under way (its user event is written after the turn starts), and no scheduled prompt, as nobody
+    // is asked first. Checked before the stop and again with nothing awaited before its rows go, so a message that lands
+    // meanwhile keeps the chat. Without it, as before.
     async delete(id, body = {}) {
       await recovered;
       if (!only(body, ['empty']) || (body.empty !== undefined && body.empty !== true)) return refused(400, 'request-refused');
       const conversation = chat(id);
       if (!conversation) return refused(404, 'unknown-conversation');
       if (['moving', 'moved'].includes(conversation.state)) return refused(409, conversation.state);
-      if (body.empty && (conversation.parent || sentTo(id))) return refused(409, 'not-empty');
+      const holds = () => body.empty && (conversation.parent || sentTo(id) ? 'not-empty' : hasOwned(db, id) && 'has-schedules');
+      if (holds()) return refused(409, holds());
       const result = await stop(id);
       if (result !== 'stopped') return refused(500, 'chat-not-stopped');
-      if (body.empty && sentTo(id)) return refused(409, 'not-empty');
+      if (holds()) return refused(409, holds());
       emit(id, 'deleted', { usage: remove(id) });
       return { status: 200, deleted: id };
     },

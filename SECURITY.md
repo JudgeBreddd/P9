@@ -1335,8 +1335,11 @@ sprint. A worker is an ordinary chat: you can open it, type in it and stop it.
   archived chat or a closed sprint's chat does not send it, and a closed sprint takes no new or resumed one. The card
   lists the agent's schedules beside the person's and may pause, resume or remove them, never change their text or time.
   The Library page reads every chat's schedules (`GET /schedules`) and has Run now (`POST /schedules/:sid/run`), behind the
-  same sign-in, CSRF and op ledger. Run now sends one of the person's own, or a scheduled job, through the same send and
-  checks as its timed run; an agent's own is refused. No tool reaches either route. A scheduled job that runs a macro
+  same sign-in, CSRF and op ledger. A chat deleted for good takes the schedules it keeps, in the same transaction; another
+  chat's schedule to it stays. Remove all there (`POST /schedules/remove`, up to 1,000 ids, same guards) removes only those
+  of the ids that an archived chat keeps for an archived chat, checked again by the daemon as it removes them. Run now
+  sends one of the person's own, or a scheduled job, through the same send and checks as its timed run; an agent's own is
+  refused. No tool reaches these routes. A scheduled job that runs a macro
   instead of sending a prompt is in "Scheduled macros" below.
 - **Going on after a usage limit.** With the user's switch on (`POST /limit-resume`, off by default), a chat its plan's usage
   limit stopped gets one message when that usage resets. No tool turns the switch on, and no agent can arm, move or send
