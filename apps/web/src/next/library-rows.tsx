@@ -30,7 +30,7 @@ export type LibStore = JobStore & {
   saveSchedule: (chat: string, schedule: object) => Promise<Answer>
   removeSchedule: (chat: string, id: string, by: string) => Promise<Answer>
 }
-export type Machine = { id: string | null; name: string; local: boolean; down: boolean; lost?: boolean; store: LibStore | null }
+export type Machine = { id: string | null; name: string; local: boolean; down: boolean; lost?: boolean; why?: string; store: LibStore | null } // why: it answers, but cannot be used (its P9 is too old, sign-in needed)
 export type Project = { id: string; name: string; folder?: string; machineId?: string }
 type Chat = { id: string; title: string; projectId?: string | null; projectName?: string; archived?: boolean; updated?: string; usedAt?: number; worker?: boolean; parentId?: string | null; machineId?: string }
 // What NextApp hands the Library page and a project's page. stamp: the lists are read again when it changes; bump changes it.
@@ -96,6 +96,7 @@ const archivedLast = (items: Item[], ids: Set<string>) => {
 // Where a tab's rows come from, this machine's first: one read per machine (schedules, the skills for every chat) or per
 // project (macros, its skills), so one that fails or hangs holds up no other.
 function sources(lib: Lib, tab: Tab, only: string | null): Source[] {
+  if (only && !projectOf(lib, only)) return [] // in no list, as after its machine was unlinked: no other machine is asked for it
   const machines = only ? [machineOf(lib, only)] : lib.machines
   const projects = only ? [projectOf(lib, only) ?? []].flat() : machines.flatMap((m) => lib.projects.filter((p) => machineOf(lib, p.id) === m))
   if (tab === "schedules") return machines.map((m) => ({ key: "m:" + m.id, what: "the schedules", machine: m, read: async () => {
@@ -167,7 +168,8 @@ export function useItems(lib: Lib, tab: Tab, only: string | null) {
     return only ? all.filter((x) => x.project === only) : all
   }, [got, tab, only, shape, shut, tab === "projects" && lib.projects, tab === "projects" && lib.chats]) // eslint-disable-line react-hooks/exhaustive-deps
   const down = (only && tab !== "projects" ? [machineOf(lib, only)] : lib.machines).filter((m) => m.down || m.lost) // not read now: said at once, in quiet words until it is lost. From the machines, not the sources: a lost one lists no projects
-  const say = [...down.map((m) => !m.lost ? `Connecting to ${m.local ? "P9 on this computer" : m.name}…` : `${m.local ? "P9 on this computer" : m.name} can't be reached. ${items.some((x) => x.machine === m || x.machine.id === m.id) ? "What it had when last read is shown." : "What it keeps is not shown."}`),
+  if (only && tab !== "projects" && !projectOf(lib, only)) return { items: [], say: ["This project is no longer listed here."], reading: [] }
+  const say = [...down.map((m) => m.why ? `${m.why} ${items.some((x) => x.machine.id === m.id) ? "What it had when last read is shown." : "What it keeps is not shown."}` : !m.lost ? `Connecting to ${m.local ? "P9 on this computer" : m.name}…` : `${m.local ? "P9 on this computer" : m.name} can't be reached. ${items.some((x) => x.machine === m || x.machine.id === m.id) ? "What it had when last read is shown." : "What it keeps is not shown."}`),
     ...from.flatMap((s) => (got[s.key]?.bad && !down.includes(s.machine) ? [(lib.machines.length > 1 && s.key.startsWith("m:") ? s.machine.name + ": " : "") + got[s.key].bad!] : []))]
   return { items, say, reading: from.filter((s) => !got[s.key] && !down.includes(s.machine)).map((s) => s.what) }
 }
@@ -344,16 +346,16 @@ export function Rows({ items, lib, w, label }: { items: Item[]; lib: Lib; w: Win
 
 // A project's page: its schedules or its macros, the Library's own rows for that one project.
 export function ProjectItems({ lib: all, project, tab }: { lib: Lib; project: { id: string; name: string }; tab: "schedules" | "macros" | PageTab }) {
-  // A lost machine lists no projects: this one is kept as last listed, so its lists still name its machine and are not read from this computer.
+  // A lost machine lists no projects: this one is kept as last listed, so its lists still name its machine and are not read from this computer. Not once that machine is unlinked.
   const now = projectOf(all, project.id), kept = React.useRef(now); if (now) kept.current = now
-  const lib = now || !kept.current ? all : { ...all, archived: [...all.archived, kept.current] }
+  const lib = now || !all.machines.some((m) => m.id === kept.current?.machineId) ? all : { ...all, archived: [...all.archived, kept.current!] }
   const { items, say, reading } = useItems(lib, tab, project.id), w = useWindows(lib), title = { macros: "Macros", schedules: "Schedules", decisions: "Decisions", pageIdeas: "Ideas" }[tab]
   const macros = items.flatMap((x) => (x.kind === "macro" ? [x.raw] : []))
   return (
     <section aria-label={title} data-slot={"project-" + tab} className="flex flex-col gap-1">
       <div className="flex items-center gap-2">
         <h2 className="text-xs font-medium tracking-wide text-muted-foreground uppercase">{title} {!!items.length && <span className="ml-1 font-normal">{items.length}</span>}</h2>
-        {tab !== "decisions" && <Button type="button" variant="ghost" size="xs" className="ml-auto text-muted-foreground" disabled={machineOf(lib, project.id).down || (tab === "macros" && !!reading.length)}
+        {tab !== "decisions" && <Button type="button" variant="ghost" size="xs" className="ml-auto text-muted-foreground" disabled={!projectOf(lib, project.id) || machineOf(lib, project.id).down || (tab === "macros" && !!reading.length)}
           onClick={() => (tab === "pageIdeas" ? w.words(newIdea(lib, project.id)) : tab === "macros" ? w.macro({ ...project, macros }, null) : w.job(null, project.id))}>{tab === "pageIdeas" ? "Add idea" : tab === "macros" ? "New macro" : "New job"}</Button>}
       </div>
       {say.map((s) => <p key={s} role="status" className="text-xs text-muted-foreground">{s}</p>)}
