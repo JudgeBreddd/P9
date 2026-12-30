@@ -15,6 +15,8 @@ import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import path from 'node:path';
 
 const limit = Number(process.env.P9_FILE_LIMIT_S || 600);
+// A file slower than this is named in GitHub's warnings and fails nothing: a shard cannot end before its longest file.
+const slow = Number(process.env.P9_FILE_SLOW_S || 300);
 // The file's own test (the runner's per-file entry) is named by the file's path; tests inside it carry their own names.
 const fileOf = (data) => data?.file && data.nesting === 0 && path.resolve(String(data.name)) === path.resolve(data.file) ? path.resolve(data.file) : null;
 
@@ -103,6 +105,7 @@ export default async function* fileLimit(source) {
       // The file's wall time, process start-up included, for scripts/refresh-timings.mjs (test/timings.json).
       const ms = event.data.details?.duration_ms;
       if (ms != null) process.stderr.write(`P9_TIME ${where(file)} ${Math.round(ms)}\n`);
+      if (ms > slow * 1000) process.stderr.write(`::warning::${where(file)} took ${Math.round(ms / 1000)} s, over ${slow} s: split it, or run its tests side by side, as a full run waits for its longest file\n`);
       clearTimeout(timers.get(file));
       timers.delete(file);
     }
