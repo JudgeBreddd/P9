@@ -2,7 +2,7 @@
 # every merge to main that changes more than docs (O230: so each merge gets its own result and two PRs that pass alone but
 # break main together show within minutes), or by hand
 # from Actions -> Tests -> Run workflow (optionally naming test files; bare runs the bare-machine install instead).
-# The repo is public, so the runs cost nothing. 0.1.8 F1: the Linux tests run as 7 shards at once (test/shard.mjs) and the
+# The repo is public, so the runs cost nothing. 0.1.8 F1: the Linux tests run as 8 shards at once (test/shard.mjs) and the
 # Windows-only tests in their own job here, so a push answers in under 10 minutes; the installers build for a release only
 # (windows-installer.yaml). Every run keeps each shard's test output as an artifact, pass or fail (0.1.8 O2).
 # The machine gets what the tests need and a laptop has: Chromium's sandbox and unshare (user namespaces),
@@ -134,7 +134,9 @@ jobs:
       fail-fast: false
       matrix:
         # files (dispatch) runs just those files, on one runner. The quarantine shard is the job below.
-        shard: ${{ fromJSON(inputs.files && '[0]' || '[0, 1, 2, 3, 4, 5, 6]') }}
+        # 8 shards and 3 Windows jobs: GitHub runs 20 jobs at once for this account, over every PR and main, and full
+        # runs often overlap. More shards made one run alone faster, but not a usual day's runs.
+        shard: ${{ fromJSON(inputs.files && '[0]' || '[0, 1, 2, 3, 4, 5, 6, 7]') }}
     runs-on: ubuntu-26.04
     timeout-minutes: 30
     env: &linux-env
@@ -207,7 +209,8 @@ jobs:
           # The job log gets lines cut at 2,000 characters; tests.log (the artifact) keeps them whole. #115's linux (6) job
           # log stopped at the first P9_SHOT line (a 69 KB picture), so its failing test and summary never showed there.
           systemctl --user is-system-running || true
-          run() { xvfb-run -a node scripts/retry-once.mjs node scripts/with-tmp.mjs node --test --test-timeout=600000 --test-force-exit --test-reporter=spec --test-reporter-destination=stdout --test-reporter=./test/file-limit.mjs --test-reporter-destination=stderr "$@" 2>&1 | tee -a "$RUNNER_TEMP/tests.log" | cut -c1-2000; }
+          run() { xvfb-run -a node scripts/retry-once.mjs node scripts/with-tmp.mjs node scripts/test-in-order.mjs --test --test-timeout=600000 --test-force-exit --test-reporter=spec --test-reporter-destination=stdout --test-reporter=./test/file-limit.mjs --test-reporter-destination=stderr "$@" 2>&1 | tee -a "$RUNNER_TEMP/tests.log" | cut -c1-2000; }
+          # scripts/test-in-order.mjs is node --test that starts the files in the order given, longest first.
           # run() wraps the command in scripts/retry-once.mjs, which retries eligible test failures once. The quarantine shard runs test/quarantine.json's
           # entries, exits 0 and lists which failed in its summary. When to retry, rerun or quarantine: AGENTS.md section 9.
           if [ "$SHARD" = quarantine ]; then
@@ -226,7 +229,7 @@ jobs:
           # each call skips the quarantined tests of its own files, and only on automatic shards: a dispatched file runs in
           # full, since its author asked for it (#573 r1). Quarantined files run with the others, so the shards keep their time.
           DISPATCHED=$FILES
-          if [ -z "$FILES" ]; then FILES=$(node test/shard.mjs "$SHARD" 7); fi
+          if [ -z "$FILES" ]; then FILES=$(node test/shard.mjs "$SHARD" 8); fi
           TOGETHER=$(node test/shard.mjs together $FILES); ALONE=$(node test/shard.mjs alone $FILES); rc=0
           echo "shard $SHARD: $TOGETHER${ALONE:+, then alone: $ALONE}"
           for FILES in "$TOGETHER" $ALONE; do
@@ -288,7 +291,10 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        arch: [x64, arm64]
+        # arm64 took the longest of all jobs, so its steps run on two machines: part 1 has the steps up to the worker
+        # setup stop test, part 2 the rest. x64 has no part and runs them all. test/shard.test.mjs holds each step to one run
+        # on each architecture. Named files (dispatch) run once on each.
+        include: ${{ fromJSON(inputs.files && '[{"arch":"x64"},{"arch":"arm64"}]' || '[{"arch":"x64"},{"arch":"arm64","part":1},{"arch":"arm64","part":2}]') }}
     runs-on: ${{ matrix.arch == 'arm64' && 'windows-11-arm' || 'windows-latest' }}
     timeout-minutes: 30
     defaults:
@@ -308,40 +314,40 @@ jobs:
         run: New-Item -ItemType Directory -Force "$env:RUNNER_TEMP\evidence" | Out-Null
       # The desktop's black box (start.cjs, main.mjs): the first Electron windows this job opens, so it builds the pages they load.
       - name: Windows desktop black box tests
-        if: ${{ !cancelled() && !inputs.files }}
+        if: ${{ !cancelled() && !inputs.files && matrix.part != 2 }}
         run: |
           pnpm build *>&1 | Tee-Object -Append "$env:RUNNER_TEMP\evidence\tests.log"
           if ($LASTEXITCODE) { Write-Output "pnpm build failed: the windows have no pages to load"; exit $LASTEXITCODE }
           node scripts/retry-once.mjs node --test test/events.test.mjs test/events-desktop.test.mjs test/events-service.test.mjs test/events-heartbeat.test.mjs test/events-runaway.test.mjs test/events-escape.test.mjs *>&1 | Tee-Object -Append "$env:RUNNER_TEMP\evidence\tests.log"; exit $LASTEXITCODE
       - name: Windows host and process-tree tests
-        if: ${{ !cancelled() && !inputs.files }}
+        if: ${{ !cancelled() && !inputs.files && matrix.part != 2 }}
         run: node scripts/retry-once.mjs node --test test/windows-process-tree.test.mjs *>&1 | Tee-Object -Append "$env:RUNNER_TEMP\evidence\tests.log"; exit $LASTEXITCODE
       - name: Windows rollback test
-        if: ${{ !cancelled() && !inputs.files }}
+        if: ${{ !cancelled() && !inputs.files && matrix.part != 2 }}
         run: node scripts/retry-once.mjs node --test test/windows-rollback.test.mjs *>&1 | Tee-Object -Append "$env:RUNNER_TEMP\evidence\tests.log"; exit $LASTEXITCODE
       - name: Windows memory guard test
-        if: ${{ !cancelled() && !inputs.files }}
+        if: ${{ !cancelled() && !inputs.files && matrix.part != 2 }}
         run: node scripts/retry-once.mjs node --test test/own-programs.test.mjs *>&1 | Tee-Object -Append "$env:RUNNER_TEMP\evidence\tests.log"; exit $LASTEXITCODE
       - name: Windows worker setup stop test
-        if: ${{ !cancelled() && !inputs.files }}
+        if: ${{ !cancelled() && !inputs.files && matrix.part != 2 }}
         # 0.1.9 A4: a worker folder's setup command past its cap ends with its whole Job Object, live or exited parent.
         run: node scripts/retry-once.mjs node --test --test-name-pattern="past its cap" test/worker-folders.test.mjs *>&1 | Tee-Object -Append "$env:RUNNER_TEMP\evidence\tests.log"; exit $LASTEXITCODE
       - name: Windows terminal test
-        if: ${{ !cancelled() && !inputs.files }}
+        if: ${{ !cancelled() && !inputs.files && matrix.part != 1 }}
         run: node scripts/retry-once.mjs node --test test/windows-terminal.test.mjs *>&1 | Tee-Object -Append "$env:RUNNER_TEMP\evidence\tests.log"; exit $LASTEXITCODE
       - name: Windows command macros test
-        if: ${{ !cancelled() && !inputs.files }}
+        if: ${{ !cancelled() && !inputs.files && matrix.part != 1 }}
         # U11: command macros run as PowerShell processes where there is no tmux; Stop ends the process tree.
         run: node scripts/retry-once.mjs node --test test/macro-process.test.mjs *>&1 | Tee-Object -Append "$env:RUNNER_TEMP\evidence\tests.log"; exit $LASTEXITCODE
       - name: Windows notes test
-        if: ${{ !cancelled() && !inputs.files }}
+        if: ${{ !cancelled() && !inputs.files && matrix.part != 1 }}
         run: node scripts/retry-once.mjs node --test test/mission-notes.test.mjs *>&1 | Tee-Object -Append "$env:RUNNER_TEMP\evidence\tests.log"; exit $LASTEXITCODE
       - name: Windows Quick note files, folder archive and app repo tests
-        if: ${{ !cancelled() && !inputs.files }}
+        if: ${{ !cancelled() && !inputs.files && matrix.part != 1 }}
         # createFile with bytes, and renameNamed into another folder's handle (win32.mjs); the mode-bit checks skip on Windows.
         run: node scripts/retry-once.mjs node --test test/mission-notes-attach.test.mjs test/mission-folder-archive.test.mjs test/mission-app-repo.test.mjs *>&1 | Tee-Object -Append "$env:RUNNER_TEMP\evidence\tests.log"; exit $LASTEXITCODE
       - name: Windows file guard test
-        if: ${{ !cancelled() && !inputs.files }}
+        if: ${{ !cancelled() && !inputs.files && matrix.part != 1 }}
         # BL9: Windows PowerShell 5.1 started from this pwsh 7 step inherits its module folders and fails to load Get-Acl's
         # module (run 40139947301): keep only its own, as install-windows.ps1 does. Inside the step: pwsh adds its own back
         # at each start, so a GITHUB_ENV value does not hold (run 42431371413).
@@ -349,7 +355,7 @@ jobs:
           $env:PSModulePath = (($env:PSModulePath -split ';') | Where-Object { $_ -notmatch '\\PowerShell\\' }) -join ';'
           node scripts/retry-once.mjs node --test test/files-windows.test.mjs *>&1 | Tee-Object -Append "$env:RUNNER_TEMP\evidence\tests.log"; exit $LASTEXITCODE
       - name: Windows editor host test
-        if: ${{ !cancelled() && !inputs.files }}
+        if: ${{ !cancelled() && !inputs.files && matrix.part != 1 }}
         # BL9: Windows PowerShell 5.1 started from this pwsh 7 step inherits its module folders and fails to load Get-Acl's
         # module (run 40139947301): keep only its own, as install-windows.ps1 does. Inside the step: pwsh adds its own back
         # at each start, so a GITHUB_ENV value does not hold (run 42431371413).
@@ -357,10 +363,10 @@ jobs:
           $env:PSModulePath = (($env:PSModulePath -split ';') | Where-Object { $_ -notmatch '\\PowerShell\\' }) -join ';'
           node scripts/retry-once.mjs node --test --test-name-pattern="Phase 8 \(Windows\)" test/dev.test.mjs *>&1 | Tee-Object -Append "$env:RUNNER_TEMP\evidence\tests.log"; exit $LASTEXITCODE
       - name: Windows Dev folder test
-        if: ${{ !cancelled() && !inputs.files }}
+        if: ${{ !cancelled() && !inputs.files && matrix.part != 1 }}
         run: node scripts/retry-once.mjs node --test test/dev-root.test.mjs *>&1 | Tee-Object -Append "$env:RUNNER_TEMP\evidence\tests.log"; exit $LASTEXITCODE
       - name: Windows link over ssh test
-        if: ${{ !cancelled() && !inputs.files }}
+        if: ${{ !cancelled() && !inputs.files && matrix.part != 1 }}
         run: |
           $env:PSModulePath = (($env:PSModulePath -split ';') | Where-Object { $_ -notmatch '\\PowerShell\\' }) -join ';'
           node scripts/retry-once.mjs node --test test/remote-windows.test.mjs *>&1 | Tee-Object -Append "$env:RUNNER_TEMP\evidence\tests.log"; exit $LASTEXITCODE
@@ -381,7 +387,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v7
         with:
-          name: tests-log-windows-${{ matrix.arch }}
+          name: tests-log-windows-${{ matrix.arch }}${{ matrix.part && format('-{0}', matrix.part) || '' }}
           path: ${{ runner.temp }}/evidence/tests.log
           retention-days: 14
           if-no-files-found: warn

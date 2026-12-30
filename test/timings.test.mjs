@@ -70,6 +70,6 @@ test('--add takes a green run of named files and adds only their times', () => {
   const full = { ...run, jobs: Array.from({ length: SHARDS }, (_, i) => ({ name: `linux (${i})`, conclusion: 'success' })) };
   const fullLogs = Object.fromEntries(full.jobs.map((_, i) => [i, logs[0]]));
   assert.equal(refusal(1, full, fullLogs), null);
-  assert.match(refusal(1, full, fullLogs, true), /not a Tests dispatch of named files \(workflow_dispatch, 7 shards\); --add takes only that, so use node scripts\/refresh-timings\.mjs 1/);
+  assert.match(refusal(1, full, fullLogs, true), /not a Tests dispatch of named files \(workflow_dispatch, \d+ shards\); --add takes only that, so use node scripts\/refresh-timings\.mjs 1/);
   assert.match(refusal(1, { ...run, event: 'push' }, logs, true), /not a Tests dispatch of named files \(push, 1 shard\)/);
 });
