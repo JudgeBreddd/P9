@@ -3,6 +3,7 @@
 // (the focus modes, the send limits, the New Chat switch) are kept as they are. Pets: pets.tsx, a lazy chunk.
 import * as React from "react"
 import { lazy } from "./lazy"
+import { newBuild, useBack } from "./new-build"
 import { ChevronDownIcon, CircleCheckIcon } from "lucide-react"
 import { Button, buttonVariants } from "@/components/ui/button"
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog"
@@ -295,7 +296,7 @@ export function PhoneUpdate() {
   const from = React.useRef<string | null>(null)
   React.useEffect(() => {
     if (follow) from.current = follow.from
-    else if (o && from.current && o.version !== from.current) location.reload()
+    else if (o && from.current && o.version !== from.current) void newBuild()
   }, [o, follow])
   const start = async () => {
     if (!o?.latest || !confirm(`Update P9 on this server to ${o.latest}?\n\nThis server runs P9 ${o.version}. It waits for running turns to finish, then restarts. Cancel leaves it on ${o.version}.`)) return
@@ -408,7 +409,7 @@ function SkillsPage({ api, projects, machines = [] }: { api?: SkillsApi; project
 }
 
 export function SettingsWindow({ open, close, closed, runners, at, reloadProfiles, stop, skills, projects, machines, lib }: { lib?: import("./library-rows").Lib; open: boolean; close: () => void; closed: () => void; runners: () => Runners; at?: SettingsAt | null; reloadProfiles: () => unknown; stop?: () => void; skills?: SkillsApi; projects: SkillProject[]; machines?: SkillMachine[] }) {
-  const [page, setPage] = React.useState<(typeof PAGES)[number]>("General")
+  const [page, setPage] = useBack<(typeof PAGES)[number]>("settings-page", "General")
   React.useEffect(() => { if (open && at) setPage(at.page) }, [open, at])
   // A phone has every page but Dev Focus, which holds only this computer's own switches; the window has its own notices, so
   // no Alerts; a page with no daemon has General alone.

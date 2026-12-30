@@ -1,6 +1,7 @@
 import * as React from "react"
 import { flushSync } from "react-dom"
 import { Later, lazy } from "./lazy"
+import { useBack } from "./new-build"
 import {
   ArchiveIcon,
   ArchiveRestoreIcon,
@@ -455,6 +456,11 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
   }, []) // eslint-disable-line react-hooks/exhaustive-deps
 
   const [snap, setSnap] = React.useState(() => store.getState())
+  // What comes back when the page loads a new build by itself (new-build.ts); a split view's right pane keeps nothing.
+  const at = (name: string) => (pane ? null : name)
+  const [focusWas, setFocusWas] = useBack(at("focus"), snap.focus)
+  React.useEffect(() => { if (focusWas !== store.getState().focus) store.setFocus(focusWas as FocusMode) }, []) // eslint-disable-line react-hooks/exhaustive-deps
+  React.useEffect(() => setFocusWas(snap.focus), [snap.focus]) // eslint-disable-line react-hooks/exhaustive-deps
   React.useEffect(() => {
     // A streaming reply sends many updates per frame; drawing each one laid the whole thread out several times a frame.
     // The first update draws at once (a click shows in its own frame); more in that frame wait and the newest draws on the
@@ -479,7 +485,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
   const [sidebarWidth, setSidebarWidth] = React.useState<number>(() => readSavedSidebarWidth())
   const [mobileDrawer, setMobileDrawer] = React.useState<"nav" | null>(null)
   // The side cards' one open state. null = the width's default: open where they float, closed where they would be a drawer.
-  const [cardsPref, setCardsPref] = React.useState<boolean | null>(null)
+  const [cardsPref, setCardsPref] = useBack<boolean | null>(at("cardsPref"), null)
   // The Preview card: a macro's preview address with no room for its tab, from its row's Open preview or a run with Open preview on run.
   // Each open is a new one (n), so a run of the same macro loads its page again.
   const [preview, setPreview] = React.useState<(import("./preview").PreviewAt & { n: number }) | null>(null)
@@ -497,9 +503,9 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
   }
   // Footer pages: Settings, Usage, Terminal and Split view open in the reading column; real pages wire in Part 2.
   // A phone back from a sign-in with drafts kept opens on Files, where they come back (files.tsx KEPT; not imported, files.tsx loads on first use).
-  const [page, setPage] = React.useState<FooterPage | null>(() => (isPhone && (localStorage.getItem("p9-next-file-drafts") || oldFileDraft()) ? "files" : null))
+  const [page, setPage] = useBack<FooterPage | null>(at("page"), () => (isPhone && (localStorage.getItem("p9-next-file-drafts") || oldFileDraft()) ? "files" : null))
   // A project's page (its id), opened from the chat's breadcrumb; it stands where the chat's messages are.
-  const [projectPage, setProjectPage] = React.useState<string | null>(null)
+  const [projectPage, setProjectPage] = useBack<string | null>(at("projectPage"), null)
   const chats = snap.chats as ChatThread[]
   const past = (snap as { past?: ChatThread[] }).past, withPast = past?.length ? [...chats, ...past].sort((a: any, b: any) => +!!b.pinned - +!!a.pinned || b.saidAt - a.saidAt) : chats // for a project's page and search
   // Split view (desktop): a second chat (id) in a right pane beside the open one. Off keeps id, so turning it on again
@@ -507,7 +513,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
   // them (pane.clear), so neither column runs under them.
   // next: the chat that replaces it (another agent picked while it was empty), shown once the list has it; key: the pane
   // stays the same one through that, its open menu too.
-  const [splitAt, setSplit] = React.useState<{ on: boolean; id: string | null; next?: string; key?: string | null }>({ on: false, id: null })
+  const [splitAt, setSplit] = useBack<{ on: boolean; id: string | null; next?: string; key?: string | null }>(at("splitAt"), { on: false, id: null })
   const split = chats.some((c) => c.id === splitAt.next) ? { ...splitAt, id: splitAt.next! } : splitAt
   const splitShown = !pane && isDesktop && !isPhone && snap.focus === "chat" && split.on && chats.some((c) => c.id === split.id)
   // The side panel (side-panel.tsx): the open chat's tabs beside it, on a desktop in Chat with room for both. Without that
@@ -627,23 +633,25 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
   // The desktop terminal, as the old screen's: each focus remembers whether it shows it, and Chat and Bento float it
   // until it is docked (Dev docks it only). A browser has no terminal, so its footer Terminal stays the page that says so.
   const termHere = !isPhone && !pane && !!(window as { p9?: { terminalOpen?: unknown } }).p9?.terminalOpen
-  const [term, setTerm] = React.useState<Record<string, boolean>>({}), [termDocked, setTermDocked] = React.useState<Record<string, boolean>>({})
+  const [term, setTerm] = useBack<Record<string, boolean>>(at("term"), {}), [termDocked, setTermDocked] = React.useState<Record<string, boolean>>({})
   const toggleTerm = () => { const f = termFocus(storeRef.current.getState().focus); setTerm((t) => ({ ...t, [f]: !t[f] })) }
   const usageNames = React.useMemo(() => ({ claude: "Claude", codex: "Codex", ...Object.fromEntries((snap.agents as ModelAgent[]).map((a) => [a.id, a.name])) }), [snap.agents])
-  const [sprintScripts, setSprintScripts] = React.useState<{ project: string; lead: string | null } | null>(null)
+  const [sprintScripts, setSprintScripts] = useBack<{ project: string; lead: string | null } | null>(at("sprintScripts"), null)
   // The sprint whose Setup (prep: not started yet; setup: a started one's, opened from its page) or page shows in the
   // project page's place; leaving or changing the project page leaves it too.
-  const [sprintOpen, setSprintOpen] = React.useState<{ lead: string; prep: boolean; setup?: boolean } | null>(null)
+  const [sprintOpen, setSprintOpen] = useBack<{ lead: string; prep: boolean; setup?: boolean } | null>(at("sprintOpen"), null)
   const sprintLead = sprintOpen?.lead
   // Sprint view on the card opens the page and the sprint together, so that one change keeps it.
-  const sprintWith = React.useRef<string | null>(null)
+  const sprintWith = React.useRef<string | null>(sprintOpen && projectPage)
   React.useEffect(() => { if (sprintWith.current === null || sprintWith.current !== projectPage) setSprintOpen(null); sprintWith.current = null }, [projectPage])
   // Any chat opened (the bell, New chat, a row) closes it; the bell also when it opens the chat already shown.
-  React.useEffect(() => setProjectPage(null), [snap.activeChatId])
-  const [settingsOpen, setSettingsOpen] = React.useState(false)
+  // One that came back with the page stays when that page's first chat opens.
+  const cameBack = React.useRef(!!projectPage)
+  React.useEffect(() => { if (!cameBack.current) setProjectPage(null); else if (snap.activeChatId) cameBack.current = false }, [snap.activeChatId]) // eslint-disable-line react-hooks/exhaustive-deps
+  const [settingsOpen, setSettingsOpen] = useBack(at("settingsOpen"), false)
   const [settingsUp, setSettingsUp] = React.useState(false) // stays true until the closed window has faded out
   if (settingsOpen && !settingsUp) setSettingsUp(true)
-  const [updatesOpen, setUpdatesOpen] = React.useState(false)
+  const [updatesOpen, setUpdatesOpen] = useBack(at("updatesOpen"), false)
   // The chat beside the editor in Dev Focus: off by default, kept where the old screen kept it.
   const [devChat, setDevChatNow] = React.useState(() => { try { return localStorage.getItem("eh-dan-chat:dev") === "on" } catch { return false } })
   const setDevChat = (on: boolean) => { setDevChatNow(on); try { localStorage.setItem("eh-dan-chat:dev", on ? "on" : "off") } catch {} }
@@ -703,9 +711,9 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
   const noMachine = !pane && !!machine && !machine.host && noLocal()
   const noMachineRef = React.useRef(false)
   noMachineRef.current = noMachine
-  const [amOpen, setAmOpen] = React.useState(false)
+  const [amOpen, setAmOpen] = useBack(at("amOpen"), false)
   // Ctrl+K: one registry for the command list's rows and their keys (commands.mjs), as on the old screen.
-  const [cmdsOpen, setCmdsOpen] = React.useState(false)
+  const [cmdsOpen, setCmdsOpen] = useBack(at("cmdsOpen"), false)
   // The desktop's quit keeps or stops the sessions as last chosen (Settings → General's Persistent), told once at the start.
   React.useEffect(() => { if (!pane) tellMode() }, []) // eslint-disable-line react-hooks/exhaustive-deps
   // The project a new chat starts in: the picked one, none for All projects.
@@ -786,15 +794,15 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
   }, [macroKeys, cmds, store]) // eslint-disable-line react-hooks/exhaustive-deps
 
   // Right-side floating overlay panels: Macros anchored in top slot; Workspace, Files, Artifacts, Tasks stack below it.
-  const [showFiles, setShowFiles] = React.useState(false)
+  const [showFiles, setShowFiles] = useBack(at("showFiles"), false)
   // What is open and searched in the Files card, for when a resize draws it in its other place (drawer or beside the chat);
   // dropped once the card or the cards are closed by hand, or the mode (Chat, Dev, Bento) changes. Another chat keeps it.
   const filesKept = React.useMemo(() => new Map<string, unknown>(), [showFiles, snap.focus, cardsPref === false]) // eslint-disable-line react-hooks/exhaustive-deps
   filesShown.current = panelShown ? side.front === "tree" && "tab" : showFiles && cardsOpen
-  const [showArtifacts, setShowArtifacts] = React.useState(false)
+  const [showArtifacts, setShowArtifacts] = useBack(at("showArtifacts"), false)
   // ponytail: the Artifacts/Changes tab is one choice for every chat and resets on reload (the old screen kept it per chat in
   // localStorage p9-chat-files:<id>); keep it per chat if switching chats on the wrong tab turns out to cost clicks.
-  const [artTab, setArtTab] = React.useState<"artifacts" | "changes">("artifacts")
+  const [artTab, setArtTab] = useBack<"artifacts" | "changes">(at("artTab"), "artifacts")
   const changes = ((snap as { changes?: Change[] }).changes ?? [])
   // Open in Dev shows where the desktop can open a file, Dev Focus is on in Settings and the file is inside the workspace /setup
   // reports (the old screen's CF.ws: none known yet, no button). Send to chat and Create PR show while the chat takes messages
@@ -803,7 +811,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
   const ws = React.useSyncExternalStore(setupStore.subscribe, () => setupStore.get()?.workspace ?? null) as string | null
   const devOn = !!(window as { p9?: { openInDev?: unknown } }).p9?.openInDev && focusOn(savedSettings, "dev")
   const inWs = (p: string) => !!ws && /^(\/|[A-Za-z]:[\\/])/.test(p) && wsPath({ ws }, p, "") !== null
-  const [showAsks, setShowAsks] = React.useState(false)
+  const [showAsks, setShowAsks] = useBack(at("showAsks"), false)
   // The Asks list opens under the card, which many workers make taller than the window: once its first Ask is drawn
   // (AskBlock may still be loading), or its empty line, the list scrolls into view, once for each time it is opened.
   const asksDue = React.useRef(false)
@@ -876,15 +884,15 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
   const isLive = "live" in snap
   // The front chat's switch, name and the open one (live-store.mjs front), null until P9 answers: its button and marks read it.
   const front = (snap as { front?: { on: boolean; name: string; open: string | null } | null }).front ?? null
-  const [newProject, setNewProject] = React.useState(false)
+  const [newProject, setNewProject] = useBack(at("newProject"), false)
   // The new chat whose Project line asked for New project: it joins the project once made.
   const projectFor = React.useRef<ChatThread | null>(null)
   // A path in a live chat's reply: the daemon finds it (the store's paths), it becomes a link, and a click or Enter on it
   // opens the file in the editor, a workspace folder in Files, and a pdf or other kind in main where the app is (files.tsx
   // openReplyPath; a toast where it cannot open here). The phone and a browser have no main: there a workspace pdf or other
   // kind comes over and opens, shares or downloads there (files.tsx openHere).
-  const [replyFile, setReplyFile] = React.useState<{ name: string; line?: number; chat: string; home: { on: string; name?: string } } | null>(null)
-  const [filesAt, setFilesAt] = React.useState<{ dir: string; n: number } | null>(null)
+  const [replyFile, setReplyFile] = useBack<{ name: string; line?: number; chat: string; home: { on: string; name?: string } } | null>(at("replyFile"), null)
+  const [filesAt, setFilesAt] = useBack<{ dir: string; n: number } | null>(at("filesAt"), null)
   // Browse files: Files focuses its own search box (its code may still be loading when asked).
   const [findFiles, setFindFiles] = React.useState(false)
   // Files closed: opened again by its button, it is at its own scope, not the last linked folder.
@@ -959,7 +967,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
   // A macro row's Output (live-store macroOutput): an ended run's kept end, a running one's terminal, or why not.
   const [macroOut, setMacroOut] = React.useState<import("./macro-form").MacroOut | null>(null)
   // The schedule dialog for a live chat, started from the box's text (the old card's Schedule a prompt…).
-  const [sched, setSched] = React.useState<{ id: string; start: string; editing?: string } | null>(null)
+  const [sched, setSched] = useBack<{ id: string; start: string; editing?: string } | null>(at("sched"), null)
   // The card's Scheduled list and the Library's rows read again when a form over them closes or a row changed something.
   const [schedStamp, setSchedStamp] = React.useState(0)
   const openMacro = (id: string | null) => {
@@ -1057,7 +1065,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
   // An artifact in its own window: one its fence names full, or any without room for the side panel. It stays while the
   // window fades out. n: which opening it is; list: opened from the Artifacts panel, so Back to list returns there; tab: it
   // is a tab of the side panel too, shown full screen.
-  const [artifact, setArtifact] = React.useState<{ a: Artifact; chat: string; open: boolean; n: number; full?: boolean; list?: boolean; tab?: boolean } | null>(null)
+  const [artifact, setArtifact] = useBack<{ a: Artifact; chat: string; open: boolean; n: number; full?: boolean; list?: boolean; tab?: boolean } | null>(at("artifact"), null)
   const anyCard = showFiles || showArtifacts || showAsks || showWorkspace || !!preview
   const hasRightPanel = cardsOpen && floatStack && anyCard
   const clearCards = !pane && floatStack && hasRightPanel && !splitShown
@@ -1335,7 +1343,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
   // off) and phone-link.mjs's body, loaded the first time Phone is clicked, since it carries the QR code library. A failed load offers Try again.
   const [phone, setPhone] = React.useState<{ id: string; html: string | null } | null>(null)
   // A worker's notes file, read-only, as it is now: read again each time Notes opens it (the daemon's notes call), in the old screen's words.
-  const [workerNotes, setWorkerNotes] = React.useState<{ id: string; title: string; text: string } | null>(null)
+  const [workerNotes, setWorkerNotes] = useBack<{ id: string; title: string; text: string } | null>(at("workerNotes"), null)
   const openNotes = async (c: ChatThread) => {
     setWorkerNotes({ id: c.id, title: c.title, text: "Reading the notes…" })
     const r = await Promise.resolve().then(() => (window as any).p9.chat("notes", { id: c.id })).catch(() => null)
@@ -2040,9 +2048,9 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
 
   // The chat row's ⋯ menu (live): the old screen's items and words. Move and Archive say so with an Undo for 6 s.
   const [rowNote, setRowNote] = React.useState<{ text: string; undo?: () => void } | null>(null)
-  const [renaming, setRenaming] = React.useState<{ id: string; title: string } | null>(null)
+  const [renaming, setRenaming] = useBack<{ id: string; title: string } | null>(at("renaming"), null)
   // A picture shown full size, with the chat's others to step through; it stays while the dialog fades out.
-  const [picture, setPicture] = React.useState<PictureAt | null>(null)
+  const [picture, setPicture] = useBack<PictureAt | null>(at("picture"), null)
   // auto: a turn's end opened it, not a press, so it never takes the place of a tab someone is reading.
   const openArtifact = (a: Artifact, list?: boolean, auto?: boolean) => {
     if (a.mode !== "full" && openSide(artifactTab(a) as SideTab, auto)) return setArtifact((v) => v && { ...v, open: false })
@@ -2129,7 +2137,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
       })}
     </div>
   )
-  const [deleting, setDeleting] = React.useState<ChatThread | null>(null)
+  const [deleting, setDeleting] = useBack<ChatThread | null>(at("deleting"), null)
   const [carried, setCarried] = React.useState<ChatThread | null>(null)
   React.useEffect(() => { if (!rowNote) return; const t = window.setTimeout(() => setRowNote(null), 6000); return () => window.clearTimeout(t) }, [rowNote])
   const chatAct = async (t: { id: string; title: string }, what: string, v?: unknown, done?: { text: string; undo?: () => void }) => {

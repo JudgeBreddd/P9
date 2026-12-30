@@ -6,6 +6,7 @@ import { Input } from "@/components/ui/input"
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group"
 import { cn } from "@/lib/utils"
+import { useBack } from "./new-build"
 import GithubReferences, { call, messages, onGithub } from "./github-reference-dialog"
 import { NewIssue, type IssueAnswer } from "./github-issue"
 import { refStateWord, refTone } from "./github-ref-state.mjs"
@@ -123,7 +124,7 @@ export default function GithubPage({ projects, chats, store, openLink, Markdown,
   const [picked, setOnly] = React.useState("")
   const only = repos.some((r) => r.repo === picked) ? picked : "" // one unlinked since is no filter
   const [filters, setFilters] = React.useState(NONE)
-  const [open, setOpen] = React.useState<{ n: number; chat: string; project: string | null; at: number; carryOn: boolean } | null>(null)
+  const [open, setOpen] = useBack<{ n: number; chat: string; project: string | null; at: number; carryOn: boolean } | null>("github-open", null)
   const [making, setMaking] = React.useState(false)
   const change = (part: Partial<ReturnType<typeof kept>>) => setView((v) => {
     const next = { ...v, ...part }

@@ -18,7 +18,7 @@ import { FRONT_NAME } from '../apps/server/agents.mjs';
 import { Client } from '../node_modules/.pnpm/node_modules/@modelcontextprotocol/sdk/dist/esm/client/index.js';
 import { StdioClientTransport } from '../node_modules/.pnpm/node_modules/@modelcontextprotocol/sdk/dist/esm/client/stdio.js';
 import { fileText, fileTextIs } from './file-text.mjs';
-import { setup, shot, both, signedIn, phoneWithChat, closeNotices } from './next-phone-shared.mjs';
+import { setup, shot, both, otherBuild, signedIn, phoneWithChat, closeNotices } from './next-phone-shared.mjs';
 
 const OP = '11111111-2222-4333-8444-555555555555';
 
@@ -620,6 +620,7 @@ test('a phone\'s /next Updates popover updates P9: a failed build, a failed chec
   answer = { status: 503, body: { error: 'daemon-unavailable' } };
   await page.waitForTimeout(3500);
   assert.ok(await win.getByText(`P9 on this server is restarting on ${TO}.`).isVisible(), 'no answer after the restart step still says restarting');
+  await otherBuild(page);
   answer = { status: 200, body: { version: TO, supported: true, latest: TO, newer: false } };
   await page.waitForEvent('load', { timeout: 15000 });
   assert.deepEqual(errors, []);

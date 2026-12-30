@@ -25,6 +25,7 @@ import { toast } from "@/components/ui/toast"
 import { useHighlightedCode } from "@/hooks/use-highlighted-code"
 import { codeLanguage } from "@/lib/code-languages"
 import { cn } from "@/lib/utils"
+import { useBack } from "./new-build"
 
 type Method = keyof typeof METHOD
 export type ReferenceResult = {
@@ -785,8 +786,9 @@ export function GithubOne({ number, carryOn, close, back, chat, project, store, 
 // take: the side panel, offered each number before a window opens; true once it has it.
 export default function GithubReferences({ first, carryOn, took, take, ...place }: Place & { first?: number; carryOn?: boolean; took?: () => void; take?: (n: number) => boolean }) {
   const { chat, pane } = place
-  const [number, setNumber] = React.useState<number | null>(take ? null : first ?? null)
-  const [fromList, setFromList] = React.useState(false)
+  const mine = `github:${pane ?? ""}:${chat}`
+  const [number, setNumber] = useBack<number | null>(mine, take ? null : first ?? null)
+  const [fromList, setFromList] = useBack(mine + ":list", false)
   const takeRef = React.useRef(take)
   takeRef.current = take
   const show = (n: number | null, listed = false) => {

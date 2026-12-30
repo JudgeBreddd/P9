@@ -10,6 +10,7 @@ import { Row, DesktopUpdate, PhoneUpdate, UpToDate } from "./settings"
 import { Box, onPhone } from "./settings-core"
 import { PING_NOTE } from "../helpers.mjs"
 
+import { newBuild } from "./new-build"
 import { behind, chat, type Program } from "./programs"
 import { fleetLines } from "./fleet-rows.mjs"
 
@@ -93,8 +94,8 @@ function FleetList({ first }: { first: Fleet }) {
     const r = await chat("fleetUpdates")
     setLost(r.status !== 200)
     if (r.status !== 200) return
-    // A phone loads the new version's page once the P9 it is signed in to runs it.
-    if (onPhone() && r.body.machines[0].products.p9.version !== first.machines[0].products.p9.version) return location.reload()
+    // A phone loads the new version's page once the P9 it is signed in to runs it; with something typed that it cannot keep, it asks again at the next look.
+    if (onPhone() && r.body.machines[0].products.p9.version !== first.machines[0].products.p9.version) await newBuild()
     setView(r.body)
   }, [first])
   React.useEffect(() => {

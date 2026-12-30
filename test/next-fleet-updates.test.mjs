@@ -7,6 +7,7 @@ import { chatRoutes } from '../apps/desktop/chat-routes.mjs';
 import { passkeyDevice, enrollDevice } from './helpers.mjs';
 import { startPeer, linkPeers } from './link-peers.mjs';
 import { openDist } from './next-live-shared.mjs';
+import { otherBuild } from './next-phone-shared.mjs';
 
 const OLD = '0.2.0', NEW = '0.2.1';
 const at = (state, more = {}) => ({ state, version: state === 'current' ? NEW : OLD, behind: state !== 'current', ...more });
@@ -166,6 +167,7 @@ test('a signed-in phone has the same list, from its real daemon, and loads again
   await pictures(page, pop, 'phone', async (v) => { now = v; await page.reload(); await open(); });
   now = view([waits, at('current')]);
   await page.reload(); await open(); await pop.getByText('1 machine needs it', { exact: false }).waitFor();
+  await otherBuild(page);
   const loads = page.waitForEvent('load', { timeout: 20000 });
   now = view([at('current'), at('current')]);
   await loads;

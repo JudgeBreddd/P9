@@ -6,12 +6,13 @@ import { createPortal } from "react-dom"
 import { ExternalLink } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { cn } from "@/lib/utils"
+import { lazy } from "./lazy"
 import { imgSrc, webLink } from "../helpers.mjs"
 import type { GithubAnswer, MarkdownView } from "./github-reference-dialog"
 import { TAP, TAPS } from "./github-review"
 import type { PictureAt } from "./picture-view"
 
-const PictureView = React.lazy(() => import("./picture-view").then((m) => ({ default: m.PictureView })))
+const PictureView = lazy(() => import("./picture-view"), "PictureView")
 
 /** pictures: the ids of the GitHub pictures in body, in order; commit: the one it was published for. */
 export type Artifact = { number: number; name: string; markdown: boolean; body: string; cut: boolean; commit: string | null; pictures: string[] }
