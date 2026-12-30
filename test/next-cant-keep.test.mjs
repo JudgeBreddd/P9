@@ -41,7 +41,7 @@ const NAMED = {
 };
 const FOLDER = path.join(root, 'apps/web/src/next');
 // A Textarea, or an Input for 400 characters and more. Not a password, and not a shorter
-// one (a name, a search): one line, quickly typed again. question-form.tsx sets no limit: its turn still runs, and an update waits for that.
+// one (a name, a search): one line, quickly typed again. question-form.tsx sets no limit; NextApp names what was picked and typed in it (cant-keep.ts questionLeft).
 const boxes = (text) => [...text.matchAll(/<(Textarea|Input)\b(?:[^>]|=>)*/g)].filter(([tag]) => !tag.includes('type="password"')).filter(([tag, kind]) => kind === 'Textarea' || Number(tag.match(/maxLength=\{(\d+)\}/)?.[1]) >= 400 || /maxLength=\{[A-Z_]+\}/.test(tag)).length;
 
 test('every box for real writing keeps its words over an update or names them', () => {

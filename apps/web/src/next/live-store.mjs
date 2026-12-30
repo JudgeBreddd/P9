@@ -1265,7 +1265,7 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
     const was = new Map(chats); chats.clear();
     for (const c of l.body.conversations ?? []) {
       const o = was.get(c.id), s = stubOf(c);
-      if (o && agentKey(o.agent, o.profile) === agentKey(s.agent, s.profile)) for (const k of ['modelPick', 'pick', 'modePick']) if (o[k] !== undefined) s[k] = o[k]; // not a chat switched meanwhile: they were the other agent's
+      if (o && agentKey(o.agent, o.profile) === agentKey(s.agent, s.profile)) for (const k of ['modelPick', 'pick', 'modePick', 'chose']) if (o[k] !== undefined) s[k] = o[k]; // not a chat switched meanwhile: they were the other agent's
       // Keep cached/loaded events on screen while the fresh tail loads in the background so reopening never flashes blank.
       if (o?.loaded && isRemotePhone()) Object.assign(s, { events: o.events, held: o.held ?? [], more: o.more, early: o.early, loaded: true, stale: true });
       chats.set(c.id, s);
@@ -1414,7 +1414,8 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
     // Codex's collaboration value as the menu shows it (Plan or not), so Plan picked again before the chat reports leaving it
     // is still sent.
     settle(s);
-    const { pick } = live(s), told = s.unoffered, { model, mode, config } = picksOf(s);
+    const { pick } = live(s), told = s.unoffered, { model, mode, config } = picksOf(s), chose = s.chose;
+    s.chose = false;
     // A new send is what the line under the box is about now: an old Show earlier failure goes (its button still retries).
     // What the latest send carried, once accepted, is what every later message runs after: only that record ends picks (s.taken).
     const no = sendNo.set(id, (sendNo.get(id) ?? 0) + 1).get(id); s.taken = null;
@@ -1449,6 +1450,7 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
       if ((how === 'idle' || how === 'queue') && why) { if (!stopped) emit(); return how === 'queue' ? why : code || 'outcome-unknown'; }
       if (why) {
         const cur = chats.get(id);
+        if (chose && cur) cur.chose = true;
         if (optimistic && cur) cur.events = cur.events.filter(e => e.opt !== no);
         refused.set(id, why); failedAnswer.delete(id);
         const put = () => back(id, text, files, keep);
@@ -1669,7 +1671,7 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
       // a full store sends it as ever. One with files is refused there, and stays in the box, as the old phone page.
       if ((opts.phone && offline() || localQ(chatId).length) && opts.when !== 'idle') {
         if (files.length) { refused.set(chatId, `Not sent: attachments go only with a message sent now. Send again when ${offline() ? 'this phone is online' : 'the agent is free'}.`); emit(); return null; }
-        settle(c); if (keepQ(chatId, [...localQ(chatId), { qid: crypto.randomUUID(), text, at: Date.now(), ...picksOf(c), ...(opts.links?.length && { links: opts.links, names: opts.keep?.names }), ...(opts.typed && { typed: opts.typed }) }])) { c.earlierError = null; refused.delete(chatId); emit(); void drainQ(chatId); return Promise.resolve(null); }
+        settle(c); if (keepQ(chatId, [...localQ(chatId), { qid: crypto.randomUUID(), text, at: Date.now(), ...picksOf(c), ...(opts.links?.length && { links: opts.links, names: opts.keep?.names }), ...(opts.typed && { typed: opts.typed }) }])) { c.chose = false; c.earlierError = null; refused.delete(chatId); emit(); void drainQ(chatId); return Promise.resolve(null); }
       }
       return send(chatId, text, files, opts.keep, undefined, opts.when, opts.links, opts.typed); },
     // A sent picture from the daemon's copy, as a data URL (the old screen's loadImg): asked once a hash, '' while it reads or
@@ -1885,6 +1887,11 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
     heldEdit(held) { return edits.get(held) ?? null; },
     // Whether an open edit, in any chat, has changed words.
     editsLeft: () => [...edits.values()].some(e => e.text !== e.was),
+    // Whether a mode, model, effort or speed the user picked (chose; not a saved default) in any chat has not gone with a
+    // message yet. One the chat is on already is no pick (live).
+    picksLeft: () => [...chats.values()].some(s => { if (!s.chose) return false; const l = live(s); return !!(l.modelPick || l.modePick || Object.keys(l.pick).length); }),
+    // Whether the question of this card still waits for its answer.
+    questionOpen: id => !!asked(askerOf(id), id, 'question') && !answered.has(id.replace(':ask:', ':')),
     editHeld(chatId, held, text) {
       if (text != null) edits.set(held, { chat: chatId, held, text, was: text, base: text, saving: null, op: null, lost: null });
       else { const e = edits.get(held); if (e?.saving == null) { if (e) closeEdit(e); editNote(chatId, null); } }
@@ -2008,6 +2015,7 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
         else if (other || modelId !== s.profile.model && live(s).options.some(o => o.value === modelId)) replace(s, { agentId, modelId });
         return;
       }
+      s.chose = true;
       const { options, pk, mine } = live(s); s.unoffered = { ...s.unoffered };
       if (patch.modelId !== undefined && options.some(o => o.value === patch.modelId)) { s.modelPick = patch.modelId === mine && !busy(s) ? null : patch.modelId; delete s.unoffered['']; }
       for (const [k, kind] of [['effort', 'effort'], ['speed', 'model']]) {

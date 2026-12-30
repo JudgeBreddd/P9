@@ -19,3 +19,7 @@ export function useCantKeep(what: string | null, kept?: string) {
 
 /** What was typed or ticked in an Ask and not sent, by Ask id: it outlives the Ask's block (ask-block.tsx). */
 export const askDrafts = new Map<string, { text?: string; picked?: string[] }>()
+/** What was picked and typed in an agent's question, by its card's ID and field keys (question-form.tsx). */
+export const questionDrafts = new Map<string, { vals: Record<string, string>; touched: Set<string> }>()
+export const questionLeft = (open: (id: string) => boolean) => [...questionDrafts].some(([k, d]) =>
+  Object.keys(d.vals).some((v) => d.vals[v].trim() && d.touched.has(v.split("~")[0])) && open(k.split("\n")[0]))

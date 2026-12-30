@@ -5,6 +5,7 @@ import { Input } from "@/components/ui/input"
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group"
 
 import { answerContent } from "../chat-events.mjs"
+import { questionDrafts as drafts } from "./cant-keep"
 
 // A question the agent asked as a form (chat-events.mjs keeps its fields): one choice, several, or text, drawn inside
 // its AskCard. Values are named as the old screen's form names them (f<i>; a multi's boxes f<i>~<j>, there when ticked),
@@ -30,7 +31,6 @@ export type QuestionField = {
 // Base UI's Toggle takes an empty value as none, so "No answer" ('') is held in the group as this instead.
 const NO_ANSWER = "\u0000"
 const opt = (o: [string, string] | string) => (Array.isArray(o) ? o : [o, o])
-const drafts = new Map<string, { vals: Record<string, string>; touched: Set<string> }>()
 
 // What the daemon will accept, in words (its formSpec bounds: a multi's count, a text's length, a number's range).
 const between = (lo: number | undefined, hi: number | undefined, unit: string) =>

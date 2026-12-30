@@ -38,7 +38,7 @@ export function makeSwitch(chats, call, emit, busy, live, agents, profiles, plan
     : (no => no === 'signed-out' ? `${name} is signed out.` : no === 'no-room' ? `${name} has none of its plan left.` : '')(g.startsWith('profile:') ? null : noRoom(g));
   const strings = p => (p.models ?? []).filter(m => typeof m === 'string');
   // pick: the model row picked, which goes with the next message as any pick, once the chat is on that agent.
-  const takePick = (s) => { const m = s.toPick; s.toPick = null; if (m && !s.profile && live(s).options.some(o => o.value === m)) s.modelPick = m; };
+  const takePick = (s) => { const m = s.toPick; s.toPick = null; if (m && !s.profile && live(s).options.some(o => o.value === m)) { s.modelPick = m; s.chose = true; } };
   // The daemon switches at once and starts nothing: the new agent starts with the next message, which carries the
   // handover. A refusal is said on the line above the box.
   const go = async (s, to, name, pick = null) => {
@@ -114,9 +114,9 @@ export function makeSwitch(chats, call, emit, busy, live, agents, profiles, plan
     // An answer that never came (the connection dropped, or outcome-unknown at the call's deadline) may be a delete done: the box moves anyway, and the old chat, if
     // it is still there, stays in the list rather than take the draft with it.
     if (!s.gone && [400, 409, 500].includes(d?.status) && d.body?.error !== 'outcome-unknown') { call('deleteChat', { id, empty: true }); chats.delete(id); return end(d.body?.error === 'not-empty' ? 'This chat has a message now, so it stays as it was.' : d.body?.error === 'has-schedules' ? 'This chat has a scheduled prompt, so it stays as it was. Remove the prompt first, or start a new chat.' : 'The chat could not be replaced.'); }
-    const c = chats.get(id); if (!profile && model) c.modelPick = model; else if (profile) c.modePick = s.modePick; else if (byName) saved(c);
+    const c = chats.get(id); if (!profile && model) { c.modelPick = model; c.chose = true; } else if (profile) c.modePick = s.modePick; else if (byName) saved(c);
     // A new folder only (same agent and profile): the picks made in the box go along, as on the old screen.
-    if (folder !== s.folder && agent === s.agent) Object.assign(c, { modelPick: s.modelPick, modePick: s.modePick, pick: s.pick });
+    if (folder !== s.folder && agent === s.agent) Object.assign(c, { modelPick: s.modelPick, modePick: s.modePick, pick: s.pick, chose: s.chose });
     // The git repository folder set on the empty chat goes along (the delete took its own).
     if (typeof s.repo === 'string') await call('repoChat', { id, folder: s.repo }).then(r => { if (r?.status === 200) c.repo = s.repo; });
     await Promise.all([...swappers].map(fn => Promise.resolve(fn(old, id)).catch(() => {})));
@@ -124,7 +124,7 @@ export function makeSwitch(chats, call, emit, busy, live, agents, profiles, plan
     if (s.gone || d?.status === 200 || d?.status === 404) chats.delete(old);
     // A model picked meanwhile: the new chat's pick, and on a profile, whose chat runs on one model, one more change.
     const next = s.swapPick?.replace(/^[^\n]*\n/, ''), again = profile && next && next !== model;
-    if (next && !profile) c.modelPick = next;
+    if (next && !profile) { c.modelPick = next; c.chose = true; }
     if (active() === old) show(id); else emit();
     if (again) await begin(c, { agentId: 'profile:' + profile.id, modelId: next });
   };

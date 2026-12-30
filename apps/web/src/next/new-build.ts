@@ -9,7 +9,7 @@ const entry = (page: ParentNode) => page.querySelector(ENTRY)?.getAttribute("src
 /** The build the server has now when it is another one than this page's; null when it is the same or did not answer. */
 async function otherBuild() {
   try {
-    const r = await fetch(location.pathname, { cache: "no-store", signal: AbortSignal.timeout(10_000) })
+    const r = await fetch(location.pathname, { cache: "no-store", signal: AbortSignal.timeout(3000) })
     const now = r.ok && !r.redirected ? entry(new DOMParser().parseFromString(await r.text(), "text/html")) : null
     return now && now !== entry(document) ? now : null
   } catch { return null }
@@ -20,11 +20,11 @@ async function otherBuild() {
 const typed = new Set<HTMLInputElement | HTMLTextAreaElement>()
 let typedAt = 0
 globalThis.addEventListener?.("input", (e) => {
-  const at = e.target
-  typedAt = Date.now()
+  const at = e.target as HTMLElement
+  const field = at instanceof HTMLTextAreaElement || (at instanceof HTMLInputElement && !["checkbox", "radio", "range", "color", "file"].includes(at.type))
+  if (field || at.isContentEditable) typedAt = Date.now()
   for (const el of typed) if (!el.isConnected) typed.delete(el)
-  if ((at instanceof HTMLTextAreaElement || (at instanceof HTMLInputElement && !["checkbox", "radio", "range", "color", "file"].includes(at.type)))
-    && !at.closest('[data-slot="composer"], .xterm')) typed.add(at)
+  if (field && !at.closest('[data-slot="composer"], .xterm')) typed.add(at)
 }, true)
 
 // Nothing sent for this long: a send's steps (its files, then its words) follow each other well within it.
@@ -36,9 +36,10 @@ async function sent() {
   }
   return false
 }
+const SENDING = "what is being sent right now"
 /** What loading the page again would lose, in words. */
 async function left() {
-  const going = await sent() ? [] : ["what is being sent right now"]
+  const going = await sent() ? [] : [SENDING]
   const kept: string[] = await keepUnsaved()
   if (!kept.length && (Date.now() - typedAt < 2000 || [...typed].some((el) => el.isConnected && el.value.trim()))) kept.push("what you typed on this page")
   return [...going, ...kept]
@@ -60,26 +61,38 @@ export function useBack<T>(name: string | null, first: T | (() => T)) {
   return [v, set] as const
 }
 
-/** Loads the page again on the same chat and view, with the drafts kept. */
-export async function loadNew() {
-  await keepUnsaved()
+// The page takes no input from here until it goes, so nothing is typed or sent that the load would cut off.
+function shut() {
+  const at = document.activeElement as HTMLElement | null
+  document.body.inert = true
+  return () => { document.body.inert = false; at?.focus?.() }
+}
+// Loads the page again on the same chat and view.
+function go() {
   try { sessionStorage.setItem(VIEW, JSON.stringify(Object.fromEntries([...back, ...now]))) } catch { /* full: the chat alone comes back */ }
   if (/^[0-9a-f-]{36}$/i.test(shownChat.id ?? "")) history.replaceState(history.state, "", "#chat=" + shownChat.id)
   location.reload()
+  return new Promise<never>(() => {}) // the page is going: nothing is drawn in between
 }
+/** The user's own Reload: what it loses was said beside it. */
+export async function loadNew() { shut(); await keepUnsaved(); return go() }
 
 let looking: Promise<string[] | null> | null = null
-/** Loads the new build when the server has one, at most once for each. Answers null when there is none (or it was loaded
- * already and did not help), else what stopped it, in words: then only the user loads it (loadNew). */
+/** Loads the new build when the server has one, by itself at most once for each. Answers null when there is none, else
+ * what stopped it, in words (none: this one was loaded by itself before): then only the user loads it (loadNew). */
 export const newBuild = () => looking ??= (async () => {
   const build = await otherBuild(), tried: string[] = read(TRIED) ?? []
-  if (!build || tried.includes(build)) return null
+  if (!build) return null
+  if (tried.includes(build)) return []
   const lost = await left()
   if (lost.length) return lost
+  // The last look, with nothing to come after it: no wait between it and the load.
+  const open = shut(), more: string[] = await keepUnsaved()
+  if (writesOut.n) more.push(SENDING)
   // Not written down, it could come again and again: then the user is asked.
-  try { sessionStorage.setItem(TRIED, JSON.stringify([...tried, build])) } catch { return [] }
-  await loadNew()
-  return new Promise<null>(() => {}) // the page is going: nothing is drawn in between
+  if (!more.length) try { sessionStorage.setItem(TRIED, JSON.stringify([...tried, build])); return go() } catch { /* asked below */ }
+  open()
+  return more
 })().finally(() => { looking = null })
 // Every part's failed load, also one that is not drawn by lazy.tsx (a terminal, Bento's board).
 globalThis.addEventListener?.("vite:preloadError", () => void newBuild())

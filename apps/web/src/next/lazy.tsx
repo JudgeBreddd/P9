@@ -29,6 +29,16 @@ export function Later({ asked, unask, children }: { asked: boolean; unask: () =>
   return late && <Unask.Provider value={unask}><div className={asked ? "fixed right-4 bottom-28 z-50" : "hidden"}><React.Suspense fallback={null}>{children}</React.Suspense></div></Unask.Provider>
 }
 
+const SAID = "flex flex-wrap items-center gap-2 p-2 text-sm text-muted-foreground"
+/** A new build is there and only the user loads it. lost: what that loses, in words; then: what the user does, and why. */
+export function Updated({ lost, then, children }: { lost: string[]; then: string; children?: React.ReactNode }) {
+  return <div role="alert" data-slot="p9-updated" className={SAID}>
+    <span>P9 was updated. {then}.{lost.length > 0 && ` A reload loses ${lost.join(", and ")}.`}</span>
+    <Button type="button" variant="outline" size="xs" onClick={() => void loadNew()}>Reload</Button>
+    {children}
+  </div>
+}
+
 function Retry({ first, seenBefore, again, got, props }: { first: string[] | null; seenBefore: () => boolean; again: () => Promise<React.ComponentType<any>>; got: () => React.ComponentType<any> | null; props: object }) {
   const [Part, setPart] = React.useState(() => got())
   const [busy, setBusy] = React.useState(false)
@@ -37,17 +47,14 @@ function Retry({ first, seenBefore, again, got, props }: { first: string[] | nul
   React.useEffect(() => { if (first && seenBefore()) void newBuild().then(setLost) }, []) // eslint-disable-line react-hooks/exhaustive-deps
   const unask = React.useContext(Unask)
   if (Part) return <Part {...props} />
+  const close = unask && <Button type="button" variant="outline" size="xs" onClick={unask}>Close</Button>
+  if (lost) return <Updated lost={lost} then="Reload to open this part">{close}</Updated>
   return (
-    <div role="alert" data-slot="part-failed" className="flex flex-wrap items-center gap-2 p-2 text-sm text-muted-foreground">
-      {lost ? <>
-        <span>P9 was updated. Reload to open this part.{lost.length > 0 && ` A reload loses ${lost.join(", and ")}.`}</span>
-        <Button type="button" variant="outline" size="xs" onClick={() => void loadNew()}>Reload</Button>
-      </> : <>
-        This part of P9 did not load.
-        <Button type="button" variant="outline" size="xs" disabled={busy}
-          onClick={() => { setBusy(true); again().then((c) => setPart(() => c), async () => { setLost(await newBuild()); setBusy(false) }) }}>Try again</Button>
-      </>}
-      {unask && <Button type="button" variant="outline" size="xs" onClick={unask}>Close</Button>}
+    <div role="alert" data-slot="part-failed" className={SAID}>
+      This part of P9 did not load.
+      <Button type="button" variant="outline" size="xs" disabled={busy}
+        onClick={() => { setBusy(true); again().then((c) => setPart(() => c), async () => { setLost(await newBuild()); setBusy(false) }) }}>Try again</Button>
+      {close}
     </div>
   )
 }

@@ -621,7 +621,15 @@ test('a phone\'s /next Updates popover updates P9: a failed build, a failed chec
   await page.waitForTimeout(3500);
   assert.ok(await win.getByText(`P9 on this server is restarting on ${TO}.`).isVisible(), 'no answer after the restart step still says restarting');
   await otherBuild(page);
+  // Words in a field nothing keeps: the page says that it stays old, and the user loads it.
+  const field = page.locator('#plain');
+  await page.evaluate(() => { const el = Object.assign(document.createElement('input'), { id: 'plain' }); el.style.cssText = 'position:fixed;top:0;left:0;z-index:99'; document.querySelector('[data-slot="updates"]').append(el); });
+  await field.fill('words nobody keeps');
   answer = { status: 200, body: { version: TO, supported: true, latest: TO, newer: false } };
+  const stays = win.locator('[data-slot="p9-updated"]');
+  await stays.getByText('P9 was updated. Reload to use the new version. A reload loses what you typed on this page.', { exact: true }).waitFor({ timeout: 15000 });
+  await centre(); await shot(page, 'phone-next-updates-stays');
+  await stays.getByRole('button', { name: 'Reload' }).click();
   await page.waitForEvent('load', { timeout: 15000 });
   assert.deepEqual(errors, []);
 });
