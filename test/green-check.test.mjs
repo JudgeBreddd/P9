@@ -3,7 +3,7 @@
 // A fake gh on PATH serves the runs, jobs and logs from a fixture folder.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync, chmodSync } from 'node:fs';
+import { closeSync, mkdtempSync, openSync, readdirSync, readFileSync, rmSync, writeFileSync, chmodSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
@@ -317,6 +317,30 @@ test('retry once stays red for a runner that died, a file that failed outside it
   red(retried('same-title.test.mjs'), 'two tests of one title at two places, one skipped on the retry');
   red(retried('same-site.test.mjs'), 'two tests declared at one place, one skipped on the retry');
 });
+// A file whose process ends with code 0 in the middle of its tests passes for Node: no failure, no line for its other tests.
+test('retry once: a file that ends with code 0 in the middle of its tests runs once more, and is red when it does so again', () => {
+  for (const [name, runner] of [['the shards\' runner', [process.execPath, 'scripts/test-in-order.mjs']], ['node --test', [process.execPath]]]) {
+    const red = retried('ends-early.test.mjs', runner);
+    assert.equal(red.status, 1, name + '\n' + red.log);
+    assert.equal(red.count.early, '2', name + ': run once more\n' + red.log);
+    assert.equal(lines(red.log, 'P9_NO_SUMMARY test/fixtures/retry/ends-early.test.mjs').length, 2, red.log);
+    assert.equal(red.summary, null, name);
+    const once = retried('ends-early.test.mjs', runner, { EARLY_ONCE: '1' });
+    assert.equal(once.status, 0, name + ': the second run finished\n' + once.log);
+    assert.match(once.log, /P9_PASS test\/fixtures\/retry\/ends-early\.test\.mjs:\d+:1 :: never runs/, name);
+    assert.equal(once.summary, '### Passed on retry\n- test/fixtures/retry/ends-early.test.mjs ended without a summary, then finished\n', name);
+  }
+});
+test('retry once: a line written while a test\'s long line is half out stands on a line of its own', () => {
+  // One file for both outputs, as CI's 2>&1.
+  const dir = mkdtempSync(join(tmpdir(), 'retry-lines-')), log = join(dir, 'log'), fd = openSync(log, 'a');
+  try {
+    const r = spawnSync(process.execPath, ['scripts/retry-once.mjs', process.execPath, 'test/fixtures/retry/long-line-runner.mjs', '--test'], { cwd: ROOT, stdio: ['ignore', fd, fd] });
+    assert.equal(r.status, 0);
+    assert.deepEqual(readFileSync(log, 'utf8').split('\n'), ['P9_PASS test/a.test.mjs:1:1 :: passes meanwhile', 'P9_RUN_DONE',
+      `P9_SHOT picture ${'a'.repeat(1000)}${'b'.repeat(1000)}`, 'last words, no line end', '']);
+  } finally { closeSync(fd); rmSync(dir, { recursive: true, force: true }); }
+});
 // Only Linux kills a file at the per-file limit; elsewhere the fixture would hang until its own 30 s deadline.
 test('retry once stays red for a file the per-file limit killed', { skip: process.platform !== 'linux' && 'the per-file limit kills only on Linux' }, () => {
   const hung = retried('hang-after-fail.test.mjs', undefined, { P9_FILE_LIMIT_S: '2' });
@@ -432,6 +456,18 @@ test('file limit: P9_FILE_DONE comes only from a file\'s own summary', async () 
   try { for await (const _ of fileLimit((async function* () { yield summary({ file }); yield summary({ file: undefined }); })())); } finally { process.stderr.write = write; }
   assert.deepEqual(out.join('').split('\n').filter((l) => l.startsWith('P9_FILE_DONE')), ['P9_FILE_DONE test/fixtures/retry/x.test.mjs']);
 });
+// Node sends a file's test:complete at once and holds the file's own events until the files before it reported.
+test('file limit: a file is named for its missing summary only when the run is over, whichever order its events came in', async () => {
+  const at = (name) => join(ROOT, 'test/fixtures/retry', name), out = [], write = process.stderr.write;
+  const own = (type, name, error) => ({ type, data: { file: at(name), name: at(name), nesting: 0, details: { duration_ms: 1, error } } });
+  const summary = (name) => ({ type: 'test:summary', data: { file: at(name) } });
+  process.stderr.write = (chunk) => { out.push(String(chunk)); return true; };
+  try { for await (const _ of fileLimit((async function* () {
+    yield own('test:complete', 'late.test.mjs'); yield own('test:complete', 'cut.test.mjs');
+    yield own('test:complete', 'failed.test.mjs', { failureType: 'subtestsFailed', exitCode: 1 }); yield summary('late.test.mjs');
+  })())); } finally { process.stderr.write = write; }
+  assert.deepEqual(out.join('').split('\n').filter((l) => l.startsWith('P9_NO_SUMMARY')), ['P9_NO_SUMMARY test/fixtures/retry/cut.test.mjs']);
+});
 // A retry's pass clears only its own failure: the same place and occurrence in the same job, once per P9_FLAKE line.
 test('green check: a P9_FLAKE clears only the failure it names, by place, not another test or a second failed call', () => {
   const plan = '# Plan\n\n## Items\n- [ ] O7: done means x; role hand; Tests: test/a.test.mjs::flaky one\n';
@@ -448,7 +484,7 @@ test('green check: a P9_FLAKE clears only the failure it names, by place, not an
 test('green check: a Windows path in a P9_PASS or P9_FLAKE line is the plan\'s slash-form file', () => {
   const plan = '# Plan\n\n## Items\n- [ ] O7: done means x; role hand; Tests: test/w.test.mjs::win case | test/v.test.mjs::win flake\n';
   const log = ['P9_PASS test\\w.test.mjs:3:1 :: win case', 'P9_FAIL test\\v.test.mjs:4:1 :: win flake', 'P9_PASS test\\v.test.mjs:4:1 :: win flake', 'P9_FLAKE test\\v.test.mjs:4:1 :: win flake'].join('\n');
-  const ok = run({ plan, logs: { 11: log } });
+  const ok = run({ plan, logs: { 11: log.replace(/^.*$/gm, '\x1b[31;1m$&\x1b[0m') } }); // PowerShell colours stderr's lines
   assert.equal(ok.status, 0, ok.out);
   assert.match(ok.out, /passed on retry \(P9_FLAKE\): test\/v\.test\.mjs::win flake$/);
 });
