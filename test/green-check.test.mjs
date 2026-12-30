@@ -214,8 +214,9 @@ test('green check refuses a commit whose only run skipped heavy jobs that were d
   refused(run({ runs: [{ ...base, id: 1 }], jobsOf: { 1: draft.jobs }, logs: draft.logs }), 'the heavy jobs were due on abcdef12 and no run passed them');
   const full = shaped([quick(21, true), { id: 22, name: 'linux (0)', conclusion: 'success', log: LOG }, { id: 23, name: 'windows (x64)', conclusion: 'success', log: LOG }, { id: 24, name: 'tests', conclusion: 'success', log: 'tests ok' },
     { id: 25, name: 'linux (${{ matrix.shard }})', conclusion: 'skipped' }]); // main's own shards, as GitHub names them on a PR
-  // #580 r2: one platform, or both without a passed `tests` job, is not the heavy result.
-  for (const drop of [23, 24]) {
+  // #580 r2: one platform, or both without a passed `tests` job, is not the heavy result. Without 22 only the skipped job is
+  // left for Linux: its name is no passed shard.
+  for (const drop of [22, 23, 24]) {
     const part = shaped([quick(21, true), ...full.jobs.filter((j) => j.id !== 21 && j.id !== drop).map((j) => ({ ...j, log: full.logs[j.id] }))]);
     refused(run({ runs: [{ ...base, id: 2 }], jobsOf: { 2: part.jobs }, logs: part.logs }), 'the heavy jobs were due on abcdef12 and no run passed them');
   }
