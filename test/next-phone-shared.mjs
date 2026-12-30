@@ -1,5 +1,5 @@
-// Shared by next-phone.test.mjs, next-phone-2.test.mjs and next-phone-3.test.mjs: the daemon's setup, a signed-in phone and
-// its page, and the pictures. A helper, not a test file.
+// Shared by the next-phone test files: the daemon's setup, a signed-in phone and its page, and the pictures. A helper, not a
+// test file.
 import assert from 'node:assert/strict';
 import path from 'node:path';
 import { mkdir, writeFile } from 'node:fs/promises';
