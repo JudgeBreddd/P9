@@ -137,7 +137,7 @@ test('the notes are the lines added since the last nightly; the build carries th
     assert.match(none.stdout, /^go=false\nstop=main has no finished full Tests run/);
     assert.equal(fresh.stdout, `go=true\nversion=${core}-beta.41\ntag=v${core}-beta.41\nlast=v${core}-beta.21\n`);
     assert.equal((await run(process.execPath, ['scripts/nightly.mjs', 'last', releases], { cwd: root })).stdout, `v${core}-beta.21\n`);
-    assert.equal((await fed(`>${head} one\n\nx.mjs\n`, ['pick', head, '[]'])).stdout, `wait=true\nhead=${head}\ncode=${head}\ntests=null\ndocs=false\nleft=[]\n`);
+    assert.equal((await fed(`>${head} one\n\nx.mjs\n`, ['pick', head, '[]'])).stdout, `wait=true\nhead=${head}\ncode=${head}\ntests=null\ndocs=false\nleft=[]\nnames=\n`);
   } finally { await rm(dir, { recursive: true, force: true }); }
   // The popup reads the release body's list items.
   assert.equal(releaseBody(['one', 'two'], head), `- one\n- two\n\nBuilt from ${head} by the nightly.\n`);
@@ -322,10 +322,10 @@ test('the whole gate step: code with a Markdown-only merge on top still goes out
     const code = await write('code.mjs', '1;\n'), top1 = await write('c.md', 'c\n'), top2 = await write('d.md', 'd\n');
     await git('mv', 'last-nightly.mjs', 'renamed.md'); const renamed = await commit('a code file becomes Markdown');
     let said = '';
-    const go = async (head, { tested = code, conclusion = 'success', runs = [[tested, conclusion]], full = [[base, 'success']], ran = head, BASE = base, COMPARE = head === BASE ? 'identical' : 'ahead', last = true, LATER = '' } = {}) => {
+    const go = async (head, { tested = code, conclusion = 'success', runs = [[tested, conclusion]], full = [[base, 'success']], ran = head, BASE = base, COMPARE = head === BASE ? 'identical' : 'ahead', last = true, LATER = '', GIVEN = '' } = {}) => {
       await git('checkout', '-q', head); await rm(path.join(dir, 'calls'), { force: true });
       const { code: exit = 0, stdout } = await run('bash', ['-ec', block], { cwd: work, env: { ...process.env, PATH: `${dir}:${process.env.PATH}`, GITHUB_REPOSITORY: 'o/r', GITHUB_OUTPUT: path.join(dir, 'output'), GITHUB_ENV: path.join(dir, 'env'),
-        RUNNER_TEMP: dir, GITHUB_SHA: ran, HEAD_SHA: head, ON_MAIN: '', BASE, COMPARE, LATER, RELEASES: last ? `[{"tagName":"v${core}-beta.21","isDraft":false}]` : '[]', TESTS: JSON.stringify(runs.map(([headSha, conclusion]) => ({ headSha, status: 'completed', conclusion }))),
+        RUNNER_TEMP: dir, GIVEN, GITHUB_SHA: ran, HEAD_SHA: head, ON_MAIN: '', BASE, COMPARE, LATER, RELEASES: last ? `[{"tagName":"v${core}-beta.21","isDraft":false}]` : '[]', TESTS: JSON.stringify(runs.map(([headSha, conclusion]) => ({ headSha, status: 'completed', conclusion }))),
         FULL: JSON.stringify(full.map(([headSha, conclusion]) => ({ headSha, conclusion, event: 'schedule' }))) } }).catch(error => error);
       await rm(path.join(work, 'out.txt'), { force: true }); said = stdout;
       return [exit, /^go=(\w+)$/m.exec(stdout)?.[1], /^::\w+::No nightly: (.*)$/m.exec(stdout)?.[1] ?? null, (await calls(dir)).filter(call => call.startsWith('sleep')).length];
@@ -358,7 +358,9 @@ test('the whole gate step: code with a Markdown-only merge on top still goes out
     assert.equal(await output('head'), top2);
     assert.equal((await output('version')).replace(/-.*/, ''), core, 'the version is that commit\'s, not the red one\'s');
     assert.deepEqual(JSON.parse(await output('left')).map(x => x.sha), [red, renamed]);
-    assert.match(said, new RegExp(`^::warning::.*built from ${top2}\\. Left out: .*package\\.json`, 'm'));
+    assert.match(said, new RegExp(`^::warning::.*built from ${top2}\\. Left out: ${red.slice(0, 9)} package\\.json; ${renamed.slice(0, 9)} a code file becomes Markdown\\.$`, 'm'));
+    await go(red, { ...older, GIVEN: 'my line' });
+    assert.match(said, /^::warning::.* becomes Markdown\. The notes given were not used$/m);
     const [exit, , why] = await go(red, { ...older, full: [[red, 'success'], [renamed, 'success'], [base, 'failure']] });
     assert.deepEqual([exit, why], [1, `the last full Tests run up to ${top2} is not green: failure on ${base}`], 'a green full run on left-out code does not count for older code');
     assert.equal((await go(red, { ...older, full: [[red, 'failure'], [base, 'success']] }))[0], 1, 'main\'s last full run is red');
@@ -367,7 +369,7 @@ test('the whole gate step: code with a Markdown-only merge on top still goes out
     await git('checkout', '-q', renamed); await mkdir(path.join(work, '.github/workflows'), { recursive: true });
     const flow = await write('.github/workflows/nightly.yaml', 'name: x\n');
     assert.deepEqual((await go(flow, { runs: [[flow, 'failure'], [code, 'success']] })).slice(0, 2), [1, undefined], 'the release workflows changed after the green commit');
-    assert.match(said, /has other release workflows than this run/);
+    assert.match(said, /the commit to build, [0-9a-f]{40}, has other release workflows than this run/);
   } finally { await rm(dir, { recursive: true, force: true }); }
 });
 

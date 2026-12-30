@@ -87,7 +87,7 @@ export function publishCheck({ tag, head, released, compare = null, onMain = nul
   return null;
 }
 
-// head: the commit to build (pickCommit), main's head or an older one. code: the newest commit up to it that changed more than Markdown (nightly.yaml finds it), head itself unless
+// head: the commit to build (pickCommit), main's head or an older one. code: the newest commit up to it that changed more than Markdown (pickCommit finds it), head itself unless
 // Markdown was merged on top. tests: code's Tests push run ({ headSha, status, conclusion }) after the wait, or null.
 // docs: no commit since the last nightly changed more than Markdown. tags: Map from parseTags. released: the tag names of published releases; drafts: of draft
 // ones, whose tag may not exist yet. compare: GitHub's compare status of head against the last nightly's commit
@@ -238,7 +238,9 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     console.log(lastNightly(pkg.version, JSON.parse(args[0]).filter(r => !r.isDraft).map(r => r.tagName)) ?? '');
   } else if (command === 'pick') {
     // pick <main's head> <main's Tests push runs json> < git log of main since the last nightly: pickCommit's answer, a line each.
-    const picked = pickCommit(parseLog(await input()), JSON.parse(args[1]), args[0]);
+    // names: the left-out commits as the run's warning shows them, the newest five.
+    const picked = pickCommit(parseLog(await input()), JSON.parse(args[1]), args[0]), more = picked.left.length - 5;
+    picked.names = picked.left.slice(0, 5).map(c => `${c.sha.slice(0, 9)} ${c.subject}`).join('; ') + (more > 0 ? `; and ${more} more` : '');
     for (const [key, value] of Object.entries(picked)) console.log(`${key}=${typeof value === 'string' ? value : JSON.stringify(value)}`);
   } else if (command === 'next') {
     // next <head> <code> <code's Tests run json, or null> <no code since the last nightly> <ls-remote text> <releases json> <compare status or ''>

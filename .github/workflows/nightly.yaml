@@ -15,7 +15,7 @@ on:
   workflow_dispatch:
     inputs:
       notes:
-        description: 'Optional update list, one line each; used when whats-new.mjs gained no lines, else main''s commit subjects are'
+        description: 'Optional update list, one line each; used when whats-new.mjs gained no lines and main''s newest commit is the one built, else main''s commit subjects are'
         required: false
         default: ''
 
@@ -70,6 +70,7 @@ jobs:
       - name: The newest green commit ahead of the last nightly; the next version
         id: next
         env:
+          GIVEN: ${{ inputs.notes }}
           HEAD_SHA: ${{ steps.head.outputs.sha }}
         run: |
           releases() { gh release list -R "$GITHUB_REPOSITORY" --limit 100 --json tagName,isDraft; }
@@ -96,7 +97,7 @@ jobs:
           head=$(picked head) left=$(picked left)
           # This run's workflow files drive the scripts of the commit it builds, so both must be from the same release code.
           if ! git diff --quiet "$GITHUB_SHA" "$head" -- .github/workflows/nightly.yaml .github/workflows/windows-installer.yaml; then
-            echo "::error::No nightly: the newest commit with green Tests, $head, has other release workflows than this run"; exit 1
+            echo "::error::No nightly: the commit to build, $head, has other release workflows than this run. Run the nightly again once main's newest commit is green"; exit 1
           fi
           # From here on everything is read from that commit: its version, its update list and its scripts.
           git checkout -q "$head"
@@ -119,7 +120,7 @@ jobs:
           stop=$(sed -n 's/^stop=//p' out.txt)
           if grep -q '^missed=true' out.txt; then echo "::error::No nightly: $stop"; exit 1; fi
           if [ -n "$stop" ]; then echo "::notice::No nightly: $stop"; fi
-          if [ -z "$stop" ] && [ "$left" != '[]' ]; then echo "::warning::Main's newest code has no green Tests, so this nightly is built from $head. Left out: $left"; fi
+          if [ -z "$stop" ] && [ "$left" != '[]' ]; then echo "::warning::Main's newest code has no green Tests, so this nightly is built from $head. Left out: $(picked names).${GIVEN:+ The notes given were not used}"; fi
           printf 'head=%s\nleft=%s\n' "$head" "$left" >> "$GITHUB_OUTPUT"
           printf 'last=%s\nbase=%s\n' "$last" "$base" >> "$GITHUB_ENV"
       - name: The update list since the last nightly
@@ -232,7 +233,7 @@ jobs:
             "$(cat "$d/latest-mac.yml")" "$(cat "$d/SHA256SUMS-mac-x64")" "$(cat "$d/SHA256SUMS-mac-arm64")"
       # A rerun of failed jobs keeps the gate's old answers, so whether this build may still go out is asked again, live.
       # Already public (a retry after the feed check failed): nothing is written, and the feed check below runs.
-      # The tag is one commit on top of main's head that writes the version (and the update list) in, as the installers
+      # The tag is one commit on top of the one built, and writes the version (and the update list) in, as the installers
       # built it. A server updating itself downloads the tag's source and refuses one whose package.json names another
       # version (apps/server/update.mjs). Main itself is not changed. A tag pushed with this run's token starts no other
       # workflow. It goes up right before the release does, so the releases feed lists it without files for seconds only,
