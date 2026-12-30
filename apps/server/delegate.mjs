@@ -1539,7 +1539,7 @@ export function createDelegate({ chat, allowed, tier = () => 1, usage, macros = 
   // The Library page: every chat's scheduled prompts in one list, each with the chat it is kept in (home), its title and
   // project; a deleted chat's are left out. run: Run now on a job or one of the person's own; an agent's own is theirs only to
   // pause, resume or remove, as on the Macro card. clear: the archived chats' own, by id, as the page showed them.
-  const CLEAR_MAX = 1000; // ids in one request: 50 chats with all SCHEDULES_MAX each
+  const CLEAR_MAX = 1000; // ids in one request: 25 chats with all they can keep, SCHEDULES_MAX the person's and as many the agent's
   const allSchedules = {
     list: () => (!schedules ? NO_SCHEDULES : { schedules: schedules.all().flatMap(({ owner, ...x }) => {
       const by = owner.startsWith(USER) ? 'you' : 'agent', home = homeOf(owner), at = owner !== JOBS && chat.info(home);

@@ -150,3 +150,26 @@ test('an archived chat goes with its own schedules, one full period after the up
   assert.deepEqual([chats(), left()], [['from', 'other', 'to'], ['from', 'to']]);
   s.stop(); db.close();
 });
+
+test('an archived chat moving or moved to another machine is left whole by the cleanup, also one an earlier run marked', async () => {
+  const { deleteOld } = await import('../apps/server/retention.mjs'), ledger = openLedger(':memory:'), { db } = ledger, old = Date.now() - 60 * DAY;
+  const states = { gone: 'idle', moving: 'moving', moved: 'moved', marked: 'moved', later: 'idle' };
+  for (const [id, state] of Object.entries(states)) {
+    db.prepare("INSERT INTO conversations (id, provider, title, state, created, archived) VALUES (?, 'claude', ?, ?, ?, 1)").run(id, id, state, old);
+    for (const type of ['user', 'update']) db.prepare("INSERT INTO events (conversation, type, data, at) VALUES (?, ?, '{}', ?)").run(id, type, old);
+  }
+  db.prepare("INSERT INTO prefs (key, value) VALUES ('purging:marked', 'on')").run();
+  const events = (id) => db.prepare('SELECT COUNT(*) AS n FROM events WHERE conversation = ?').get(id).n;
+  const list = Object.keys(states).map((id) => ({ id, archived: true, created: old, used: old }));
+  // The delete as projects.mjs has it: refused for these two states. The first one lets a move of another begin meanwhile.
+  const chat = { deleteAfter: () => 30, list: () => list, pinned: () => false, projects: { chats: { delete: async (id) => {
+    if (['moving', 'moved'].includes(db.prepare('SELECT state FROM conversations WHERE id = ?').get(id).state)) return { status: 409 };
+    ledger.remove(id); db.prepare('DELETE FROM prefs WHERE key = ?').run('purging:' + id);
+    if (id === 'gone') db.prepare("UPDATE conversations SET state = 'moving' WHERE id = 'later'").run();
+    return { status: 200 };
+  } } } };
+  assert.deepEqual(await deleteOld({ chat, ledger }), ['gone']);
+  assert.deepEqual(['moving', 'moved', 'marked', 'later'].map(events), [2, 2, 2, 2], 'a chat whose delete is refused lost its history');
+  assert.deepEqual(db.prepare("SELECT key FROM prefs WHERE key LIKE 'purging:%'").all().map((r) => r.key), ['purging:marked'], 'one was marked, so it could not be brought back');
+  db.close();
+});

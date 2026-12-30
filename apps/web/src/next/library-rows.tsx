@@ -346,8 +346,12 @@ export function ScheduleRows({ items, lib, w, label }: { items: Item[]; lib: Lib
     setBusy(true)
     const said = await Promise.all([...new Set(asked!.map((x) => x.machine))].map(async (m) => {
       const ids = asked!.filter((x) => x.machine === m).map((x) => x.key), on = lib.machines.length > 1 ? ` on ${m.name}` : ""
-      const r = await m.store!.clearSchedules(ids).catch((): Answer => ({})), gone = r.status === 200 ? r.body?.removed?.length ?? 0 : 0, left = ids.length - gone
-      if (r.status !== 200) return r.body?.error === "outcome-unknown" ? `No answer yet${on}: they may still be removed.` : `Not removed${on}: ${r.status === 404 ? "that P9 is too old for Remove all. Update it, or remove them one by one" : words(r).replace(/\.$/, "")}.`
+      let r: Answer = { status: 200 }, gone = 0, left = ids.length
+      for (let i = 0; r.status === 200 && i < ids.length; i += 1000) { // the most one request may name
+        r = await m.store!.clearSchedules(ids.slice(i, i + 1000)).catch((): Answer => ({}))
+        if (r.status === 200) gone += r.body?.removed?.length ?? 0, left = ids.length - gone
+      }
+      if (r.status !== 200) return (gone ? `Removed ${some(gone)}${on}, then stopped. ` : "") + (r.body?.error === "outcome-unknown" ? `No answer yet${on}: they may still be removed.` : `Not removed${on}: ${r.status === 404 ? "that P9 is too old for Remove all. Update it, or remove them one by one" : words(r).replace(/\.$/, "")}.`)
       return `Removed ${some(gone)}${on}.${left ? ` ${left === 1 ? "1 was" : `${left} were`} left: gone already, or the chat is open again.` : ""}`
     }))
     setBusy(false); setOpen(false); w.setDid(said.join(" ")); lib.bump()
@@ -365,7 +369,7 @@ export function ScheduleRows({ items, lib, w, label }: { items: Item[]; lib: Lib
       </section>
     )}
     <Dialog open={open} onOpenChange={(o) => { if (!o && !busy) setOpen(false) }}>
-      <DialogContent data-slot="schedules-remove" showCloseButton={false} className="sm:max-w-md">
+      <DialogContent data-slot="schedules-remove" showCloseButton={false} finalFocus={() => document.querySelector<HTMLElement>("[data-did]") ?? true} className="sm:max-w-md">
         <DialogTitle>Remove {some(n)} of archived chats?</DialogTitle>
         <DialogDescription>{n === 1 ? "It does not run while its chat is archived. The chat stays" : "They do not run while their chats are archived. The chats stay"} in Archived. This can't be undone.</DialogDescription>
         <DialogFooter>
@@ -405,7 +409,7 @@ export function ProjectItems({ lib: all, project, tab }: { lib: Lib; project: { 
           onClick={() => (tab === "pageIdeas" ? w.words(newIdea(lib, project.id)) : tab === "macros" ? w.macro({ ...project, macros }, null) : w.job(null, project.id))}>{tab === "pageIdeas" ? "Add idea" : tab === "macros" ? "New macro" : "New job"}</Button>}
       </div>
       {say.map((s) => <p key={s} role="status" className="text-xs text-muted-foreground">{s}</p>)}
-      {tab === "schedules" && w.did && <p role="status" className="text-xs text-muted-foreground">{w.did}</p>}
+      {tab === "schedules" && w.did && <p role="status" data-did tabIndex={-1} className="text-xs text-muted-foreground">{w.did}</p>}
       {items.length ? <List items={items} lib={lib} w={w} label={title} /> : !reading.length && !say.length && (
         <p className="text-sm text-muted-foreground">{tab === "decisions" ? "None yet. What you decide in this project's chats is kept here, and new chats read it." : tab === "pageIdeas" ? "No ideas yet. One you raise in a chat is kept here." : tab === "macros" ? "No macros yet. One runs a command or sends a prompt from any chat in this project." : "Nothing scheduled in this project."}</p>
       )}

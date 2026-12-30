@@ -77,6 +77,8 @@ async function answer(w, method, url, body) {
   if (at === '/schedules') return ok({ schedules: w.prompts });
   if (at === '/schedules/remove') { // as the daemon: checked again here
     if (w.tooOld) return no(404, 'not-found');
+    if (w.once === false) return no(500, 'storage-unavailable');
+    if (w.once) w.once = false; // the next one fails
     const shut = new Set(w.chats.filter((c) => c.archived).map((c) => c.id)), gone = w.prompts.filter((x) => body.ids.includes(x.id) && shut.has(x.home) && shut.has(x.chat));
     w.prompts = w.prompts.filter((x) => !gone.includes(x)); return ok({ action: 'removed', removed: gone.map((x) => x.id) });
   }
@@ -473,6 +475,7 @@ for (const phone of [false, true]) test(`/next Library: archived chats' schedule
   w.chats.find((c) => c.id === LAST).archived = false; w.prompts.push(of(66, 'New since'));
   await press(ask.getByRole('button', { name: 'Remove 3 schedules', exact: true })); await ask.waitFor({ state: 'detached' });
   await lib.getByText('Removed 2 schedules. 1 was left: gone already, or the chat is open again.').waitFor();
+  await waitFor(() => page.evaluate(() => /^Removed 2 schedules/.test(document.activeElement.textContent) && document.activeElement !== document.body), 'the focus on what was removed');
   assert.deepEqual(w.asked.filter(([, at]) => at === '/schedules/remove').map(([, , b]) => [...b.ids].sort()), [[uid(61), uid(62), uid(65)]], 'it asked for others than those shown');
   assert.deepEqual(w.prompts.map((x) => x.text).sort(), ['Ask about the shed', 'Check the frost warning', 'Look at the build', 'New since', 'Order the salt', 'Tell the open chat']);
   await row('New since').waitFor();
@@ -501,16 +504,32 @@ test("/next Library: Remove all leaves out a linked machine that is away, and sa
   assert.deepEqual(errors, []);
 });
 
-// Delete on a chat says how many schedules go with it.
+test('/next Library: Remove all of more than 1,000 schedules takes them all, and says so when it stops halfway', { timeout: 90000 }, async (t) => {
+  const OLD = uid(12), w = world(); w.chats.push({ ...w.chats[0], id: OLD, title: 'Last year', archived: true });
+  const fill = (from, n) => w.prompts.push(...Array.from({ length: n }, (_, i) => ({ id: uid(from + i), text: `Row ${i}`, by: 'you', home: OLD, chat: OLD, title: 'Last year', project: GARDEN, paused: false, nextRun: soon(1), everyMinutes: 60 })));
+  fill(5000, 1001);
+  const { page, lib, opener, tab, errors } = await open(t, { w }), ask = page.locator('[data-slot="schedules-remove"]');
+  const all = async (n) => { await lib.getByRole('button', { name: 'Remove all', exact: true }).click(); await ask.getByRole('button', { name: `Remove ${n} schedules`, exact: true }).click(); };
+  await opener.click(); await tab('schedules').click(); await all(1001);
+  await lib.getByText('Removed 1001 schedules.', { exact: true }).waitFor(); assert.equal(w.prompts.length, 2);
+  assert.deepEqual(w.asked.filter(([, at]) => at === '/schedules/remove').map(([, , b]) => b.ids.length), [1000, 1]);
+  await lib.locator('[data-slot="schedules-archived"]').waitFor({ state: 'detached' });
+  fill(7000, 1002); w.once = true; await tab('macros').click(); await tab('schedules').click(); await all(1002);
+  await lib.getByText('Removed 1000 schedules, then stopped. Not removed: ', { exact: false }).waitFor(); assert.equal(w.prompts.length, 4);
+  assert.deepEqual(errors, []);
+});
+
+// Delete on a chat says how many schedules go with it, and how many of them another chat gets.
 for (const phone of [false, true]) test(`/next: Delete chat says how many scheduled prompts go with it, by ${phone ? 'touch' : 'mouse'}`, { timeout: 90000 }, async (t) => {
   const NONE = uid(12), w = world(); w.chats.push({ ...w.chats[0], id: NONE, title: 'Mend the fence', used: T0 - 1000 });
+  w.prompts.push({ ...w.prompts[1], id: uid(63), text: 'Ask about the fence', chat: NONE });
   const { page, press, errors, shot } = await open(t, { w, phone }), ask = page.locator('[data-slot="delete-chat"]');
   const del = async (title) => {
     if (phone && !await page.getByRole('button', { name: 'More for ' + title }).isVisible()) await press(page.getByRole('button', { name: 'Open threads sidebar', exact: true }));
     if (!phone) await page.locator('[data-slot="sidebar-thread"]', { hasText: title }).hover();
     await press(page.getByRole('button', { name: 'More for ' + title })); await press(page.getByRole('menuitem', { name: 'Delete…' })); await ask.waitFor();
   };
-  await del('Plant the beds'); await ask.getByText('Deletes the chat, its 2 scheduled prompts, what P9 remembered', { exact: false }).waitFor(); await shot('delete-chat');
+  await del('Plant the beds'); await ask.getByText('Deletes the chat, its 3 scheduled prompts (1 of them to another chat), what P9 remembered', { exact: false }).waitFor(); await shot('delete-chat');
   await press(ask.getByRole('button', { name: 'Cancel' })); await ask.waitFor({ state: 'detached' });
   await del('Mend the fence'); await waitFor(async () => !/scheduled/.test(await ask.textContent()), 'no schedules, and still named');
   assert.deepEqual(errors, []);
