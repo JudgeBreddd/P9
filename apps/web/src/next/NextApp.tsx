@@ -274,6 +274,8 @@ function joinBox(old: Draft, now: Draft = { text: "", chips: [] }): Draft {
   const files = !now.files?.length ? old.files : !old.files?.length ? now.files : [...old.files, ...now.files.filter((f) => !old.files!.some((o) => o.name === f.name && o.data === f.data))]
   return { ...old, ...now, text, files, quotes: [...(old.quotes ?? []), ...(now.quotes ?? [])], names: [...(old.names ?? []), ...(now.names ?? [])] }
 }
+// One box moved into another, before what is there.
+const moveBox = (all: Record<string, Draft>, from: string, to: string): Record<string, Draft> => { const { [from]: was, ...rest } = all; return was ? { ...rest, [to]: rest[to] ? joinBox(was, rest[to]) : was } : all }
 // A hand-back put in a box: its words at the top, after the ones handed back before; files and quote chips likewise.
 // kept: the typed words and quotes of a refused send (handleSend gives them with it): the words come back as typed and
 // the quotes as chips, after chips handed back before and ahead of ones added since, as handed-back files go.
@@ -931,6 +933,8 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
   // Words typed or files added with no chat open keep their box when another window's chat comes in: it is shown once it is picked. The chat
   // New chat made has the words already (onReplaced), so it is shown at once.
   const movedRef = React.useRef(new Map<string, string>()), typedRef = React.useRef(false)
+  // The chat a box is in now, after the moves noted there ("" with no chat open).
+  const boxAt = (id: string) => { while (movedRef.current.has(id)) id = movedRef.current.get(id)!; return id }
   typedRef.current = !snap.activeChatId && (typedRef.current || !!drafts[""]?.text || !!drafts[""]?.files?.length)
   const activeChat = chats.find((c) => c.id === (snap.activeChatId ?? movedRef.current.get(""))) ?? (typedRef.current ? undefined : chats[0])
   // A send would wait on this phone (the store's sendMessage test): offline, or behind a message already waiting.
@@ -1108,9 +1112,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
   const [kept, setKept] = React.useState<[string, Draft][] | null>(null), sentEarly = React.useRef(new Set<string>()), composing = React.useRef<{ el: EventTarget | null } | null>(null), endWord = React.useRef<() => void>(() => {})
   // The box a kept one joins: that of no chat goes to the chat the first list opened, or with that one gone to the one open then.
   const keptFor = (key: string) => {
-    let to = chatOf(key) || (listOpened === undefined ? "" : (chats.some((c) => c.id === listOpened) && listOpened) || (snap.activeChatId ?? ""))
-    while (movedRef.current.has(to)) to = movedRef.current.get(to)!
-    return to
+    return boxAt(chatOf(key) || (listOpened === undefined ? "" : (chats.some((c) => c.id === listOpened) && listOpened) || (snap.activeChatId ?? "")))
   }
   // The records whose words went into another box, in the draw that shows them there (kept-drafts.mjs goes), and how many are noted.
   const [came, setCame] = React.useState<[string, string][]>([]), noted = React.useRef(0)
@@ -1163,7 +1165,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
     const w = drafts[""], id = snap.activeChatId ?? null
     setListOpened(id)
     if (w && id) setCame((all) => [...all, [MINE, id]])
-    if (w && id) setDrafts(({ "": _, ...all }) => ({ ...all, [id]: all[id] ? joinBox(all[id], w) : w }))
+    if (w && id) setDrafts((all) => moveBox(all, "", id))
   } else if (kept?.length && listShown) {
     const busy = !!firstSend || (!!composing.current?.el && composing.current.el === composerBox())
     const wait = kept.filter(([k]) => (!chatOf(k) && listOpened === undefined) || (busy && keptFor(k) === activeId)), come = kept.filter((k) => !wait.includes(k))
@@ -1348,7 +1350,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
     setPhone({ id, html: mod ? mod.phoneDialogBody(r?.status === 200 ? r.body.remoteOrigin : "", id) : null })
   }
   const patchDraft = (fn: (d: Draft) => Draft, id = activeId) => {
-    while (movedRef.current.has(id)) id = movedRef.current.get(id)! // a key pressed after its box moved and before the page drew that
+    id = boxAt(id) // a key pressed after its box moved and before the page drew that
     setDrafts((all) => ({ ...all, [id]: fn(all[id] ?? { text: "", chips: [] }) }))
   }
   const setDraft = (text: string) => patchDraft((d) => ({ ...d, text }))
@@ -1415,15 +1417,27 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
     done: (f) => { setServerFolders(null); done(f) },
   }))), [store])
   const counted = React.useRef(new Map<string, { st: import("./library-rows").LibStore; line: string }[]>())
+  // The box of old goes to the chat id. That of no chat goes at once, its chat being on screen already, and once more when a
+  // file still being read for it is in; every New chat asks for it, so a file that has its chat keeps it. A replaced chat is
+  // on screen still: its box waits for its files.
+  const handOver = async (old: string, id: string) => {
+    if (!old && addingRef.current.has(old) && movedRef.current.has(old)) return
+    const move = () => {
+      const to = boxAt(id)
+      draftsRef.current = moveBox(draftsRef.current, old, to)
+      setDrafts((all) => moveBox(all, old, to))
+      if (!pane) for (const k of [old, old + MINE]) if (!keptSeen.current?.some(([x]) => x === k)) goes(k, to)
+    }
+    if (!old) { move(); movedRef.current.set(old, id) }
+    for (let p; (p = addingRef.current.get(old)); ) await p.catch(() => {})
+    if (old || movedRef.current.get(old) === id) move()
+    if (old) movedRef.current.set(old, id)
+  }
   React.useEffect(() => store.onReplaced?.(async (old: string, id: string) => {
     if (!pane) setSplit((s) => (s.id === old || s.next === old ? { ...s, id: old, next: id, key: s.key ?? s.id } : s)) // a replaced right-pane chat stays in the right pane
     chatsSeen.current = chatsSeen.current.map((x) => (x === old ? id : x))
-    for (let p; (p = addingRef.current.get(old)); ) await p.catch(() => {})
-    const move = (all: Record<string, Draft>) => { const { [old]: was, ...rest } = all; return was ? { ...rest, [id]: was } : all }
-    draftsRef.current = move(draftsRef.current)
-    setDrafts(move)
-    if (!pane) for (const k of [old, old + MINE]) if (!keptSeen.current?.some(([x]) => x === k)) goes(k, id)
-    movedRef.current.set(old, id); panelTabs.moveChat(old, id)
+    await handOver(old, id)
+    panelTabs.moveChat(old, id)
     const ideas = counted.current.get(old) ?? []
     if (counted.current.delete(old)) counted.current.set(id, ideas)
     for (const { st, line } of ideas) void st.memoryLines({ line, chat: id, title: "New chat", was: old }).catch(() => {})
@@ -1708,9 +1722,8 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
   // A dropped folder waits in the same line, so a send or a chat swap made while its path is looked up waits for it too.
   const queueAdd = (job: (id: string) => Promise<boolean>): Promise<boolean> => {
     if (!isLive || (pane && !activeChat)) return Promise.resolve(false)
-    let id = activeId
-    if (!id) typedRef.current = true // the box of no chat, as for words typed there: it stays shown while the file is read
-    while (movedRef.current.has(id)) id = movedRef.current.get(id)!
+    const id = boxAt(activeId)
+    if (!activeId) typedRef.current = true // the box of no chat, as for words typed there: it stays shown while the file is read
     const adding = addingRef.current
     const run = (adding.get(id) ?? Promise.resolve(true)).catch(() => true).then(() => job(id))
     adding.set(id, run)
@@ -1718,16 +1731,11 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
     return run
   }
   // A file still being read when the first list opens a chat goes there too, as the words typed did.
-  React.useLayoutEffect(() => {
-    if (!listOpened) return
-    const move = ({ "": w, ...all }: Record<string, Draft>): Record<string, Draft> => (w ? { ...all, [listOpened]: all[listOpened] ? joinBox(all[listOpened], w) : w } : all)
-    const late = () => { draftsRef.current = move(draftsRef.current); setDrafts(move) }
-    void addingRef.current.get("")?.then(late, late)
-  }, [listOpened])
+  React.useLayoutEffect(() => { if (listOpened && addingRef.current.has("")) void handOver("", listOpened) }, [listOpened])
   const attachNow = async (id: string, picked: File[]) => {
-    // Said only while the user is still on this chat: a read that ends after they went to another says nothing there. One
-    // begun with no chat open is said in the chat that opened meanwhile.
-    const say = (words: string | null) => { if (!id || activeIdRef.current === id) setAttachSay(words) }
+    // Said only while the user is still on this chat, or on the one its box went to: a read that ends after they went to
+    // another says nothing there.
+    const say = (words: string | null) => { if (activeIdRef.current === boxAt(id)) setAttachSay(words) }
     const m = await import("../attach.mjs").catch(() => null)
     if (!m) return say("Could not load attaching; nothing was attached. Try again."), false
     const now = () => draftsRef.current[id]?.files ?? [], why: string[] = [], kept: string[] = []
@@ -1795,7 +1803,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
   const addFolder = async (id: string, f: File) => {
     const bridge = (window as { p9?: { droppedFolder?: (f: File) => Promise<{ path?: string; error?: string }> } }).p9
     // Said only on this chat; a folder that goes in clears an older folder refusal, never a file's from the same drop.
-    const say = (words: React.SetStateAction<string | null>) => { if (!id || activeIdRef.current === id) setAttachSay(words) }
+    const say = (words: React.SetStateAction<string | null>) => { if (activeIdRef.current === boxAt(id)) setAttachSay(words) }
     const r = await bridge!.droppedFolder!(f).catch(() => ({ error: "no-path" } as { path?: string; error?: string }))
     if (!r.path) return say(FOLDER_SAY[r.error ?? ""] ?? FOLDER_SAY["no-path"])
     const line = `Folder: ${r.path}`, d0 = draftsRef.current[id] ?? { text: "", chips: [] }
@@ -2439,9 +2447,9 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
   const handleSend = (text: string, how?: "steer" | "now") => {
     const trimmed = text.trim()
     if (!trimmed && !quotes.length && !(isLive && files.length)) return
-    // Also before a first chat is made for it. A file added with no chat open may still be on its way to the chat just opened.
+    // Also before a first chat is made for it. A file added with no chat open holds up only the chat its box went to.
     if (isLive && overLimit(files)) return setAttachSay(`Not sent: one message holds up to ${MAX_IMAGES} pictures, ${MAX_FILES} files and ${Math.round(MAX_SENT / 1048576)} MB. Take some out and press Send again.`)
-    if (isLive && (addingRef.current.has(activeId) || addingRef.current.has(""))) return setAttachSay("Still adding a file or folder. Send again in a moment.")
+    if (isLive && [activeId, ""].some((id) => addingRef.current.has(id) && boxAt(id) === activeId)) return setAttachSay("Still adding a file or folder. Send again in a moment.")
     if (!activeChat) {
       // While the list loads the words stay in the box, for the chat that opens.
       if (!isLive || pane || !liveReady) return
@@ -2485,7 +2493,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
 
   // Send with no chat open: the words wait in the box for the chat being made (one New chat already had out, too), which
   // takes the box (onReplaced), and go once it is open and read. They leave the box only when the send was taken. What was
-  // typed after them stays; words changed meanwhile are not sent, nor is anything once another chat was opened.
+  // typed after them stays, a file added after them goes along; words changed meanwhile are not sent, nor is anything once another chat was opened.
   React.useEffect(() => {
     if (!firstSend?.chat) return
     const drop = (why: string) => { setFirstSend(null); setAttachSay(`Not sent: ${why}. Your words are in the new chat's box.`) }

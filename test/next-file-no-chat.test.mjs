@@ -65,7 +65,7 @@ test('/next with no chat open: a file from the paperclip, a paste or a drop stay
   });
 });
 
-test('/next with no chat open: Send waits for a file still being read; New chat takes it along; a chat that cannot start leaves it in the box; a chat of another window does not hide it', { timeout: 120000 }, async (t) => {
+test('/next with no chat open: Send waits for a file still being read; New chat takes it along, beside what is typed there meanwhile; a chat that cannot start leaves it in the box; a chat of another window does not hide it', { timeout: 120000 }, async (t) => {
   await both(t, ['Send', 'New chat', 'refused', 'another window'], async (browser, server, width, way, at) => {
     const { page, context, box, send, put, has, made, sent, count, chips, says, errors } = await noChat(browser, server, width);
     await box.fill('Read this'); await put('paperclip', [['slow.txt', 'one']]);
@@ -74,17 +74,17 @@ test('/next with no chat open: Send waits for a file still being read; New chat 
     if (way === 'New chat') {
       if (width === 390) await page.getByRole('button', { name: 'Open threads sidebar' }).click();
       await page.getByRole('button', { name: /^New chat/ }).first().click(); await made(); await page.waitForTimeout(500);
-      if (await send.isEnabled()) await send.click(); assert.deepEqual(await sent(), [], at + ': nothing goes without the file');
+      assert.equal(await box.inputValue(), 'Read this', at + ': the words are there at once'); await box.fill('Read this on Friday'); await send.click(); assert.deepEqual(await sent(), [], at + ': nothing goes without the file');
     }
     await page.evaluate(() => window.read()); await has(['slow.txt'], at + ': the file is in the box');
     if (way === 'another window') { assert.equal(await box.inputValue(), ''); assert.deepEqual(errors, []); return context.close(); }
-    assert.equal(await box.inputValue(), 'Read this', at); await send.click();
+    const words = way === 'New chat' ? 'Read this on Friday' : 'Read this'; assert.equal(await box.inputValue(), words, at); await send.click();
     if (way === 'refused') {
       await page.waitForFunction(() => window.answer); await page.evaluate(() => window.answer({ status: 500, body: { detail: 'The disk is full' } })); await says.getByText('The disk is full').waitFor();
       assert.deepEqual([await chips(), await box.inputValue(), await sent()], [['slow.txt'], 'Read this', []], at); await page.evaluate(() => { window.answer = null; }); await send.click();
     }
     if (way !== 'New chat') await made(); await waitFor(async () => (await sent()).length, at + ': it is sent');
-    assert.deepEqual(await sent(), [['new-1', 'Read this', [['slow.txt', 'one']]]], at); assert.deepEqual(errors, []); await context.close();
+    assert.deepEqual(await sent(), [['new-1', words, [['slow.txt', 'one']]]], at); assert.deepEqual(errors, []); await context.close();
   });
 });
 
@@ -108,6 +108,31 @@ test('/next with no chat open: a file that cannot be added says so, a fifth one 
     await put('paste', [1, 2, 3, 4].map((n) => [`f${n}.txt`, 'file ' + n])); await has([1, 2, 3, 4].map((n) => `f${n}.txt`), at);
     await put('paste', [['f5.txt', 'file 5']]); await says.getByText(/^Not attached: /).waitFor(); assert.equal(await count('create'), 0);
     await page.waitForTimeout(800); await page.reload(); await has([1, 2, 3, 4].map((n) => `f${n}.txt`), at + ': after a reload'); assert.equal(await box.inputValue(), 'Folder: /w/garden');
+    assert.deepEqual(errors, []); await context.close();
+  });
+});
+
+test('/next with no chat open: a file still being read holds up no other chat and says nothing there; one taken out after Send leaves nothing to send; a long paste that cannot be attached is text; a file alone keeps the box after a reload', { timeout: 120000 }, async (t) => {
+  await both(t, ['another chat', 'taken out', 'long paste', 'reload'], async (browser, server, width, way, at) => {
+    const { page, context, box, send, put, has, made, sent, count, chips, says, errors } = await noChat(browser, server, width), other = () => page.evaluate(() => window.say('other-1', 'created', { provider: 'claude', title: 'Beds' }));
+    if (way === 'another chat') {
+      await put('paperclip', [['slow.txt', 'one'], ['bad:name.txt', 'x']]); await other();
+      if (width === 390) await page.getByRole('button', { name: 'Open threads sidebar' }).click();
+      await page.getByRole('button', { name: /Beds/ }).first().click(); await page.locator('[data-thread-chat="other-1"]').waitFor(); await page.waitForTimeout(300);
+      await box.fill('Water them'); await send.click(); await waitFor(async () => (await sent()).length, at + ': it is sent'); await page.evaluate(() => window.read()); await page.waitForTimeout(500);
+      assert.deepEqual([await sent(), await chips(), await says.getByText(/Still adding|Not attached/).count()], [[['other-1', 'Water them', []]], [], 0], at);
+    } else if (way === 'taken out') {
+      await put('paperclip', [['plan.txt', 'dig']]); await has(['plan.txt'], at); await send.click(); await page.waitForFunction(() => window.answer);
+      await page.getByRole('button', { name: 'Remove plan.txt' }).click(); await has([], at); await made(); await page.waitForTimeout(700);
+      assert.deepEqual([await sent(), await says.count()], [[], 0], at); await box.fill('Water them'); await page.waitForTimeout(300); assert.deepEqual(await sent(), [], at + ': the next words wait for Send');
+    } else if (way === 'long paste') {
+      const names = [1, 2, 3, 4].map((n) => `f${n}.txt`), long = 'long '.repeat(2000); await put('paste', names.map((n) => [n, 'file ' + n])); await has(names, at); await box.fill('Read this');
+      await page.evaluate((long) => { const dt = new DataTransfer(), ta = document.querySelector('[data-slot="chat-dock"] textarea'); dt.setData('text/plain', long); ta.setSelectionRange(9, 9); ta.dispatchEvent(new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true })); }, long);
+      await waitFor(async () => (await box.inputValue()) === 'Read this' + long, at + ': the paste is text in the box'); assert.deepEqual(await chips(), names, at);
+    } else {
+      await put('paperclip', [['plan.txt', 'dig']]); await has(['plan.txt'], at); await page.waitForTimeout(800); await page.reload(); await has(['plan.txt'], at + ': after a reload');
+      await other(); await page.waitForTimeout(500); assert.deepEqual([await chips(), await count('create')], [['plan.txt'], 0], at + ': another window\'s chat does not hide it');
+    }
     assert.deepEqual(errors, []); await context.close();
   });
 });
