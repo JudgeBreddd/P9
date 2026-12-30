@@ -216,6 +216,7 @@ test('desktop can reconfirm the exact saved folder without replacing the chat', 
   await wide.waitFor({ timeout });
   await screenshots(page, 'safety-desktop-reconfirm-wide');
   await dialog.getByRole('button', { name: 'Open ' + path.basename(folder), exact: true }).click();
+  await dialog.waitFor({ state: 'detached', timeout }); // it closes once the folder is saved
   await confirm.waitFor({ state: 'detached', timeout });
   assert.equal((await instance.desk('/chat/' + id + '/folder')).body.folder, folder);
   assert.equal((await instance.desk('/chat')).body.conversations.filter((chat) => chat.title === 'Saved chat').length, 1);

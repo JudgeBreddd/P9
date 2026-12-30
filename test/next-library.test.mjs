@@ -1,7 +1,7 @@
 // The Library page on /next, over a daemon kept in this file: what each tab lists, that every item opens in three presses or
 // fewer by mouse, keyboard and touch, that a change shows on the project's page and back, and that a damaged macros file, a slow
 // read or a machine that is away holds up nothing else. The daemon's own half is in schedules and delegate-schedule tests.
-import test from 'node:test';
+import test, { describe } from 'node:test';
 import assert from 'node:assert/strict';
 import { openDist, waitFor } from './next-live-shared.mjs';
 import { chatRoutes } from '../apps/desktop/chat-routes.mjs';
@@ -180,6 +180,37 @@ for (const phone of [false, true]) test(`/next Library: from a fresh start every
   assert.deepEqual(o.errors, []);
 });
 
+// It measures time, so no other page of this file runs beside it.
+test('/next Library: a damaged macros file and one that does not answer say so and the rest show; 1,000 macros open in under a second', { timeout: 90000 }, async (t) => {
+  const w = world(); w.damaged.add(GARDEN); w.hang.add(KITCHEN);
+  const { page, lib, tab, row, opener, errors, shot, names } = await open(t, { w });
+  await opener.click(); await tab('macros').click();
+  await row('Water timer').waitFor(); await row('Sharpen').waitFor();
+  await lib.locator('[data-slot="library-say"]').getByText(/^Garden: some entries in its macros file could not be read/).waitFor();
+  await lib.getByText("Still reading Kitchen's macros.").waitFor(); await shot('damaged');
+  const font = (el) => el.evaluate((x) => getComputedStyle(x).fontFamily);
+  assert.equal(await font(lib), await font(page.locator('body')), 'the page is in another font than the app');
+  w.damaged.clear(); w.hang.clear();
+  w.projects = Array.from({ length: 20 }, (_, p) => project(uid(100 + p), 'Project ' + p));
+  w.macros = Object.fromEntries(w.projects.map((p, i) => [p.id, Array.from({ length: 50 }, (_, n) => macro(uid(1000 + i * 50 + n), `Macro ${i}-${n}`))]));
+  // The best of three fresh loads: a busy test machine slows one, a slow page slows all three.
+  let ms = Infinity;
+  for (let n = 0; n < 3 && ms >= 1000; n += 1) {
+    await page.reload(); await opener.waitFor(); await page.evaluate(() => localStorage.setItem('p9-library-tab', 'projects'));
+    await opener.click(); await row('Project 19').waitFor();
+    ms = await page.evaluate(() => new Promise((done) => {
+      const t0 = performance.now(); document.getElementById('ltab-macros').click();
+      const look = () => (document.querySelectorAll('[data-slot="library-row"][data-kind="macro"]').length === 1000 ? done(performance.now() - t0) : performance.now() - t0 > 9000 ? done(Infinity) : requestAnimationFrame(look)); look();
+    }));
+    console.log(`1,000 macros drawn in ${Math.round(ms)} ms`);
+  }
+  assert.ok(ms < 1000, `1,000 macros took ${ms} ms`);
+  assert.equal((await names()).at(-1), 'Macro 19-49');
+  assert.deepEqual(errors, []);
+});
+
+// Two pages at once, each with a browser and a stand-in daemon of its own.
+describe('/next Library', { concurrency: 2 }, () => {
 test('/next Library: the tabs, a row and its form work from the keyboard, and the command search opens the page', { timeout: 90000 }, async (t) => {
   const { page, lib, tab, row, errors } = await open(t);
   const on = (l) => waitFor(() => l.evaluate((el) => el === document.activeElement), 'the focus');
@@ -237,43 +268,19 @@ test('/next Library: a change here shows on the project\'s page at once, and the
   assert.deepEqual(errors, []);
 });
 
-test('/next Library: a damaged macros file and one that does not answer say so and the rest show; 1,000 macros open in under a second', { timeout: 90000 }, async (t) => {
-  const w = world(); w.damaged.add(GARDEN); w.hang.add(KITCHEN);
-  const { page, lib, tab, row, opener, errors, shot, names } = await open(t, { w });
-  await opener.click(); await tab('macros').click();
-  await row('Water timer').waitFor(); await row('Sharpen').waitFor();
-  await lib.locator('[data-slot="library-say"]').getByText(/^Garden: some entries in its macros file could not be read/).waitFor();
-  await lib.getByText("Still reading Kitchen's macros.").waitFor(); await shot('damaged');
-  const font = (el) => el.evaluate((x) => getComputedStyle(x).fontFamily);
-  assert.equal(await font(lib), await font(page.locator('body')), 'the page is in another font than the app');
-  w.damaged.clear(); w.hang.clear();
-  w.projects = Array.from({ length: 20 }, (_, p) => project(uid(100 + p), 'Project ' + p));
-  w.macros = Object.fromEntries(w.projects.map((p, i) => [p.id, Array.from({ length: 50 }, (_, n) => macro(uid(1000 + i * 50 + n), `Macro ${i}-${n}`))]));
-  // The best of three fresh loads: a busy test machine slows one, a slow page slows all three.
-  let ms = Infinity;
-  for (let n = 0; n < 3 && ms >= 1000; n += 1) {
-    await page.reload(); await opener.waitFor(); await page.evaluate(() => localStorage.setItem('p9-library-tab', 'projects'));
-    await opener.click(); await row('Project 19').waitFor();
-    ms = await page.evaluate(() => new Promise((done) => {
-      const t0 = performance.now(); document.getElementById('ltab-macros').click();
-      const look = () => (document.querySelectorAll('[data-slot="library-row"][data-kind="macro"]').length === 1000 ? done(performance.now() - t0) : performance.now() - t0 > 9000 ? done(Infinity) : requestAnimationFrame(look)); look();
-    }));
-    console.log(`1,000 macros drawn in ${Math.round(ms)} ms`);
-  }
-  assert.ok(ms < 1000, `1,000 macros took ${ms} ms`);
-  assert.equal((await names()).at(-1), 'Macro 19-49');
-  assert.deepEqual(errors, []);
-});
-
 test('/next Library: a machine that is away says so, and the others work', { timeout: 90000 }, async (t) => {
   const peer = { ...world(), id: 'rig', name: 'Rig', projects: [project(uid(50), 'Barn')], chats: [], jobs: [], prompts: [], macros: { [uid(50)]: [macro(uid(51), 'Feed')] }, skills: {} };
-  const { page, lib, tab, row, opener, errors, shot } = await open(t, { peer });
+  const { page, lib, tab, row, opener, errors, shot } = await open(t, { peer, clock: true });
   await opener.click(); await tab('macros').click(); await row('Feed').waitFor(); await row('Water timer').waitFor();
   peer.down = true;
   await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange'))); // the page is looked at again, so Rig is asked at once
   await lib.locator('[data-slot="library-say"]').getByText('Connecting to Rig…', { exact: true }).waitFor();
   assert.equal(await lib.getByText(/can't be reached/).count(), 0, 'not said before its 30 s');
-  await lib.locator('[data-slot="library-say"]').getByText(/Rig can't be reached/).waitFor({ timeout: 60000 }); await shot('away');
+  // The line can go again within a second, so the page itself notes when it first came, by its own clock.
+  await page.evaluate(() => { const from = Date.now(), look = () => { if (!window.__lost && [...document.querySelectorAll('[data-slot="library-say"]')].some((e) => /Rig can't be reached/.test(e.textContent))) window.__lost = Date.now() - from; };
+    new MutationObserver(look).observe(document.body, { childList: true, subtree: true, characterData: true }); });
+  let after = null; for (let s = 0; s < 60 && !after; s++) { await silent(page, 1); after = await page.evaluate(() => window.__lost ?? null); }
+  assert.ok(after > 27000, `said after its 30 s: ${after} ms`); await shot('away');
   assert.equal(await page.getByRole('button', { name: 'Edit: Water timer', exact: true }).isDisabled(), false);
   // The row goes a moment later, so whether it is there and whether its button is off are read in one go.
   assert.deepEqual(await page.getByRole('button', { name: 'Edit: Feed', exact: true }).evaluateAll((all) => all.filter((b) => !b.disabled).length), 0, 'a row of a machine that is away can be changed');
@@ -341,7 +348,7 @@ test('/next Library: a linked machine whose P9 is too old says that, not that it
 
 test('/next machine menu: a linked machine that does not answer is Connecting… first, then Offline, and cannot be picked', { timeout: 90000 }, async (t) => {
   const peer = { ...world(), id: 'rig', name: 'Rig', projects: [], chats: [], jobs: [], prompts: [], macros: {}, skills: {} };
-  const { page, errors } = await open(t, { peer });
+  const { page, errors } = await open(t, { peer, clock: true });
   await page.getByRole('button', { name: 'New chat', exact: true }).first().click();
   const chip = page.locator('button[data-slot="machine-chip"]'), rig = page.getByRole('menuitemradio', { name: 'Rig' });
   await chip.click(); await rig.waitFor(); assert.equal(await rig.getAttribute('aria-disabled') === 'true', false);
@@ -349,7 +356,10 @@ test('/next machine menu: a linked machine that does not answer is Connecting…
   await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
   await rig.filter({ hasText: 'Connecting…' }).waitFor();
   assert.equal(await rig.getAttribute('aria-disabled'), 'true');
-  await rig.filter({ hasText: 'Offline' }).waitFor({ timeout: 60000 });
+  await silent(page, 25);
+  assert.equal(await rig.filter({ hasText: 'Offline' }).count(), 0, 'not Offline before its 30 s');
+  await silent(page, 25);
+  await rig.filter({ hasText: 'Offline' }).waitFor();
   assert.equal(await rig.getAttribute('aria-disabled'), 'true');
   assert.deepEqual(errors, []);
 });
@@ -716,4 +726,5 @@ for (const phone of [false, true]) test(`/next Library: a command macro is put o
   await waitFor(async () => /exit code 2[\s\S]*python3 count\.py[\s\S]*````\nTraceback/.test(await box.inputValue()), 'the output in the box');
   assert.ok(!w.asked.some(([, at]) => /prompt$/.test(at)), 'it was sent'); await o.shot('chat');
   assert.deepEqual(o.errors, []);
+});
 });

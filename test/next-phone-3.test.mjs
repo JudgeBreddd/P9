@@ -723,7 +723,10 @@ test('a phone\'s /next starts a chat on a provider profile from an empty chat\'s
   await tab.waitFor({ timeout: 15000 });
   await tab.click();
   await shot(page, 'phone-next-profile-menu');
-  await page.getByText('kimi-k3:cloud', { exact: true }).first().click();
+  // The rows still move after the tab is pressed, so a press now could land on the model above.
+  const model = page.getByText('kimi-k3:cloud', { exact: true }).first(); await model.waitFor();
+  await page.locator('[data-slot="model-menu-popover"]').evaluate((el) => Promise.all(el.getAnimations({ subtree: true }).map((a) => a.finished.catch(() => {}))));
+  await model.click();
   const made = async () => (await server.desk('/chat')).body.conversations?.find((c) => c.profile?.name === 'Far Cloud');
   for (let i = 0; i < 50 && !(await made()); i++) await page.waitForTimeout(200);
   const chat = await made();
