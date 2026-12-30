@@ -9,7 +9,7 @@ import { chmod, mkdir, mkdtemp, readdir, readFile, rm, stat, symlink, writeFile 
 import os from 'node:os';
 import path from 'node:path';
 import { _electron } from '@playwright/test';
-import { daemon, root } from './helpers.mjs';
+import { daemon, root, sayWindow } from './helpers.mjs';
 
 const skip = process.platform === 'win32' ? 'Unix sockets and sh' : false;
 const PASSWORD = "c0rrect horse 'battery'";
@@ -40,7 +40,7 @@ async function launch(t, s, local, more = {}) {
   const app = await _electron.launch({ args: [path.join(root, 'apps/desktop/start.cjs'), '--state', local.state, '--user-data-dir=' + s.profile], env, chromiumSandbox: true, timeout: 20000 });
   const proc = app.process();
   t.after(async () => { await Promise.race([app.close(), new Promise((resolve) => setTimeout(resolve, 15000))]); proc.kill(); });
-  return Object.assign(await app.firstWindow(), { electron: app });
+  return Object.assign(await app.firstWindow(), { electron: app, calls: s.calls });
 }
 const shot = async (page, name, locator = page) => { await page.waitForTimeout(400); console.log('P9_SHOT ' + name + ' ' + (await locator.screenshot({ type: 'png' })).toString('base64')); };
 // Dark (the default) then light, with the same look the theme menu gives.
@@ -95,7 +95,7 @@ test('No ssh key: P9 asks for the password once in its own window, then connects
 });
 
 const typePassword = async (page) => {
-  await sshAsk(page).waitFor({ timeout: 30000 });
+  await sshAsk(page).waitFor({ timeout: 30000 }).catch(sayWindow(page, page.calls));
   await sshAsk(page).locator('input').fill(PASSWORD);
   await sshAsk(page).getByRole('button', { name: 'Connect' }).click();
 };
@@ -231,7 +231,7 @@ test('A dropped connection to a password-only remote says it dropped and asks fo
   const tunnel = (await s.calls()).filter((c) => c.argv.includes('-L')).pop();
   await rm(s.master, { force: true });
   process.kill(tunnel.pid);
-  await sshAsk(page).waitFor({ timeout: 30000 });
+  await sshAsk(page).waitFor({ timeout: 30000 }).catch(sayWindow(page, page.calls));
   assert.equal(await said(sshAsk(page)), 'The connection to password-host dropped. No ssh key works for password-host, so ssh needs your password to connect again.');
   assert.equal(await layer(page).count(), 0, 'the connecting layer steps aside while the password is asked');
   await both(page, 'ssh-reconnect', page);
@@ -372,7 +372,7 @@ test('Windows: no ssh key, P9 asks for the password once, every later ssh call g
   const local = await daemon(t), remote = await daemon(t), s = await stage(remote);
   await writeFile(path.join(s.profile, 'p9-server.json'), JSON.stringify({ host: 'password-host', remotes: ['password-host'] }));
   const page = await launch(t, s, local, { P9_SSH_NO_MASTER: '1' });
-  await sshAsk(page).waitFor({ timeout: 30000 });
+  await sshAsk(page).waitFor({ timeout: 30000 }).catch(sayWindow(page, page.calls));
   await sshAsk(page).locator('input').fill(PASSWORD);
   await sshAsk(page).locator('input').press('Enter');
   await connected(page);
