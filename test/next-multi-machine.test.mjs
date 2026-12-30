@@ -1277,6 +1277,15 @@ test("a project not listed yet: one just made is on the machine it was made on, 
   silent(); assert.equal(await land('p-far'), 'third');
 });
 
+test("with the chat of a machine that is away open, what is refused says why in words: New chat, a new project, a pick of another machine", async (t) => {
+  const { multi, silent, sent } = threeMachines(t); multi.selectChat('c-far'); silent(); const says = () => multi.getState().live.error;
+  assert.equal(says(), "Far can't be reached.");
+  await multi.addChat({ projectId: 'p-far' }); assert.equal(says(), "No chat was started. Far can't be reached.");
+  sent.length = 0; const r = await multi.createProject({ name: 'New' }); assert.deepEqual([r.status, r.body.detail, sent], [503, "Far can't be reached.", []]);
+  assert.equal(await multi.pickMachine('c-far', 'here'), false); assert.equal(says(), "This chat can't change machines now. Far can't be reached.");
+  multi.selectChat('c-here'); assert.ok(!says());
+});
+
 test('with one machine a project not listed yet is on it', async () => {
   const asked = [], here = { subscribe: () => () => {}, allOpenAsks: () => [], getState: () => ({ chats: [], projects: [], archivedProjects: [], openAsks: [], live: {} }), readProject: (id) => { asked.push(id); return { status: 200 }; } }, m = { id: 'here', local: true, name: 'Here', status: 'connected' };
   const multi = createMultiStore(here, { primary: () => m, list: () => [m], get: () => m, transportOf: () => null, subscribe: () => () => {} }); multi.getState();

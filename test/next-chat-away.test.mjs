@@ -9,11 +9,11 @@ import { createFakeStore } from '../apps/web/src/next/fake-store.mjs';
 import { createMultiStore } from '../apps/web/src/next/multi-store.mjs';
 
 const NAME = { [A]: 'HERE', [B]: 'FAR' };
-async function desk(t, { more = [], asks = [], open = 'FAR' } = {}) {
+async function desk(t, { more = [], asks = [], open = 'FAR', moved = false } = {}) {
   const { server, browser } = await openDist(t), sent = [], w = { down: false, links: 'https://rig.example.test', calls: [], prompt: null };
   const make = (id) => {
     const title = NAME[id], row = (id, title, used) => ({ id, provider: 'claude', title, folder: '/w', project: null, created: T0, used, state: 'idle' });
-    const list = [row(id, title, T0 + 1), ...(id === A ? [row(C, 'OTHER', T0)] : [])];
+    const list = [row(id, title, T0 + 1), ...(id === A ? [row(C, 'OTHER', T0)] : []), ...(id === A && moved ? [{ ...row(B, 'FAR', T0), state: 'moved', movedTo: 'Rig' }] : [])];
     const b = bridge({ list, projects: [],
       history: [ev(1, id, 'user', { text: 'Read the log of ' + title }), chunk(2, id, 'It ran on ' + title + '.'), ev(3, id, 'turn-end', { stopReason: 'end_turn' }), ...(id === B ? more : [])],
       act: (action, body) => {
@@ -187,6 +187,64 @@ test('/next: the open chat is deleted elsewhere with an empty box: no other chat
   assert.equal(await shows(), 'neither');
   await page.locator('[data-slot="sidebar-thread"]', { hasText: 'OTHER' }).first().click(); await go(2);
   assert.equal(await said.count(), 0); assert.deepEqual(sent, []); assert.deepEqual(errors, []);
+});
+
+test("/next: a deleted chat kept for its words goes from the list when a chat of another machine is opened", { timeout: 120000 }, async (t) => {
+  const { page, box, row, go, w, shows, errors } = await desk(t, { open: 'HERE' });
+  await box.fill('Restart the '); w.own.push(ev(20, A, 'deleted')); await go(4); await page.getByText(STAYS, { exact: true }).waitFor();
+  await row.click(); await go(3); assert.equal(await shows(), 'FAR');
+  assert.equal(await page.locator('[data-slot="sidebar-thread"]', { hasText: 'HERE' }).count(), 0, 'the deleted chat is still listed'); assert.deepEqual(errors, []);
+});
+
+test("/next: the chat in split view's right pane, once its machine was away and is back: a message, a Stop and an approval there reach it", { timeout: 120000 }, async (t) => {
+  const { page, row, go, sent, w, errors } = await desk(t, { open: 'HERE', more: [ev(5, B, 'approval', { request: 'r1', toolCall: { title: 'Edit a.ts' }, options: [{ optionId: 'y', name: 'Allow once', kind: 'allow_once' }] })] });
+  page.setDefaultTimeout(5000);
+  const pane = page.locator('[data-slot="split-pane"]'), box = pane.getByRole('textbox', { name: 'Message composer' }), did = (from) => w.calls.slice(from).map(([, action]) => action).filter((a) => !['events', 'machine', 'list'].includes(a));
+  await row.click({ button: 'right' }); await page.locator('[data-slot="chat-split"]').click(); await go(4); await pane.getByText('It ran on FAR.').waitFor();
+  w.down = true; await go(50); assert.equal(await pane.count(), 0, 'the pane stayed with no machine behind it');
+  w.down = false; await go(45); await pane.getByText('It ran on FAR.').waitFor();
+  const from = w.calls.length;
+  await pane.getByRole('button', { name: 'Allow once', exact: true }).first().click(); await go(2);
+  assert.ok(w.calls.slice(from).some(([, , body]) => body?.request === 'r1'), 'the approval did not reach it: ' + did(from));
+  await box.fill('Go on there'); await box.press('Enter'); await go(3);
+  assert.deepEqual(sent, [['FAR', 'FAR', 'Go on there']]); assert.equal(await box.inputValue(), '');
+  await pane.getByRole('button', { name: /^Stop/ }).first().click(); await go(2);
+  assert.ok(did(from).includes('cancel'), 'the Stop did not reach it: ' + did(from)); assert.deepEqual(errors, []);
+});
+
+test("/next: a chat that was moved to the machine that goes silent stays open as last read, not as the old copy here, and takes the rest of the sentence", { timeout: 120000 }, async (t) => {
+  const { page, box, go, sent, w, shows, shot, errors } = await desk(t, { moved: true });
+  await box.click(); await page.keyboard.type('Delete the old '); w.down = true;
+  for (let i = 0; i < 9; i++) { await go(5); assert.equal(await shows(), 'FAR', `the old copy was shown within ${(i + 1) * 5} s`); }
+  await page.keyboard.type('builds on that machine'); assert.equal(await box.inputValue(), 'Delete the old builds on that machine');
+  await box.press('Enter'); await go(3); assert.deepEqual(sent, []); await page.getByText(LOST, { exact: true }).waitFor(); await shot('chat-away-moved');
+  assert.equal(await page.locator('[data-slot="sidebar-thread"]', { hasText: 'FAR' }).count(), 1);
+  w.down = false; await go(40); assert.equal(await shows(), 'FAR'); await box.press('Enter'); await go(2);
+  assert.deepEqual(sent, [['FAR', 'FAR', 'Delete the old builds on that machine']]); assert.deepEqual(errors, []);
+});
+
+test('/next: the open chat moves to another machine while its own is away: the words in its box stay, and go where the chat is now', { timeout: 120000 }, async (t) => {
+  const { page, box, go, sent, w, errors } = await desk(t);
+  await box.click(); await page.keyboard.type('Delete the old '); w.down = true; await go(45);
+  w.list.push({ id: B, provider: 'claude', title: 'FAR', folder: '/w', project: null, created: T0, used: T0, state: 'idle' });
+  await page.getByRole('button', { name: 'Reload chats' }).click(); await go(4);
+  assert.equal(await box.inputValue(), 'Delete the old '); await box.press('End'); await page.keyboard.type('builds'); await box.press('Enter'); await go(3);
+  assert.deepEqual(sent, [['HERE', 'FAR', 'Delete the old builds']]); assert.deepEqual(errors, []);
+});
+
+test('live store: a chat made while the list is read again stays open, and nothing says it was deleted', { timeout: 20000 }, async (t) => {
+  let hold = null; const NEW = '99999999-9999-4999-8999-999999999999';
+  const own = bridge({ act: (action) => {
+    if (action === 'agents') return { status: 200, body: { agents: [{ id: 'claude', name: 'Claude' }] } };
+    if (action !== 'create') return null;
+    own.push(ev(20, NEW, 'created', { provider: 'claude', folder: '/w' })); return { status: 201, body: { conversation: NEW } };
+  } }), ask = async (action, body) => { const r = await own.bridge(action, body); if (action === 'list') await hold; return r; };
+  const store = createLiveStore(createFakeStore(), ask, 5000).start(); t.after(() => { store.stop(); own.push(); });
+  await waitFor(() => store.getState().chats.find((c) => c.id === A)?.messages.length, 'the chat read');
+  const gate = Promise.withResolvers(); hold = gate.promise; const read = store.reload();
+  const made = await store.addChat({}); assert.ok(made, 'no chat was made: ' + own.calls.map(([a]) => a)); assert.equal(store.getState().activeChatId, made);
+  gate.resolve(); await read; await new Promise((r) => setTimeout(r, 50));
+  assert.equal(store.getState().activeChatId, made); assert.ok(!store.getState().closed); assert.ok(store.getState().chats.some((c) => c.id === made));
 });
 
 test('live store: the open chat deleted here opens the next one, as before', async (t) => {
