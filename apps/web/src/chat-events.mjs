@@ -63,6 +63,8 @@ export const senderName = (id, title, titleOf = () => null) =>
 
 export const mergeRun = (s, run) => { s.mruns = mergeRuns(s.mruns || [], run); };
 const toolDiff = content => { const rows = diffRows(content, 200); return rows.length ? rows : null; };
+// What an approval's card shows of its change: diff (its first 200 lines, each file named) and left (how many more there are).
+const askDiff = call => { const all = diffRows(call?.content, Infinity, true); return { diff: all.slice(0, 200), left: Math.max(0, all.length - 200) }; };
 // Chat files: the files an edit call (Write, Edit, NotebookEdit; ACP kind edit, both adapters) wrote, from its rawInput, locations
 // and diffs, as the agent named them (absolute, or relative to the chat's folder). Created: a diff that made its file (diffCreated), else a Write.
 // Deleted: a v2 diff that removed it (diffDeleted); an update with no diff for it keeps the mark it had,
@@ -286,7 +288,7 @@ export function applyEvent(s, ev, into, on = {}) {
       else if (d.sessionUpdate === 'plan') { const entries = (Array.isArray(d.entries) ? d.entries : []).map(x => { const m = x?._meta, needs = typeof m?.['p9/needs'] === 'string' ? m['p9/needs'].slice(0, 200) : null, link = typeof m?.['p9/link'] === 'string' && /^https:\/\//.test(m['p9/link']) ? m['p9/link'] : null; /* the front chat's Status bar: what a worker needs from the user, and its PR */ return needs || link ? [String(x?.status), String(x?.content ?? ''), { ...(needs && { needs }), ...(link && { link }) }] : [String(x?.status), String(x?.content ?? '')]; }), plan = s.events.find(e => e.t === 'plan'); if (plan) plan.entries = entries; else s.events.push({ t: 'plan', entries }); }
       break;
     // The same request again: the chat that started this one left it to the user, and it now opens with said (its sentence).
-    case 'approval': s.events = s.events.filter(e => e.t !== 'approval' || e.request !== d.request); s.events.push({ ...d, t: 'approval', at: ev.at, title: d.toolCall?.title || 'Tool call', diff: toolDiff(d.toolCall?.content) || [], options: d.options.map(o => [o.optionId, o.name, o.kind]), plan: planText(d.toolCall) }); s.pending = 'approval'; break;
+    case 'approval': s.events = s.events.filter(e => e.t !== 'approval' || e.request !== d.request); s.events.push({ ...d, t: 'approval', at: ev.at, title: d.toolCall?.title || 'Tool call', ...askDiff(d.toolCall), options: d.options.map(o => [o.optionId, o.name, o.kind]), plan: planText(d.toolCall) }); s.pending = 'approval'; break;
     case 'question': {
       // The daemon's form (formSpec in chat.mjs) is the one P9 renders and checks; null means P9 cannot show it faithfully.
       // A required choice starts unpicked; an optional one starts on "No answer" (left out of the reply).

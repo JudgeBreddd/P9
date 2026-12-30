@@ -1,7 +1,7 @@
 // Start sprint (0.1.9 phase 4.5 daemon-1; SECURITY.md § Start sprint): one press makes the lead's chat and every chat
 // under it, each on exactly its roles.json row's provider, model and effort; a value P9 cannot start is refused by name
 // before any chat is made; pressing again keeps what was made; the press is the approval record.
-import test from 'node:test';
+import test, { describe } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -352,6 +352,8 @@ test('Start sprint: one press makes every chat on exactly its row (lead included
   console.log('PASS Start sprint: refusals by role and field with no chat, every chat on its row (lead, review, codex and claude workers), press again keeps all, halfway then rest, an undelivered first message sent on the next press, claude row never on a profile, record ' + plan.slice(0, 12) + ', start_sprint asked with its place held, Off and a lower limit after the ask, 3 levels');
 });
 
+// The test above starts a whole sprint's agents at once, so it runs alone.
+describe('starting a sprint', { concurrency: 3 }, () => {
 test('Start sprint: an agent\'s start_sprint holds its lead\'s place while the user is asked: at the guard, a second start at the same time is too-many-chats', { timeout: 120000 }, async (t) => {
   const instance = await daemon(t, undefined, false, async () => ({ args: ['--acp-override', fake], env: { P9_MAX_CHILDREN: '1' } }));
   const repo = path.join(instance.workspace, 'repo');
@@ -841,4 +843,5 @@ test('Sprint O213: the retry question names a lead whose first message never arr
   assert.deepEqual(retry.got.chats.map((c) => [c.key, c.model, c.effort, c.existing]), [['lead', 'haiku', 'low', true]]);
   assert.match(await config(instance, made.sprint), /haiku/, 'the retried lead did not run on its row');
   console.log('PASS O213: a lead whose first message never arrived is named and sent on its row on the retry, not as kept');
+});
 });

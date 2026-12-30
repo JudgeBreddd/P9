@@ -357,8 +357,11 @@ export function grow(kept, more) {
 }
 // What a tool call was asked to do, from its rawInput, for every agent: a command string (Claude, or a too-big call's
 // command the daemon cut, chat.mjs inputKept), a command list (Codex), a text the daemon cut to size, else the input as JSON.
+// A command stays whole (the row's title holds it whole too): a cut could hide the line the user looks for.
 export function inputText(raw) {
-  const c = raw?.command, t = typeof raw === 'string' ? raw : typeof c === 'string' ? c : Array.isArray(c) && c.every(x => typeof x === 'string') ? shellLine(c)
+  const c = raw?.command;
+  if (typeof c === 'string') return c;
+  const t = typeof raw === 'string' ? raw : Array.isArray(c) && c.every(x => typeof x === 'string') ? shellLine(c)
     : raw && typeof raw === 'object' && Object.keys(raw).length ? JSON.stringify(raw, null, 2) : '';
   return cutText(t);
 }

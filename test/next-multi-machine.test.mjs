@@ -1,6 +1,6 @@
 // Multi-machine client (step 1): per-client machine list, version check, hold switch, unified sidebar with mono
 // machine icons once 2+ machines are paired, and Asks from every machine — tested against two real P9 daemons.
-import test from 'node:test';
+import test, { describe } from 'node:test';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { mkdir, mkdtemp, readFile, writeFile } from 'node:fs/promises';
@@ -492,6 +492,8 @@ test('two real daemons: machine list persistence, version gate, hold switch, mer
   }
 });
 
+// Pages with a daemon of their own, or none: two run side by side. The tests that share this process's catalog stay outside.
+describe('machines on the page', { concurrency: 2 }, () => {
 test('/next UI: two real daemons show mono machine icons on sidebar rows, Asks from both, the box\'s machine chip, and Settings Hold/version check', { timeout: 120000 }, async (t) => {
   const dA = await startAgentDaemon(t);
   const dB = await startAgentDaemon(t);
@@ -988,6 +990,7 @@ test('/next UI: a linked machine\'s sprint is set up, watched and closed on that
     await page.close().catch(() => {});
   }
 });
+});
 
 test('a new chat for a named project starts on the machine that project is on and opens; one refused there says why', async () => {
   const made = [], store = (name, project) => { const chats = []; let active = null, error = null; return { start() { return this; }, stop() {}, subscribe: () => () => {}, allOpenAsks: () => [],
@@ -1338,6 +1341,7 @@ test('the daemon reads the tailnet suffix from the local tailscale, read only, a
   assert.equal(routes.machineLink({ tailnet: true, origin: 'https://my-server.tail1234.ts.net' }), false);
 });
 
+describe('machines on the page, continued', { concurrency: 2 }, () => {
 test('/next UI: Your machines expands a bare name, says so before linking, and its help button opens the guide', { timeout: 120000, skip: process.platform === 'win32' }, async (t) => {
   const { daemon, answer, json } = await fakeTailscale(t);
   const desk = socketTransport(daemon);
@@ -1866,4 +1870,5 @@ test('/next: a linked machine\'s tools server notice says to restart P9 there', 
   await desk.page.setViewportSize({ width: 390, height: 844 });
   await desk.shot('phone-address-phone');
   await desk.page.close();
+});
 });

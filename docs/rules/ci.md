@@ -16,6 +16,8 @@ The one place for these rules. Workflow and script comments say only what their 
   finished; a timeout, a hook or file-level error, or a run that did not finish stays red at once. A pass on the retry
   is green and writes `P9_FLAKE <file>:<line>:<column> :: <title>` to the log and the job summary. A test that fails
   twice, or any test of a file that fails on the retry, fails the job.
+  A file whose process ended with code 0 but without its summary (`P9_NO_SUMMARY`: it may have stopped in the middle of
+  its tests) runs once more too: red if it ends that way again, green and named in the job summary if it finishes.
 - **No hand rerun as the fix.** A rerun of a whole run costs a full run and hides the cause. When a
   job is red after the retry:
   1. The failing test covers code the PR changed: fix it in the PR.
@@ -46,8 +48,11 @@ The one place for these rules. Workflow and script comments say only what their 
   merge themselves once `tests` and `review` are green. Majors, the agent engines and Node need a review like any PR.
   The details are `.github/renovate.json`.
 - **Nightly.** Twice a day, at 04:00 and 15:00 US Central. A maintainers' timer dispatches it on time (the workflow has no
-  `schedule`: GitHub's ran late and cut extra builds), and it can be run by hand from main. It cuts main's head only when the Tests push run
-  of the newest commit that changed more than Markdown is green (a Markdown-only merge gets no run, and never holds back the code under it), main's last full Tests run is green, and it is ahead of the last published nightly. A full run is the scheduled one
+  `schedule`: GitHub's ran late and cut extra builds), and it can be run by hand from main. It builds one commit: main's newest whose Tests push run
+  is green (a Markdown-only merge gets no run; the code under it answers for it), after waiting up to an hour for newer ones. When
+  main's head is red or not finished by then, that is an older commit, and the run and the release notes name what was left out.
+  It cuts nothing when no green commit is ahead of the last published nightly, when main's last full Tests run is red, when the last full
+  run on that commit or under it is red, or when the nightly's own workflow files changed after that commit. A full run is the scheduled one
   or one run by hand from main with evidence on and no files, bare or windows (both have the editor host); a red one pauses
   nightlies until a full run is green, so after a fix on main, run Tests by hand that way, then the nightly. Deploying stays by hand.
 - **A nightly's tag comes last.** GitHub's releases feed lists a tag that has no published release, and an installed nightly

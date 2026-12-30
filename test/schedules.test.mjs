@@ -4,6 +4,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';
 import { createSchedules, nextClock } from '../apps/server/schedules.mjs';
+import { openLedger } from '../apps/server/ledger.mjs';
 
 test('O140 FIX1 schedules: a prompt changed, paused or removed while an earlier one is being sent goes as it is now, or not at all', async () => {
   const sent = [];
@@ -206,4 +207,23 @@ test('schedules: "again" keeps the run for a moment later, "pause" pauses a repe
   await go({ id: every, at: past(), paused: false });
   assert.equal(of(every).paused, false, 'an error without pause keeps a repeat going');
   s.stop();
+});
+
+test('a chat deleted for good takes the schedules it keeps, and only those; a delete that fails halfway takes none', () => {
+  const ledger = openLedger(':memory:'), { db } = ledger, s = createSchedules({ db, fire: async () => ({ sent: true }) }), at = new Date(Date.now() + 3600_000).toISOString();
+  for (const id of ['gone', 'open']) db.prepare("INSERT INTO conversations (id, provider, title, state, created) VALUES (?, 'claude', ?, 'idle', 0)").run(id, id);
+  const add = (owner, chat, text) => s.save(owner, { text, at }, chat);
+  add('gone', 'gone', 'its agent, to itself'); add('user:gone', 'gone', 'the person, to it'); add('gone', 'open', 'its agent, to the open chat');
+  add('open', 'gone', 'the open chat, to it'); add('user:open', 'open', 'the person, to the open chat'); add('jobs:', '', 'a job');
+  const left = () => s.all().map((x) => x.text).sort(), before = left();
+  db.exec("CREATE TRIGGER stuck BEFORE DELETE ON conversations BEGIN SELECT RAISE(ABORT, 'stuck'); END");
+  assert.throws(() => ledger.remove('gone'), /stuck/);
+  assert.deepEqual(left(), before, 'a delete that failed took schedules');
+  db.exec('DROP TRIGGER stuck'); db.exec("CREATE TRIGGER late BEFORE DELETE ON schedules BEGIN SELECT RAISE(ABORT, 'late'); END");
+  assert.throws(() => ledger.remove('gone'), /late/);
+  assert.ok(db.prepare("SELECT 1 FROM conversations WHERE id = 'gone'").get(), 'the chat went without its schedules');
+  db.exec('DROP TRIGGER late');
+  ledger.remove('gone'); s.stop();
+  assert.deepEqual(left(), ['a job', 'the open chat, to it', 'the person, to the open chat']);
+  db.close();
 });
