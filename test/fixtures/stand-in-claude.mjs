@@ -11,7 +11,7 @@ const session_id = process.argv[process.argv.indexOf('--session-id') + 1] || ran
 const send = (message) => process.stdout.write(JSON.stringify({ uuid: randomUUID(), session_id, ...message }) + '\n');
 const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const usage = (n) => ({ input_tokens: n, output_tokens: n, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 });
-const say = (text) => send({ type: 'assistant', parent_tool_use_id: null, message: { id: 'msg_' + randomUUID(), type: 'message', role: 'assistant', model: 'claude-opus-5-6', content: [{ type: 'text', text }], stop_reason: 'end_turn', stop_sequence: null, usage: usage(1) } });
+const say = (text) => send({ type: 'assistant', parent_tool_use_id: null, message: { id: 'msg_' + randomUUID(), type: 'message', role: 'assistant', model: 'stand-in', content: [{ type: 'text', text }], stop_reason: 'end_turn', stop_sequence: null, usage: usage(1) } });
 const result = (origin, tokens, answered) => {
   send({ type: 'result', subtype: 'success', is_error: false, duration_ms: 1, duration_api_ms: 1, num_turns: 1, result: '', stop_reason: 'end_turn', total_cost_usd: 0, usage: usage(tokens), modelUsage: {}, permission_denials: [], origin, user_message_uuids: answered });
   send({ type: 'system', subtype: 'session_state_changed', state: 'idle' });
