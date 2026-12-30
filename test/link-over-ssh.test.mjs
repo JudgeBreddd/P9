@@ -1,6 +1,6 @@
 // Link a machine over ssh (apps/server/link-over-ssh.mjs): the daemon logs in with ssh and approves its own link request on the
 // other machine's P9. Two real daemons, with test/fake-ssh.mjs as `ssh` first on the asking one's PATH.
-import test from 'node:test';
+import test, { describe } from 'node:test';
 import assert from 'node:assert/strict';
 import path from 'node:path';
 import os from 'node:os';
@@ -20,7 +20,7 @@ import { openLedger } from '../apps/server/ledger.mjs';
 import { tailnet, tailscale } from '../apps/server/tailnet.mjs';
 import { fakeTailscale, HOST } from './fake-tailscale.mjs';
 import { daemon, http, authenticated, ledgerPath, remoteDaemon, root } from './helpers.mjs';
-import { openDist } from './next-live-shared.mjs';
+import { jump, openDist } from './next-live-shared.mjs';
 
 const PASSWORD = 'correct horse battery';
 const skip = process.platform === 'win32';
@@ -61,6 +61,8 @@ async function ended(desk) {
 const linked = async (desk) => (await desk('/machines/links')).body;
 const passes = async (desk, id) => (await desk('/machines/links/' + id + '/pass', 'POST')).status;
 
+// Each test has daemons of its own. The tests after these set this process's own PATH, so they run one by one.
+describe('Link over ssh', { concurrency: 3 }, () => {
 test('Link over ssh approves only its own request, both machines hold working tokens, and Link again changes nothing', { timeout: 120000, skip }, async (t) => {
   const b = await remoteDaemon(t), ssh = await sshTo(b.state), a = await remoteDaemon(t, { setup: () => ({ env: ssh.env }) });
   // Another machine's request is already waiting there.
@@ -455,6 +457,7 @@ test('Link over ssh to a Windows machine with no control master here keeps the p
   assert.equal((await link(a.desk, { ssh: 'windows-profile' })).phase, 'done');
   assert.ok(!JSON.stringify(await ssh.calls()).includes(PASSWORD));
 });
+});
 
 test('A connection to a Windows machine leaves no ssh and no credentials once it is aborted, and none in a folder another user owns', { timeout: 60000, skip }, async (t) => {
   const b = await remoteDaemon(t), ssh = await sshTo(b.state), program = path.join(ssh.bin, 'ssh'), folder = path.join(ssh.top, 'link', 'one'), stop = new AbortController();
@@ -627,6 +630,7 @@ test('a linked machine\'s new address is taken over at the next sync, and only o
 test('/next UI: Your machines lists the person\'s computers, links one over ssh, and asks with a code where ssh can\'t', { timeout: 180000, skip }, async (t) => {
   const { server, browser } = await openDist(t);
   const tab = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+  await tab.clock.install();
   const TAIL = '.tail1234.ts.net', errors = [], asked = [], codes = []; let codeSays = null;
   const pc = (name, os, more = {}) => ({ name, address: name + TAIL, host: name + TAIL, os, online: true, older: false, ...more });
   const machines = [pc('laptop', 'linux', { host: 'laptop' }), pc('studio', 'macos'), pc('tower', 'windows', { online: false }), pc('attic', 'linux', { online: false, older: true })];
@@ -658,15 +662,17 @@ test('/next UI: Your machines lists the person\'s computers, links one over ssh,
   const section = tab.locator('[data-slot="settings-machines"]'), list = section.locator('[data-slot="machine-list"]'), progress = section.locator('[data-slot="machine-link-progress"]');
   const button = (name) => section.getByRole('button', { name, exact: true });
   const shots = async (name) => {
+    if (process.env.GITHUB_ACTIONS) return; // no picture is kept there, so nothing waits for one
     await section.locator('[data-slot="machine-link"]').scrollIntoViewIfNeeded();
     for (const dark of [false, true]) {
       await tab.evaluate((d) => document.documentElement.classList.toggle('dark', d), dark);
       await tab.waitForTimeout(500);
       // On a busy machine the colours are still fading then.
       await tab.evaluate(() => Promise.all(document.getAnimations().filter((a) => a instanceof CSSTransition).map((a) => a.finished.catch(() => {}))));
-      if (!process.env.GITHUB_ACTIONS) console.log(`P9_SHOT ${name}-${dark ? 'dark' : 'light'} ` + (await tab.screenshot({ type: 'png' })).toString('base64'));
+      console.log(`P9_SHOT ${name}-${dark ? 'dark' : 'light'} ` + (await tab.screenshot({ type: 'png' })).toString('base64'));
     }
   };
+  const nextRead = () => jump(tab, 700); // the page reads the job every 700 ms; its own clock goes on by one read
   const open = async () => {
     await tab.locator('[data-slot="sidebar-footer-settings"]').click();
     await tab.getByRole('button', { name: 'Remote Connect' }).click();
@@ -694,10 +700,12 @@ test('/next UI: Your machines lists the person\'s computers, links one over ssh,
     await button('Link laptop').click();
     await progress.waitFor();
     job = { phase: 'installing', host: 'laptop', line: 'Downloading Node' };
+    await nextRead();
     await progress.getByText('Downloading Node').waitFor();
     assert.equal(await progress.getByRole('button', { name: 'Cancel' }).count(), 0, 'an install is not stopped half way');
     await shots('o553-installing');
     job = { phase: 'password', host: 'laptop', error: 'ssh-login-needed', user: 'tester' };
+    await nextRead();
     const password = section.getByRole('textbox', { name: 'Password on laptop' }).or(section.getByLabel('Password on laptop'));
     await password.waitFor();
     await shots('o553-password');
@@ -708,6 +716,7 @@ test('/next UI: Your machines lists the person\'s computers, links one over ssh,
     await progress.getByText('Connecting to laptop…').waitFor();
     assert.deepEqual(asked.at(-1), { ssh: 'laptop', password: 'not the one' });
     job = { phase: 'password', host: 'laptop', error: 'wrong-password', user: 'tester' };
+    await nextRead();
     await section.getByText('The user name or password did not work on laptop. P9 tried tester.').waitFor();
     await shots('o760-wrong');
     await section.getByLabel('User name on laptop').fill('sam');
@@ -716,6 +725,7 @@ test('/next UI: Your machines lists the person\'s computers, links one over ssh,
     await progress.getByText('Connecting to laptop…').waitFor();
     assert.deepEqual(asked.at(-1), { ssh: 'sam@laptop', password: 'not the one' });
     job = { phase: 'password', host: 'sam@laptop', error: 'wrong-password', user: 'sam' };
+    await nextRead();
     await section.getByText('The user name or password did not work on laptop. P9 tried sam.').waitFor();
     assert.equal(await password.inputValue(), '');
     assert.equal(await section.getByLabel('User name on laptop').inputValue(), 'sam');
@@ -726,12 +736,14 @@ test('/next UI: Your machines lists the person\'s computers, links one over ssh,
     await progress.getByText('Connecting to laptop…').waitFor();
     assert.deepEqual(asked.at(-1), { ssh: 'laptop', password: 'not the one' });
     job = { phase: 'password', host: 'sam@laptop', error: 'wrong-password', user: 'sam' };
+    await nextRead();
     await password.waitFor();
     assert.equal(await tab.evaluate(() => document.documentElement.outerHTML.includes('not the one')), false);
     await password.fill('the right one');
     await password.press('Enter');
     await progress.waitFor();
     job = { phase: 'step', where: 'there', host: 'sam@laptop', name: 'laptop', error: 'no-operator', command: 'sudo tailscale set --operator=$USER' };
+    await nextRead();
     await section.getByText('sudo tailscale set --operator=$USER').waitFor();
     assert.equal(await section.getByText('P9 could not turn on').count(), 0, 'the step has its own words');
     await shots('o553-step-there');
@@ -739,6 +751,7 @@ test('/next UI: Your machines lists the person\'s computers, links one over ssh,
     await progress.waitFor();
     links = [{ machineId: '6f1d3c1e-0000-4000-8000-000000000001', name: 'laptop', origin: 'https://laptop' + TAIL, state: 'linked', created: 1 }];
     job = { phase: 'done', host: 'sam@laptop', name: 'laptop', machineId: links[0].machineId, temporary: true };
+    await nextRead();
     await progress.getByText('P9 on laptop is on Temporary').waitFor();
     await list.getByText('Linked', { exact: true }).waitFor();
     assert.equal(await button('Link laptop').count(), 0);
@@ -749,6 +762,7 @@ test('/next UI: Your machines lists the person\'s computers, links one over ssh,
     await button('Link studio').click();
     await progress.waitFor();
     job = { phase: 'failed', host: 'studio' + TAIL, error: 'server-unreachable' };
+    await nextRead();
     const code = section.locator('[data-slot="machine-link-code"]');
     await code.getByText('Approve code 123456 on studio to finish.').waitFor();
     assert.deepEqual((await code.locator('p').allTextContents()).slice(0, 2), [
@@ -762,6 +776,7 @@ test('/next UI: Your machines lists the person\'s computers, links one over ssh,
     await button('Link studio').click();
     await progress.waitFor();
     job = { phase: 'failed', host: 'studio' + TAIL, error: 'mac-not-found' };
+    await nextRead();
     await code.getByText('Approve code 123456 on studio to finish.').waitFor();
     // P9 there gave the code, so nothing beside it says that P9 was not found.
     assert.equal(await code.getByText(/SSH|not reach|found no P9/).count(), 0);
@@ -772,6 +787,7 @@ test('/next UI: Your machines lists the person\'s computers, links one over ssh,
     await button('Link studio').click();
     await progress.waitFor();
     job = { phase: 'failed', host: 'studio' + TAIL, error: 'mac-not-found', user: 'tester' };
+    await nextRead();
     await section.getByText('P9 logged in to studio as tester, but found no P9 running there for that user. Open P9 on studio and use Add this machine to my others.', { exact: true }).waitFor();
     await shots('o761-mac-no-code');
     // Any other reason: the port is asked for only when the address was typed.
@@ -779,12 +795,14 @@ test('/next UI: Your machines lists the person\'s computers, links one over ssh,
     await button('Link studio').click();
     await progress.waitFor();
     job = { phase: 'failed', host: 'studio' + TAIL, error: 'server-unreachable' };
+    await nextRead();
     await unanswered.waitFor();
     assert.doesNotMatch(await unanswered.innerText(), /add its port/);
     await field.fill('studio');
     await field.press('Enter');
     await progress.waitFor();
     job = { phase: 'failed', host: 'studio' + TAIL, error: 'server-unreachable' };
+    await nextRead();
     await section.getByText(/add its port, for example my-server:8445/).waitFor();
     await field.fill('');
     codeSays = null;
@@ -792,12 +810,14 @@ test('/next UI: Your machines lists the person\'s computers, links one over ssh,
     await button('Link studio').click();
     await progress.waitFor();
     job = { phase: 'failed', host: 'studio' + TAIL, error: 'ssh-missing' };
+    await nextRead();
     await code.getByText('needs an SSH client on this machine to connect to studio.').waitFor();
     await code.getByRole('button', { name: 'Cancel' }).click();
     let sent = codes.length;
     await button('Link studio').click();
     await progress.waitFor();
     job = { phase: 'failed', host: 'studio' + TAIL, error: 'ssh-host-key-changed', knownHosts: { file: '~/.ssh/known_hosts', line: 3 } };
+    await nextRead();
     const failed = section.locator('[data-slot="machine-link-failed"]');
     await failed.getByText('ssh-keygen -R studio' + TAIL).waitFor();
     assert.equal(codes.length, sent, 'a changed host key never turns into a code');
@@ -808,6 +828,7 @@ test('/next UI: Your machines lists the person\'s computers, links one over ssh,
     await button('Link studio').click();
     await progress.waitFor();
     job = { phase: 'old', host: 'studio' + TAIL, name: 'studio', error: 'too-old', version: '0.1.9' };
+    await nextRead();
     await section.getByText('P9 on studio is too old (v0.1.9)').waitFor();
     await shots('o553-too-old');
     // On Temporary there: what Update and link puts in its place is said before it is pressed.
@@ -815,6 +836,7 @@ test('/next UI: Your machines lists the person\'s computers, links one over ssh,
     await button('Link studio').click();
     await progress.waitFor();
     job = { ...job, phase: 'old', name: 'studio', error: 'too-old', version: '0.1.9', slim: true };
+    await nextRead();
     await section.getByText('installs P9 there to run all the time (Always on)').waitFor();
     assert.equal(await section.getByText('waits for running turns').count(), 0);
     await shots('o553-too-old-temporary');
@@ -823,6 +845,7 @@ test('/next UI: Your machines lists the person\'s computers, links one over ssh,
     assert.deepEqual(asked.at(-1), { ssh: 'studio' + TAIL, update: true });
     // On Windows the update is done there.
     job = { phase: 'old', host: 'studio' + TAIL, name: 'studio', error: 'too-old', version: '0.1.9', by: 'hand' };
+    await nextRead();
     await section.getByText('P9 on studio is too old (v0.1.9): update it there, then link.').waitFor();
     assert.equal(await button('Update and link').count(), 0);
     await shots('o553-too-old-windows');
@@ -832,6 +855,7 @@ test('/next UI: Your machines lists the person\'s computers, links one over ssh,
 
     // Nobody is signed in there, or ssh logs in as someone else: the code is offered, not started.
     job = { phase: 'failed', host: 'studio' + TAIL, name: 'studio', error: 'windows-not-running' };
+    await nextRead();
     await failed.getByText('only while its user is signed in').waitFor();
     await button('Use a code instead').waitFor();
     await shots('o553-windows-signed-out');
@@ -839,6 +863,7 @@ test('/next UI: Your machines lists the person\'s computers, links one over ssh,
     await progress.waitFor();
 
     job = { phase: 'failed', host: 'studio' + TAIL, name: 'studio', error: 'linked-elsewhere', address: 'https://attic' + TAIL };
+    await nextRead();
     await failed.getByText('linked already, at https://attic' + TAIL).waitFor();
     assert.equal(await button('Use a code instead').count(), 0);
     await shots('o553-linked-elsewhere');
@@ -846,17 +871,20 @@ test('/next UI: Your machines lists the person\'s computers, links one over ssh,
     await button('Link studio').click();
     await progress.waitFor();
     job = { phase: 'failed', host: 'studio' + TAIL, name: 'studio', error: 'link-request-failed', failedAt: 'linking' };
+    await nextRead();
     await failed.getByText('P9 could not request a link from studio.').waitFor();
     assert.doesNotMatch(await failed.innerText(), /link-request-failed/);
     await shots('machine-link-ssh-request-failed');
     await failed.getByRole('button', { name: 'Try again' }).click();
     await progress.waitFor();
     job = { ...job, phase: 'failed', host: 'studio' + TAIL, name: 'studio', error: 'rate-limited', failedAt: 'completing' };
+    await nextRead();
     await failed.getByText('P9 stopped while finishing the link with studio.').waitFor();
     await failed.getByText('Try again in 5 minutes.').waitFor();
     await failed.getByRole('button', { name: 'Try again' }).click();
     await progress.waitFor();
     job = { phase: 'failed', host: 'studio' + TAIL, name: 'studio', error: 'invalid-peer-response', failedAt: 'completing' };
+    await nextRead();
     await failed.getByText('P9 could not verify the reply from studio.').waitFor();
     assert.equal(await failed.locator('[data-slot="machine-link-failed-code"]').count(), 0, 'a failure P9 has words for shows no code');
     assert.doesNotMatch(await failed.innerText(), /could not request/);
@@ -865,6 +893,7 @@ test('/next UI: Your machines lists the person\'s computers, links one over ssh,
     await button('Link studio').click();
     await progress.waitFor();
     job = { phase: 'failed', host: 'studio' + TAIL, error: 'link-failed', failedAt: 'connecting', code: 'ETIMEDOUT' };
+    await nextRead();
     await failed.getByText('connecting to studio over SSH. Check that SSH can reach it').waitFor();
     assert.equal(await failed.locator('[data-slot="machine-link-failed-code"]').innerText(), 'Error code: ETIMEDOUT (step: connecting)');
     await failed.getByRole('button', { name: 'Dismiss' }).click();
@@ -881,6 +910,7 @@ test('/next UI: Your machines lists the person\'s computers, links one over ssh,
       await button('Link studio').click();
       await progress.waitFor();
       job = { phase: 'failed', host: 'studio' + TAIL, error: 'link-failed', failedAt, code };
+      await nextRead();
       await failed.getByText(says, { exact: true }).waitFor();
       assert.equal(await failed.locator('[data-slot="machine-link-failed-code"]').innerText(), 'Error code: ' + code + ' (step: ' + failedAt + ')');
       await failed.getByRole('button', { name: 'Dismiss' }).click();
@@ -888,6 +918,7 @@ test('/next UI: Your machines lists the person\'s computers, links one over ssh,
     await button('Link studio').click();
     await progress.waitFor();
     job = { phase: 'failed', host: 'studio' + TAIL, error: 'link-failed', failedAt: 'connecting', code: 'ENOENT' };
+    await nextRead();
     await failed.getByText('connecting to studio over SSH. ' + HERE).waitFor();
     assert.doesNotMatch(await failed.innerText(), /SSH can reach/);
     assert.equal(await failed.locator('[data-slot="machine-link-failed-code"]').innerText(), 'Error code: ENOENT (step: connecting)');
@@ -908,6 +939,7 @@ test('/next UI: Your machines lists the person\'s computers, links one over ssh,
     await button('Link studio').click();
     await progress.waitFor();
     job = { phase: 'failed', host: 'studio' + TAIL, error: 'ssh-jump-password' };
+    await nextRead();
     await code.getByText('P9 gives yours only to studio.').waitFor();
     await shots('o553-jump-password');
     await code.getByRole('button', { name: 'Cancel' }).click();
@@ -924,6 +956,7 @@ test('/next UI: Your machines lists the person\'s computers, links one over ssh,
     await button('Link studio').click();
     await progress.waitFor();
     job = { phase: 'failed', host: 'studio' + TAIL, name: 'studio', error: 'rate-limited', unlinked: true };
+    await nextRead();
     await section.getByText('so they are not linked now').waitFor();
     await shots('o553-link-ended');
     job = { phase: 'connecting', host: 'studio' + TAIL, name: 'studio' };
@@ -931,6 +964,7 @@ test('/next UI: Your machines lists the person\'s computers, links one over ssh,
     await open();
     await progress.waitFor();
     job = { phase: 'failed', host: 'studio' + TAIL, name: 'studio', error: 'ssh-refused', user: 'tester', ago: 10 };
+    await nextRead();
     await failed.getByText('studio did not let P9 log in over SSH as tester.').waitFor();
     assert.equal(codes.length, sent);
     await failed.getByRole('button', { name: 'Use a code instead' }).click();

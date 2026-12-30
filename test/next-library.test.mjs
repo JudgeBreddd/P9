@@ -1,7 +1,7 @@
 // The Library page on /next, over a daemon kept in this file: what each tab lists, that every item opens in three presses or
 // fewer by mouse, keyboard and touch, that a change shows on the project's page and back, and that a damaged macros file, a slow
 // read or a machine that is away holds up nothing else. The daemon's own half is in schedules and delegate-schedule tests.
-import test from 'node:test';
+import test, { describe } from 'node:test';
 import assert from 'node:assert/strict';
 import { openDist, waitFor } from './next-live-shared.mjs';
 import { chatRoutes } from '../apps/desktop/chat-routes.mjs';
@@ -99,10 +99,13 @@ async function answer(w, method, url, body) {
 const routes = chatRoutes(['claude', 'codex']);
 const viaApp = (w) => async (action, { op, ...payload } = {}) => { const r = routes[action]?.(payload); return r ? answer(w, r[0], r[1], r[2]) : { status: 400, body: { error: 'request-refused' } }; };
 
-async function open(t, { w = world(), peer, phone = false } = {}) {
+// The page's clock goes on second by second, so a machine that does not answer gets each of its tries.
+const silent = async (page, seconds) => { for (let i = 0; i < seconds; i++) { await page.clock.runFor(1000); await page.waitForTimeout(30); } };
+async function open(t, { w = world(), peer, phone = false, clock = false } = {}) {
   const { server, browser } = await openDist(t);
   const page = await browser.newPage({ viewport: phone ? { width: 390, height: 844 } : { width: 1440, height: 900 }, hasTouch: phone });
   page.setDefaultTimeout(10000);
+  if (clock) await page.clock.install();
   const errors = []; page.on('pageerror', (e) => errors.push(e.message));
   if (phone) {
     await page.route('**/next/', async (route) => { const r = await route.fetch(); await route.fulfill({ response: r, body: (await r.text()).replace('</head>', '<meta name="p9-remote"></head>') }); });
@@ -175,6 +178,8 @@ for (const phone of [false, true]) test(`/next Library: from a fresh start every
   assert.deepEqual(o.errors, []);
 });
 
+// Two pages at once, each with a browser and a stand-in daemon of its own.
+describe('/next Library', { concurrency: 2 }, () => {
 test('/next Library: the tabs, a row and its form work from the keyboard, and the command search opens the page', { timeout: 90000 }, async (t) => {
   const { page, lib, tab, row, errors } = await open(t);
   const on = (l) => waitFor(() => l.evaluate((el) => el === document.activeElement), 'the focus');
@@ -276,7 +281,7 @@ test('/next Library: a machine that is away says so, and the others work', { tim
 
 test('/next machine menu: a linked machine that does not answer is Connecting… first, then Offline, and cannot be picked', { timeout: 90000 }, async (t) => {
   const peer = { ...world(), id: 'rig', name: 'Rig', projects: [], chats: [], jobs: [], prompts: [], macros: {}, skills: {} };
-  const { page, errors } = await open(t, { peer });
+  const { page, errors } = await open(t, { peer, clock: true });
   await page.getByRole('button', { name: 'New chat', exact: true }).first().click();
   const chip = page.locator('button[data-slot="machine-chip"]'), rig = page.getByRole('menuitemradio', { name: 'Rig' });
   await chip.click(); await rig.waitFor(); assert.equal(await rig.getAttribute('aria-disabled') === 'true', false);
@@ -284,7 +289,10 @@ test('/next machine menu: a linked machine that does not answer is Connecting…
   await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
   await rig.filter({ hasText: 'Connecting…' }).waitFor();
   assert.equal(await rig.getAttribute('aria-disabled'), 'true');
-  await rig.filter({ hasText: 'Offline' }).waitFor({ timeout: 60000 });
+  await silent(page, 20);
+  assert.equal(await rig.filter({ hasText: 'Offline' }).count(), 0, 'not Offline before its 30 s');
+  await silent(page, 30);
+  await rig.filter({ hasText: 'Offline' }).waitFor();
   assert.equal(await rig.getAttribute('aria-disabled'), 'true');
   assert.deepEqual(errors, []);
 });
@@ -651,4 +659,5 @@ for (const phone of [false, true]) test(`/next Library: a command macro is put o
   await waitFor(async () => /exit code 2[\s\S]*python3 count\.py[\s\S]*````\nTraceback/.test(await box.inputValue()), 'the output in the box');
   assert.ok(!w.asked.some(([, at]) => /prompt$/.test(at)), 'it was sent'); await o.shot('chat');
   assert.deepEqual(o.errors, []);
+});
 });
