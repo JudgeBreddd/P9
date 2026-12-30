@@ -38,6 +38,10 @@ test('chat link previews fetch on hover and show escaped metadata', { timeout: 1
       res.end(' '.repeat(64 * 1024) + '<title>Beyond the cap</title>');
       return;
     }
+    if (req.url === '/nested') {
+      res.end('<title>Nested</title>' + '<div>'.repeat(13_000));
+      return;
+    }
     res.end('<!doctype html><title>Garden &amp; Field &lt;strong&gt;</title><p>Page body</p>');
   }).listen(0, '127.0.0.1');
   await once(fixture, 'listening');
@@ -131,6 +135,9 @@ test('chat link previews fetch on hover and show escaped metadata', { timeout: 1
   for (const pathname of ['/legacy', '/legacy-meta']) {
     assert.deepEqual((await preview(pathname)).body, { title: 'Café au lait', site: '127.0.0.1' });
   }
+  const nested = Date.now();
+  assert.deepEqual((await preview('/nested')).body, { title: 'Nested', site: '127.0.0.1' });
+  assert.ok(Date.now() - nested < 400, 'a deeply nested page is read quickly');
   const start = Date.now();
   assert.equal((await preview('/slow')).status, 204);
   assert.ok(Date.now() - start < 5000, 'a stalled origin cannot hold the preview request open');

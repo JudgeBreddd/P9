@@ -88,6 +88,8 @@ type Draft = { text: string; chips: string[]; back?: string; files?: Att[]; quot
 type AtName = { id: string; title: string; agent?: string }
 
 type ChatThread = {
+  /** Why its machine cannot be asked now (multi-store.mjs); it is shown as last read. */
+  away?: string
   /** Its wait after a usage limit stopped it (limit-line.tsx). */
   limit?: Limit
   compacting?: boolean // P9 is compacting it while idle

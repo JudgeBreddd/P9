@@ -85,6 +85,10 @@ export const info = (tip, section) => `<button class="info" type="button" data-d
 // to a client that takes no notices, as a whole reply chunk "Warning: <message>\n\n"; claude-agent-acp sends none.
 // agentWarning gives the message when a chunk is exactly that, and warnHtml draws it as a small grey line above the reply,
 // its "i" opening what it means: a known warning in plain words, any other with the generic line and the raw text.
+// Why a change was refused, in words and without its full stop: a screen adds what was not done, and its own words for a code.
+export const refusal = (r) => { const b = r?.body, code = b?.error !== 'daemon-unavailable' && b?.error; return String(b?.detail ?? b?.reason ?? (code || (r?.status && !b?.error ? 'P9 answered ' + r.status : 'P9 did not answer'))).replace(/\.$/, ''); };
+// The whole line for a change that was not made; with no answer to it nobody can say that, so it says so instead.
+export const notDone = (what, r) => r?.body?.error === 'outcome-unknown' ? 'No answer yet: it may still go through.' : `${what}: ${refusal(r)}.`;
 // A chat call main could not get an answer to says so in words, not as daemon-unavailable: which P9, for how long when it
 // was a while (a send waits up to 90 s, twice), and for a send that the message is back in the box (liveChat.prompt).
 const CHAT_VERB = { prompt: 'send', upload: 'send the file', answer: 'send your answer', cancel: 'stop the turn', create: 'start the chat', stop: 'stop the chat' };
@@ -103,6 +107,8 @@ export function chatFailed(action, body, ms, macro) {
   if (action === 'prompt' && body?.error === 'outcome-unknown') return 'Still not sure your message arrived: P9 has not finished it after ' + (ms >= 120000 ? Math.round(ms / 60000) + ' minutes' : Math.round(ms / 1000) + ' seconds') + (macro ? `. Check the chat before ${macro === 'button' ? 'pressing the button' : 'running the macro'} again.` : '. It is back in the box; check the chat before sending it again.');
   if (action === 'prompt' && (body?.error === 'macro-changed' || body?.error === 'unknown-macro')) return 'Not sent: this macro changed or is gone since the card read it. The menu shows it as it is now.'; // U11 (#645 B5)
   if (action === 'prompt' && /^turn-[rs]/.test(body?.error)) return macro ? `Not sent: the agent is busy. ${macro === 'button' ? 'Press the button' : 'Run the macro'} again when it is free.` : 'Not sent: the agent is busy; it is back in the box.';
+  // The link was cut while it was on its way (multi-store.mjs lineTo).
+  if (action === 'prompt' && body?.error === 'machine-away') return body.detail + ' If this message had already left, it may have arrived.' + (macro ? '' : ' It is back in the box.');
   if (body?.error === 'profile-gone') return 'This chat\'s provider profile was removed in Settings. The chat can be read, not continued.';
   if (body?.error !== 'daemon-unavailable') return null;
   const who = body.host ? 'P9 on ' + body.host : 'P9 on this computer', minutes = Math.round(ms / 60000);

@@ -19,6 +19,7 @@ import { say } from "./say"
 import { RUN_LABEL } from "../macro-words.mjs"
 import { seen } from "../schedule-rules.mjs"
 import { onMac } from "./keys.mjs"
+import { notDone } from "../helpers.mjs"
 
 // Text an approval covers is drawn in the order it is written: right-to-left letters would swap two names on a line. Not inherited by a block inside.
 export const ORDER = "[direction:ltr] [unicode-bidi:bidi-override]"
@@ -72,7 +73,7 @@ export default function MacroForm({ project, macro, ask, pickChat, save, remove,
     setBusy(true)
     const r = await go().finally(() => setBusy(false))
     if (r.status === 200) return r.body
-    setErr((FORM_WHY as Record<string, string>)[r.body?.error] ?? `${fail} (${r.body?.error || r.status}).`)
+    setErr((FORM_WHY as Record<string, string>)[r.body?.error] ?? notDone(fail, r))
     return null
   }
   const doSave = async () => {

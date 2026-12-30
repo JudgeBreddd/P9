@@ -894,7 +894,7 @@ test('live store: a project renamed with no chat event shows its new name, from 
   await until(store, s => s.projects[0]?.name === 'second' && s.chats.find(c => c.id === A).projectName === 'second');
 });
 
-test('live store: deleting the open chat opens the next one not archived; projects follow project events; a failed poll says so', async (t) => {
+test('live store: the open chat deleted elsewhere closes and no other opens by itself; deleted here, the next one not archived opens; projects follow project events; a failed poll says so', async (t) => {
   let names = 'first';
   const b = bridge({ projects: () => [{ id: 'p1', name: names, folder: '/w' }] });
   b.fail.add('projects');
@@ -907,8 +907,11 @@ test('live store: deleting the open chat opens the next one not archived; projec
   b.push(ev(9, A, 'project', { project: 'p1' }));
   await until(store, s => s.projects[0]?.name === 'second' && s.chats.find(c => c.id === A).projectName === 'second');
   b.push(ev(10, A, 'deleted'));
-  let s = await until(store, s => s.activeChatId === B && s.chats.find(c => c.id === B).loading === false);
-  assert.ok(!s.chats.some(c => c.id === A));
+  let s = await until(store, s => s.closed && !s.activeChatId);
+  assert.ok(!s.chats.some(c => c.id === A)); assert.equal(s.live.error, 'The chat you had open was deleted.');
+  await store.reload(); assert.equal(store.getState().activeChatId, null, 'reading the list again opened a chat');
+  store.selectChat(B); s = await until(store, s => s.activeChatId === B && s.chats.find(c => c.id === B).loading === false);
+  assert.ok(!s.closed && !s.live.error);
   b.fail.add('poll'); b.push();
   s = await until(store, s => s.live.offline);
   b.fail.delete('poll'); b.push(ev(11, B, 'renamed', { title: 'Back' }));
