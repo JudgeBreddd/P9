@@ -127,11 +127,12 @@ async function startDaemon(t, entry, fixturePaths, extra) {
   child.stderr.on('data', (chunk) => { errors += chunk; });
   const said = () => `\nstdout: ${output.slice(-2000)}\nstderr: ${errors.slice(-2000)}`;
   const ready = new Promise((resolve, reject) => {
-    // Windows pays three PowerShell starts (host, folder ACL check, pipe lock) and an Add-Type compile before P9_READY.
+    // Windows pays three PowerShell starts (host, folder ACL check, pipe lock) and an Add-Type compile before P9_READY. The first
+    // of them on a fresh CI machine took over 20 s; a warm one takes a few.
     // Linux had 5 s until CI job 129295763700 (shard 4): 14 starts that had written p9.db, with no error and no exit, missed it
     // in one busy minute. Only a start that fails waits longer.
     const timer = setTimeout(() => reject(new Error('daemon-timeout' + said() + stuck(child.pid, fixturePaths.directory))),
-      20000);
+      windows ? 60000 : 20000);
     // O345: 'close', not 'exit' — the stdio streams have drained by then, so a failed start's message carries its whole
     // output: a P9_START_FAILED_CODE EADDRINUSE line can land after 'exit' fires (and remoteDaemon retries on it). A
     // daemon that said P9_READY and then died resolves here first, so this reject is its no-op.
