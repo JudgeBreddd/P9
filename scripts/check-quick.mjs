@@ -7,7 +7,8 @@ import { execFileSync, spawnSync } from 'node:child_process';
 const quick = execFileSync(process.execPath, ['test/shard.mjs', 'quick'], { encoding: 'utf8' }).trim().split(/\s+/);
 // The shards' reporters: spec for people, test/file-limit.mjs's P9_PASS lines for the sprint gate (without them
 // a plan row naming one of these tests could never pass scripts/green-check.mjs), and its per-file limit.
-const tests = ['node', 'scripts/with-tmp.mjs', 'node', '--test', '--test-timeout=120000', '--test-force-exit', '--test-reporter=spec',
+// retry-once is what turns a file that ended in the middle of its tests with code 0 red.
+const tests = ['node', 'scripts/retry-once.mjs', 'node', 'scripts/with-tmp.mjs', 'node', '--test', '--test-timeout=120000', '--test-force-exit', '--test-reporter=spec',
   '--test-reporter-destination=stdout', '--test-reporter=./test/file-limit.mjs', '--test-reporter-destination=stderr', ...quick];
 const steps = [
   ['Type check', 'pnpm', 'check'],

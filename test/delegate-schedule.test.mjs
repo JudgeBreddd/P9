@@ -435,4 +435,40 @@ test('review: a scheduled chat uses its project’s exact saved outside folder i
   const mode = await until(instance, (event) => event.conversation === row.id && event.type === 'mode' && event.data.name === 'Plan');
   assert.ok(mode.hit);
 });
+// Deleting and archiving, through the daemon: what goes with a deleted chat, and what Remove all on the Library page may take.
+test('a deleted chat takes its schedules; Remove all takes only the ones an archived chat keeps for itself, and none of a chat brought back', { timeout: 120000 }, async (t) => {
+  const instance = await start(t), at = new Date(Date.now() + 3600_000).toISOString();
+  const make = async (title) => (await call(instance, '/chat', 'POST', { provider: 'claude', title })).body.conversation;
+  const set = async (id, text) => (await call(instance, `/chat/${id}/schedules`, 'POST', { text, at })).body.id;
+  const texts = async () => (await call(instance, '/schedules')).body.schedules.map((x) => x.text).sort();
+  const archive = (id, archived) => call(instance, `/chat/${id}/archive`, 'POST', { archived });
+  const clear = (ids) => call(instance, '/schedules/remove', 'POST', { ids });
+  const [open, shut, back, gone] = [await make('Open'), await make('Shut'), await make('Back'), await make('Gone')];
+  const ids = [await set(open, 'open'), await set(shut, 'shut'), await set(back, 'back'), await set(gone, 'gone')];
+  // An empty chat with a schedule is not dropped without a question, as a switch of agent would.
+  assert.deepEqual(await call(instance, `/chat/${gone}/delete`, 'POST', { empty: true }).then((r) => [r.status, r.body.error]), [409, 'has-schedules']);
+  assert.deepEqual(await texts(), ['back', 'gone', 'open', 'shut']);
+  assert.equal((await call(instance, `/chat/${gone}/delete`, 'POST', {})).status, 200);
+  assert.deepEqual(await texts(), ['back', 'open', 'shut']);
+  // Archived, nothing goes; brought back before Remove all, its schedule stays.
+  await archive(shut, true); await archive(back, true);
+  assert.deepEqual(await texts(), ['back', 'open', 'shut'], 'archiving took schedules');
+  await archive(back, false);
+  assert.deepEqual((await clear(ids)).body, { action: 'removed', removed: [ids[1]] });
+  assert.deepEqual(await texts(), ['back', 'open']);
+  assert.deepEqual((await clear(ids)).body.removed, []);
+  for (const bad of [undefined, [], 'x', [1]]) assert.equal((await clear(bad)).status, 400, JSON.stringify(bad));
+  // One an archived chat's agent set to an open chat still goes there, so it stays.
+  const g = await agent(t, instance), own = await g.tool('schedule_prompt', { text: 'to itself', at });
+  assert.ok(own.id, JSON.stringify(own));
+  const home = (await call(instance, '/schedules')).body.schedules.find((x) => x.id === own.id).home;
+  const db = new DatabaseSync(path.join(instance.directory, '.local', 'state', 'p9-foundation', 'p9.db'), { timeout: 5000 }); t.after(() => db.close());
+  db.prepare("INSERT INTO schedules (id, owner, chat, text, every, next) VALUES ('across', ?, ?, 'to the open chat', 60, ?)").run(home, open, Date.now() + 3600_000);
+  await archive(home, true);
+  assert.deepEqual((await clear([own.id, 'across'])).body.removed, [own.id]);
+  assert.deepEqual(await texts(), ['back', 'open', 'to the open chat']);
+  const routes = projectRoutes((v) => /^[0-9a-f-]{36}$/.test(v ?? ''));
+  assert.deepEqual(routes.clearSchedules({ ids: [ids[0]] }), ['POST', '/schedules/remove', { ids: [ids[0]] }]);
+  assert.deepEqual([routes.clearSchedules({}), routes.clearSchedules({ ids: [] }), routes.clearSchedules({ ids: ['../x'] }), routes.clearSchedules({ ids: [ids[0]], x: 1 })], [false, false, false, false]);
+});
 });

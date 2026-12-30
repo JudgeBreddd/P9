@@ -985,6 +985,8 @@ const connection = acp.connectAgent(stream, {
     // Works until a file named go is in its folder, then ends on its own: messages queued meanwhile go when it ends.
     // Also with P9's line before it that the instructions sent earlier no longer hold: a go file taken away again ends them.
     if (text === 'gate' || text.endsWith(' no longer hold.]\n\ngate')) { await say('gating'); while (!existsSync('go')) await new Promise((resolve) => setTimeout(resolve, 20)); await say('gated'); return { stopReason: 'end_turn' }; }
+    // "gate tool": the same with a tool call open, whose end is never sent.
+    if (text === 'gate tool') { await connection.sessionUpdate({ sessionId, update: { sessionUpdate: 'tool_call', toolCallId: 'gate-1', title: 'Silent command', kind: 'execute', status: 'in_progress' } }); await say('gating'); while (!existsSync('go')) await new Promise((resolve) => setTimeout(resolve, 20)); return { stopReason: 'end_turn' }; }
     // Review round 8 (O249): a turn that fails after a while, with no end of its own (the daemon's prompt-error path).
     // "limit-error <message>" fails the turn with that message; "limit-reply <message>" ends it normally with the message as
     // its reply; "limit-later <message>" says it in a run nobody prompted; "limit-told <message>" reports the plan's
