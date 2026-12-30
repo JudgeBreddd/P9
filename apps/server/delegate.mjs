@@ -20,7 +20,7 @@ import { createAsks, NONE, QUESTION_MAX, OPTION_MAX, OPTIONS_MAX, WHY_MAX, OPEN_
 import { createLimitResume, limitNews } from './limit-resume.mjs';
 import { quote, TOO_LONG } from './macro-tools.mjs';
 import { createLinkChats } from './link-chats.mjs';
-import { decide } from './carry.mjs';
+import { carryKey, decide, fixLine } from './carry.mjs';
 import { coded, flat } from './project-memory.mjs';
 import { usageReport, noRoom } from './limits.mjs';
 import { TIER, AUTO, modeTier, modesIn, modeUnder, CATALOG, AGENT_IDS, SHORT, GOALS, PROFILE_AGENT, FRONT_NAME, PROVIDER_RULE, agentKey } from './agents.mjs';
@@ -1199,7 +1199,7 @@ export function createDelegate({ chat, allowed, tier = () => 1, usage, macros = 
     // No middle man (sprint method rule 1): the reviewer beside it gets the PR in its queue, and an idle one wakes.
     const reviewer = (chat.family?.() ?? []).find((c) => c.parent === info.parent && c.key === 'review' && c.id !== caller && !shelved(c.id));
     if (inSprint(info.parent)) { await carry(info.parent, { type: 'ready', chat: caller, at: value.at }); return { ready: value, ...(reviewer && { queued: reviewer.id }) }; } // O193
-    if (reviewer) chat.prompt(reviewer.id, { text: `[p9] Ready for review: ${item}, by ${info.title} (chat ${caller}), commit ${value.commit}. Read its report, then call verdict with that chat and commit.`, when: 'queue' }, undefined, 'p9').catch(() => {});
+    if (reviewer) carriedLine(info.parent, carryKey(caller, item, 'queued', value.commit), reviewer.id, `[p9] Ready for review: ${item}, by ${info.title} (chat ${caller}), commit ${value.commit}. Read its report, then call verdict with that chat and commit.`);
     return { ready: value, ...(reviewer && { queued: reviewer.id }) };
   }
   // O243: the third fix asks the lead for a step up from the model the worker runs on (its live session's, else its newest
@@ -1240,14 +1240,14 @@ export function createDelegate({ chat, allowed, tier = () => 1, usage, macros = 
       // O193: in a sprint carry wakes the next actor: the worker on a fix, the lead on a pass. The pass still starts the
       // worker's next item, as outside a sprint (the work queue: that message ends the old ready).
       trail(worker.parent);
-      if (args.result === 'pass') chat.prompt?.(args.chat, { text: `[p9] ${item} passed review at ${args.commit}. Start your next item.`, when: 'queue' }, undefined, 'p9').catch(() => {});
-      if (review.fixes === 3 && args.result === 'fix') chat.prompt?.(worker.parent, { text: thirdFix(item, worker), when: 'queue' }, undefined, 'p9').catch(() => {});
+      if (args.result === 'pass') reviewLine(args.chat, `[p9] ${item} passed review at ${args.commit}. Start your next item.`).catch(() => {});
+      if (review.fixes === 3 && args.result === 'fix') reviewLine(worker.parent, thirdFix(item, worker)).catch(() => {});
       carry(worker.parent, { type: 'verdict', chat: caller, at: value.at }).catch(() => {});
     } else if (item && worker?.parent) {
       trail(worker.parent);
-      const said = args.result === 'pass' ? `[p9] ${item} passed review at ${args.commit}. Start your next item.` : `[p9] ${item}: the reviewer asked for a fix (fix ${review.fixes}) at ${args.commit}: ${args.note}`;
-      chat.prompt?.(args.chat, { text: said, when: 'queue' }, undefined, 'p9').catch(() => {});
-      if (review.fixes === 3 && args.result === 'fix') chat.prompt?.(worker.parent, { text: thirdFix(item, worker), when: 'queue' }, undefined, 'p9').catch(() => {});
+      if (args.result === 'pass') reviewLine(args.chat, `[p9] ${item} passed review at ${args.commit}. Start your next item.`).catch(() => {});
+      else carriedLine(worker.parent, carryKey(args.chat, item, 'fix', args.commit), args.chat, fixLine(item, review.fixes, args.commit, chat.quoted(args.note)));
+      if (review.fixes === 3 && args.result === 'fix') reviewLine(worker.parent, thirdFix(item, worker)).catch(() => {});
     }
     return { verdict: value, ...(review && { review }) };
   }
@@ -1279,6 +1279,24 @@ export function createDelegate({ chat, allowed, tier = () => 1, usage, macros = 
     try { await runGit(['merge-base', '--is-ancestor', commit, 'origin/main'], { cwd: folder, timeout: 10000, windowsHide: true, env: childEnv() }); onMain.add(commit); return true; } catch {}
     return false; // ponytail: not on origin/main, no remote, or no git there: the record stays live
   };
+  // P9's own line on a review, for the chat's next turn. Outside the store of the tool call it comes from (as notify, below),
+  // or a line still waiting for a busy chat was dropped once the caller's turn was over.
+  const reviewLine = async (id, text) => authority.exit(() => chat.prompt?.(id, { text, when: 'queue' }, undefined, 'p9'));
+  // One with a key of carry's, from carry or past it (the sprint is paused): once P9 took it, its key is spent, so carry does not send
+  // it again. (FIX1 (Reviewer): a refusal, a 503 while P9 restarts say, keeps it for the next event.)
+  const carriedLine = (lead, key, id, text) => reviewLine(id, text).then((sent) => { if (sent?.status < 300) chat.setSprint(lead, { carry: { ...(chat.sprint(lead).carry ?? {}), [key]: Date.now() } }); }, () => {});
+  const noteOf = (s) => s.verdict && { commit: s.verdict.commit, text: chat.quoted(s.verdict.note) };
+  // Handed back unsent (a Stop on the busy chat): the key of the line is free again, so the sprint's next event sends it. Which
+  // line it was: carry's own words for this chat, from the records as they are now, so it holds over a pause and a restart.
+  chat.unsent?.((id, said) => {
+    for (const lead of [id, chat.info?.(id)?.parent]) {
+      const spent = lead && chat.sprint(lead).carry;
+      if (!spent) continue;
+      const workers = chat.family().filter((c) => c.parent === lead).map((c) => ({ id: c.id, title: c.title, reviews: chat.sprint(c.id).reviews, note: noteOf(chat.sprint(c.id)) }));
+      const back = decide({ lead: { id: lead }, reviewer: id === lead ? null : { id }, workers }, { type: 'end' }).filter((w) => w.chat === id && said.includes(w.text)).map((w) => w.key);
+      if (back.length) chat.setSprint(lead, { carry: Object.fromEntries(Object.entries(spent).filter(([key]) => !back.includes(key))) });
+    }
+  });
   // One carry at a time per lead, so two events close together never both read the record before either writes it.
   const carrying = new Map();
   // FIX1 (Reviewer): the event's time is taken when it happens (ready and verdict pass their record's own), before any wait.
@@ -1298,7 +1316,7 @@ export function createDelegate({ chat, allowed, tier = () => 1, usage, macros = 
     const workers = await Promise.all(family.filter((c) => c.key !== 'review').map(async (c) => {
       const s = chat.sprint(c.id), reviews = {};
       for (const [item, r] of Object.entries(s.reviews ?? {})) reviews[item] = { ...r, onMain: Boolean(folder && r.commit && await merged(folder, r.commit)), ...(open && { open: open.has(r.commit) }) };
-      return { id: c.id, title: c.title, busy: busy(c.id), ready: Boolean(s.ready && !s.verdict), reviews, note: s.verdict && { commit: s.verdict.commit, text: s.verdict.note } };
+      return { id: c.id, title: c.title, busy: busy(c.id), ready: Boolean(s.ready && !s.verdict), reviews, note: noteOf(s) };
     }));
     if (!inSprint(lead)) return;
     const record = chat.sprint(lead), woken = { ...(record.carry ?? {}) };
@@ -1308,14 +1326,12 @@ export function createDelegate({ chat, allowed, tier = () => 1, usage, macros = 
     if (first) chat.setSprint(lead, { carrySince: since });
     const wakes = decide({ lead: { id: lead, busy: busy(lead) }, started: since, first, woken, workers,
       reviewer: rev ? { id: rev.id, title: rev.title, busy: busy(rev.id) } : null }, event);
-    // FIX1 (Reviewer): a key is spent only by a wake P9 accepted (a refusal, a 503 while P9 restarts say, keeps it for the next event).
-    const sent = await Promise.all(wakes.map((w) => chat.prompt(w.chat, { text: w.text, when: 'queue' }, undefined, 'p9').then((r) => r?.status < 300, () => false)));
-    wakes.forEach((w, i) => { if (sent[i]) woken[w.key] = Date.now(); });
-    if (sent.some(Boolean)) chat.setSprint(lead, { carry: { ...(chat.sprint(lead).carry ?? {}), ...woken } });
+    // A turn that failed sends its own chat nothing: a line that cannot start there would be sent, handed back and sent without end.
+    await Promise.all(wakes.filter((w) => !(event.failed && w.chat === event.chat)).map((w) => carriedLine(lead, w.key, w.chat, w.text)));
   }
-  chat.settled((id) => {
+  chat.settled((id, ok) => {
     const lead = inSprint(id) ? id : chat.info?.(id)?.parent;
-    if (inSprint(lead)) carry(lead, { type: 'end', chat: id }).catch(() => {});
+    if (inSprint(lead)) carry(lead, { type: 'end', chat: id, failed: !ok }).catch(() => {});
   });
 
   // The review trail (one file, one writer): P9 rewrites review-trail.md in the lead's sprint folder from its workers'

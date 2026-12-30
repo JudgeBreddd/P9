@@ -43,7 +43,7 @@ test('Work queue: ready takes the first item not passed, wakes the reviewer, ver
   const states = new Map(), sent = [];
   const sprintOf = (id) => states.get(id) ?? {};
   const chat = { lock: () => ({ on: false }), info: (id) => ({ ...family.find((c) => c.id === id), state: 'turn' }), activeTaskTurn: () => 'turn-1',
-    startFolder: async () => folder, family: () => family, list: () => family, sprint: sprintOf, setSprint: (id, patch) => states.set(id, { ...sprintOf(id), ...patch }),
+    quoted: (text) => text, startFolder: async () => folder, family: () => family, list: () => family, sprint: sprintOf, setSprint: (id, patch) => states.set(id, { ...sprintOf(id), ...patch }),
     sprintFiles: files, prompt: async (id, body, _, from) => { sent.push([id, body.text, body.when, from]); return { status: 202 }; },
     // As chat.mjs queueOf: the role's items with P9's own review state.
     queue: (id) => { const c = family.find((x) => x.id === id); const items = itemsOf(files.read(lead, 'sprint.md'), c.key).map((i) => ({ ...i, state: sprintOf(id).reviews?.[i.id]?.state ?? 'todo' })); return items.length ? { items } : null; },
@@ -76,7 +76,7 @@ test('Work queue: ready takes the first item not passed, wakes the reviewer, ver
     // O193: in a sprint the fix reaches the worker through carry, a moment after the verdict returns.
     const told = (s) => s[0] === worker && s[1].includes('finding ' + n);
     for (let i = 0; i < 250 && !sent.some(told); i++) await new Promise((r) => setTimeout(r, 20));
-    assert.deepEqual(sent.find(told).slice(1, 3), [`[p9] daemon-1: the reviewer asked for a fix (fix ${n}) at ${at}: finding ${n}`, 'queue']);
+    assert.deepEqual(sent.find(told).slice(1, 3), [`[p9] daemon-1: the reviewer asked for a fix (fix ${n}) at ${at}. In the reviewer's words:\n> finding ${n}`, 'queue']);
   }
   assert.deepEqual(sent.filter((s) => s[0] === lead).map((s) => s[1]), ['[p9] daemon-1 by Daemon got its third fix: give the correction to a larger model.'], 'no model read: no family named');
   const c2 = commit('passed');
@@ -111,7 +111,7 @@ test('O243: the third fix asks for a step up from the worker\'s model: Fable onl
   const ask = (model, sprint, gauged, runs = { provider: 'claude', profile: null }) => {
     const family = [{ id: lead }, { id: worker, parent: lead, key: 'daemon', title: 'Daemon', model, ...runs }, { id: reviewer, project: 'p' }].map((c) => ({ project: 'p', ...c }));
     const states = new Map([[worker, { ready: { commit: 'c4', item: 'daemon-1' }, reviews: { 'daemon-1': { state: 'fix', commit: 'c3', fixes: 2 } } }]]), sent = [];
-    const chat = { lock: () => ({ on: false }), info: (id) => family.find((c) => c.id === id), family: () => family, list: () => family,
+    const chat = { quoted: (text) => text, lock: () => ({ on: false }), info: (id) => family.find((c) => c.id === id), family: () => family, list: () => family,
       sprint: (id) => states.get(id) ?? {}, setSprint: (id, patch) => states.set(id, { ...states.get(id), ...patch }), gauge: () => ({ model: gauged ?? null }),
       projects: { started: () => (sprint ? { plan: 'sprint.md' } : null) }, prompt: async (id, body) => { sent.push([id, body.text]); return { status: 202 }; },
       note: async () => {}, pin: () => {}, turnEnded: () => {}, settled: () => {}, restarted: async () => ({ chats: [], storm: false }) };
