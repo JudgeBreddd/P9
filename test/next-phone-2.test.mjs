@@ -677,6 +677,42 @@ test('a phone\'s /next does not bring 0.1.8\'s words back once they are sent, af
   assert.deepEqual(errors, []);
 });
 
+// Every read a signed-out phone still makes is refused. The login page's answer is held by the test, as on a slow network.
+// The page answers no evaluate while that load is held, so what happens in it is set up before the sign-out.
+test('a phone\'s /next asks for the login page once, however many requests are refused while it loads, and again once the browser brought it back', { timeout: 120000 }, async (t) => {
+  const { page } = await phoneWithChat(t, 'next-login-once', { serviceWorkers: 'block' });
+  const log = []; let open;
+  const held = new Promise((r) => { open = r; });
+  await page.route((u) => u.pathname === '/login', async (r) => { log.push('asked'); await held; await r.continue().catch(() => {}); });
+  page.on('console', (m) => { if (m.text().startsWith('TEST ')) log.push(m.text().slice(5)); });
+  const until = async (what, ok, ms) => { for (const end = Date.now() + ms; !ok(); await page.waitForTimeout(50)) assert.ok(Date.now() < end, `not ${what}: ${log}`); };
+  await page.evaluate(() => {
+    const real = window.fetch.bind(window), t0 = Date.now(), p0 = performance.now(), pause = (ms) => new Promise((r) => setTimeout(r, ms));
+    Date.now = () => t0 + (performance.now() - p0) / 100; // the minute after which it is asked for anyway never comes here
+    let poll = false, refused = 0, back = false, late;
+    const release = new Promise((r) => { late = r; });
+    window.fetch = async (...args) => {
+      const first = !poll && String(args[0]?.url ?? args[0]).includes('/chat/events'); if (first) poll = true;
+      const r = await real(...args);
+      // A poll sent while signed in, whose good answer arrives when the login page was already asked for.
+      if (first) { console.log('TEST poll ' + r.status); await release; return r; }
+      if (r.status === 401 && sessionStorage.getItem('p9-ended')) {
+        refused++;
+        if (refused === 3) { console.log('TEST late'); late(); }
+        if (refused === 6) { back = true; console.log('TEST back'); window.dispatchEvent(new PageTransitionEvent('pageshow', { persisted: true })); }
+        if (back) await pause(500);
+      }
+      return r;
+    };
+  });
+  await until('polled', () => log.length, 30000);
+  await page.context().clearCookies();
+  await until('asked again', () => log.filter((x) => x === 'asked').length > 1, 70000);
+  assert.deepEqual(log, ['poll 200', 'asked', 'late', 'back', 'asked']);
+  open();
+  await page.waitForURL(/\/login/, { timeout: 30000 });
+});
+
 // The send box: one tap sends and keeps the box, an empty box sends nothing, text typed mid-turn turns Stop back into
 // Send and goes as one steer with no cancel, text the box got with no input event goes on the Stop tap, and a Stop from
 // another device leaves the box sending to this chat.

@@ -9,7 +9,7 @@ import { mkdir, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { chromium } from '@playwright/test';
 import { remoteDaemon, passkeyDevice, enrollDevice, inView } from './helpers.mjs';
 import { sticksOut } from './next-live-shared.mjs';
-import { beforeLogin, cantKeep, keepUnsaved, phoneChat, shownChat, toLogin } from '../apps/web/src/next/phone-chat.mjs';
+import { beforeLogin, cantKeep, keepUnsaved, phoneChat, phoneRequest, shownChat, toLogin } from '../apps/web/src/next/phone-chat.mjs';
 import { chatRoutes, NEXT_ACTIONS, uuid } from '../apps/desktop/chat-routes.mjs';
 import { csrfToken } from '../apps/web/src/csrf.mjs';
 import { fileImageError } from '../apps/web/src/helpers.mjs';
@@ -100,17 +100,35 @@ test('before an update: what was kept is not named; a write that failed and what
   } finally { for (const x of [...keep, ...full]) beforeLogin.delete(x); for (const l of left) cantKeep.delete(l); }
 });
 
-test('the phone chat\'s sign-in hands back the chat on screen, only an exact chat id, after what is unsaved is kept', async () => {
+test('the phone chat\'s sign-in hands back the chat on screen, only an exact chat id, after what is unsaved is kept', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: Date.now() });
   const was = globalThis.location, went = [];
   globalThis.location = { replace: (url) => went.push(url) };
   try {
-    for (const id of ['aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee', null, '../x#chat=evil']) { shownChat.id = id; await toLogin(); }
+    for (const id of ['aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee', null, '../x#chat=evil']) { shownChat.id = id; await toLogin(); t.mock.timers.tick(60000); }
     // A keeper's write is waited for, and one that throws does not stop the sign-in.
     let wrote = false;
     const slow = () => new Promise((resolve) => setTimeout(() => { wrote = true; resolve(); }, 20)), bad = () => { throw new Error('x'); };
     beforeLogin.add(slow); beforeLogin.add(bad);
     try { const going = toLogin(); assert.equal(went.length, 3, 'not gone before the write'); await going; } finally { beforeLogin.delete(slow); beforeLogin.delete(bad); }
     assert.deepEqual([wrote, went.length], [true, 4]);
+    // Refused again while the login page loads: kept again, but the load is not started over.
+    let kept = 0; const keep = () => { kept++; };
+    beforeLogin.add(keep);
+    try { await toLogin(); await toLogin(); } finally { beforeLogin.delete(keep); }
+    assert.deepEqual([kept, went.length], [2, 4]);
+    // This page is still here after an answer that is no refusal, or none: the load may have failed, so the next refusal asks again.
+    const reads = (answer) => phoneRequest('GET', '/chat', undefined, { fetch: async () => { if (!answer) throw new TypeError('network'); return { status: answer, json: async () => ({}) }; }, toLogin: () => {} });
+    for (const answer of [0, 200, 503]) { await reads(answer); await toLogin(); await reads(401); await toLogin(); }
+    assert.equal(went.length, 7, 'once after each');
+    await phoneRequest('GET', '/chat', undefined, { baseUrl: 'https://peer.example', fetch: async () => ({ status: 200, json: async () => ({}) }) }); await toLogin();
+    assert.equal(went.length, 7, 'a linked machine\'s answer says nothing about this one');
+    // Nor does an answer to a request sent before the login page was asked for, like a poll that was held.
+    let answer; const poll = phoneRequest('GET', '/chat', undefined, { fetch: () => new Promise((r) => { answer = r; }) });
+    t.mock.timers.tick(60000); await toLogin(); assert.equal(went.length, 8);
+    answer({ status: 200, json: async () => ({}) }); await poll; await toLogin();
+    assert.equal(went.length, 8, 'the load was started over by an older answer');
+    went.length = 4;
   } finally { globalThis.location = was; shownChat.id = null; }
   assert.deepEqual(went, ['/login#chat=aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee', '/login', '/login', '/login']);
 });
