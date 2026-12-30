@@ -197,6 +197,33 @@ for (const [what, pick, back] of [['mode', { permission: 'Plan' }, { permission:
     assert.equal(s.picked(), false, 'archived');
   });
 
+test('live store: an effort picked in one chat stays named after a catch-up in which another chat of its agent reports none', async (t) => {
+  const list = LIST.slice(0, 2).map((c) => ({ ...c, provider: 'claude' }));
+  const { b, s } = await store(t, async (a) => agents(a) || { status: 200, body: {} }, { list, history: [...HISTORY, ...setUp, ev(11, B, 'config', { model: { current: 'plain', options: option('quick', 'deep', 'plain') }, pickers: [] })] });
+  await waitFor(() => s.getState().modelMenu.efforts.length, 'the menu');
+  s.setModelConfig({ effort: 'high' });
+  s.selectChat(B);
+  await waitFor(() => s.getState().activeChatId === B && s.getState().modelConfig.modelId === 'plain', 'B is read');
+  assert.equal(s.picked(), true);
+  await s.reload(); b.push();
+  await waitFor(() => s.getState().modelConfig.modelId === 'plain', 'B is read again');
+  assert.equal(s.picked(), true, 'A is not read again yet');
+});
+
+test('live store: a saved default model of a new chat is named while the chat is open, not once it is empty and in no list', async (t) => {
+  const list = LIST.slice(0, 2), act = async (a) => agents(a) || (a === 'create' ? { status: 201, body: { conversation: C } } : { status: 200, body: a === 'newChatDefaults' ? { claude: { model: 'deep' } } : {} });
+  const { b, s } = await store(t, act, { list, history: [...HISTORY, ...setUp] });
+  await waitFor(() => s.getState().modelMenu.efforts.length, 'the menu');
+  await s.addChat();
+  await waitFor(() => s.getState().activeChatId === C, 'the new chat');
+  assert.equal(s.picked(), true, 'it is open');
+  s.selectChat(A);
+  list.push({ ...LIST[2], archived: false, sent: false, state: 'stopped' });
+  await s.reload(); b.push();
+  await waitFor(() => s.getState().chats.length && !s.getState().chats.some((c) => c.id === C), 'the list without it');
+  assert.equal(s.picked(), false);
+});
+
 // A page with this machine and a linked one, FAR, whose chat is B.
 const desk = async (t) => {
   const act = (a) => agents(a) || (a === 'prompt' ? { status: 202, body: { held: 'h9' } }

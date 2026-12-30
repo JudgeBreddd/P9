@@ -1914,7 +1914,7 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
     // Whether a queued message has files: this page alone holds them for a Take back.
     heldFiles: () => [...carry.values()].some(c => c.files?.length),
     // Whether a chat's next message is set to go with a mode, model, effort or speed picked here: only this page knows it.
-    picked: () => [...chats.values()].some(s => { if (s.archived || s.state === 'moved') return false; const { modelPick, modePick, pick } = live(s); return !!(modelPick || modePick || Object.keys(pick).length); }),
+    picked: () => [...chats.values()].some(s => { if (s.archived || s.state === 'moved' || s.quiet && s.id !== active) return false; const { modelPick, modePick, pick, lost } = live(s); return !!(modelPick || modePick || lost.length || Object.keys(pick).length); }),
     // Whether the question of this card still waits for its answer.
     questionOpen: id => !!asked(askerOf(id), id, 'question') && !answered.has(id.replace(':ask:', ':')),
     editHeld(chatId, held, text) {
