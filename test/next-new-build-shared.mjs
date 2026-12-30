@@ -66,6 +66,19 @@ export async function openPage(t, size, name) {
     await page.locator('[data-slot="sidebar-thread"]').filter({ hasText: title, visible: true }).getByText(title).first().click();
   };
   const nav = (tab) => page.locator('[data-slot="phone-nav"]').getByRole('button', { name: tab, exact: true });
-  return { app, server, page, context, errors, plain, nav, openChat, box: page.getByRole('textbox', { name: 'Message composer' }).first(), loads: () => loads,
-    failed: page.locator('[data-slot="part-failed"], [data-slot="p9-updated"]').filter({ visible: true }) };
+  // The mode the next message goes with, as the model menu shows it; name: picks that one first.
+  const mode = async (name) => {
+    const pop = page.locator('[data-slot="model-menu-popover"]'), trigger = pop.locator('[data-slot="permissions-trigger"]');
+    await page.locator('[data-slot="model-menu-trigger"]').first().click();
+    const one = pop.locator(`[data-slot="permissions-panel"] [title="${name}"]`);
+    if (name) { await trigger.waitFor(); if (!await one.isVisible()) await trigger.click(); await one.click(); }
+    const shown = name ?? (await trigger.innerText()).trim();
+    for (let i = 0; i < 3 && await pop.isVisible(); i++) { await page.keyboard.press('Escape'); await page.waitForTimeout(300); }
+    return shown;
+  };
+  const failed = page.locator('[data-slot="part-failed"], [data-slot="p9-updated"]').filter({ visible: true });
+  // The line, whole, then its Reload.
+  const says = async (what) => { await failed.waitFor({ timeout: 15000 }); await failed.getByText(what, { exact: true }).waitFor({ timeout: 10000 }).catch(async () => assert.equal(await failed.innerText(), what)); };
+  const reload = () => Promise.all([page.waitForEvent('load', { timeout: 15000 }), failed.getByRole('button', { name: 'Reload' }).click()]);
+  return { app, server, page, context, errors, mode, says, reload, failed, plain, nav, openChat, box: page.getByRole('textbox', { name: 'Message composer' }).first(), loads: () => loads };
 }

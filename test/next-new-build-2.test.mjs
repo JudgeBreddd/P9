@@ -1,12 +1,11 @@
-// What a page left open over an update must not lose by loading the new build by itself: it names it and waits, or keeps it
+// What a page left open over an update must not lose by its Reload: it keeps it, or names it first
 // (next-new-build-shared.mjs). On a phone and in a desktop-wide browser.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { openPage, SCREENS } from './next-new-build-shared.mjs';
 import { shot } from './next-phone-shared.mjs';
 
-const loses = (what) => new RegExp(`^P9 was updated\\. Reload to open this part\\. A reload loses ${what}\\.\\s*Reload$`);
-const PICKED = loses('the mode, model, effort or speed you picked for your next message');
+const OPEN = 'P9 was updated. Reload to open this part.', loses = (what) => `${OPEN} A reload loses ${what}.`;
 // A field of the page that no code names: only the net under all fields knows it.
 const plainField = (page, type = 'text') => page.evaluate((type) => {
   const el = Object.assign(document.createElement('input'), { id: 'plain-' + type, type });
@@ -14,50 +13,110 @@ const plainField = (page, type = 'text') => page.evaluate((type) => {
 }, type).then(() => page.locator('#plain-' + type));
 
 for (const [screen, size] of SCREENS) {
-  test(`/next on a ${screen} over an update: a mode picked and not sent is named, goes with its message, and then stops nothing`, { timeout: 120000 }, async (t) => {
-    const { app, page, context, plain, nav, box, loads, failed } = await openPage(t, size, 'new-build-pick-' + screen);
-    const pick = async (name) => {
-      const pop = page.locator('[data-slot="model-menu-popover"]');
-      await page.locator('[data-slot="model-menu-trigger"]').first().click();
-      await pop.locator('[data-slot="permissions-trigger"]').click();
-      await pop.locator(`[data-slot="permissions-panel"] [title="${name}"]`).click();
-      for (let i = 0; i < 3 && await pop.isVisible(); i++) { await page.keyboard.press('Escape'); await page.waitForTimeout(300); }
-    };
-    await pick('Plan');
+  test(`/next on a ${screen} over an update: the mode and effort picked and not sent come back in their chats, over a second load and a sign-in on the way too, and go with the message`, { timeout: 120000 }, async (t) => {
+    const { app, server, page, context, plain, nav, openChat, box, mode, says, reload } = await openPage(t, size, 'new-build-pick-' + screen);
+    const at = async (chat) => { await openChat(chat); await page.getByText('echo:hello ' + chat.toLowerCase(), { exact: true }).waitFor({ timeout: 15000 }); };
+    const usual = await mode();
+    assert.notEqual(usual, 'Plan');
+    await at('Prices'); await mode('Plan');
+    await at('Plain'); await mode('Plan');
+    await page.locator('[data-slot="model-menu-trigger"]').first().click();
+    await page.locator('[data-effort="high"]').click();
+    for (let i = 0; i < 3 && await page.locator('[data-slot="model-menu-popover"]').isVisible(); i++) { await page.keyboard.press('Escape'); await page.waitForTimeout(300); }
     await box.fill('look at the prices');
-    await page.waitForTimeout(2500); // done typing
     await app.update();
     await nav('Usage').click();
-    await failed.waitFor({ timeout: 15000 });
-    assert.match(await failed.innerText(), PICKED);
-    assert.equal(loads(), 0);
-    await shot(page, `new-build-${screen}-pick`);
+    await says(OPEN);
+    // The sign-in ended meanwhile, so the load meets the login page. Then the page does not get the chats, as on a line that
+    // drops; the load after that does.
+    const cookies = await context.cookies(), list = (url) => url.pathname === '/chat';
+    let refused = 0;
+    await context.clearCookies();
+    await reload();
+    await page.waitForURL('**/login*', { timeout: 15000 });
+    await context.addCookies(cookies);
+    await context.route(list, (r) => { if (r.request().method() !== 'GET') return r.continue(); refused++; return r.abort(); });
+    await page.goto(server.origin + '/next/');
+    await page.waitForTimeout(1500);
+    assert.ok(refused > 0, 'the chats were asked for');
+    await context.unroute(list);
+    await page.reload();
+    await nav('Chat').waitFor({ timeout: 20000 });
     await nav('Chat').click();
+    await at('Prices');
+    assert.equal(await mode(), 'Plan', 'the other chat');
+    await at('Plain');
+    assert.equal(await mode(), 'Plan');
     let sent; await context.route((url) => url.pathname === `/chat/${plain}/prompt`, async (r) => { sent = r.request().postDataJSON(); await r.continue(); });
     await box.press('Enter');
     await page.getByText('echo:look at the prices', { exact: true }).waitFor({ timeout: 15000 });
-    assert.deepEqual([sent.mode, sent.text], ['Plan', 'look at the prices']);
-    await page.waitForTimeout(2500);
+    assert.deepEqual([sent.mode, sent.config?.effort, sent.text], ['Plan', 'high', 'look at the prices']);
+    assert.equal(await page.evaluate(() => sessionStorage.getItem('p9-picks-back')), null, 'kept for one load');
+  });
+
+  test(`/next on a ${screen} over an update: a queued message a Stop hands back, and the mode picked for it, are there after Reload`, { timeout: 120000 }, async (t) => {
+    const { app, page, nav, box, mode, says, reload } = await openPage(t, size, 'new-build-back-' + screen);
+    await box.fill('slow');
+    await box.press('Enter');
+    const stop = page.getByRole('button', { name: /^Stop/ }).first();
+    await stop.waitFor({ timeout: 15000 });
+    await mode('Plan');
+    await box.fill('check the prices');
+    await box.press('Enter');
+    await page.waitForFunction(() => document.querySelector('[data-slot="chat-dock"] textarea').value === '');
+    await page.waitForTimeout(1000);
+    await stop.click();
+    await page.waitForFunction(() => document.querySelector('[data-slot="chat-dock"] textarea').value === 'check the prices', null, { timeout: 15000 });
+    const was = await mode();
+    await app.update();
     await nav('Usage').click();
-    await page.waitForEvent('load', { timeout: 15000 });
+    await says(OPEN);
+    await reload();
     await page.locator('[data-page="usage"]').waitFor({ timeout: 20000 });
-    assert.equal(loads(), 1);
+    await nav('Chat').click();
+    await page.waitForFunction(() => document.querySelector('[data-slot="chat-dock"] textarea')?.value === 'check the prices', null, { timeout: 15000 });
+    assert.equal(await mode(), was);
+  });
+
+  test(`/next on a ${screen} over an update: a message sent while a Stop still ends is named`, { timeout: 120000 }, async (t) => {
+    const { app, server, page, context, plain, nav, box, loads, failed, says } = await openPage(t, size, 'new-build-stop-' + screen);
+    await box.fill('slow');
+    await box.press('Enter');
+    const stop = page.getByRole('button', { name: /^Stop/ }).first();
+    await stop.waitFor({ timeout: 15000 });
+    await page.waitForTimeout(2500); // Stop does nothing right after a Send (STOP_GUARD)
+    // The agent takes its time to stop.
+    let end; const ended = new Promise((r) => { end = r; });
+    await context.route((url) => url.pathname === `/chat/${plain}/cancel`, async (r) => { await r.fulfill({ json: { ok: true } }); await ended; await server.desk('/chat/' + plain + '/cancel', 'POST', {}).catch(() => {}); });
+    await stop.click();
+    await box.fill('do this instead');
+    await box.press('Enter');
+    await page.waitForTimeout(1000);
+    await app.update();
+    await nav('Usage').click();
+    await says(loses('what is being sent or stopped right now'));
+    assert.equal(loads(), 0);
+    end();
+    await nav('Chat').click();
+    await page.getByText('echo:do this instead', { exact: true }).waitFor({ timeout: 20000 });
+    await nav('Usage').click();
+    // The line keeps what it said; its press looks again, and nothing is lost now.
+    await Promise.all([page.waitForEvent('load', { timeout: 15000 }), failed.getByRole('button', { name: 'Reload' }).click()]);
+    await page.locator('[data-page="usage"]').waitFor({ timeout: 20000 });
   });
 
   test(`/next on a ${screen} over an update: an option ticked in an agent's question is named, also from another chat`, { timeout: 120000 }, async (t) => {
-    const { app, page, nav, openChat, box, loads, failed } = await openPage(t, size, 'new-build-question-' + screen);
+    const { app, page, nav, openChat, box, loads, says, reload } = await openPage(t, size, 'new-build-question-' + screen);
     await box.fill('ask');
     await box.press('Enter');
     const form = page.locator('[data-slot="question-form"]');
     await form.waitFor({ timeout: 30000 });
     await form.getByRole('group', { name: 'colour' }).getByRole('button', { name: 'red' }).click();
-    await page.waitForTimeout(2500);
     await app.update();
     await openChat('Prices');
     await page.getByText('echo:hello prices', { exact: true }).waitFor({ timeout: 15000 });
     await nav('Usage').click();
-    await failed.waitFor({ timeout: 15000 });
-    assert.match(await failed.innerText(), loses("your answer to an agent's question"));
+    await says(loses("your answer to an agent's question"));
     assert.equal(loads(), 0);
     // Answered, it is no longer the user's to send.
     await nav('Chat').click();
@@ -66,11 +125,11 @@ for (const [screen, size] of SCREENS) {
     await page.getByText(/^ask:\{"action":"accept"/).waitFor({ timeout: 30000 });
     await page.waitForTimeout(1000);
     await nav('Usage').click();
-    await page.waitForEvent('load', { timeout: 15000 });
+    await reload();
   });
 
-  test(`/next on a ${screen} over an update: the first file attached is not lost without a word, and attaches after Reload`, { timeout: 120000 }, async (t) => {
-    const { app, page, box, loads, failed } = await openPage(t, size, 'new-build-attach-' + screen);
+  test(`/next on a ${screen} over an update: the first file attached is not lost without a word, a mode picked after that line comes back, and the file attaches after Reload`, { timeout: 120000 }, async (t) => {
+    const { app, page, box, loads, failed, mode, reload } = await openPage(t, size, 'new-build-attach-' + screen);
     const chip = page.locator('[data-slot="attach-chip"]');
     const attach = async () => {
       if (screen === 'desktop') return box.evaluate((el) => { // pasted
@@ -82,7 +141,6 @@ for (const [screen, size] of SCREENS) {
       await chooser.setFiles({ name: 'notes.txt', mimeType: 'text/plain', buffer: Buffer.from('my notes') });
     };
     await box.fill('what is on this picture');
-    await page.waitForTimeout(2500);
     await app.update();
     await attach();
     await failed.waitFor({ timeout: 15000 });
@@ -90,18 +148,18 @@ for (const [screen, size] of SCREENS) {
     await page.waitForTimeout(1000);
     assert.deepEqual([loads(), await chip.count(), await box.inputValue()], [0, 0, 'what is on this picture']);
     await shot(page, `new-build-${screen}-attach`);
-    await failed.getByRole('button', { name: 'Reload' }).click();
-    await page.waitForEvent('load', { timeout: 15000 });
+    await mode('Plan');
+    await reload();
     await page.getByText('echo:hello plain', { exact: true }).waitFor({ timeout: 20000 });
     await page.waitForFunction((el) => document.querySelector(el)?.value === 'what is on this picture', '[data-slot="chat-dock"] textarea', { timeout: 10000 });
+    assert.equal(await mode(), 'Plan');
     await attach();
     await chip.waitFor({ timeout: 15000 });
   });
 
   test(`/next on a ${screen}, on its way to the new build, takes no input, so nothing is sent into the gap`, { timeout: 120000 }, async (t) => {
-    const { app, page, server, context, nav, box } = await openPage(t, size, 'new-build-gap-' + screen);
+    const { app, page, server, context, nav, box, failed, says } = await openPage(t, size, 'new-build-gap-' + screen);
     await box.fill('sent in the gap');
-    await page.waitForTimeout(2500);
     await app.update();
     // The new page's own load is held, as on a slow line. The page itself presses: the test's clicks would wait for the load.
     let going, free; const began = new Promise((r) => { going = r; }), freed = new Promise((r) => { free = r; });
@@ -114,6 +172,8 @@ for (const [screen, size] of SCREENS) {
         localStorage.setItem('gap', JSON.stringify([document.activeElement === el, el.contains(hit)])); }, 100);
     }, 20); });
     await nav('Usage').click();
+    await says(OPEN);
+    await failed.getByRole('button', { name: 'Reload' }).click({ noWaitAfter: true });
     await began;
     await new Promise((r) => setTimeout(r, 800));
     const load = page.waitForEvent('load', { timeout: 15000 });
@@ -127,27 +187,20 @@ for (const [screen, size] of SCREENS) {
     assert.ok(!JSON.stringify(body).includes('sent in the gap'));
   });
 
-  test(`/next on a ${screen} over an update: words in any other field stop the load, and so does a word being typed; a ticked box or a chosen file does not`, { timeout: 120000 }, async (t) => {
-    const { app, page, nav, box, loads, failed } = await openPage(t, size, 'new-build-net-' + screen);
-    const typed = loses('what you typed on this page'), field = await plainField(page), tick = await plainField(page, 'checkbox');
-    await field.fill('words nobody keeps');
-    await page.waitForTimeout(2500);
+  test(`/next on a ${screen} over an update: words in any other field are named, typed after the line was drawn too; a ticked box is not`, { timeout: 120000 }, async (t) => {
+    const { app, page, nav, loads, failed, says } = await openPage(t, size, 'new-build-net-' + screen);
+    const field = await plainField(page), tick = await plainField(page, 'checkbox');
+    await tick.check();
     await app.update();
     await nav('Usage').click();
-    await failed.waitFor({ timeout: 15000 });
-    assert.match(await failed.innerText(), typed);
-    await field.fill('');
-    await nav('Chat').click();
-    await page.waitForTimeout(2500);
-    await box.pressSequentially('half a w');
-    await nav('Library').click();
-    await failed.waitFor({ timeout: 15000 });
-    assert.match(await failed.innerText(), typed);
+    await says(OPEN);
+    await field.fill('words nobody keeps');
+    await failed.getByRole('button', { name: 'Reload' }).click();
+    await says(loses('what you typed on this page'));
     assert.equal(loads(), 0);
-    await page.waitForTimeout(2500);
-    await tick.check();
-    await nav('Usage').click();
-    await page.waitForEvent('load', { timeout: 15000 });
+    assert.equal(await page.evaluate(() => document.body.inert), false);
+    await field.fill('');
+    await Promise.all([page.waitForEvent('load', { timeout: 15000 }), failed.getByRole('button', { name: 'Reload' }).click()]);
     await page.locator('[data-page="usage"]').waitFor({ timeout: 20000 });
   });
 }
@@ -162,27 +215,21 @@ test('/next: a part that fails while the server does not answer says so within a
   assert.ok(Date.now() - from < 7000, `it took ${Date.now() - from} ms`);
 });
 
-// The module by itself, with a page stood in for: what starts between the first look and the load.
-test('newBuild looks once more right before the load: what started meanwhile stops it, and the page takes input again', async () => {
-  const kept = {}, page = (src) => ({ querySelector: () => ({ getAttribute: () => src }) }), store = { getItem: (k) => kept[k] ?? null, setItem: (k, v) => { kept[k] = v; }, removeItem: (k) => { delete kept[k]; } };
-  let loads = 0, focused = 0;
-  const body = { inert: false }, stand = { sessionStorage: store, history: { state: null, replaceState() {} }, location: { pathname: '/next/', reload: () => { loads++; } },
-    document: { ...page('/_astro/a.js'), body, activeElement: { focus: () => { focused++; } } }, DOMParser: class { parseFromString() { return page('/_astro/b.js'); } }, fetch: async () => ({ ok: true, text: async () => '' }) };
-  const was = Object.keys(stand).map((k) => [k, Object.getOwnPropertyDescriptor(globalThis, k)]);
-  for (const [k, value] of Object.entries(stand)) Object.defineProperty(globalThis, k, { value, configurable: true, writable: true });
-  const { beforeLogin, writesOut } = await import('../apps/web/src/next/phone-chat.mjs'), { newBuild } = await import('../apps/web/src/next/new-build.ts');
-  let looks = 0; const late = () => { if (++looks === 2) { assert.equal(body.inert, true); writesOut.n++; } };
-  beforeLogin.add(late);
-  try {
-    assert.deepEqual(await newBuild(), ['what is being sent right now']);
-    assert.deepEqual([looks, loads, body.inert, focused, kept['p9-builds-tried']], [2, 0, false, 1, undefined]);
-    writesOut.n--;
-    // Nothing in the way now: it loads, stays closed to input, and is written down as tried.
-    void newBuild();
-    await new Promise((r) => setTimeout(r, 1000));
-    assert.deepEqual([loads, body.inert, kept['p9-builds-tried']], [1, true, '["/_astro/b.js"]']);
-  } finally {
-    beforeLogin.delete(late);
-    for (const [k, d] of was) if (d) Object.defineProperty(globalThis, k, d); else delete globalThis[k];
-  }
+// The phone's P9 row (Updates) loads by itself once the server runs the new version, unless that loses something.
+test('/next: the Updates row that saw its update through names what a load would lose, and loads on Reload', { timeout: 120000 }, async (t) => {
+  const { app, page, context, loads, says, failed } = await openPage(t, SCREENS[0][1], 'new-build-row'), field = await plainField(page);
+  let body = { version: '0.1.10', supported: true, latest: '0.2.0', newer: true, job: { id: 'u1', phase: 'restarting', version: '0.2.0', turns: 0 } };
+  await context.route('**/update', (r) => r.fulfill({ json: body }));
+  await context.route('**/setup/programs*', (r) => r.fulfill({ json: { programs: [] } }));
+  await page.getByRole('button', { name: 'Open threads sidebar' }).click();
+  await page.locator('[data-slot="sidebar-footer-updates"]').click();
+  await page.locator('[data-slot="updates"]').getByText('is restarting on 0.2.0', { exact: false }).waitFor({ timeout: 15000 });
+  await field.evaluate((el) => { el.value = 'words nobody keeps'; el.dispatchEvent(new Event('input', { bubbles: true })); });
+  await app.update();
+  body = { version: '0.2.0', supported: true, latest: '0.2.0', newer: false };
+  await says('P9 was updated. Reload to use the new version. A reload loses what you typed on this page.');
+  await page.waitForTimeout(1500);
+  assert.equal(loads(), 0);
+  await shot(page, 'new-build-phone-row');
+  await Promise.all([page.waitForEvent('load', { timeout: 15000 }), failed.getByRole('button', { name: 'Reload' }).click()]);
 });
