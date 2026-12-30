@@ -1395,8 +1395,7 @@ sprint. A worker is an ordinary chat: you can open it, type in it and stop it.
     new cell), or the input of a tool that Claude's adapter names and passes on whole. Any other request, of any agent, is yours, and
     P9 says it was not given all of it. So a sandbox's request for network access that shows only the address is yours. What the agent told of the call
     before it asked does not count. Known limit: Codex's edits and tool calls and Claude's Edit only name
-    what they told before, so each of those that asks is yours. So is a Claude Write whose old text its adapter could not read,
-    and an MCP tool with a `file_path`, which P9 takes for an edit.
+    what they told before, so each of those that asks is yours. So is a Claude Write whose old text its adapter could not read.
   - `sudo`, `doas`, `pkexec` and `gh pr merge`, written plainly in a command or anywhere in a tool's input (except a command's
     description, and not in an edit), are left to you. This catches a slip and is no protection: a script, a variable or another name gets past it.
   - P9's own questions, marked user-only, are never answered by an agent.
@@ -1406,7 +1405,8 @@ sprint. A worker is an ordinary chat: you can open it, type in it and stop it.
   talked round by text its worker passed on, can let one bad command run at a time, as you, and a delete can't be undone. To be asked yourself, keep the
   parent in Manual or turn on Keep asking.
   What the parent leaves to you (`answer_chat` with `forUser`) stays the worker's own approval, in the worker's chat and in the
-  parent's. It opens with the parent's one sentence, marked as its words, with the command behind Show command, and stays until
+  parent's. It opens with the parent's one sentence, marked as its words, with the request behind Show the whole request
+  (Show the request, as much as P9 kept, when P9 has only part of it), and stays until
   you answer or the call ends. The tool call returns at once. Every answer is recorded in the worker's chat with the chat that
   gave it and its reason. You can always answer there yourself; the first answer counts.
   A worker on a linked machine is not covered: you are asked for each of those (§ Child chats on a linked machine).

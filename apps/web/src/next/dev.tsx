@@ -357,7 +357,7 @@ export function TerminalDrawer({ onHide, target, inDialog, run, float, onFloat }
             </DropdownMenuContent>
           </DropdownMenu>
         ) : <span className="font-medium text-foreground">{run ? "Run" : "Shell"}</span>}
-        <span data-slot="dev-terminal-state" className={cn("min-w-0 flex-1 truncate", state.on || run?.ended ? "text-muted-foreground" : "text-warning")}>{run?.ended ? "Stopped" : state.text}</span>
+        <span data-slot="dev-terminal-state" className={cn("min-w-0 flex-1 truncate", state.on || run?.ended ? "text-muted-foreground" : "text-(--status-amber)")}>{run?.ended ? "Stopped" : state.text}</span>
         {!state.on && !run?.ended && (!phone || online) && <Button type="button" variant="ghost" size="xs" onClick={() => term.current?.start()}>Refresh</Button>}
         {run?.buttons}
         {phone && !run && <>

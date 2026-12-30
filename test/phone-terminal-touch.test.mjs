@@ -194,7 +194,7 @@ test('P13, P14: a press and hold or a double tap opens the terminal text to copy
   await page.click(SCREEN); await page.keyboard.type('echo held-c23'); await page.keyboard.press('Enter');
   await page.waitForFunction(() => document.querySelector('[data-slot="dev-terminal-screen"] .xterm-rows')?.textContent.includes('held-c23'), null, { timeout: 10000 });
   // P14: the state line's colour, against /next's warning colour.
-  const stateIsWarning = () => page.evaluate(() => { const probe = document.createElement('i'); probe.className = 'text-warning'; document.body.append(probe);
+  const stateIsWarning = () => page.evaluate(() => { const probe = document.createElement('i'); probe.className = 'text-(--status-amber)'; document.body.append(probe);
     const want = getComputedStyle(probe).color; probe.remove(); return getComputedStyle(document.querySelector('[data-slot="dev-terminal-state"]')).color === want; });
   assert.equal(await stateIsWarning(), false, 'Connected is shown as a warning');
   const box = await page.locator(SCREEN).boundingBox(), at = [box.x + box.width / 2, box.y + box.height / 2];
