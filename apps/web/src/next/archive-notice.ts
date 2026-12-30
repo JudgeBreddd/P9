@@ -3,7 +3,7 @@
 // (ids), or an older P9's record's count, which names none. A line closed stays closed while its check's last events come
 // in. The checks said are kept on this machine (p9-archived-said, the newest 50, shared with the old screen), so a reload
 // does not say them again.
-import { archivedWords } from "../helpers.mjs"
+import { archivedWords } from "../helpers-later.mjs"
 import { notices } from "./say"
 
 type Check = { hours: number; at: number; ids?: string[]; count?: number }

@@ -9,7 +9,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { _electron, chromium } from '@playwright/test';
 import { chatRoutes, NEXT_ACTIONS } from '../apps/desktop/chat-routes.mjs';
 import { createPeerChat } from '../apps/desktop/peer-chat.mjs';
-import { openWords, saveWords } from '../apps/web/src/helpers.mjs';
+import { openWords, saveWords } from '../apps/web/src/helpers-later.mjs';
 import { createMultiStore } from '../apps/web/src/next/multi-store.mjs';
 import { fileHome, fileTab } from '../apps/web/src/next/panel-tabs.mjs';
 import { closeApp, enrollDevice, passkeyDevice, root } from './helpers.mjs';

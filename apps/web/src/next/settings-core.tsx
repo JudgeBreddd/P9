@@ -1,5 +1,4 @@
 // Non-UI settings state and helpers loaded at startup; the full Settings dialog lives in settings.tsx and loads on first open.
-import { Checkbox } from "@/components/ui/checkbox"
 import { say } from "./say"
 
 export const PAGES = ["General", "Chat Focus", "Skills", "Dev Focus", "Git", "Bento", "Alerts", "Remote Connect"] as const
@@ -40,16 +39,4 @@ export const cleanName = (v: string) => v.replace(/[\p{Cc}\p{Cf}]/gu, "").trim()
 export const focusOn = (s: Saved | null, f: Focus) => {
   const on = s?.focus as Record<string, boolean> | undefined
   return !on || (f === "bento" ? !!(on.bento || on.mission) : on[f] !== false)
-}
-
-export function Box({ title, note, on, busy, change }: { title: string; note: string; on: boolean; busy: boolean; change: (v: boolean) => void }) {
-  return (
-    <label className="flex items-center gap-3 py-2">
-      <span className="flex min-w-0 flex-1 flex-col">
-        <span className="text-sm font-medium">{title}</span>
-        <span className="text-xs text-muted-foreground">{note}</span>
-      </span>
-      <Checkbox aria-label={title} checked={on} disabled={busy} onCheckedChange={(v) => change(!!v)} />
-    </label>
-  )
 }

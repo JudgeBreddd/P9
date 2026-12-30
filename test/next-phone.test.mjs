@@ -12,7 +12,7 @@ import { sticksOut } from './next-live-shared.mjs';
 import { beforeLogin, cantKeep, keepUnsaved, phoneChat, phoneRequest, shownChat, toLogin } from '../apps/web/src/next/phone-chat.mjs';
 import { chatRoutes, NEXT_ACTIONS, uuid } from '../apps/desktop/chat-routes.mjs';
 import { csrfToken } from '../apps/web/src/csrf.mjs';
-import { fileImageError } from '../apps/web/src/helpers.mjs';
+import { fileImageError } from '../apps/web/src/helpers-later.mjs';
 import { WIZ_ERR } from '../apps/web/src/wiz-err.mjs';
 import { FRONT_NAME } from '../apps/server/agents.mjs';
 import { Client } from '../node_modules/.pnpm/node_modules/@modelcontextprotocol/sdk/dist/esm/client/index.js';

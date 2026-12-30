@@ -6,7 +6,7 @@ import { randomUUID } from 'node:crypto';
 import { mkdir, mkdtemp, readFile, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { archivedWords } from '../apps/web/src/helpers.mjs';
+import { archivedWords } from '../apps/web/src/helpers-later.mjs';
 import { http, authenticated } from './helpers.mjs';
 import { A, B, T0, bridge, chunk, ev, openDist } from './next-live-shared.mjs';
 import { chatRoutes } from '../apps/desktop/chat-routes.mjs';

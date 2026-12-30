@@ -1,7 +1,8 @@
 // P9's Usage panel: each agent's plan windows (5 hours, 7 days, monthly, etc.) as rings plus reset, stale, and
 // not-reported states, from the bridge's usage() call, read again every 60 s while the tile is on the board.
 import { esc } from '../html.mjs';
-import { limitLines, windowState } from '../limits.mjs';
+import { limitLines } from '../limits.mjs';
+import { windowState } from '../window-state.mjs';
 import { head, minLine, panel, poll, shapeHtml } from './data.mjs';
 import { NAMES } from '../omakase.mjs'; // the catalog's names, read when the board mounts
 const WINDOWS = [['fiveHour', '5 h'], ['sevenDay', '7 days'], ['daily', 'Daily'], ['monthly', 'Monthly'], ['budget', 'Budget'], ['credits', 'Credits']];
