@@ -1,7 +1,7 @@
 // A phone's /next: the daemon serves /next/ to a signed-in phone, marked so its live store talks to the daemon over HTTP
 // (apps/web/src/next/phone-chat.mjs) with the phone's cookie, CSRF token and operation IDs.
 import { createHash } from 'node:crypto';
-import test from 'node:test';
+import test, { describe } from 'node:test';
 import assert from 'node:assert/strict';
 import os from 'node:os';
 import path from 'node:path';
@@ -163,6 +163,8 @@ test('a reopened phone app (no tab storage) still has its CSRF token for 7 days,
   assert.equal(csrfToken(), null);
 });
 
+// Two phones at once, each with a daemon and a browser of its own.
+describe('a phone\'s /next', { concurrency: 2 }, () => {
 test('a signed-in phone opens /next on the daemon and chats with the real agent', { timeout: 120000 }, async (t) => {
   const server = await remoteDaemon(t, { setup });
   const created = await server.desk('/chat', 'POST', { provider: 'claude' });
@@ -1452,4 +1454,5 @@ test('a phone\'s /next folds the pinned cards, shows a project\'s sprints with t
   for (let i = 0; !gone && i < 50; i++) { gone = !(await server.desk('/chat')).body.conversations.some((c) => c.id === empty); if (!gone) await page.waitForTimeout(200); }
   assert.ok(gone, 'the empty chat it replaced is gone');
   assert.deepEqual(errors, []);
+});
 });
