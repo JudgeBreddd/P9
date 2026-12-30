@@ -58,6 +58,8 @@ async function ended(desk) {
   }
   assert.fail('the link did not end: ' + JSON.stringify(seen.at(-1)));
 }
+// The folders a daemon's links left in the one all daemons here share; its process id is in their names.
+const linkFolders = async (d, dir) => { assert.ok(d.child.pid > 0); return (await readdir(dir)).filter((name) => name.startsWith(`link-${d.child.pid}-`)); };
 const linked = async (desk) => (await desk('/machines/links')).body;
 const passes = async (desk, id) => (await desk('/machines/links/' + id + '/pass', 'POST')).status;
 
@@ -99,7 +101,7 @@ test('Link over ssh approves only its own request, both machines hold working to
   assert.equal(await passes(b.desk, atB.links[0].machineId), 200);
   // The ssh forward and its folder are gone.
   const control = (await ssh.calls()).flatMap((call) => call.argv).find((arg) => arg.startsWith('ControlPath=/')).slice('ControlPath='.length);
-  assert.deepEqual((await readdir(path.dirname(control)).catch(() => [])).filter((name) => name.startsWith('link-')), []);
+  assert.deepEqual(await linkFolders(a, path.dirname(control)), []);
 });
 
 test('Link over ssh asks for the password once it is needed, and the password is in no row, log line, argument or state', { timeout: 120000, skip }, async (t) => {
@@ -445,7 +447,7 @@ test('Link over ssh to a Windows machine goes through its pipe and starts the P9
   const calls = await ssh.calls(), control = calls.flatMap((call) => call.argv).find((arg) => arg.startsWith('ControlPath=/')).slice('ControlPath='.length);
   assert.ok(!calls.some((call) => call.argv.includes('-L')), 'no port or socket is forwarded');
   assert.ok(!JSON.stringify(calls).includes(b.credentials.cookie), 'the credentials are in no ssh argument');
-  assert.deepEqual((await readdir(path.dirname(control)).catch(() => [])).filter((name) => name.startsWith('link-')), []);
+  assert.deepEqual(await linkFolders(a, path.dirname(control)), []);
   for (const { pid } of calls) assert.throws(() => process.kill(pid, 0), { code: 'ESRCH' }, 'no ssh is left running');
 });
 
