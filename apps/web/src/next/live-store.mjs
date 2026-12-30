@@ -95,6 +95,14 @@ const keepJob = (k, at) => { try { localStorage.setItem(JOBS_SAID, JSON.stringif
 // view's kind plan strikes its label.
 export const planMd = s => (s.events?.find(e => e.t === 'plan')?.entries ?? []).map(([st, t]) => `- [${st === 'completed' ? 'x' : ' '}] ${t}${st === 'in_progress' ? ' *(in progress)*' : ''}`).join('\n');
 
+// What an approval's card shows beside its title (approval-card.tsx). A tool's input is left out where a plan or a change
+// already shows it, a command never. row: the change is its call's row's, cut there at 200 lines with no count of the rest.
+const approvalParts = (e, row) => {
+  const isCommand = typeof e.toolCall?.rawInput?.command === 'string', left = row ? row.length >= 200 : e.left, missing = !row && (e.missing || e.said?.missing);
+  return { ...Object.fromEntries(['why', 'reason', ...(isCommand || !(e.plan || e.diff?.length) ? ['input'] : []), 'more'].filter(k => e[k]).map(k => [k, e[k]])), ...(e.files?.length && { files: e.files }), ...(isCommand && { isCommand }), ...(left && { left }), ...(missing && { missing }) };
+};
+// The change in an approval's own call's row, for a request that brings none.
+const rowChange = (e, s) => !e.diff?.length && e.toolCall?.toolCallId && s.events.find(x => x.t === 'tool' && x.id === e.toolCall.toolCallId && x.diff)?.diff || null;
 // One chat's rebuilt events as /next's messages: a run of tool rows is one steps group; notices, warnings, errors and
 // reports are a divider line; an approval or a question is an ask (answered in PR 3). A thought is a Thinking row
 // on its own row, closed, its text inside (the old screen's Thinking block); the plan goes on the goal bar (planSteps).
@@ -219,7 +227,7 @@ export function toMessages(s, titleOf = () => null, skip = null, div = null) {
     // ponytail: as plain text, not a drawn diff; Claude's plan also opens as Markdown in the Plan view (ask.plan).
     // Only open asks are in s.events (answered drops them), drawn last: a subagent's ask leaves the parent working, and
     // later work would push it out of sight (the old screen pins it under the transcript).
-    else if (e.t === 'approval' || e.t === 'question') open.push({ id: `${s.id}:ask:${e.request}`, role: 'assistant', author, text: e.plan ?? ((e.diff ?? []).map(([k, l]) => k === 'file' || k === 'hunk' ? l : (k === 'add' ? '+ ' : k === 'del' ? '− ' : '  ') + l).join('\n') || [e.why, e.input].filter(Boolean).join('\n\n')), ask: { ...(e.said && { said: e.said }), ...(e.t === 'question' ? { question: e.title, fields: e.fields, unsupported: e.unsupported } : { question: e.title, options: labels(e.options ?? []), ...(e.plan && { plan: e.plan }) }), ...(e.at && { at: e.at }) } });
+    else if (e.t === 'approval' || e.t === 'question') { const row = rowChange(e, s); open.push({ id: `${s.id}:ask:${e.request}`, role: 'assistant', author, text: e.plan ?? ((row ?? e.diff ?? []).map(([k, l]) => k === 'file' || k === 'hunk' ? l : (k === 'add' ? '+ ' : k === 'del' ? '− ' : '  ') + l).join('\n')), ask: { ...(e.said && { said: e.said }), ...(e.t === 'question' ? { question: e.title, fields: e.fields, unsupported: e.unsupported } : { question: e.title, options: labels(e.options ?? []), ...(e.plan && { plan: e.plan }), ...approvalParts(e, row) }), ...(e.at && { at: e.at }) } }); }
   });
   // The lane's line sits directly above the newest front reply (none yet: at the end) and holds the back lane's newest 10
   // turns, and every entry from another chat or P9.
@@ -716,7 +724,7 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
   const taskRows = s => (s?.state === 'stopped' ? [] : s?.taskList ?? []).map(t => ({ id: t.id, title: t.title, kind: t.kind, status: 'running',
     elapsed: Number.isFinite(t.at) ? 'since ' + new Date(t.at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) : 'running' }));
   // openAsks: a front chat lists its workers' Asks too, each with the worker's title (from).
-  const getState = (cardToo = true) => ({ ...base.getState(), ...((cardToo ? card.view(chats.get(active)) : null) ?? noCard()), tasks: taskRows(chats.get(active)), chats: rows(), past: pastRows(), activeChatId: active, closed, userName, noteStamp, openAsks: asksFor(chats.get(active)).map(a => ({ ...askOf(a), ...(a.chat !== active && { from: chats.get(a.chat)?.title ?? 'A worker' }) })), projects, archivedProjects: shelved, front: front && { on: front.on === true, name: String(front.name ?? ''), open: [...chats.values()].find(c => c.front && !c.archived)?.id ?? null }, fileRoot: fileRootOf(chats.get(active)), live: { error: line() ?? newSay, ready, saved: savedList && !ready, offline: unreached(), lost: lost(), slow: slow(), told: !!down, away: globalThis.navigator?.onLine === false, memory: memory && formatNotice({ key: 'health:working', txt: memory }, true).txt }, switchAsk: sw?.ask(active) ?? null, modeAsk: ask?.id === active ? { title: `Turn on ${ask.mode} for ${menu(chats.get(active)).agents.find(a => a.id === railOf(chats.get(active)))?.name}?`, text: LOOSE[ask.mode] } : null, ...menu(chats.get(active)) });
+  const getState = (cardToo = true) => ({ ...base.getState(), ...((cardToo ? card.view(chats.get(active)) : null) ?? noCard()), tasks: taskRows(chats.get(active)), chats: rows(), past: pastRows(), activeChatId: active, closed, userName, noteStamp, openAsks: asksFor(chats.get(active)).map(a => ({ ...askOf(a), ...(a.chat !== active && { from: chats.get(a.chat)?.title ?? 'A worker' }) })), projects, archivedProjects: shelved, front: front && { on: front.on === true, name: String(front.name ?? ''), open: [...chats.values()].find(c => c.front && !c.archived)?.id ?? null }, fileRoot: fileRootOf(chats.get(active)), live: { error: line() ?? newSay, ready, listed: projectsIn, saved: savedList && !ready, offline: unreached(), lost: lost(), slow: slow(), told: !!down, away: globalThis.navigator?.onLine === false, memory: memory && formatNotice({ key: 'health:working', txt: memory }, true).txt }, switchAsk: sw?.ask(active) ?? null, modeAsk: ask?.id === active ? { title: `Turn on ${ask.mode} for ${menu(chats.get(active)).agents.find(a => a.id === railOf(chats.get(active)))?.name}?`, text: LOOSE[ask.mode] } : null, ...menu(chats.get(active)) });
   // The model menu, for the open chat, as the old screen's Model and Effort pills read it: the chat's own lists (its 'config'
   // event), else its agent's last (model-lists.mjs); a pick waits on the chat (modelPick, pick) and goes with its next send.
   // ponytail: the first Fast-mode picker is the Speed toggle, and no row is marked Default yet.
@@ -1129,7 +1137,7 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
   // The daemon's projects, read again when they may have changed; a failed read keeps the last list and tries again.
   // Asked again while a read is out, it reads once more after it: that read may have left before the change.
   // shelved: the archived projects, for the sidebar's Archived projects (Unarchive puts one back).
-  let shelved = [];
+  let shelved = [], projectsIn = false;
   const loadProjects = () => { if (projectsRead) { projectsAgain = true; return projectsRead; } return projectsRead = (async () => {
     do {
       projectsAgain = false;
@@ -1142,7 +1150,7 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
             const before = bindings.get(p.id), after = p.github;
             return before?.folder !== after?.folder || before?.repo !== after?.repo;
           }).map(p => p.id));
-          projects = r.body.projects.filter(p => !p.archived).map(p => ({ id: p.id, name: p.name, folder: p.folder, work: p.work, ...(p.github && { github: p.github }), ...(p.needsLabel && { needsLabel: p.needsLabel }), ...(p.icon && { icon: p.icon }), ...(p.color && { color: p.color }) }));
+          projectsIn = true; projects = r.body.projects.filter(p => !p.archived).map(p => ({ id: p.id, name: p.name, folder: p.folder, work: p.work, ...(p.github && { github: p.github }), ...(p.needsLabel && { needsLabel: p.needsLabel }), ...(p.icon && { icon: p.icon }), ...(p.color && { color: p.color }) }));
           shelved = r.body.projects.filter(p => p.archived).map(p => ({ id: p.id, name: p.name, ...(p.icon && { icon: p.icon }), ...(p.color && { color: p.color }) }));
           savedProjects.clear(); saveCache(); // a renamed project, or a chat moved to another
           for (const chat of chats.values()) if (changed.has(chat.project)) card.gitMoved(chat);
@@ -1791,6 +1799,7 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
     jobs: (job) => sure(call('jobs', { job })),
     // The Library page's reads and its Run now (next/library-rows.tsx).
     allSchedules: () => sure(call('allSchedules', {})),
+    clearSchedules: (ids) => sure(call('clearSchedules', { ids })),
     runSchedule: (schedule) => sure(call('runSchedule', { schedule })),
     // What P9 remembers (next/memory.tsx): the rules, the ideas, and one project's decisions and ideas.
     memory: (body = {}) => sure(call('memory', body)),

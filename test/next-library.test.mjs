@@ -38,6 +38,8 @@ async function answer(w, method, url, body) {
   const { pathname: at, searchParams: q } = new URL(url, 'http://x'), ok = (b) => ({ status: 200, body: b }), no = (status, error) => ({ status, body: { error } });
   if (w.down) return no(503, 'daemon-unavailable');
   (w.seen ??= []).push([method, at, body]);
+  // unsure: a change to such a path is made, but its answer is lost, however often it is asked for.
+  if (method !== 'GET' && w.unsure?.test(at)) { await answer({ ...w, unsure: null, seen: [], asked: [] }, method, url, body); return no(409, 'outcome-unknown'); }
   if (method !== 'GET') w.asked.push([method, at, body]);
   if (w.old && at === '/machine') return no(404, 'not-found');
   let m;
@@ -75,11 +77,18 @@ async function answer(w, method, url, body) {
   if (at === '/jobs' && method === 'GET') return ok({ jobs: w.jobs });
   if (at === '/jobs') { const j = w.jobs.find((x) => x.id === body.id); if (j) Object.assign(j, body, body.script && { script: { ...j.script, ...body.script, approved: true }, fail: undefined }); return ok(j ?? {}); }
   if (at === '/schedules') return ok({ schedules: w.prompts });
+  if (at === '/schedules/remove') { // as the daemon: checked again here
+    if (w.tooOld) return no(404, 'not-found');
+    if (w.once === false) return no(500, 'storage-unavailable');
+    if (w.once) w.once = false; // the next one fails
+    const shut = new Set(w.chats.filter((c) => c.archived).map((c) => c.id)), gone = w.prompts.filter((x) => body.ids.includes(x.id) && shut.has(x.home) && shut.has(x.chat));
+    w.prompts = w.prompts.filter((x) => !gone.includes(x)); return ok({ action: 'removed', removed: gone.map((x) => x.id) });
+  }
   if ((m = /^\/jobs\/([^/]+)\/runs$/.exec(at))) return ok(w.detail[m[1]]);
   if ((m = /^\/jobs\/([^/]+)\/stop$/.exec(at))) { const j = w.jobs.find((x) => x.id === m[1]); j.last = w.detail[m[1]].runs[0] = { ...j.last, state: 'stopped', why: 'stop', ended: Date.now() }; return ok({ action: 'stopped' }); }
   if ((m = /^\/jobs\/(.+)$/.exec(at))) { w.jobs = w.jobs.filter((x) => x.id !== m[1]); return ok({}); }
   if ((m = /^\/schedules\/(.+)\/run$/.exec(at))) return w.refuse ? no(409, w.refuse) : ok({ action: 'sent', id: m[1] });
-  if ((m = /^\/chat\/(.+)\/schedules$/.exec(at))) { if (method === 'GET') return ok({ schedules: w.prompts }); Object.assign(w.prompts.find((x) => x.id === body.id) ?? {}, body); return ok({}); }
+  if ((m = /^\/chat\/(.+)\/schedules$/.exec(at))) { if (method === 'GET') return ok({ schedules: w.prompts.filter((x) => x.home === m[1]) }); Object.assign(w.prompts.find((x) => x.id === body.id) ?? {}, body); return ok({}); }
   if ((m = /^\/chat\/(.+)\/macros\/(.+)\/run$/.exec(at))) return { status: 201, body: {} };
   if ((m = /^\/projects\/([^/]+)\/macros$/.exec(at))) return w.hang.has(m[1]) ? new Promise(() => {}) : ok({ macros: w.macros[m[1]] ?? [], damaged: w.damaged.has(m[1]) });
   if ((m = /^\/projects\/([^/]+)\/macros\/([^/]+)$/.exec(at))) {
@@ -95,7 +104,7 @@ async function answer(w, method, url, body) {
     if (m[3]) list.splice(list.indexOf(one), 1); else if (one) one.on = body.on;
     return ok({ skills: list });
   }
-  if ((m = /^\/projects\/([^/]+)$/.exec(at))) { const p = w.projects.find((x) => x.id === m[1]); if (method !== 'GET') Object.assign(p, body); return ok({ project: p }); }
+  if ((m = /^\/projects\/([^/]+)(\/delete)?$/.exec(at))) { const p = w.projects.find((x) => x.id === m[1]); if (!p) return no(404, 'unknown-project'); if (m[2] || method === 'DELETE') { w.projects.splice(w.projects.indexOf(p), 1); return ok({ moved: [] }); } if (method !== 'GET') Object.assign(p, body); return ok({ project: p }); }
   return new Promise(() => {});
 }
 const routes = chatRoutes(['claude', 'codex']);
@@ -373,13 +382,13 @@ const WINDOWS = {
   'Send idea to a new chat': { open: 'Send to chat: Paint it red', go: (page) => page.getByRole('dialog').getByRole('button', { name: /^New chat/ }).click(), says: /^No chat was started\. Rig can't be reached\.$/ },
   'Add idea': { open: 'Add idea', type: (page) => page.getByRole('dialog').getByRole('textbox').first().fill('Sell the eggs'), go: async (page) => { assert.equal(await page.getByRole('dialog').getByRole('button', { name: 'Project of this idea' }).textContent(), 'Barn'); await by(page, 'Save').click(); }, kept: ['[role="dialog"] textarea', 'Sell the eggs'], says: /^Not saved: / },
   'New sprint': { open: 'New sprint', type: (page) => page.getByRole('textbox', { name: 'Sprint title' }).fill('Two'), go: (page) => by(page, 'Make it').click(), kept: ['[aria-label="Sprint title"]', 'Two'], says: /^Rig can't be reached\.$/ },
-  'Delete project': { open: 'Delete project…', go: (page) => by(page, 'Delete project').click(), kept: ['[role="dialog"] [role="alert"]', null], says: /^Not deleted\. Rig can't be reached\.$/ },
+  'Delete project': { open: 'Delete project…', go: (page) => by(page, 'Delete project').click(), kept: ['[role="dialog"] [role="alert"]', null], says: /^Not deleted: Rig can't be reached\.$/ },
 };
 for (const [name, x] of Object.entries(WINDOWS)) test(`/next project page: a window opened before its machine went away sends nothing to this computer, says why and keeps its words: ${name}`, { timeout: 90000 }, async (t) => {
   const { page, button, here, lose, errors, shot } = await barnPage(t);
   await button(x.open).click(); await page.getByRole('dialog').first().waitFor(); await x.type?.(page);
   await lose(); await x.go(page); await page.getByText(x.says).first().waitFor();
-  if (x.kept?.[1]) assert.equal(await page.locator(x.kept[0]).inputValue(), x.kept[1]); else if (x.kept) assert.equal(await page.locator(x.kept[0]).textContent(), "Not deleted. Rig can't be reached.", 'the window closed, or does not say it');
+  if (x.kept?.[1]) assert.equal(await page.locator(x.kept[0]).inputValue(), x.kept[1]); else if (x.kept) assert.equal(await page.locator(x.kept[0]).textContent(), "Not deleted: Rig can't be reached.", 'the window closed, or does not say it');
   await shot('window-' + name.replace(/ /g, '-'));
   await silent(page, 3); assert.deepEqual(here(), [], 'this computer was asked');
   assert.deepEqual(errors, []);
@@ -391,6 +400,7 @@ for (const phone of [false, true]) for (const secs of [1, 6, 45]) test(`/next pr
   const w = world(), clock = secs === 45; Object.assign(w.projects[0], { about: 'Beds', instructions: 'Water early.', github: { repo: 'x/y', folder: '/w/garden' }, needsLabel: 'mine' });
   const { page, press, opener, errors, shot } = await open(t, { w, phone, clock }), at = page.locator('[data-slot="project-page"]'), wait = (s) => (clock ? silent(page, s) : page.waitForTimeout(s * 1000));
   await press(opener); await press(page.getByRole('button', { name: 'Open page: Garden', exact: true })); await at.locator('[data-slot="project-macros"]').waitFor();
+  // The four lists are left out: their buttons go off in a short silence too, and each list says Connecting to….
   const off = () => at.locator('button, input, textarea').evaluateAll((all) => all.filter((x) => x.matches(':disabled') && !x.closest('[data-slot="project-items"]')).filter((x) => x.textContent.trim() !== 'Add skill').map((x) => x.getAttribute('aria-label') || x.textContent.trim()));
   assert.deepEqual(await off(), [], 'a page whose machine answers has something off');
   for (const [name, key] of [['Project name', 'name'], ['What it is about', 'about'], ['Label for Needs me', 'needsLabel'], ['Instructions', 'instructions']]) {
@@ -429,9 +439,47 @@ for (const linked of [false, true]) test(`/next Library: a job whose project was
   const w = world(); w.jobs[0].start.project = uid(99); const { page, opener, tab, errors, shot } = await open(t, { w, ...(linked && { peer: { ...world(), id: 'rig', name: 'Rig', projects: [project(uid(50), 'Barn')], chats: [], prompts: [], jobs: [], lines: [], macros: {}, skills: {} } }) });
   await opener.click(); await tab('schedules').click(); await page.getByRole('button', { name: 'Edit: Morning digest', exact: true }).click();
   const form = page.locator('[data-slot="jobs"]'); await form.getByText('This project is no longer there. Pick another one.', { exact: true }).waitFor(); assert.equal(await form.getByText(/away/).count(), 0); await shot('job-project-gone');
-  await form.locator('textarea[name="text"]').fill('Evening digest'); await form.getByRole('button', { name: 'Project', exact: true }).click(); await page.getByRole('menuitemradio', { name: /^Kitchen/ }).or(page.getByRole('option', { name: /^Kitchen/ })).first().click();
+  await form.locator('textarea[name="text"]').fill('Evening digest'); await form.getByRole('button', { name: 'Save', exact: true }).click(); await form.getByText('Not saved: pick another project first.', { exact: true }).waitFor();
+  assert.deepEqual([w.jobs[0].text, w.asked.filter(([, at]) => at === '/jobs')], ['Morning digest', []], 'it was sent with the deleted project');
+  await form.getByRole('button', { name: 'Project', exact: true }).click(); await page.getByRole('menuitemradio', { name: /^Kitchen/ }).or(page.getByRole('option', { name: /^Kitchen/ })).first().click();
   await form.getByRole('button', { name: 'Save', exact: true }).click(); await form.waitFor({ state: 'detached' });
   assert.deepEqual([w.jobs[0].text, w.jobs[0].start.project], ['Evening digest', KITCHEN]); assert.deepEqual(errors, []);
+});
+
+for (const linked of [false, true]) test(`/next Library: a job whose deleted project was the only one on its machine asks for a project, and does not say a machine is away, ${linked ? 'two machines' : 'one machine'}`, { timeout: 90000 }, async (t) => {
+  const w = world(); w.projects = []; const { page, opener, tab, errors, shot } = await open(t, { w, ...(linked && { peer: { ...world(), id: 'rig', name: 'Rig', projects: [project(uid(50), 'Barn')], chats: [], prompts: [], jobs: [], lines: [], macros: {}, skills: {} } }) });
+  await opener.click(); await tab('schedules').click(); await page.getByRole('button', { name: 'Edit: Morning digest', exact: true }).click();
+  const form = page.locator('[data-slot="jobs"]'); await form.locator('textarea[name="text"]').waitFor(); await shot('job-no-project');
+  assert.deepEqual(await form.getByRole('status').allTextContents(), ['Add a project first: each run starts its chat in one.']); assert.equal(await form.getByText(/away|no longer there/).count(), 0);
+  assert.deepEqual(errors, []);
+});
+
+test('/next project page: a job window open while its machine is lost and comes back does not say the project is gone before the machine has listed its projects', { timeout: 90000 }, async (t) => {
+  const { page, peer, button, lose, look, errors } = await barnPage(t), form = page.locator('[data-slot="jobs"]'); let list;
+  await button('Edit: Barn digest').click(); await form.waitFor(); await lose(); await form.getByText("This project's machine is away. The job can be saved once it is back.", { exact: true }).waitFor();
+  peer.listed = new Promise((done) => { list = done; }); peer.seen = []; peer.down = false; await look();
+  for (let s = 0; s < 40; s++) { await silent(page, 1); assert.equal(await form.getByText('This project is no longer there.').count(), 0, 'it says the project is gone'); if (peer.seen.some(([, at]) => at === '/projects') && s > 20) break; }
+  assert.ok(peer.seen.some(([, at]) => at === '/projects'), 'the machine did not come back');
+  list(); for (let s = 0; s < 20 && await form.getByText(/away/).count(); s++) await silent(page, 1);
+  assert.equal(await form.getByText(/away|no longer there/).count(), 0); assert.deepEqual(errors, []);
+});
+
+test('/next project page: a change whose answer is lost says it may still go through, and a delete pressed again after it is taken as deleted', { timeout: 120000 }, async (t) => {
+  const { w, page, opener, errors, shot } = await open(t, { clock: true }), at = page.locator('[data-slot="project-page"]'), UNSURE = 'No answer yet: it may still go through.';
+  const lost = async (where) => { const line = where.getByText(UNSURE, { exact: true }).first(); for (let s = 0; s < 100 && !(await line.count()); s++) await silent(page, 1); assert.equal(await line.count(), 1, 'it does not say it'); assert.deepEqual(await page.getByText(/: outcome-unknown|Not saved|Not added|Not deleted/).allTextContents(), []); };
+  await opener.click(); await page.getByRole('button', { name: 'Open page: Garden', exact: true }).click(); const name = at.getByRole('textbox', { name: 'Project name', exact: true }); await name.waitFor();
+  w.unsure = /^\/projects\/[0-9a-f-]{36}(\/delete)?$/; await name.fill('Garden two'); await name.press('Enter'); await lost(at); assert.equal(w.projects[0].name, 'Garden two');
+  await at.getByRole('button', { name: 'Delete project…', exact: true }).click(); const ask = page.getByRole('dialog'); await ask.getByRole('button', { name: 'Delete project', exact: true }).click(); await lost(ask); await shot('delete-unsure');
+  assert.ok(!w.projects.some((p) => p.id === GARDEN)); w.unsure = null;
+  await ask.getByRole('button', { name: 'Delete project', exact: true }).click(); await ask.waitFor({ state: 'detached' }); await at.getByText('Deleted.', { exact: true }).waitFor();
+  assert.deepEqual(errors, []);
+});
+
+test('/next Library: a project that could not be archived says why in words', { timeout: 90000 }, async (t) => {
+  const { w, page, opener, errors } = await open(t, { clock: true });
+  await opener.click(); const press = page.getByRole('button', { name: 'Archive: Garden', exact: true }); await press.waitFor(); w.down = true; await press.click();
+  const note = page.locator('[data-slot="row-note"]'); for (let s = 0; s < 100 && !(await note.count()); s++) await silent(page, 1);
+  assert.match(await note.textContent(), /^That did not work: P9 did not answer\./); assert.deepEqual(errors, []);
 });
 
 test('/next project page: opened before the projects are listed it says Reading, not that the project is no longer listed', { timeout: 90000 }, async (t) => {
@@ -518,8 +566,8 @@ for (const phone of [false, true]) test(`/next Library: an archived chat's sched
   const { lib, press, opener, tab, row, names, errors, fits, shot } = await open(t, { w, phone });
   const mark = (r) => r.getByText('Archived chat', { exact: true }), stops = (r) => r.getByText("Won't run while archived", { exact: false });
   await press(opener); await press(tab('schedules')); await mark(row('Count the seedlings')).waitFor();
-  const live = ['Tell the open chat', 'Check the frost warning', 'Morning digest', 'Look at the build'], shut = ['Count the seedlings', 'Ask about the shed', 'Weigh the harvest'];
-  assert.deepEqual(await names(), [...live, ...shut], 'the archived chat\'s are not last, each part in its own order');
+  const live = ['Tell the open chat', 'Check the frost warning', 'Morning digest', 'Look at the build'], shut = ['Ask about the shed', 'Count the seedlings', 'Weigh the harvest'];
+  assert.deepEqual(await names(), [...live, ...shut], 'an open chat\'s to the archived one is not last of the open ones, or the archived chat\'s own are not below it');
   assert.deepEqual([await mark(lib).count(), await stops(lib).count()], [3, 2], 'marked: every one of the archived chat; will not run: only those still on');
   assert.equal(await stops(row('Weigh the harvest')).count(), 0, 'a paused one says it will not run');
   // The words are read whole on a phone too, not cut to "Won't run while…".
@@ -537,6 +585,89 @@ for (const phone of [false, true]) test(`/next Library: an archived chat's sched
   await mark(lib).first().waitFor({ state: 'detached' });
   assert.deepEqual(await names(), ['Count the seedlings', 'Ask about the shed', ...live, 'Weigh the harvest'], 'its rows are not back in their places');
   assert.equal(await stops(lib).count(), 0); assert.match(await row('Count the seedlings').first().textContent(), /not sent: chat-archived · every hour · next /);
+  assert.deepEqual(errors, []);
+});
+
+// Remove all: the archived chats' group, what its question counts, and that nothing else goes.
+for (const phone of [false, true]) test(`/next Library: archived chats' schedules have their own group, and Remove all asks once and takes only those shown, by ${phone ? 'touch' : 'mouse'}`, { timeout: 90000 }, async (t) => {
+  const OLD = uid(12), LAST = uid(13), of = (n, text, more) => ({ id: uid(n), text, by: 'you', home: OLD, chat: OLD, title: 'Last year', project: GARDEN, paused: false, nextRun: soon(0.5), everyMinutes: 60, ...more });
+  const w = world(); w.chats.push({ ...w.chats[0], id: OLD, title: 'Last year', archived: true }, { ...w.chats[0], id: LAST, title: 'Winter plan', archived: true });
+  w.prompts.push(of(61, 'Count the seedlings'), of(62, 'Weigh the harvest', { paused: true, by: 'agent' }), of(65, 'Order the salt', { home: LAST, chat: LAST, title: 'Winter plan' }),
+    of(63, 'Ask about the shed', { by: 'agent', home: CHAT, title: 'Plant the beds' }), of(64, 'Tell the open chat', { by: 'agent', chat: CHAT }));
+  const { page, lib, press, opener, tab, row, errors, fits, shot } = await open(t, { w, phone });
+  const group = lib.locator('[data-slot="schedules-archived"]'), all = group.getByRole('button', { name: 'Remove all', exact: true }), ask = page.locator('[data-slot="schedules-remove"]');
+  const inGroup = () => group.locator('[data-slot="library-row"]').evaluateAll((els) => els.map((x) => x.querySelector('span.text-sm').textContent).sort());
+  await press(opener); await press(tab('schedules')); await group.waitFor();
+  assert.deepEqual(await inGroup(), ['Count the seedlings', 'Order the salt', 'Weigh the harvest'], 'one an open chat sends or gets is in the group');
+  for (const text of ['Ask about the shed', 'Tell the open chat', 'Check the frost warning', 'Morning digest']) await row(text).waitFor();
+  await group.scrollIntoViewIfNeeded(); await fits(); await shot('archived-group');
+  // A search narrows the group, and the question with it.
+  await lib.getByRole('searchbox', { name: 'Search' }).fill('salt'); await row('Count the seedlings').waitFor({ state: 'detached' });
+  await press(all); await ask.getByText('Remove 1 schedule of archived chats?').waitFor(); await press(ask.getByRole('button', { name: 'Cancel' })); await ask.waitFor({ state: 'detached' });
+  await lib.getByRole('searchbox', { name: 'Search' }).fill(''); await row('Count the seedlings').waitFor();
+  assert.equal(w.asked.filter(([, at]) => at === '/schedules/remove').length, 0, 'Cancel removed');
+  await press(all); await ask.getByText('Remove 3 schedules of archived chats?').waitFor(); await shot('archived-remove-all');
+  // While it asks, one chat is brought back and another archived prompt appears: neither goes.
+  w.chats.find((c) => c.id === LAST).archived = false; w.prompts.push(of(66, 'New since'));
+  await press(ask.getByRole('button', { name: 'Remove 3 schedules', exact: true })); await ask.waitFor({ state: 'detached' });
+  await lib.getByText('Removed 2 schedules. 1 was left: gone already, or the chat is open again.').waitFor();
+  await waitFor(() => page.evaluate(() => /^Removed 2 schedules/.test(document.activeElement.textContent) && document.activeElement !== document.body), 'the focus on what was removed');
+  assert.deepEqual(w.asked.filter(([, at]) => at === '/schedules/remove').map(([, , b]) => [...b.ids].sort()), [[uid(61), uid(62), uid(65)]], 'it asked for others than those shown');
+  assert.deepEqual(w.prompts.map((x) => x.text).sort(), ['Ask about the shed', 'Check the frost warning', 'Look at the build', 'New since', 'Order the salt', 'Tell the open chat']);
+  await row('New since').waitFor();
+  await shot('archived-removed');
+  assert.deepEqual(errors, []);
+});
+
+test("/next Library: Remove all leaves out a linked machine that is away, and says when a machine's P9 is too old for it", { timeout: 90000 }, async (t) => {
+  const SHUT = uid(71), chat = { id: SHUT, provider: 'claude', title: 'Old hens', folder: '/w/barn', project: null, created: T0, used: T0, state: 'idle', archived: true };
+  const at = (n, text) => ({ id: uid(n), text, by: 'you', home: SHUT, chat: SHUT, title: 'Old hens', project: null, paused: false, nextRun: soon(0.2), everyMinutes: 60 });
+  const w = world(); w.chats.push({ ...chat, id: uid(12), title: 'Last year' }); w.prompts.push({ ...at(61, 'Count the seedlings'), home: uid(12), chat: uid(12) });
+  const peer = { ...world(), id: 'rig', name: 'Rig', projects: [], jobs: [], macros: {}, skills: {}, chats: [chat], prompts: [at(73, 'Close the coop')], tooOld: true };
+  const { page, lib, opener, tab, row, errors } = await open(t, { w, peer, clock: true });
+  const group = lib.locator('[data-slot="schedules-archived"]'), all = group.getByRole('button', { name: 'Remove all' }), ask = page.locator('[data-slot="schedules-remove"]');
+  await opener.click(); await tab('schedules').click(); await group.locator('[data-slot="library-row"]', { hasText: 'Close the coop' }).waitFor();
+  await group.locator('[data-slot="library-row"]', { hasText: 'Count the seedlings' }).waitFor();
+  peer.down = true; await silent(page, 60);
+  await lib.getByText("Rig can't be reached.", { exact: false }).waitFor(); await row('Close the coop').waitFor();
+  assert.equal(await group.locator('[data-slot="library-row"]', { hasText: 'Close the coop' }).count(), 0, 'a chat that cannot be asked about counts as archived');
+  await all.click(); await page.clock.runFor(500); await ask.getByText('Remove 1 schedule of archived chats?').waitFor(); await ask.getByRole('button', { name: 'Cancel' }).click(); await page.clock.runFor(500);
+  peer.down = false; await silent(page, 60);
+  await group.locator('[data-slot="library-row"]', { hasText: 'Close the coop' }).waitFor();
+  await all.click(); await page.clock.runFor(500); await ask.getByRole('button', { name: 'Remove 2 schedules', exact: true }).click(); await page.clock.runFor(500);
+  await lib.getByText('Not removed on Rig: that P9 is too old for Remove all.', { exact: false }).waitFor();
+  assert.deepEqual([w.prompts.some((x) => x.text === 'Count the seedlings'), peer.prompts.length], [false, 1]);
+  assert.deepEqual(errors, []);
+});
+
+test('/next Library: Remove all of more than 1,000 schedules takes them all, and says so when it stops halfway', { timeout: 90000 }, async (t) => {
+  const OLD = uid(12), w = world(); w.chats.push({ ...w.chats[0], id: OLD, title: 'Last year', archived: true });
+  const fill = (from, n) => w.prompts.push(...Array.from({ length: n }, (_, i) => ({ id: uid(from + i), text: `Row ${i}`, by: 'you', home: OLD, chat: OLD, title: 'Last year', project: GARDEN, paused: false, nextRun: soon(1), everyMinutes: 60 })));
+  fill(5000, 1001);
+  const { page, lib, opener, tab, errors } = await open(t, { w }), ask = page.locator('[data-slot="schedules-remove"]');
+  const all = async (n) => { await lib.getByRole('button', { name: 'Remove all', exact: true }).click(); await ask.getByRole('button', { name: `Remove ${n} schedules`, exact: true }).click(); };
+  await opener.click(); await tab('schedules').click(); await all(1001);
+  await lib.getByText('Removed 1001 schedules.', { exact: true }).waitFor(); assert.equal(w.prompts.length, 2);
+  assert.deepEqual(w.asked.filter(([, at]) => at === '/schedules/remove').map(([, , b]) => b.ids.length), [1000, 1]);
+  await lib.locator('[data-slot="schedules-archived"]').waitFor({ state: 'detached' });
+  fill(7000, 1002); w.once = true; await tab('macros').click(); await tab('schedules').click(); await all(1002);
+  await lib.getByText('Removed 1000 schedules, then stopped. Not removed: ', { exact: false }).waitFor(); assert.equal(w.prompts.length, 4);
+  assert.deepEqual(errors, []);
+});
+
+// Delete on a chat says how many schedules go with it, and how many of them another chat gets.
+for (const phone of [false, true]) test(`/next: Delete chat says how many scheduled prompts go with it, by ${phone ? 'touch' : 'mouse'}`, { timeout: 90000 }, async (t) => {
+  const NONE = uid(12), w = world(); w.chats.push({ ...w.chats[0], id: NONE, title: 'Mend the fence', used: T0 - 1000 });
+  w.prompts.push({ ...w.prompts[1], id: uid(63), text: 'Ask about the fence', chat: NONE });
+  const { page, press, errors, shot } = await open(t, { w, phone }), ask = page.locator('[data-slot="delete-chat"]');
+  const del = async (title) => {
+    if (phone && !await page.getByRole('button', { name: 'More for ' + title }).isVisible()) await press(page.getByRole('button', { name: 'Open threads sidebar', exact: true }));
+    if (!phone) await page.locator('[data-slot="sidebar-thread"]', { hasText: title }).hover();
+    await press(page.getByRole('button', { name: 'More for ' + title })); await press(page.getByRole('menuitem', { name: 'Delete…' })); await ask.waitFor();
+  };
+  await del('Plant the beds'); await ask.getByText('Deletes the chat, its 3 scheduled prompts (1 of them to another chat), what P9 remembered', { exact: false }).waitFor(); await shot('delete-chat');
+  await press(ask.getByRole('button', { name: 'Cancel' })); await ask.waitFor({ state: 'detached' });
+  await del('Mend the fence'); await waitFor(async () => !/scheduled/.test(await ask.textContent()), 'no schedules, and still named');
   assert.deepEqual(errors, []);
 });
 

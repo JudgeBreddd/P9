@@ -88,8 +88,9 @@ export const diffLine = (c, at) => {
   while (k < a.length && k < b.length && a[k] === b[k]) k++;
   return Number.isSafeInteger(at) && at >= 1 ? at : 1 + k;
 };
-export const diffRows = (content, max) => {
-  const list = (content || []).filter(c => c?.type === 'diff'), many = list.some(c => c._meta?.hunks) && new Set(list.map(c => c.path)).size > 1;
+// named: every diff under its path (an approval's card), not only when there are more of them.
+export const diffRows = (content, max, named) => {
+  const list = (content || []).filter(c => c?.type === 'diff'), many = named || list.some(c => c._meta?.hunks) && new Set(list.map(c => c.path)).size > 1;
   return list.flatMap(c => [...(many ? [['file', typeof c.path === 'string' ? c.path : '']] : []), ...marks(c), ...(Array.isArray(c._meta?.hunks)
     ? c._meta.hunks.filter(h => Array.isArray(h?.rows)).flatMap(h => [['hunk', `@@ -${line(h.old)} +${line(h.new)} @@`], ...h.rows.filter(okRow)]) : lineDiff(textLines(c.oldText), textLines(c.newText)))]).slice(0, max);
 };

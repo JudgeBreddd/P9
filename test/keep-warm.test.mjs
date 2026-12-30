@@ -1,6 +1,6 @@
 // keep-warm.mjs: the one small message to a long chat waiting on an Ask, before its cache hour ends.
 // The rules run on a fake clock and chat; the daemon run moves events back in the store instead of waiting.
-import test from 'node:test';
+import test, { describe } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -38,6 +38,7 @@ function fake(t) {
   return s;
 }
 
+describe('keep warm', { concurrency: 3 }, () => {
 test('one at 55 minutes, again 55 later, none after 8 hours; none past the hour (P9 was off)', async (t) => {
   const s = fake(t);
   assert.equal(await s.after(54), 0);
@@ -545,11 +546,12 @@ test('a P9 restart during a compaction sends the message that waited, once', { t
 });
 
 // The daemon's own chats, with the stand-in agent, called with no HTTP between.
+// Each has its own instance name: a shutdown stops every agent left under its name, so a shared one stops a neighbour's.
 async function inside(t) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'p9-squeeze-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const ledger = openLedger(path.join(dir, 'ledger.db')), db = ledger.db;
-  const chat = createChat({ ledger, workspace: dir, adapterOverride: path.join(root, 'test', 'fake-acp-agent.mjs'), instance: 'squeeze-' + process.pid, lifecycle: createLifecycle() });
+  const chat = createChat({ ledger, workspace: dir, adapterOverride: path.join(root, 'test', 'fake-acp-agent.mjs'), instance: path.basename(dir), lifecycle: createLifecycle() });
   t.after(() => chat.shutdown());
   const all = (id) => db.prepare('SELECT type, data FROM events WHERE conversation = ? ORDER BY cursor').all(id).map((e) => ({ type: e.type, data: JSON.parse(e.data) }));
   const settle = async (check) => { for (let i = 0; i < 200 && !check(); i += 1) await pause(50); return check(); };
@@ -629,4 +631,5 @@ test('a keep-warm message never answered does not get a shutdown forced', { time
   assert.equal(await exited, 0);
   assert.ok(one.db.prepare("SELECT 1 FROM prefs WHERE key = 'live-at-shutdown'").get(), 'what was running is written down');
   assert.equal(one.off(slow), null, 'a message a shutdown cut says nothing about the cache');
+});
 });

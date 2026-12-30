@@ -1,4 +1,4 @@
-import test from 'node:test';
+import test, { describe } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -44,6 +44,8 @@ async function agent(t, instance, at) {
   return { id, tool };
 }
 
+// Each test has its own daemon and mostly waits on it, so several run side by side.
+describe('compactions', { concurrency: 4 }, () => {
 test('O139: a worker compacting after its turn tells its parent it will continue; the end line comes when it stops', { timeout: 240000 }, async (t) => {
   const { instance, lead, tool } = await start(t);
 
@@ -62,6 +64,37 @@ test('O139: a worker compacting after its turn tells its parent it will continue
   assert.equal((await tool('wait_chat', { chat: made.chat, timeoutMs: 0 })).state, 'idle');
   assert.equal((await tool('list_chats')).chats.find((c) => c.id === made.chat).compacting, undefined);
 
+  // No compaction: one end line after the hold, no compacting note.
+  await tool('send_chat', { chat: made.chat, text: 'late' });
+  await until(async () => (await told(instance, lead)).includes('[p9] Kid ended its turn: late reply'), 30000);
+  assert.equal((await told(instance, lead)).filter((text) => text === compactingLine).length, 1);
+  // FIX1: two ends inside the 3 s hold leave one end line, the later one's. A compaction run that ends inside it: no
+  // compacting note, one end line. A second turn prompted and ended inside it: only its own line.
+  const ends = async () => (await told(instance, lead)).filter((text) => text.startsWith('[p9] Kid ended its turn'));
+  let had = (await ends()).length;
+  await tool('send_chat', { chat: made.chat, text: 'compactquick' });
+  await until(async () => (await ends()).length > had, 20000);
+  await pause(5000);
+  assert.deepEqual((await ends()).slice(had), ['[p9] Kid ended its turn: working after the compaction, then done'], 'a quick compaction run: one end line');
+  assert.equal((await told(instance, lead)).filter((text) => text === compactingLine).length, 1, 'a quick compaction run sent a compacting note');
+  had = (await ends()).length;
+  await tool('send_chat', { chat: made.chat, text: 'first' });
+  await until(async () => (await tool('list_chats')).chats.find((c) => c.id === made.chat).state === 'idle' && (await events(instance, made.chat)).some((e) => e.data?.content?.text === 'echo:first'), 10000);
+  const sentAt = Date.now();
+  await tool('send_chat', { chat: made.chat, text: 'second' });
+  await until(async () => (await ends()).length > had, 20000);
+  await pause(5000);
+  assert.ok(Date.now() - sentAt < 30000);
+  assert.deepEqual((await ends()).slice(had), ['[p9] Kid ended its turn: echo:second'], 'two turns ended inside the hold: one line, the second\'s');
+  console.log('PASS O139: compacting note, then the end line at the run\'s end; plain end unchanged; two ends inside the hold sent one line');
+});
+
+test('O139: a compaction that failed: the end line comes after 60 s of quiet, and the next turn ends as usual', { timeout: 240000 }, async (t) => {
+  const { instance, lead, tool } = await start(t);
+  const made = await tool('open_chat', { text: 'compactgo', title: 'Kid' });
+  const compactingLine = '[p9] Kid is compacting and will continue.';
+  await until(async () => (await told(instance, lead)).some((text) => text.startsWith('[p9] Kid ended its turn')), 50000);
+
   // A compaction that failed: no more updates come, so after 60 s of quiet the end line goes.
   await tool('send_chat', { chat: made.chat, text: 'compactstop' });
   await until(async () => (await told(instance, lead)).filter((text) => text === compactingLine).length === 2, 20000);
@@ -76,25 +109,6 @@ test('O139: a worker compacting after its turn tells its parent it will continue
   await tool('send_chat', { chat: made.chat, text: 'late' });
   await until(async () => (await told(instance, lead)).includes('[p9] Kid ended its turn: late reply'), 30000);
   assert.equal((await told(instance, lead)).filter((text) => text === compactingLine).length, 2);
-  // FIX1: two ends inside the 3 s hold leave one end line, the later one's. A compaction run that ends inside it: no
-  // compacting note, one end line. A second turn prompted and ended inside it: only its own line.
-  const ends = async () => (await told(instance, lead)).filter((text) => text.startsWith('[p9] Kid ended its turn'));
-  let had = (await ends()).length;
-  await tool('send_chat', { chat: made.chat, text: 'compactquick' });
-  await until(async () => (await ends()).length > had, 20000);
-  await pause(5000);
-  assert.deepEqual((await ends()).slice(had), ['[p9] Kid ended its turn: working after the compaction, then done'], 'a quick compaction run: one end line');
-  assert.equal((await told(instance, lead)).filter((text) => text === compactingLine).length, 2, 'a quick compaction run sent a compacting note');
-  had = (await ends()).length;
-  await tool('send_chat', { chat: made.chat, text: 'first' });
-  await until(async () => (await tool('list_chats')).chats.find((c) => c.id === made.chat).state === 'idle' && (await events(instance, made.chat)).some((e) => e.data?.content?.text === 'echo:first'), 10000);
-  const sentAt = Date.now();
-  await tool('send_chat', { chat: made.chat, text: 'second' });
-  await until(async () => (await ends()).length > had, 20000);
-  await pause(5000);
-  assert.ok(Date.now() - sentAt < 30000);
-  assert.deepEqual((await ends()).slice(had), ['[p9] Kid ended its turn: echo:second'], 'two turns ended inside the hold: one line, the second\'s');
-  console.log('PASS O139: compacting note, then the end line at the run\'s end; quiet end after a failed compaction; plain end unchanged; two ends inside the hold sent one line');
 });
 
 test('a message that arrives during a compaction: no empty end line, the work after it gives the one end line', { timeout: 120000 }, async (t) => {
@@ -159,4 +173,5 @@ test('a Stop in the work after a compaction: the hidden copy that answered a que
   assert.equal(copies(), 1, 'no copy answered');
   assert.equal((await call(instance, `/chat/${chat}/cancel`, 'POST', {})).status, 200);
   await until(() => copies() === 0, 3000).catch(() => assert.fail('the copy is still there after the Stop'));
+});
 });

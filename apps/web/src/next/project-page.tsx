@@ -13,7 +13,7 @@ import { PROJECT_COLORS, PROJECT_ICONS, ProjectIcon } from "./project-icon"
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogTitle } from "@/components/ui/dialog"
 import { Textarea } from "@/components/ui/textarea"
 import { ERR } from "../project-rules.mjs"
-import { refusal, touchScreen } from "../helpers.mjs"
+import { notDone, refusal, touchScreen } from "../helpers.mjs"
 import { pickFiles } from "../pick-files.mjs"
 import { useEnterLeaves } from "./enter-leaves"
 import type { Skill, SkillsApi } from "./project-skills"
@@ -247,7 +247,7 @@ export function ProjectPage({ id, read, update, remove, addFile, removeFile, ski
   // it was sent, and would put back instructions (or a name) saved since.
   const adoptKey = (project: Project, k: "name" | "about" | "instructions" | "needsLabel" | "prMerge") => setGot((g) => (g?.id === project.id && g.project ? { ...g, project: { ...g.project, [k]: project[k] } } : g))
   const said = (r: Read) => { const plain = (ERR as Record<string, string>)[r?.body?.error ?? ""]
-    return plain ? `Not saved. ${plain}` : r?.body?.detail ? `Not saved. ${r.body.detail}` : `Not saved: ${refusal(r)}.` }
+    return plain ? `Not saved. ${plain}` : r?.body?.detail ? `Not saved. ${r.body.detail}` : notDone("Not saved", r) }
 
   // Saves of each field still out: a value put back while one is out is sent too, or that save (or its retry, live-store
   // updateProject) would land after it.
@@ -345,7 +345,7 @@ export function ProjectPage({ id, read, update, remove, addFile, removeFile, ski
   const [naming, setNaming] = React.useState<string | null>(null)
   // A refusal shows beside the button that was pressed (the dialog, the settings), not in the header scrolled away.
   const [mkErr, setMkErr] = React.useState(""), [delErr, setDelErr] = React.useState(""), [spErr, setSpErr] = React.useState("")
-  const refused = (r: Read) => (ERR as Record<string, string>)[r?.body?.error ?? ""] ?? r?.body?.detail ?? `That did not work: ${refusal(r)}.`
+  const refused = (r: Read) => (ERR as Record<string, string>)[r?.body?.error ?? ""] ?? r?.body?.detail ?? notDone("That did not work", r)
   const [taking, setTaking] = React.useState(false)
   const allow = async (folder: string | null) => {
     setTaking(false); setBusy(true)
@@ -399,7 +399,7 @@ export function ProjectPage({ id, read, update, remove, addFile, removeFile, ski
   const fileErr = (r: Read) => FILE_ERR[r?.body?.error ?? ""] ?? refusal(r)
   const addFiles = async (list: File[]) => {
     if (!p) return
-    const why: string[] = []
+    const why: string[] = []; let unsure = ""
     for (const file of list) {
       if (file.size > MAX_FILE) { why.push(`${file.name} is over 4 MB, the most one added file can be.`); continue }
       const buf = await file.arrayBuffer().catch(() => null)
@@ -408,9 +408,10 @@ export function ProjectPage({ id, read, update, remove, addFile, removeFile, ski
       for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000))
       const r = await addFile(p.id, file.name, btoa(bin))
       if (r?.status === 201) takeFiles(r.body?.files)
+      else if (r?.body?.error === "outcome-unknown") unsure = notDone("", r)
       else why.push(`${file.name}: ${fileErr(r)}.`)
     }
-    setNote(why.length ? `Not added: ${why.join(" ")}` : "")
+    setNote([why.length ? `Not added: ${why.join(" ")}` : "", unsure].filter(Boolean).join(" "))
   }
   const dropFiles = (e: React.DragEvent) => {
     e.preventDefault(); e.stopPropagation(); setOver(false)
@@ -420,7 +421,7 @@ export function ProjectPage({ id, read, update, remove, addFile, removeFile, ski
   const unFile = async (name: string) => {
     if (!p) return
     const r = await removeFile(p.id, name)
-    if (r?.status === 200) { setNote(""); takeFiles(r.body?.files) } else setNote(`Not removed: ${name}: ${fileErr(r)}.`)
+    if (r?.status === 200) { setNote(""); takeFiles(r.body?.files) } else setNote(FILE_ERR[r?.body?.error ?? ""] ? `Not removed: ${name}: ${fileErr(r)}.` : notDone(`Not removed: ${name}`, r))
   }
   const kidsAll = chats.filter((c) => c.projectId === id)
   const del = async () => {
@@ -428,8 +429,8 @@ export function ProjectPage({ id, read, update, remove, addFile, removeFile, ski
     setBusy(true)
     const r = await remove(p.id)
     setBusy(false)
-    if (r?.status === 200) { setAsking(false); drafts.delete(p.id); for (const key in TYPED) typed.delete(typedAt(p.id, key)); setGot({ id, deleted: { name: p.name, moved: r.body?.moved?.length ?? 0 } }) }
-    else setDelErr(`Not deleted. ${refusal(r)}.`)
+    if (r?.status === 200 || r?.body?.error === "unknown-project") { setAsking(false); drafts.delete(p.id); for (const key in TYPED) typed.delete(typedAt(p.id, key)); setGot({ id, deleted: { name: p.name, moved: r.body?.moved?.length ?? 0 } }) }
+    else setDelErr(notDone("Not deleted", r))
   }
   const kids = chats.filter((c) => c.projectId === id && !c.archived)
   const lines = (p?.instructions ?? "").split("\n")

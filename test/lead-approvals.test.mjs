@@ -121,14 +121,15 @@ test('Lead approvals: a yes counts only for the open request the lead read', { t
 });
 
 test('Lead approvals: forUser returns at once, and the worker\'s own approval opens with the sentence and stays until the user answers', { timeout: 120000 }, async (t) => {
-  const l = await lead(t, { env: { P9_ASK_MS: '500' } });
-  const request = await l.asks('sudo ls');
+  const l = await lead(t, { env: { P9_ASK_MS: '500' } }), content = [{ type: 'diff', path: '/w/a.txt', oldText: 'a', newText: 'b' }];
+  const request = await l.asks('sudo ls', { content });
   for (const bad of [{ forUser: '' }, { forUser: 'x'.repeat(301) }, { forUser: 'Lists files.', answer: allow }]) assert.equal((await l.say(request, bad)).error, 'request-refused');
   const at = Date.now();
   assert.equal((await l.say(request, { forUser: 'Lists files\nas\u202e root, d\u00e9j\u00e0 vu.' })).action, 'left-to-the-user');
   assert.ok(Date.now() - at < 5000, 'it waited for the user');
   const card = await l.last('approval');
   assert.deepEqual([card.request, card.said.text, card.toolCall.title], [request, 'Lists files as root, déjà vu.', 'sudo ls'], 'one line, no direction characters, accents kept');
+  assert.deepEqual([card.toolCall.content, card.files], [content, ['/w/a.txt']], 'the second event holds the whole request: a window may have only that one');
   await pause(1500); // past the time P9's own questions stay up
   assert.equal((await l.read()).request, request, 'the approval was taken down');
   assert.equal(await l.asked(), 0, 'a second question in the lead\'s chat');
@@ -208,7 +209,7 @@ test('Lead approvals: a Claude edit needs its own change for a lead\'s yes, and 
     const request = await ask(tool, more), got = await l.read(), card = await l.last('approval');
     assert.match(got.notAll ?? '', /not given all/, what);
     assert.equal((await l.yes(request)).error, 'user-only', what);
-    assert.deepEqual([card.why, card.toolCall.content], ['Reason: a hook asks', undefined], what);
+    assert.deepEqual([card.why, card.toolCall.content, card.missing], ['Reason: a hook asks', undefined, true], what);
     await l.clear(request);
   }
   const plan = await ask('ExitPlanMode', { rawInput: { plan: 'x' } });
@@ -249,9 +250,10 @@ test('Lead approvals: with no command and no edit, a lead\'s yes counts only for
     assert.equal((await l.yes(request)).error, 'user-only', what);
     await l.clear(request);
   }
-  for (const input of [{}, { url: 'https://example.com' }]) {
+  for (const input of [{}, { url: 'https://example.com' }, { file_path: '/w/a.txt', text: 'NEW' }]) {
     const request = await ask('web: open', 'mcp__web__open', input);
     assert.equal((await l.read()).notAll, undefined, JSON.stringify(input));
+    assert.equal((await l.last('approval')).missing, undefined, 'the card says something is missing');
     assert.equal((await l.yes(request)).action, 'answered', JSON.stringify(input));
     await l.p.done(l.kid);
   }
