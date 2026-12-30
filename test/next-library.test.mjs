@@ -357,6 +357,24 @@ test("/next project page: a linked machine's project offers no folder picker, si
   assert.deepEqual(here(), []); assert.deepEqual(errors, []);
 });
 
+test("/next: with a linked machine's chat open, the Workspace card and New project open no picker of this computer's folders, and say where to choose one; with one of this computer they do", { timeout: 90000 }, async (t) => {
+  const far = { id: uid(60), provider: 'claude', title: 'Count the hens', folder: '/w', project: null, created: T0, used: T0, state: 'idle' }, own = { ...far, id: uid(61), title: 'Mend the gate' };
+  const w = world(); w.chats.push(own); const { page, errors, shot } = await open(t, { w, peer: { ...world(), id: 'rig', name: 'Rig', chats: [far] } });
+  await page.evaluate(() => { window.p9.mission = async () => ({ status: 200, body: { folders: [] } }); }); // this computer's folders, for its picker
+  const walk = page.locator('[data-slot="remote-folders"]'), dialog = page.locator('[data-slot="new-project"]');
+  const card = async (title) => { await page.locator('[data-slot="sidebar-thread"]', { hasText: title }).first().click(); await page.getByRole('button', { name: 'Show in this card' }).click(); return page.getByRole('menuitem', { name: /git repository folder/ }); };
+  const make = async () => { await page.keyboard.press('Escape'); await page.locator('[data-slot="project-switcher-trigger"]').click(); await page.locator('[data-slot="project-switcher-popover"]').getByText(/^(New|Add) project/).click(); await dialog.waitFor(); };
+  const item = await card('Count the hens'); await item.click({ force: true }); await page.waitForTimeout(500);
+  assert.equal(await walk.count(), 0, "this computer's folders are shown for Rig"); assert.equal(await item.textContent(), 'Different git repository folder: choose it in P9 on Rig.'); await shot('far-card');
+  await make(); assert.equal(await dialog.getByRole('radio', { name: 'In a folder I already have' }).count(), 0);
+  await dialog.getByRole('radio', { name: 'In a new folder somewhere else' }).click(); assert.equal(await dialog.getByRole('button', { name: /Browse…|Change parent…/ }).count(), 0);
+  await dialog.getByText("The project is made on Rig, where the open chat is. To choose a folder, make it in P9 there: this window shows only this computer's folders.", { exact: true }).waitFor(); await dialog.getByText('P9 makes the folder in the workspace on Rig.', { exact: true }).waitFor(); await shot('far-new-project');
+  await dialog.getByRole('button', { name: 'Cancel' }).click();
+  await (await card('Mend the gate')).click(); await walk.waitFor(); await page.keyboard.press('Escape'); await walk.waitFor({ state: 'detached' });
+  await make(); await dialog.getByRole('radio', { name: 'In a folder I already have' }).click(); await dialog.getByRole('button', { name: 'Browse…' }).click(); await walk.waitFor();
+  assert.deepEqual(errors, []);
+});
+
 test("/next project page: when its machine is unlinked its rows go, it is off, and nothing about it is asked of this computer or sent there", { timeout: 90000 }, async (t) => {
   const { feed, line, here, unlink, on, errors, shot } = await barnPage(t);
   await unlink(); await feed.waitFor({ state: 'detached' }); await shot('unlinked-page');
