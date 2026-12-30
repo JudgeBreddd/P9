@@ -82,8 +82,12 @@ export async function readKept() {
   // The 0.1.8 phone page's unsent words (old-phone.mjs), loaded only when it left some.
   try { if (localStorage.getItem('p9-draft') != null) await (await import('./old-phone.mjs')).oldDraft(out, all); } catch { /* no storage, or not loaded: read again next load */ }
   // A sent box read back is deleted again. So is what may be left of one no longer there: its files, which would go with the
-  // next unsent words, and its mark, which would drop a later unsent box with the same words.
-  for (const id of [...sent, ...Object.keys(cleared).filter((k) => !(k in all))]) void drop(id).then((ok) => { if (ok && !last.has(id)) mark(id, null); });
+  // next unsent words (not with words stored since, from 0.1.8 or by another window), and its mark, which would drop a later
+  // unsent box with the same words.
+  const files = (id) => store([STORE, FILES], 'readwrite', (s, f) => { const r = s.count(id); r.onsuccess = () => { if (!r.result) f.delete(id); }; });
+  const unmark = (id) => (ok) => { if (ok && !last.has(id)) mark(id, null); };
+  for (const id of sent) void drop(id).then(unmark(id));
+  for (const id of Object.keys(cleared)) if (!(id in all)) void files(id).then(unmark(id));
   return out;
 }
 

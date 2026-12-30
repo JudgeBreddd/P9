@@ -1204,7 +1204,10 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
     // words just came into, too.
     const was = keptWas.current, joined = keptSeen.current !== kept
     keptWas.current = drafts; keptSeen.current = kept
-    if (joined || Object.keys(was).some((id) => !empty(was[id]) && (!drafts[id] || empty(drafts[id])))) return void save.current()
+    if (joined || Object.keys(was).some((id) => !empty(was[id]) && (!drafts[id] || empty(drafts[id])))) {
+      // Refused, it is tried once more: what was typed meanwhile is stored with the older box's words, beside that box.
+      return void save.current().then((took) => { if (took.includes(false)) void save.current() })
+    }
     const t = window.setTimeout(() => void save.current(), 400)
     return () => clearTimeout(t)
   }, [drafts, kept, keepDrafts]) // eslint-disable-line react-hooks/exhaustive-deps
@@ -1418,7 +1421,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
     const move = (all: Record<string, Draft>) => { const { [old]: was, ...rest } = all; return was ? { ...rest, [id]: was } : all }
     draftsRef.current = move(draftsRef.current)
     setDrafts(move)
-    for (const k of [old, old + MINE]) if (!keptSeen.current?.some(([x]) => x === k)) goes(k, id)
+    if (!pane) for (const k of [old, old + MINE]) if (!keptSeen.current?.some(([x]) => x === k)) goes(k, id)
     movedRef.current.set(old, id); panelTabs.moveChat(old, id)
     const ideas = counted.current.get(old) ?? []
     if (counted.current.delete(old)) counted.current.set(id, ideas)

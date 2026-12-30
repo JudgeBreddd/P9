@@ -989,6 +989,32 @@ test('a phone\'s /next: a file already sent does not come back with the next wor
   await again(); assert.equal(await page.getByText('sent.txt').count(), 0); assert.equal(await box.inputValue(), 'new words'); assert.deepEqual(errors, []);
 });
 
+test('a phone\'s /next: 0.1.8\'s words for a chat with a sent mark left behind are still there after a reload', { timeout: 120000 }, async (t) => {
+  const { page, errors, box, value, load, list, read, again, LAST } = await beforeTheList(t, 'next-old-marked'); await load({});
+  await page.evaluate((id) => { localStorage.setItem('p9-next-drafts-cleared', JSON.stringify({ [id]: 'sent' })); localStorage.setItem('p9-draft', JSON.stringify({ id, text: 'typed in 0.1.8' })); }, LAST);
+  await page.reload(); await box.waitFor(); await page.waitForFunction(() => window.reading); await list(); await read(); await value('typed in 0.1.8', 'shown once');
+  await page.waitForTimeout(800); assert.deepEqual((await storedBoxes(page)).words, { [LAST]: 'typed in 0.1.8' }, 'gone from storage');
+  await again(); assert.equal(await box.inputValue(), 'typed in 0.1.8', 'gone after a reload'); assert.deepEqual(errors, []);
+});
+
+// Storage refuses the join 1.5 s late, and takes what is typed meanwhile. Then the page is killed with nothing more written.
+test('a phone\'s /next: a join refused late, typed on meanwhile, does not show words twice on the next start', { timeout: 120000 }, async (t) => {
+  const { page, errors, box, value, load, list, read, again, LAST } = await beforeTheList(t, 'next-join-late'); await load({ [LAST]: 'its own draft' });
+  await page.evaluate(() => {
+    const real = IDBDatabase.prototype.transaction;
+    IDBDatabase.prototype.transaction = function (...a) {
+      const tx = real.apply(this, a); if (window.refused !== undefined || a[1] !== 'readwrite' || !Array.isArray(a[0])) return tx;
+      window.refused = false; const end = Date.now() + 1500, s = tx.objectStore('chats');
+      const hold = () => { if (Date.now() < end) s.get('x').onsuccess = hold; else { tx.abort(); window.refused = true; } }; hold(); return tx;
+    };
+  });
+  await box.fill('typed early'); await list(); await page.waitForTimeout(600); await read(); await value('its own draft\ntyped early', 'joined');
+  await box.press('End'); await page.keyboard.type(' and on'); await page.waitForFunction(() => window.refused); await page.waitForTimeout(600);
+  await storedUntil(page, { words: { [LAST]: 'its own draft\ntyped early and on' }, files: {}, sent: {} }, 'one record');
+  await page.evaluate(() => { for (const k of ['pagehide', 'visibilitychange']) addEventListener(k, (e) => e.stopImmediatePropagation(), true); }); // killed: no last write
+  await again(); assert.equal(await box.inputValue(), 'its own draft\ntyped early and on'); assert.deepEqual(errors, []);
+});
+
 // Every read a signed-out phone still makes is refused. The login page's answer is held by the test, as on a slow network.
 // The page answers no evaluate while that load is held, so what happens in it is set up before the sign-out.
 test('a phone\'s /next asks for the login page once, however many requests are refused while it loads, and again once the browser brought it back', { timeout: 120000 }, async (t) => {
