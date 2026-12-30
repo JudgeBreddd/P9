@@ -993,7 +993,12 @@ test('O8 Disconnect while P9 there is still starting: the stop comes after the s
   local.beforeStop(() => closeApp(app));
   const page = await app.firstWindow();
   await app.evaluate(({ dialog }) => { globalThis.told = []; dialog.showMessageBox = async (w, o) => { globalThis.told.push(o.title + ' | ' + o.message); return { response: 0 }; }; });
-  await page.locator('[data-slot="conn-progress"]', { hasText: 'Starting P9' }).waitFor({ timeout: 20000 });
+  await page.locator('[data-slot="conn-progress"]', { hasText: 'Starting P9' }).waitFor({ timeout: 20000 }).catch(async (error) => {
+    // This has failed in CI with nothing to say why: name what the window showed and what the main process answers.
+    const soon = (ask) => Promise.race([ask.catch((e) => e.message), new Promise((r) => setTimeout(r, 5000, 'no answer in 5 s'))]);
+    const [shows, says] = await Promise.all([soon(page.evaluate(() => document.body.innerText)), soon(page.evaluate(() => window.p9.getStatus()))]);
+    throw new Error(`${error.message}\nthe window shows: ${JSON.stringify(String(shows).slice(0, 1500))}\nthe main process says: ${JSON.stringify(says)}\nssh calls: ${(await s.calls()).length}`);
+  });
   assert.equal(await readFile(asked, 'utf8').catch(() => ''), '', 'the start is still running');
   await page.evaluate(() => { void window.p9.serverOff(); }); // Disconnect's own call
   await new Promise((r) => setTimeout(r, 1500));
