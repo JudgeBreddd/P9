@@ -1417,21 +1417,17 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
     done: (f) => { setServerFolders(null); done(f) },
   }))), [store])
   const counted = React.useRef(new Map<string, { st: import("./library-rows").LibStore; line: string }[]>())
-  // The box of old goes to the chat id. That of no chat goes at once, its chat being on screen already, and once more when a
-  // file still being read for it is in; every New chat asks for it, so a file that has its chat keeps it. A replaced chat is
-  // on screen still: its box waits for its files.
+  // The box of old goes to the chat id. That of no chat goes at once, its chat being on screen already: a file still being
+  // read for it goes where boxAt says once it is in. Every New chat asks for that box, so a file that has its chat keeps it.
+  // A replaced chat is on screen still: its box waits for its files.
   const handOver = async (old: string, id: string) => {
     if (!old && addingRef.current.has(old) && movedRef.current.has(old)) return
-    const move = () => {
-      const to = boxAt(id)
-      draftsRef.current = moveBox(draftsRef.current, old, to)
-      setDrafts((all) => moveBox(all, old, to))
-      if (!pane) for (const k of [old, old + MINE]) if (!keptSeen.current?.some(([x]) => x === k)) goes(k, to)
-    }
-    if (!old) { move(); movedRef.current.set(old, id) }
-    for (let p; (p = addingRef.current.get(old)); ) await p.catch(() => {})
-    if (old || movedRef.current.get(old) === id) move()
-    if (old) movedRef.current.set(old, id)
+    if (old) for (let p; (p = addingRef.current.get(old)); ) await p.catch(() => {})
+    const to = boxAt(id)
+    draftsRef.current = moveBox(draftsRef.current, old, to)
+    setDrafts((all) => moveBox(all, old, to))
+    if (!pane) for (const k of [old, old + MINE]) if (!keptSeen.current?.some(([x]) => x === k)) goes(k, to)
+    movedRef.current.set(old, id)
   }
   React.useEffect(() => store.onReplaced?.(async (old: string, id: string) => {
     if (!pane) setSplit((s) => (s.id === old || s.next === old ? { ...s, id: old, next: id, key: s.key ?? s.id } : s)) // a replaced right-pane chat stays in the right pane
@@ -1738,7 +1734,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
     const say = (words: string | null) => { if (activeIdRef.current === boxAt(id)) setAttachSay(words) }
     const m = await import("../attach.mjs").catch(() => null)
     if (!m) return say("Could not load attaching; nothing was attached. Try again."), false
-    const now = () => draftsRef.current[id]?.files ?? [], why: string[] = [], kept: string[] = []
+    const now = () => draftsRef.current[boxAt(id)]?.files ?? [], why: string[] = [], kept: string[] = []
     say(null) // an older message is not about this pick
     const slow = setTimeout(() => say("Adding…"), 300)
     let reads = false // this browser made a picture of a HEIC in this pick, so the ones over the limit are refused unread
@@ -1752,8 +1748,9 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
       try {
         const got = (await m.readAttachment(file, now())) as Att, late = m.attachFull(file, now()) || m.tooBig(got, now())
         if (late) throw new Error(late)
-        draftsRef.current = { ...draftsRef.current, [id]: { ...(draftsRef.current[id] ?? { text: "", chips: [] }), files: [...now(), got] } }
-        setDrafts((all) => ({ ...all, [id]: { ...(all[id] ?? { text: "", chips: [] }), files: [...(all[id]?.files ?? []), got] } }))
+        const to = boxAt(id)
+        draftsRef.current = { ...draftsRef.current, [to]: { ...(draftsRef.current[to] ?? { text: "", chips: [] }), files: [...now(), got] } }
+        setDrafts((all) => ({ ...all, [to]: { ...(all[to] ?? { text: "", chips: [] }), files: [...(all[to]?.files ?? []), got] } }))
         if (m.isHeic(file)) kept.push(`${file.name} is attached as a file, not a picture: it could not be read as a picture here.`)
       } catch (e) { why.push(`${file.name}: ${(e as Error)?.message || e}.`) }
     }
@@ -1806,6 +1803,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
     const say = (words: React.SetStateAction<string | null>) => { if (activeIdRef.current === boxAt(id)) setAttachSay(words) }
     const r = await bridge!.droppedFolder!(f).catch(() => ({ error: "no-path" } as { path?: string; error?: string }))
     if (!r.path) return say(FOLDER_SAY[r.error ?? ""] ?? FOLDER_SAY["no-path"])
+    id = boxAt(id)
     const line = `Folder: ${r.path}`, d0 = draftsRef.current[id] ?? { text: "", chips: [] }
     if (overCap(d0.quotes ?? [], (d0.text + "\n" + line).trim()))
       return say(FOLDER_CAP)

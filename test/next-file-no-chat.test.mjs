@@ -112,10 +112,19 @@ test('/next with no chat open: a file that cannot be added says so, a fifth one 
   });
 });
 
-test('/next with no chat open: a file still being read holds up no other chat and says nothing there; one taken out after Send leaves nothing to send; a long paste that cannot be attached is text; a file alone keeps the box after a reload', { timeout: 120000 }, async (t) => {
-  await both(t, ['another chat', 'taken out', 'long paste', 'reload'], async (browser, server, width, way, at) => {
+test('/next with no chat open: a file still being read holds up no other chat and says nothing there; one taken out after Send leaves nothing to send; a long paste that cannot be attached is text; a file alone keeps the box after a reload; a late file comes after the files added since, a fifth is refused; a second New chat leaves it with the first', { timeout: 120000 }, async (t) => {
+  await both(t, ['another chat', 'taken out', 'long paste', 'reload', 'late files', 'two New chats'], async (browser, server, width, way, at) => {
     const { page, context, box, send, put, has, made, sent, count, chips, says, errors } = await noChat(browser, server, width), other = () => page.evaluate(() => window.say('other-1', 'created', { provider: 'claude', title: 'Beds' }));
-    if (way === 'another chat') {
+    const list = async () => { if (width === 390) await page.getByRole('button', { name: 'Open threads sidebar' }).click(); };
+    const newChat = async (id) => { await page.evaluate(() => { window.answer = null; }); await list(); await page.getByRole('button', { name: /^New chat/ }).first().click(); await page.waitForFunction(() => window.answer); await page.evaluate((id) => window.answer({ status: 201, body: { conversation: id } }), id); await page.locator(`[data-thread-chat="${id}"]`).waitFor(); await page.waitForTimeout(300); };
+    if (way === 'late files') {
+      await put('paperclip', [['a.txt', 'a'], ['slow.txt', '1'], ['slow2.txt', '2'], ['slow3.txt', '3']]); await has(['a.txt'], at); await newChat('new-1'); await put('paste', [['b.txt', 'b']]); await has(['a.txt', 'b.txt'], at);
+      await page.evaluate(() => window.read()); await has(['a.txt', 'b.txt', 'slow.txt', 'slow2.txt'], at + ': in the order they are ready'); await says.getByText(/^Not attached: /).waitFor();
+    } else if (way === 'two New chats') {
+      await box.fill('Read this'); await put('paperclip', [['slow.txt', 'one']]); await newChat('new-1'); await newChat('new-2');
+      await page.evaluate(() => window.read()); await page.waitForTimeout(500); assert.deepEqual([await box.inputValue(), await chips()], ['', []], at + ': the second chat');
+      await list(); await page.locator('[data-slot="sidebar-thread"]').nth(1).click(); await page.locator('[data-thread-chat="new-1"]').waitFor(); await has(['slow.txt'], at + ': the first chat'); assert.equal(await box.inputValue(), 'Read this', at);
+    } else if (way === 'another chat') {
       await put('paperclip', [['slow.txt', 'one'], ['bad:name.txt', 'x']]); await other();
       if (width === 390) await page.getByRole('button', { name: 'Open threads sidebar' }).click();
       await page.getByRole('button', { name: /Beds/ }).first().click(); await page.locator('[data-thread-chat="other-1"]').waitFor(); await page.waitForTimeout(300);
