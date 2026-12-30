@@ -87,11 +87,11 @@ export const newBuild = () => looking ??= (async () => {
   const lost = await left()
   if (lost.length) return lost
   // The last look, with nothing to come after it: no wait between it and the load.
-  const open = shut(), more: string[] = await keepUnsaved()
+  const unshut = shut(), more: string[] = await keepUnsaved()
   if (writesOut.n) more.push(SENDING)
   // Not written down, it could come again and again: then the user is asked.
   if (!more.length) try { sessionStorage.setItem(TRIED, JSON.stringify([...tried, build])); return go() } catch { /* asked below */ }
-  open()
+  unshut()
   return more
 })().finally(() => { looking = null })
 // Every part's failed load, also one that is not drawn by lazy.tsx (a terminal, Bento's board).
