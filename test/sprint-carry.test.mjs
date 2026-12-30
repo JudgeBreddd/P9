@@ -38,21 +38,21 @@ function world(t, { paused = false, withReviewer = true, started = true } = {}) 
   const prompts = [], notes = [], refused = [], archived = new Set(), taskTurn = new Set();
   let refuse = 0; // the next `refuse` prompts are refused (a lifecycle 503), and logged in `refused`
   const make = () => {
-    const settled = [];
+    const settled = [], back = [];
     let ready;
     const restarted = new Promise((resolve) => { ready = resolve; });
     const chat = {
-      lock: () => ({ on: false }), list: () => family.map((c) => ({ ...c, archived: archived.has(c.id) })), family: () => family,
+      quoted: (text) => text, lock: () => ({ on: false }), list: () => family.map((c) => ({ ...c, archived: archived.has(c.id) })), family: () => family,
       info: (id) => { const c = family.find((x) => x.id === id); return c && { provider: 'claude', mode: 'Auto', ...c, state: states.get(id) }; },
       activeTaskTurn: (id) => (states.get(id) === 'turn' || taskTurn.has(id) ? 'turn-1' : null),
       sprint: (id) => store.get(id) ?? {}, setSprint: (id, patch) => store.set(id, { ...(store.get(id) ?? {}), ...patch }),
       startFolder: async () => folder, gauge: () => ({}), pin: () => {}, turnEnded: () => {}, acts: () => 0, reply: () => 'done for now',
       note: async (id, text) => { notes.push([id, text]); }, prompt: async (id, body) => { if (refuse > 0) { refuse -= 1; refused.push([id, body.text]); return { status: 503, error: 'restarting' }; } prompts.push([id, body.text]); return { status: 202 }; },
-      settled: (hook) => { settled.push(hook); }, restarted: () => restarted, front: () => false, laneOf: () => null,
+      settled: (hook) => { settled.push(hook); }, unsent: (hook) => { back.push(hook); }, restarted: () => restarted, front: () => false, laneOf: () => null,
       projects: { started: (id) => (started && id === lead ? { plan: 'hash', at: 1 } : null), closed: () => null }, paused: () => paused,
     };
     const tools = createDelegate({ chat });
-    return { tools, end: async (id, how) => { for (const hook of settled) hook(id, true, how); await settle(); }, boot: async () => { ready({ chats: [], storm: false }); await settle(); } };
+    return { tools, unsent: (id, text) => { for (const hook of back) hook(id, text); }, end: async (id, how, ok = true) => { for (const hook of settled) hook(id, ok, how); await settle(); }, boot: async () => { ready({ chats: [], storm: false }); await settle(); } };
   };
   const ready = async (p9, c, row) => { states.set(worker, 'turn'); const out = await p9.tools.ready({ commit: c, results: [{ check: 'test', result: 'passed' }], weakest: 'none', ...(row && { row }) }, worker); states.set(worker, 'running'); assert.ok(out.ready, JSON.stringify(out)); await settle(); };
   const verdict = async (p9, c, result) => { states.set(reviewer, 'turn'); const out = p9.tools.verdict({ chat: worker, commit: c, result, note: 'see the test' }, reviewer); states.set(reviewer, 'running'); assert.ok(out.verdict, JSON.stringify(out)); await settle(); };
@@ -73,10 +73,31 @@ test('O193: an item\'s whole life (ready, fix, ready, pass) wakes reviewer, work
   assert.deepEqual(w.order(), ['reviewer', 'worker', 'reviewer', 'worker', 'lead'], JSON.stringify(w.prompts));
   assert.equal(w.prompts[3][1], `[p9] B1 passed review at ${c2}. Start your next item.`);
   assert.equal(w.prompts[4][1], `[p9] B1 by Kid passed at ${c2}: merge it.`);
-  assert.equal(w.prompts[1][1], `[p9] B1: the reviewer asked for a fix (fix 1) at ${c1}: see the test`);
+  assert.equal(w.prompts[1][1], `[p9] B1: the reviewer asked for a fix (fix 1) at ${c1}. In the reviewer's words:\n> see the test`);
   w.merge(); // merged: the passed record is stale, and a restart wakes nobody
   await w.make().boot();
   assert.equal(w.prompts.length, 5);
+});
+
+test('a line handed back unsent goes out at the sprint\'s next turn\'s end, not at the end of the turn it failed in, also after a restart', { timeout: 30000 }, async (t) => {
+  const w = world(t); let p9 = w.make();
+  await p9.boot();
+  const c = w.commit('one');
+  await w.ready(p9, c); await p9.end(worker);
+  assert.deepEqual(w.order(), ['reviewer']);
+  w.states.set(reviewer, 'turn'); // the line waits behind its turn
+  p9 = w.make(); await p9.boot();
+  w.states.set(reviewer, 'running');
+  p9.unsent(reviewer, w.prompts[0][1]); await p9.end(reviewer, undefined, false);
+  assert.deepEqual(w.order(), ['reviewer'], 'sent again by the turn it failed in');
+  await p9.end(worker); await p9.end(worker);
+  assert.deepEqual(w.order(), ['reviewer', 'reviewer']);
+  await w.verdict(p9, c, 'pass'); await p9.end(reviewer);
+  assert.deepEqual(w.order().slice(2), ['worker', 'lead']);
+  p9.unsent(worker, w.prompts[2][1]); await p9.end(reviewer); // the worker's next item is not the lead's merge
+  assert.equal(w.prompts.length, 4);
+  p9.unsent(lead, w.prompts[3][1]); await p9.end(worker); await p9.end(worker);
+  assert.deepEqual(w.order().slice(4), ['lead']);
 });
 
 test('O193: a busy reviewer is woken at ready (a queued prompt waits for its turn); a P9 restart sends it again never, and tells the lead once', { timeout: 30000 }, async (t) => {
@@ -135,7 +156,7 @@ test('O193: ready with no reviewer tells the lead; a paused sprint gets only wha
   await held.verdict(plain, c2, 'pass'); await plain.end(lead);
   await held.make().boot();
   assert.deepEqual(held.order(), ['reviewer', 'worker', 'reviewer', 'worker'], 'today\'s prompts: the ready line, the fix and the pass to the worker');
-  assert.equal(held.store.get(lead)?.carry, undefined, 'nothing is recorded in a paused sprint');
+  assert.deepEqual(Object.keys(held.store.get(lead)?.carry ?? {}), [`${worker}:B1:queued:${c1}`, `${worker}:B1:fix:${c1}`, `${worker}:B1:queued:${c2}`], 'what went out in the pause is not sent again after Resume');
 });
 
 test('O193: a run P9 never prompted that ends with no ready and nothing sent to the lead wakes the lead at its end, once', { timeout: 30000 }, async (t) => {
