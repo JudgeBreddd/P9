@@ -273,10 +273,11 @@ test('/next Library: a machine that is away says so, and the others work', { tim
   await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange'))); // the page is looked at again, so Rig is asked at once
   await lib.locator('[data-slot="library-say"]').getByText('Connecting to Rig…', { exact: true }).waitFor();
   assert.equal(await lib.getByText(/can't be reached/).count(), 0, 'not said before its 30 s');
-  // The line stands for one second of the page's time, then it goes; so this looks at every half second.
-  const lost = lib.locator('[data-slot="library-say"]').getByText(/Rig can't be reached/);
-  let half = 0; while (!await lost.count() && half < 120) { half++; await page.clock.runFor(500); await page.waitForTimeout(15); }
-  assert.ok(half > 40 && half < 120, `said after its 30 s, not at ${half / 2} s`); await shot('away');
+  // The line can go again within a second, so the page itself notes when it first came, by its own clock.
+  await page.evaluate(() => { const from = Date.now(), look = () => { if (!window.__lost && [...document.querySelectorAll('[data-slot="library-say"]')].some((e) => /Rig can't be reached/.test(e.textContent))) window.__lost = Date.now() - from; };
+    new MutationObserver(look).observe(document.body, { childList: true, subtree: true, characterData: true }); });
+  let after = null; for (let s = 0; s < 60 && !after; s++) { await silent(page, 1); after = await page.evaluate(() => window.__lost ?? null); }
+  assert.ok(after > 20000, `said after its 30 s: ${after} ms`); await shot('away');
   assert.equal(await page.getByRole('button', { name: 'Edit: Water timer', exact: true }).isDisabled(), false);
   if (await row('Feed').count()) assert.equal(await page.getByRole('button', { name: 'Edit: Feed', exact: true }).isDisabled(), true, 'a row of a machine that is away can be changed');
   assert.deepEqual(errors, []);
