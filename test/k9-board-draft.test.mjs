@@ -49,8 +49,9 @@ const layout = (w) => ({ active: 'Main', layouts: [{ name: 'Main', items: { 'sec
 
 // Mounts the board with a fake bridge: overviews in turn, board saves answered by answer(body) (a promise holds one open).
 // live: a read after a save gets the board saved last, as the space file would hold it.
-async function mount(page, url, { overviews, store = {}, answers, setup = false, width = null, widgets = [], live = false }) {
+async function mount(page, url, { overviews, store = {}, answers, setup = false, width = null, widgets = [], live = false, styles = [] }) {
   await page.goto(url);
+  for (const href of styles) await page.addStyleTag({ url: href });
   await page.evaluate(async ({ overviews, store, answers, setup, width, widgets, live }) => {
     if (width) document.getElementById('o').style.width = width + 'px';
     const { mountK9 } = await import('/k9/k9.mjs');
@@ -1172,8 +1173,8 @@ test('Bento phone column: a short tile takes its content height, not the taller 
   const browser = await chromium.launch(); t.after(() => browser.close());
   const page = await browser.newPage({ viewport: { width: 390, height: 844 } });
   const board = { active: 'Main', layouts: [{ name: 'Main', items: { 'section:ops': { x: 0, y: 0, w: 12, h: 10 } }, hidden: [], sections: [] }] };
-  await mount(page, url, { overviews: [overview(board)], answers: [{ status: 200, body: { action: 'board' } }], width: 360 });
-  for (const href of ['/gs.css', '/k9/k9.css']) await page.addStyleTag({ url: href });
+  await mount(page, url, { overviews: [overview(board)], answers: [{ status: 200, body: { action: 'board' } }], width: 360,
+    styles: ['/gs.css', '/k9/k9.css'] }); // before the board, as in the app: a tile is measured as the board is laid out
   await until(page, () => { const el = [...document.querySelectorAll('.grid-stack-item')].find((e) => e.gridstackNode?.id === 'section:ops'); return el && el.gridstackNode.grid.getColumn() === 1 && el.gridstackNode.h < 10; });
   await page.waitForTimeout(500);
   const got = await page.evaluate(() => {

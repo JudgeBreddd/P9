@@ -1,7 +1,7 @@
 // /next in the desktop app with a real daemon and the fake agent (it answers "echo:" and the prompt, so a prompt holding an
 // artifact block comes back as the agent's artifact): the six artifact types render in the sandboxed frame, and escape
 // attempts from inside that frame fail (threat model row 65). The turn's end opens the newest artifact in its view.
-import test from 'node:test';
+import test, { describe } from 'node:test';
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
 import { mkdir, mkdtemp, rename, rm, writeFile } from 'node:fs/promises';
@@ -72,6 +72,7 @@ async function open(t, turns = [], before) {
   return { app, page, shot, send, view, list, turn, extra, replies, instance, id };
 }
 
+describe('artifacts in the desktop app', { concurrency: 2 }, () => {
 test('/next desktop: the six artifact types render in the sandboxed frame', { timeout: 120000 }, async (t) => {
   const { page, shot, send, view } = await open(t);
   const types = [
@@ -668,4 +669,5 @@ test('/next desktop: a visual shows a local picture from the chat\'s folder, cop
   await page.locator('[data-slot="visual"]').filter({ hasText: 'Photo' }).evaluate((v) => v.scrollIntoView({ block: 'center' }));
   await shot('next-visual-picture');
   assert.deepEqual(errors, []);
+});
 });
