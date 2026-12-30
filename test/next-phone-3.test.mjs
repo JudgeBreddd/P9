@@ -967,9 +967,9 @@ test('a phone shows the agent\'s guess as a line above the box: a tap puts it in
 
 // At each iPhone size, without a keyboard, with one that shrinks the page (Android) and with one that lies over it (iOS,
 // which scrolls what is visible instead): a notice is on screen and lies over none of these answers, with the
-// thread at its end, and none of the message box's buttons.
-async function noticeClear(page, answers, what) {
-  for (const [width, height] of [[320, 568], [375, 667], [390, 844], [430, 932]]) for (const keyboard of ['', 'shrinks', 'lies over, at the top', 'lies over, scrolled']) {
+// thread at its end, and none of the message box's buttons, nor of the bars' at the top where 26rem is there to see.
+async function noticeClear(page, answers, what, sizes = [[320, 568], [375, 667], [390, 844], [430, 932]], keyboards = ['', 'shrinks', 'lies over, at the top', 'lies over, scrolled']) {
+  for (const [width, height] of sizes) for (const keyboard of keyboards) {
     const tall = keyboard === 'shrinks' ? height - 260 : height;
     await page.setViewportSize({ width, height: tall });
     // The page's own resize comes a frame later and works the keyboard out anew: past it before one is laid over.
@@ -996,7 +996,7 @@ async function noticeClear(page, answers, what) {
       const free = (b) => { const r = b.getBoundingClientRect(); return !notices.some((n) => r.left < n.right && n.left < r.right && r.top < n.bottom && n.top < r.bottom) && !document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2)?.closest('[data-slot="toast"]'); };
       // Above a keyboard the answers may not all fit at once: each is scrolled to, as a finger would.
       const reach = (b) => { end(); if (document.body.classList.contains('kbd')) b.scrollIntoView({ block: 'end' }); return free(b); };
-      const under = [...asked.filter((b) => !reach(b)), ...[...dock.querySelectorAll('button')].filter((b) => shown(b) && !free(b))];
+      const under = [...asked.filter((b) => !reach(b)), ...[...(parseFloat(root.getPropertyValue('--vvh')) < 416 ? [] : document.querySelectorAll('.next-topbar button, [data-slot="breadcrumb-column"] button')), ...dock.querySelectorAll('button, textarea')].filter((b) => shown(b) && !free(b))];
       end();
       return { notices: notices.filter((n) => n.top >= seen && n.bottom <= seen + parseFloat(root.getPropertyValue('--vvh'))).length, asked: asked.map(named), under: under.map(named), at: notices.map((n) => [n.top, n.bottom].map(Math.round)), box: Math.round(dock.getBoundingClientRect().top), answers: asked.map((b) => Math.round(b.getBoundingClientRect().top)) };
     }, answers);
@@ -1037,9 +1037,24 @@ test("on a phone, a notice leaves an Ask's answers free", { timeout: 120000 }, a
   await ask.waitFor({ timeout: 30000 });
   await page.locator('[data-slot="toast"]:not([data-starting-style])').filter({ hasText: 'Get an alert when a chat needs you?' }).waitFor({ timeout: 30000 });
   await noticeClear(page, ['Wait', 'Ship', 'None of these'], 'an open Ask');
+  // Offline, a banner pushes the title row down, and the notice with it: a tap on the row's button opens the chat list.
+  const setOnline = (on) => page.evaluate((on) => { Object.defineProperty(navigator, 'onLine', { get: () => on, configurable: true }); dispatchEvent(new Event(on ? 'online' : 'offline')); }, on);
+  await setOnline(false);
+  await page.locator('[data-slot="offline-banner"]').waitFor({ timeout: 5000 });
+  await page.waitForTimeout(300);
+  const spot = await page.getByRole('button', { name: 'Open threads sidebar' }).boundingBox();
+  assert.ok((await page.locator('[data-slot="toast"]').boundingBox()).y >= spot.y + spot.height, 'the notice is below the button');
+  await page.mouse.click(spot.x + spot.width / 2, spot.y + spot.height / 2);
+  const list = page.getByRole('dialog', { name: 'Chats' });
+  await list.waitFor({ timeout: 5000 });
+  await page.keyboard.press('Escape');
+  await list.waitFor({ state: 'detached', timeout: 5000 });
+  await setOnline(true);
+  await page.locator('[data-slot="offline-banner"]').waitFor({ state: 'detached', timeout: 15000 });
   // Answered, with the notice still up: the message box as it grows, by a suggested reply and by a file.
   await ask.getByRole('button', { name: 'Wait', exact: true }).click();
   await ask.waitFor({ state: 'detached', timeout: 15000 });
+  await noticeClear(page, [], 'sideways', [[750, 342], [932, 430]], ['']);
   await server.desk('/chat/' + chat + '/prompt', 'POST', { text: 'guess run the tests and tell me what failed' });
   await page.locator('[data-slot="chat-dock"] [data-slot="next-guess"]').waitFor({ timeout: 20000 });
   await noticeClear(page, [], 'a suggested reply');
@@ -1099,7 +1114,7 @@ test("on a phone's Usage, Files, Terminal and Bento, a notice leaves the bottom 
     await tabs.locator('[aria-current="page"]', { hasText: name }).waitFor();
     if (name === 'Terminal') await page.locator('[data-slot="terminal-keys"]').waitFor({ timeout: 20000 });
     if (name !== 'Bento') await bothThemes(page, 'phone-next-notice-' + name.toLowerCase()); else await shot(page, `phone-next-notice-${name.toLowerCase()}-dark`);
-    for (const [width, height] of [[320, 568], [390, 844]]) {
+    for (const [width, height] of [[844, 390], [320, 568], [390, 844]]) {
       await page.setViewportSize({ width, height });
       await page.waitForFunction((h) => innerHeight === h, height);
       await page.evaluate(() => dispatchEvent(new Event('orientationchange'))); // another size, not a keyboard, which hides the tabs
@@ -1107,9 +1122,10 @@ test("on a phone's Usage, Files, Terminal and Bento, a notice leaves the bottom 
       await page.waitForTimeout(300);
       const at = await page.evaluate(() => {
         const nav = document.querySelector('[data-slot="phone-nav"]'), n = document.querySelector('[data-slot="toast"]').getBoundingClientRect();
-        return { gap: Math.round(nav.getBoundingClientRect().top - n.bottom), top: n.top, covered: [...document.querySelectorAll('[data-slot="phone-nav"] button, [data-slot="terminal-keys"] button')].filter((b) => { const r = b.getBoundingClientRect(); return [r.top + 2, r.top + r.height / 2].some((y) => !b.contains(document.elementFromPoint(r.x + r.width / 2, y))); }).map((b) => b.textContent) };
+        return { gap: Math.round(nav.getBoundingClientRect().top - n.bottom), top: n.top, covered: [...document.querySelectorAll((innerHeight < 416 ? '' : '.next-topbar button, [data-slot="dev-terminal"] > div:first-of-type button, ') + '[data-slot="phone-nav"] button, [data-slot="terminal-keys"] button')].filter((b) => { const r = b.getBoundingClientRect(); return r.width && [r.top + 2, r.top + r.height / 2].some((y) => !b.contains(document.elementFromPoint(r.x + r.width / 2, y))); }).map((b) => b.textContent) };
       });
-      if (at.covered.length || (name === 'Terminal' ? at.top > 16 : at.gap < 4 || at.gap > 16) || at.top <= 0) bad.push(`${name}, ${width}x${height}: ${JSON.stringify(at)}`);
+      if (at.covered.length || (name === 'Terminal' ? at.top > 160 : at.gap < 4 || at.gap > 16) || at.top <= 0) bad.push(`${name}, ${width}x${height}: ${JSON.stringify(at)}`);
+      if (width > height) { if (name === 'Terminal') await shot(page, 'phone-next-notice-terminal-sideways-dark'); continue; }
       await keyboard(true);
       const typing = await page.evaluate(() => {
         const n = document.querySelector('[data-slot="toast"]').getBoundingClientRect(), { offsetTop, height } = visualViewport;
@@ -1123,6 +1139,14 @@ test("on a phone's Usage, Files, Terminal and Bento, a notice leaves the bottom 
       if (cut) bad.push(`${name}, ${width}x${height}, a keyboard gone: its text is cut`);
     }
   }
+  await tab('Chat').click();
+  await page.locator('[data-slot="chat-dock"]').waitFor();
+  await page.waitForTimeout(300);
+  await shot(page, 'phone-next-notice-chat-dark');
+  await page.setViewportSize({ width: 750, height: 342 });
+  await page.evaluate(() => dispatchEvent(new Event('orientationchange')));
+  await page.waitForTimeout(500);
+  await shot(page, 'phone-next-notice-chat-sideways-dark');
   assert.deepEqual(bad, [], 'the notice sits just above the tabs (on Terminal at the top), over none of them and no key, and above a keyboard');
   await closeNotices(page);
   const seen = await page.evaluate(() => window.__notice);
