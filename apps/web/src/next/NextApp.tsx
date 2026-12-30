@@ -1246,6 +1246,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
     const late = setTimeout(() => setRowGo(null), 5000)
     return () => clearTimeout(late)
   }, [rowGo])
+  React.useEffect(() => { if (snap.focus !== "chat" || page || projectPage) setRowGo(null) }, [snap.focus, page, projectPage]) // left the chat: nothing opens over the next page
   const rowPr = rowGo?.id === activeId && Date.now() - rowGo.at <= 5000 ? rowGo.pr : undefined
   // An Ask's texts carry the links a message of the asking chat would: its folders, its access. On the phone's saved screen
   // a path waits for the fresh list. #N is the PR of the asking chat's repository. The open chat's view reads that same repository: it opens here.

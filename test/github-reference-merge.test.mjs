@@ -154,6 +154,7 @@ test('a press that opens a pull request while the view\'s code still loads opens
   const { openDist, LIST, HISTORY } = await import('./next-live-shared.mjs');
   const { server, browser } = await openDist(t);
   const repo = 'example/shop', history = HISTORY.map(e => e.cursor === 7 ? { ...e, data: { ...e.data, content: { type: 'text', text: 'Review #13 and #14.' } } } : e);
+  history.push({ ...history.find(e => e.cursor === 7), cursor: 9, conversation: LIST[1].id, data: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'Review #15.' }, messageId: 'm9' } });
   const list = LIST.map((c) => ({ ...c, project: 'p1' })); // the other chat has the same repository
   const link = (page, n) => page.getByRole('button', { name: linkName(n) }).first();
   const viewPr = (page, n) => page.evaluate((n) => window.dispatchEvent(new CustomEvent('p9-github', { detail: n })), n); // what the Git card's View PR sends
@@ -174,10 +175,10 @@ test('a press that opens a pull request while the view\'s code still loads opens
       const answer = async (action, body) => {
         if (action === 'list') return { status: 200, body: { conversations: list, lists: {} } };
         if (action === 'projects') return { status: 200, body: { projects: [{ id: 'p1', name: 'Card shop', github: { repo, folder: 'checkout' } }] } };
-        if (action === 'events' && body.only) return { status: 200, body: { events: history.filter(e => body.only.includes(e.conversation)), cursor: 8 } };
+        if (action === 'events' && body.only) return { status: 200, body: { events: history.filter(e => body.only.includes(e.conversation)), cursor: 9 } };
         if (action === 'githubPulls') return { status: 200, body: { repo, pulls: [] } };
         if (action === 'githubReference') {
-          if (!body.summary) window.reads.push(body.number);
+          if (!body.summary) { window.reads.push(body.number); window.readFor = body.id; }
           return { status: 200, body: { repo, number: body.number, title: 'Update prices', kind: 'pull', state: 'OPEN', head: 'a'.repeat(40), url: `https://github.com/${repo}/pull/${body.number}`, comments: [], checks: [] } };
         }
         return new Promise(() => {});
@@ -224,8 +225,20 @@ test('a press that opens a pull request while the view\'s code still loads opens
     await link(page, 13).waitFor({ state: 'detached' }); await go();
     await dropped(page, 'it opened over the other chat');
   });
+  for (const [where, leave] of [
+    ['Bento', (page) => page.locator('[data-slot="focus-switcher"] button', { hasText: /^Bento$/ }).click()],
+    ['the Library', (page) => page.locator('[data-slot="sidebar-footer-library"]').click()],
+  ]) await held(where + ' opened meanwhile', {}, async (page, go) => { await link(page, 13).click(); await leave(page); await link(page, 13).waitFor({ state: 'hidden' }); await go(); await dropped(page, 'it opened over ' + where); });
+  await held('the split view\'s right pane', {}, async (page, go) => {
+    await page.locator('[data-slot="sidebar-thread"]', { hasText: 'Old chat' }).click({ button: 'right' });
+    await page.locator('[data-slot="thread-menu"]').getByRole('menuitem', { name: 'Split view' }).click();
+    await page.locator('[data-slot="split-pane"]').getByRole('button', { name: linkName(15) }).first().click(); await go();
+    await refView(page, '#15 Update prices').waitFor();
+    assert.equal(await views(page).count(), 1, 'one view');
+    assert.deepEqual([await reads(page), await page.evaluate(() => window.readFor)], [[15], LIST[1].id], 'read for the right pane\'s chat');
+  });
   await held('a press over 5 s old', {}, async (page, go) => { await link(page, 13).click(); await page.waitForTimeout(5500); await go(); await dropped(page, 'it opened long after the press'); });
-  await held('code that does not load', { fails: true }, async (page, go) => { await link(page, 13).click(); await go(); await page.waitForTimeout(1500); assert.equal(await views(page).count(), 0); });
+  await held('code that does not load', { fails: true }, async (page, go) => { await link(page, 13).click(); await go(); await page.locator('[data-slot="part-failed"]').first().waitFor(); assert.equal(await views(page).count(), 0); });
 });
 
 test('the PR viewer confirms a merge before sending the reviewed head', { timeout: 60000 }, async (t) => {
