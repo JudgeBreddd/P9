@@ -3,25 +3,28 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
-import { A, B, LIST, T0, bridge, chunk, ev, openDist, waitFor } from './next-live-shared.mjs';
+import { A, B, C, LIST, T0, bridge, chunk, ev, openDist, waitFor } from './next-live-shared.mjs';
 import { createLiveStore } from '../apps/web/src/next/live-store.mjs';
 import { createFakeStore } from '../apps/web/src/next/fake-store.mjs';
 import { createMultiStore } from '../apps/web/src/next/multi-store.mjs';
 
 const NAME = { [A]: 'HERE', [B]: 'FAR' };
-async function desk(t, { more = [], asks = [] } = {}) {
+async function desk(t, { more = [], asks = [], open = 'FAR' } = {}) {
   const { server, browser } = await openDist(t), sent = [], w = { down: false, links: 'https://rig.example.test', calls: [], prompt: null };
   const make = (id) => {
-    const title = NAME[id];
-    const b = bridge({ list: [{ id, provider: 'claude', title, folder: '/w', project: null, created: T0, used: T0, state: 'idle' }], projects: [],
+    const title = NAME[id], row = (id, title, used) => ({ id, provider: 'claude', title, folder: '/w', project: null, created: T0, used, state: 'idle' });
+    const list = [row(id, title, T0 + 1), ...(id === A ? [row(C, 'OTHER', T0)] : [])];
+    const b = bridge({ list, projects: [],
       history: [ev(1, id, 'user', { text: 'Read the log of ' + title }), chunk(2, id, 'It ran on ' + title + '.'), ev(3, id, 'turn-end', { stopReason: 'end_turn' }), ...(id === B ? more : [])],
       act: (action, body) => {
         if (action === 'agents') return { status: 200, body: { agents: [{ id: 'claude', name: 'Claude', modes: [] }] } };
+        if (action === 'deleteChat') return { status: 200, body: {} };
         if (action === 'asks') return { status: 200, body: { asks: id === B ? asks : [] } };
         if (action === 'prompt') { sent.push([title, NAME[body.id] ?? body.id, body.text]); return { status: 202, body: {} }; }
         return null;
       } });
     t.after(() => b.push());
+    if (id === A) { w.own = b; w.list = list; }
     return b.bridge;
   };
   const own = make(A), far = make(B), ids = { own: randomUUID(), far: randomUUID() }, no = { status: 503, body: { error: 'daemon-unavailable' } };
@@ -48,7 +51,7 @@ async function desk(t, { more = [], asks = [] } = {}) {
   const go = async (seconds) => { for (let i = 0; i < seconds; i++) { await page.clock.runFor(1000); await page.waitForTimeout(40); } };
   const box = page.getByRole('textbox', { name: 'Message composer' }), row = page.locator('[data-slot="sidebar-thread"]', { hasText: 'FAR' }).first();
   for (let i = 0; i < 20 && !await row.count(); i++) await go(1);
-  await row.click(); await go(3);
+  await (open === 'FAR' ? row : page.locator('[data-slot="sidebar-thread"]', { hasText: open }).first()).click(); await go(3);
   // The links are read again as Settings opens on them, which is also where a person unlinks.
   const relink = async (to) => {
     w.links = to;
@@ -57,7 +60,7 @@ async function desk(t, { more = [], asks = [] } = {}) {
   };
   const shows = async () => await page.getByText('It ran on FAR.').count() ? 'FAR' : await page.getByText('It ran on HERE.').count() ? 'HERE' : 'neither';
   const shot = async (name) => { if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT ' + name + ' ' + (await page.screenshot()).toString('base64')); };
-  assert.equal(await shows(), 'FAR', 'the far chat did not open ' + errors.join('\n'));
+  assert.equal(await shows(), open, 'the far chat did not open ' + errors.join('\n'));
   return { page, box, row, go, sent, w, relink, shows, shot, errors };
 }
 
@@ -156,4 +159,39 @@ test('/next: an approval and an Ask open in the chat cannot be answered while it
   w.down = true; await go(45); await shot('chat-away-asks'); assert.deepEqual(await off(), [true, true]);
   w.down = false; await go(35); assert.deepEqual(await off(), [false, false]);
   assert.deepEqual(errors, []);
+});
+
+const DELETED = 'This chat was deleted.', STAYS = DELETED + ' Your message stays here until you open another chat.';
+for (const by of ['its event', 'the list read again']) test(`/next: the open chat is deleted elsewhere (known from ${by}) with words in its box: it stays with them, sends nothing, and goes once another chat is opened`, { timeout: 120000 }, async (t) => {
+  const { page, box, go, sent, w, shows, shot, errors } = await desk(t, { open: 'HERE' });
+  await box.fill('Restart the ');
+  if (by === 'its event') w.own.push(ev(20, A, 'deleted')); else { w.list.splice(0, 1); await page.getByRole('button', { name: 'Reload chats' }).click(); await box.focus(); }
+  await go(4); assert.equal(await shows(), 'HERE'); await page.getByText(STAYS, { exact: true }).waitFor();
+  assert.equal(await box.evaluate((e) => e === document.activeElement), true, 'the box lost the cursor');
+  await box.press('End'); await page.keyboard.type('build'); await box.press('Enter'); await go(2);
+  assert.equal(await box.inputValue(), 'Restart the build'); assert.deepEqual(sent, []);
+  await page.getByText('Not sent. ' + DELETED + ' Your message stays here.', { exact: true }).waitFor();
+  if (by === 'its event') await shot('chat-deleted');
+  await page.locator('[data-slot="sidebar-thread"]', { hasText: 'OTHER' }).first().click(); await go(2);
+  assert.equal(await page.locator('[data-slot="sidebar-thread"]', { hasText: 'HERE' }).count(), 0, 'the deleted chat is still listed');
+  assert.equal(await box.inputValue(), ''); assert.deepEqual(errors, []);
+});
+
+test('/next: the open chat is deleted elsewhere with an empty box: no other chat opens by itself, one line says it, and typing goes nowhere', { timeout: 120000 }, async (t) => {
+  const { page, box, go, sent, w, shows, shot, errors } = await desk(t, { open: 'HERE' }), said = page.locator('[data-slot="live-status"]').getByText(DELETED, { exact: true });
+  await box.focus(); w.own.push(ev(20, A, 'deleted')); await go(4);
+  assert.equal(await shows(), 'neither', 'another chat opened by itself'); assert.equal(await said.count(), 1);
+  await page.keyboard.type('Restart'); assert.equal(await box.inputValue(), '', 'typing went on in the box of no chat');
+  await shot('chat-deleted-empty'); await go(20);
+  assert.equal(await shows(), 'neither');
+  await page.locator('[data-slot="sidebar-thread"]', { hasText: 'OTHER' }).first().click(); await go(2);
+  assert.equal(await said.count(), 0); assert.deepEqual(sent, []); assert.deepEqual(errors, []);
+});
+
+test('live store: the open chat deleted here opens the next one, as before', async (t) => {
+  const own = bridge({ act: (action) => action === 'deleteChat' ? { status: 200, body: {} } : null }), store = createLiveStore(createFakeStore(), own.bridge, 5000).start();
+  t.after(() => { store.stop(); own.push(); });
+  await waitFor(() => store.getState().chats.find((c) => c.id === A)?.messages.length, 'the chat read');
+  assert.equal(await store.chatAction(A, 'delete'), null); await waitFor(() => store.getState().activeChatId === B, 'the next chat');
+  assert.ok(!store.getState().closed);
 });

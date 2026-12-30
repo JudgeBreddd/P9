@@ -528,7 +528,12 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
   // emit may open a linked chat instead (want); then that one's history is read, not this one's.
   // An earlier chat the user opened: listed from now on, also after the next read of the list, once the daemon has it.
   const openedHere = async c => { if (!c?.past) return; c.past = false; for (let i = 0; i < 5 && !stopped; i++) { const r = await call('importChats', { opened: c.id }); if (r?.status === 200 || r?.status === 404) return; await pause(2000); } };
-  const show = id => { const was = active; active = id; newSay = null; const c = chats.get(id); if (c) { c.quiet = false; openedHere(c); } if (was !== id) { drop(was); saveCache(); } emit(); if (id && active === id) load(chats.get(id)); allDrawn(); };
+  // closed: no chat is open since the open one went, by P9's own word; the page opens none by itself then.
+  let closed = false;
+  const show = (id, say = null) => { const was = active; active = id; newSay = say; closed = !!say; if (was !== id && chats.get(was)?.away) chats.delete(was); const c = chats.get(id); if (c) { c.quiet = false; openedHere(c); } if (was !== id) { drop(was); saveCache(); } emit(); if (id && active === id) load(chats.get(id)); allDrawn(); };
+  // The open chat was deleted elsewhere. With something in its box it stays, as last read, until another chat is opened.
+  const GONE = 'This chat was deleted.';
+  const lose = s => { if (shownChat.id === s.id && shownChat.words) { s.away = GONE; chats.set(s.id, s); emit(); } else show(null, GONE); };
   // A chat left on no pane, grown past one page (Show earlier, or a long run while open), keeps only what an unopened one
   // would: its newest TAIL boxes and its open asks; it is read again when opened. One page or less stays loaded, so
   // switching between two chats does not read each again.
@@ -585,7 +590,7 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
   const seenModes = {};
   // macroList: a run started (the card's Last run); usage: a turn reported new plan limits.
   const lastCommands = {};
-  const on = { deleted: s => { if (swaps.has(s.id)) return void (s.gone = true); chats.delete(s.id); card.forget(s.id); for (const e of edits.values()) if (e.chat === s.id) closeEdit(e); try { localStorage.removeItem(EK + s.id); } catch {} try { localStorage.removeItem('p9-note:' + s.id); } catch {} if (unseen[s.id]) mark(s.id); if (active === s.id) queueMicrotask(() => show(pick())); }, lists: newLists,
+  const on = { deleted: s => { if (swaps.has(s.id)) return void (s.gone = true); chats.delete(s.id); card.forget(s.id); for (const e of edits.values()) if (e.chat === s.id) closeEdit(e); try { localStorage.removeItem(EK + s.id); } catch {} try { localStorage.removeItem('p9-note:' + s.id); } catch {} if (unseen[s.id]) mark(s.id); if (active === s.id) queueMicrotask(() => { if (active === s.id) s.ownDelete ? show(pick()) : lose(s); }); }, lists: newLists,
     macroList: s => card.macroList(s), usage: () => card.usage(),
     modes: (s, m) => { if (seenModes[s.agent] !== (seenModes[s.agent] = JSON.stringify(m))) loadAgents(); },
     commands: (agent, list) => { lastCommands[agent] = list; } };
@@ -657,6 +662,7 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
     goal: (plan => s.front && plan.length ? statusOf(plan) : s.goal?.objective ? { title: s.goal.objective, steps: plan, ...(plan.length && { plan: planMd(s) }), agent: { status: s.goal.status ?? 'active', checks: s.goal.iterations ?? 0, lastCheck: s.goal.lastReason ?? null, fixed: !sendable(s) } } : plan.length ? { title: 'Plan', steps: plan, plan: planMd(s) } : null)(planSteps(s)),
     messages: s.id === active && s.loaded ? keep([...toMessages(s, id => chats.get(id)?.title, reportLine(s, reportOf(s)), sw?.divider), ...phoneQueue(s.id), ...workerAsks(s)].map(m => m.ask && answered.has(m.id.replace(':ask:', ':')) ? { ...m, ask: { ...m.ask, sending: true } } : m.userAsk ? { ...m, userAsk: askOf(m.userAsk) } : m)) : [], loading: s.id === active && !s.loaded,
     // The user's own prompts, oldest first, for Up and Down in the box: not another chat's, a note, an answer or one joined from several senders.
+    ...(s.away && { away: s.away }),
     prompts: s.id === active ? ownPrompts(s.events) : [],
     // The agent's guess at the next message, for the empty box; not one the user dismissed (dropGuess), nor behind a send on its way, nor where nothing can be sent.
     guess: s.id === active && (guesses[s.agent] ?? guesses.on) === true && s.guess && s.guess.cur !== s.noGuess && !sending.get(s.id) && !s.profile?.gone ? s.guess.text : null,
@@ -710,7 +716,7 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
   const taskRows = s => (s?.state === 'stopped' ? [] : s?.taskList ?? []).map(t => ({ id: t.id, title: t.title, kind: t.kind, status: 'running',
     elapsed: Number.isFinite(t.at) ? 'since ' + new Date(t.at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) : 'running' }));
   // openAsks: a front chat lists its workers' Asks too, each with the worker's title (from).
-  const getState = (cardToo = true) => ({ ...base.getState(), ...((cardToo ? card.view(chats.get(active)) : null) ?? noCard()), tasks: taskRows(chats.get(active)), chats: rows(), past: pastRows(), activeChatId: active, userName, noteStamp, openAsks: asksFor(chats.get(active)).map(a => ({ ...askOf(a), ...(a.chat !== active && { from: chats.get(a.chat)?.title ?? 'A worker' }) })), projects, archivedProjects: shelved, front: front && { on: front.on === true, name: String(front.name ?? ''), open: [...chats.values()].find(c => c.front && !c.archived)?.id ?? null }, fileRoot: fileRootOf(chats.get(active)), live: { error: line() ?? newSay, ready, saved: savedList && !ready, offline: unreached(), lost: lost(), slow: slow(), told: !!down, away: globalThis.navigator?.onLine === false, memory: memory && formatNotice({ key: 'health:working', txt: memory }, true).txt }, switchAsk: sw?.ask(active) ?? null, modeAsk: ask?.id === active ? { title: `Turn on ${ask.mode} for ${menu(chats.get(active)).agents.find(a => a.id === railOf(chats.get(active)))?.name}?`, text: LOOSE[ask.mode] } : null, ...menu(chats.get(active)) });
+  const getState = (cardToo = true) => ({ ...base.getState(), ...((cardToo ? card.view(chats.get(active)) : null) ?? noCard()), tasks: taskRows(chats.get(active)), chats: rows(), past: pastRows(), activeChatId: active, closed, userName, noteStamp, openAsks: asksFor(chats.get(active)).map(a => ({ ...askOf(a), ...(a.chat !== active && { from: chats.get(a.chat)?.title ?? 'A worker' }) })), projects, archivedProjects: shelved, front: front && { on: front.on === true, name: String(front.name ?? ''), open: [...chats.values()].find(c => c.front && !c.archived)?.id ?? null }, fileRoot: fileRootOf(chats.get(active)), live: { error: line() ?? newSay, ready, saved: savedList && !ready, offline: unreached(), lost: lost(), slow: slow(), told: !!down, away: globalThis.navigator?.onLine === false, memory: memory && formatNotice({ key: 'health:working', txt: memory }, true).txt }, switchAsk: sw?.ask(active) ?? null, modeAsk: ask?.id === active ? { title: `Turn on ${ask.mode} for ${menu(chats.get(active)).agents.find(a => a.id === railOf(chats.get(active)))?.name}?`, text: LOOSE[ask.mode] } : null, ...menu(chats.get(active)) });
   // The model menu, for the open chat, as the old screen's Model and Effort pills read it: the chat's own lists (its 'config'
   // event), else its agent's last (model-lists.mjs); a pick waits on the chat (modelPick, pick) and goes with its next send.
   // ponytail: the first Fast-mode picker is the Speed toggle, and no row is marked Default yet.
@@ -1290,7 +1296,8 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
   // ponytail: a turn that ended in the gap leaves no unseen mark, and a message handed back in it does not go back in the box.
   let catching = null;
   const catchUp = () => catching ||= (async () => {
-    if (await readNow() && !stopped) { reached(); waiting(8); card.refresh(); loadProjects(); readArchived(); show(chats.has(active) ? active : shownChat.typed ? null : pick()); }
+    const open = chats.get(active);
+    if (await readNow() && !stopped) { reached(); waiting(8); card.refresh(); loadProjects(); readArchived(); if (chats.has(active)) show(active); else if (open) lose(open); else if (!closed) show(shownChat.typed ? null : pick()); }
   })().finally(() => { catching = null; });
   const run = async () => {
     // Hydrate phone cache immediately so reopening on a slow cellular link paints in milliseconds while fresh data syncs.
@@ -1313,13 +1320,15 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
       }
       loadProjects(); loadAgents(); loadProfiles();
     }
-    while (!(await readNow())) await retry();
+    const picked = () => userPicked && chats.get(active);
+    let open = picked();
+    while (!(await readNow())) { await retry(); open = picked(); }
     if (stopped) return;
     reached(); if (!ready) setTimeout(drainAll); ready = true;
     if (!isRemotePhone()) { loadProjects(); loadAgents(); loadProfiles(); }
     readArchived();
     // A New chat already asked for, with words typed: no other chat is shown first, the words stay in view until it opens.
-    show(userPicked && chats.has(active) ? active : newWait && shownChat.typed ? null : stillOpen() ?? pick()); flushNew();
+    if (open && !chats.has(active)) lose(open); else show(userPicked && chats.has(active) ? active : newWait && shownChat.typed ? null : stillOpen() ?? pick()); flushNew();
     setTimeout(() => { if (!stopped) clicks().catch(() => {}); }, 2000); // after the first paint and the first reads
     let first = true, woke = false;
     // The live poll: failed for GRACE, it says so above the chat (what is drawn stays) until one goes through.
@@ -1976,7 +1985,7 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
       const n = settled && await call('quickNote', { id });
       if (n?.status !== 404 && !(n?.status === 200 && !n.body?.text)) return;
       const d = await call('deleteChat', { id, empty: true });
-      if ((d?.status === 200 || d?.status === 404) && chats.get(id) === s) { on.deleted(s); if (!stopped) emit(); }
+      if ((d?.status === 200 || d?.status === 404) && chats.get(id) === s) { s.ownDelete = true; on.deleted(s); if (!stopped) emit(); }
     },
     // L167: the Project line on an empty chat. The chat is made again in the picked project (or none) with no folder, so it
     // starts where New chat in that project starts; false: not an empty chat, the page moves it instead.

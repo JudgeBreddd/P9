@@ -27,8 +27,9 @@ export async function keepUnsaved() {
 // The chat on screen (NextApp sets it): the login page hands it back (#chat=<uuid>), so the sign-in returns to it.
 // call: one daemon call about a chat or a project, answered by the machine it is on (the store's chatCall).
 // file: a file of a chat on a linked machine, read or saved there (multi-store.mjs chatFile).
+// words: the open chat's box holds something, so a chat deleted elsewhere stays shown (live-store.mjs lose).
 // typed: no chat is open and words were typed, so the store opens none by itself (live-store.mjs catchUp).
-export const shownChat = /** @type {{ id: string | null, typed?: boolean, call: ((id: string, action: string, body: object, of?: 'project') => Promise<any>) | null, file?: ((chat: string, machine: string, action: string, body: object) => Promise<any>) | null }} */ ({ id: null, call: null });
+export const shownChat = /** @type {{ id: string | null, typed?: boolean, words?: boolean, call: ((id: string, action: string, body: object, of?: 'project') => Promise<any>) | null, file?: ((chat: string, machine: string, action: string, body: object) => Promise<any>) | null }} */ ({ id: null, call: null });
 // Every refused request comes here. What is unsaved is kept each time, but the login page is asked for once: asked again,
 // its load starts over, and on a slow network it would never arrive. This page still here means a load that may have
 // failed, so it is asked for again after an answer that is no refusal or none at all (the daemon was away, another tab

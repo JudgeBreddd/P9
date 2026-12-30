@@ -249,7 +249,8 @@ export function createMultiStore(primaryStore, catalog, { sendCap, preload, usag
         const live = entry.store.getState(false).live;
         if (live?.lost) wereLost.add(id);
         secondaries.delete(id);
-        if (activeOwner === id && entry.store.getState(false).activeChatId) { aside = { id, entry }; continue; }
+        const { activeChatId: open, closed } = entry.store.getState(false);
+        if (activeOwner === id && (open || closed)) { aside = { id, entry }; continue; }
         if (live?.lost && live.told) wereTold.add(id);
         end(entry, chatAway(id));
         if (activeOwner === id) activeOwner = primaryId();
