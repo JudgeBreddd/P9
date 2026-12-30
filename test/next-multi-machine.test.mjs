@@ -1310,7 +1310,7 @@ test('with one machine a project not listed yet is on it', async () => {
 // Every call of the store with words first that name no chat, project or Ask: an agent, a macro, a schedule, a waiting message, a folder or an answer.
 const NO_ID = ['canHandOff', 'startedIn', 'pickDir', 'toggleMacro', 'macroOutput', 'toggleFavoriteModel', 'jobs', 'runSchedule', 'jobRuns', 'heldEdit', 'editText', 'saveHeld', 'answerMode', 'answerSwitch', 'setServer', 'stopTask'];
 // The rest: words in an object, one that is about the whole P9, and the sample data's own three about a project.
-const OBJECTS = ['addWorkspaceScript', 'gitAct', 'gitWrite', 'initWorkspaceGit', 'memory', 'memoryLines', 'toggleWorkspaceScript'];
+const OBJECTS = ['addWorkspaceScript', 'clearSchedules', 'gitAct', 'gitWrite', 'initWorkspaceGit', 'memory', 'memoryLines', 'toggleWorkspaceScript'];
 // What a refused call about a chat gives back where that is not the daemon's answer, as its caller reads it.
 const AWAY = "Far can't be reached.", GIVES = { imageOf: '', moveOf: null, paths: null, linkPreview: null, pickProject: false, saveGoal: false, chatAction: AWAY.slice(0, -1), handoff: { error: 'machine-away', message: AWAY },
   sendMessage: false, haltChat: false, toggleThreadState: false, answerApproval: false, answerQuestion: false };
