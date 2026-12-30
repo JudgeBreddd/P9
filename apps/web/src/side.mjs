@@ -1,4 +1,4 @@
-import { dragBar } from './helpers.mjs';
+import { dragBar } from './helpers-later.mjs';
 // The side panel (specs/side-panel.md): one resizable column beside the focus panes, one slot showing at a time.
 //   side.open(slot, { title, render(bodyEl), onClose(reason), mode, focuses, defaultWidth(stageWidth) })
 //   side.close(slot) · side.toggle(slot, opts?) · side.current() · side.onResize(fn) · side.focus(name) · side.swap()

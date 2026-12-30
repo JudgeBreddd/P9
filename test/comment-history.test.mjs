@@ -61,7 +61,7 @@ const ALLOW = {
   'apps/web/src/commands.mjs': 1,
   'apps/web/src/composer.mjs': 8,
   'apps/web/src/drafts.mjs': 1,
-  'apps/web/src/helpers.mjs': 12,
+  'apps/web/src/helpers.mjs': 9,
   'apps/web/src/k9/bento/layout.mjs': 1,
   'apps/web/src/k9/k9.mjs': 11,
   'apps/web/src/k9/layout.mjs': 2,

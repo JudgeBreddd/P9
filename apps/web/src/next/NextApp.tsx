@@ -74,7 +74,7 @@ import {
 import { ChatModelMenu } from "./chat-model-menu"
 import { Panel, PanelRow } from "@/components/ui/panel"
 import { ProjectIcon } from "./project-icon"
-import { KeepState } from "./view-frame"
+import { KeepState } from "./keep-state"
 import { ProjectSwitcher } from "@/components/ui/project-switcher"
 import {
   ResizableHandle,
@@ -178,7 +178,7 @@ const LinkRow = lazy(() => import("./link-row"))
 const GitActions = lazy(() => import("./git-actions"))
 import type { GitAnswer, GitPr, GitStatus } from "./git-actions"
 import { Toaster } from "@/components/ui/toast"
-import { MODAL } from "./over-view"
+import { MODAL } from "./modal"
 import { Bell, restart as restartP9 } from "./bell"
 import { wireRemoteNotices } from "./remote-notices"
 import { ChatSearch, type SearchHit } from "./chat-search"
