@@ -146,14 +146,16 @@ test('a turn whose idle has only a quota still ends with its token counts, and t
 // then at most once a second; a held piece shows a second on, or at the exit, the tool call's end or the turn's end.
 // A cut command ends with its whole text instead, as one replacing update.
 // A terminal_update that carries output is the whole text (unstreamed output): it replaces, unmarked, as before.
-async function v2Pipe() {
+async function v2Pipe(spoken) {
   const toAgent = new TransformStream(), fromAgent = new TransformStream();
-  const p9 = v1Stream({ readable: fromAgent.readable, writable: toAgent.writable });
+  const p9 = v1Stream({ readable: fromAgent.readable, writable: toAgent.writable }, spoken);
   const write = p9.writable.getWriter(), agent = fromAgent.writable.getWriter(), read = p9.readable.getReader(), asked = toAgent.readable.getReader();
-  await write.write({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: 2, clientCapabilities: {} } });
-  await asked.read();
-  agent.write({ jsonrpc: '2.0', id: 1, result: { protocolVersion: 2, info: { name: 'x' }, capabilities: {} } });
-  await read.read();
+  if (!spoken) {
+    await write.write({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: 2, clientCapabilities: {} } });
+    await asked.read();
+    agent.write({ jsonrpc: '2.0', id: 1, result: { protocolVersion: 2, info: { name: 'x' }, capabilities: {} } });
+    await read.read();
+  }
   const said = [];
   const send = (update) => agent.write({ jsonrpc: '2.0', method: 'session/update', params: { sessionId: 's', update } });
   // A marker message after each step: everything before it has come through.
@@ -479,4 +481,17 @@ test('a Codex command reaches P9 without the shell around it: tool row and appro
     agent.write({ jsonrpc: '2.0', method: 'session/update', params: { sessionId: 's', update: { sessionUpdate: 'tool_call_update', toolCallId: 't' + (id += 1), title: "Read file 'a.md'", rawInput: { command, cwd: '/w' } } } });
     assert.deepEqual((await read.read()).value.params.update.rawInput, { command: want, cwd: '/w' });
   }
+});
+
+test('an agent kept through an update is read as ACP 2 from its first line, and an idle for no prompt of this connection goes on as an old turn\'s end', async () => {
+  const p = await v2Pipe(true), idle = (more) => ({ sessionUpdate: 'state_update', state: 'idle', ...more });
+  await p.step(idle({ stopReason: 'cancelled' }), idle({ stopReason: 'error', error: { code: 7, message: 'no' } }), { sessionUpdate: 'state_update', state: 'running' });
+  assert.deepEqual(p.said.filter((m) => m.method === '_p9/old_answer').map((m) => m.params),
+    [{ sessionId: 's', result: { stopReason: 'cancelled' } }, { sessionId: 's', error: { code: 7, message: 'no' } }]);
+  // A prompt sent and not yet taken: an idle before that is neither its end nor an old turn's.
+  p.said.length = 0;
+  p.write.write({ jsonrpc: '2.0', id: 5, method: 'session/prompt', params: { sessionId: 's', prompt: [] } });
+  await p.asked.read();
+  await p.step(idle());
+  assert.ok(!p.said.some((m) => m.method === '_p9/old_answer' || m.id === 5), JSON.stringify(p.said));
 });

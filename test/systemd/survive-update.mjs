@@ -33,7 +33,7 @@ const check = (name, fn) => test(name, { skip: !!only && !name.includes(only) &&
 const fake = path.join(root, 'test/fake-acp-agent.mjs');
 const bus = { XDG_RUNTIME_DIR: RUNTIME, ...(process.env.DBUS_SESSION_BUS_ADDRESS && { DBUS_SESSION_BUS_ADDRESS: process.env.DBUS_SESSION_BUS_ADDRESS }) };
 
-const start = (t, { env = {}, args = [] } = {}) => daemon(t, undefined, false, async () => ({ args: ['--acp-override', fake, ...args], env: { ...bus, INVOCATION_ID: 'e2e', ...env } })); // INVOCATION_ID: run as a service, as the server is
+const start = (t, { env = {}, args = [], agent = fake } = {}) => daemon(t, undefined, false, async () => ({ args: ['--acp-override', agent, ...args], env: { ...bus, INVOCATION_ID: 'e2e', ...env } })); // INVOCATION_ID: run as a service, as the server is
 const again = (t, instance, name) => restart(t, instance, name);
 const call = (instance, route, method = 'GET', body) => http({ socketPath: path.join(instance.state, 'daemon.sock'), route, method,
   headers: { ...authenticated(instance.credentials), ...(body === undefined ? {} : { 'content-type': 'application/json' }) },
@@ -115,8 +115,28 @@ check('an update keeps the agent as it was: same process, goal kept, its sleeper
   await gone({ pid: pid2, unit: c.unit }, 5000, 'after Stop');
 });
 
-check('an update in the middle of a turn: the turn finishes on the new P9, and the same agent goes on with its goal', async (t) => {
-  const first = await start(t);
+const stateOf = async (instance, id) => { const { body } = await json(call(instance, '/chat')); return body.conversations.find((c) => c.id === id).state; };
+// An update with a turn under way: the prompt is with the agent when the first P9 goes, and the new one takes the agent back.
+const SHORT = { P9_UNPROMPTED_QUIET_MS: '300' }; // the quiet time that ends a run nobody prompted: a kept turn outlives it
+async function midTurn(t, words, saying, { env, meanwhile, ...more } = {}) {
+  const first = await start(t, { env: { ...SHORT, ...env }, ...more });
+  const id = await chat(first);
+  assert.equal((await call(first, `/chat/${id}/prompt`, 'POST', { text: words })).status, 202);
+  await events(first, text(id, saying));
+  const holder = execFileSync('pgrep', ['-n', '-f', '[c]hat-holder.mjs .*--unit'], { encoding: 'utf8' }).trim();
+  const unit = /--unit\0([^\0]+)/.exec(readFileSync(`/proc/${holder}/cmdline`, 'utf8'))[1];
+  const agent = Number(execFileSync('pgrep', ['-P', holder], { encoding: 'utf8' }).trim());
+  grant(unit, 120_000);
+  t.after(() => revoke(unit));
+  await stopDaemon(first, 'SIGTERM');
+  await meanwhile?.(first);
+  return { second: await again(t, first, 'state-2'), id, agent };
+}
+const ended = (id) => (e) => e.conversation === id && e.type === 'turn-end';
+const all = async (instance, id) => { await wait(600); return (await json(call(instance, '/chat/events?after=0'))).body.events.filter((e) => e.conversation === id); };
+
+check('an update in the middle of a turn: the chat stays working till the agent ends it on the new P9, a message for its end waits, and the same agent goes on with its goal', async (t) => {
+  const first = await start(t, { env: SHORT });
   const c = await busy(first);
   const folder = (await say(first, c.id, 'cwd', 'cwd:')).said.replace(/^cwd:(new|resume):/, '');
   assert.equal((await call(first, `/chat/${c.id}/prompt`, 'POST', { text: 'late gate' })).status, 202);
@@ -127,15 +147,69 @@ check('an update in the middle of a turn: the turn finishes on the new P9, and t
   assert.ok(alive(c.pid) && active(c.unit), 'kept through the daemon going down mid-turn');
   const second = await again(t, first, 'state-2');
   const mark = (await json(call(second, '/chat/events?after=0'))).body.cursor;
+  assert.ok(await until(async () => await stateOf(second, c.id) === 'turn', 3000), 'the chat shows as idle while its agent works');
+  await wait(1000); // longer than the quiet time, with nothing said
+  assert.equal(await stateOf(second, c.id), 'turn', 'a quiet agent was taken for one that ended');
+  const held = await json(call(second, `/chat/${c.id}/prompt`, 'POST', { text: '/goal', when: 'queue' }));
+  assert.ok(held.body.held, 'a message for the turn\'s end waits: ' + held.text);
   writeFileSync(path.join(folder, 'late-go'), ''); // the turn ends only now, on the new P9
   await events(second, text(c.id, 'late reply'), mark);
-  const end = await events(second, (e) => e.conversation === c.id && e.type === 'turn-end', mark);
+  const { seen } = await events(second, text(c.id, 'goal:'), mark);
+  const at = (match) => seen.findIndex(match), end = at(ended(c.id));
+  assert.ok(at(text(c.id, 'late reply')) < end && end < at((e) => e.type === 'user'), 'its last words, its end, then what waited');
+  assert.equal(seen[end].data.unprompted, undefined, 'the end is the prompted turn\'s');
+  assert.ok(seen.some(text(c.id, 'goal: ship the holder')), 'the same agent lost its goal');
+  await until(async () => await stateOf(second, c.id) === 'running');
+  assert.equal(await stateOf(second, c.id), 'running', 'idle once the agent has ended');
   revoke(c.unit);
   assert.equal((await json(call(second, '/idle-stop', 'POST', { minutes: 61 }))).body.stopped, 0, 'the kept chat was stopped at its turn end');
   assert.ok(alive(c.pid) && active(c.unit), 'the kept agent or its sleeper ended at its turn end');
-  assert.equal((await say(second, c.id, '/goal', 'goal:', end.cursor)).said, 'goal: ship the holder', 'the same agent lost its goal');
   assert.equal((await json(call(second, `/chat/${c.id}/stop`, 'POST'))).body.result, 'stopped');
   await gone(c, 5000, 'after Stop');
+});
+
+// An ACP 2 agent answers a prompt at once and names its end on its own (acp-v2.mjs); one process may hold several chats.
+const V2 = { agent: path.join(root, 'test/fake-acp-v2-agent.mjs'), args: ['--acp-share', 'claude'], env: { P9_ACP_VERSION: '2' } };
+const go = (instance) => writeFileSync(path.join(instance.workspace, 'go'), '');
+for (const [agent, more] of [['an ACP 1 agent', {}], ['a shared ACP 2 agent', V2]]) {
+  check(`a kept turn of ${agent}: working till its own end`, async (t) => {
+    const { second, id } = await midTurn(t, 'gate', 'gating', more);
+    await wait(1000);
+    assert.equal(await stateOf(second, id), 'turn');
+    go(second);
+    await events(second, ended(id));
+    assert.ok(await until(async () => await stateOf(second, id) === 'running', 3000), 'idle after its end');
+    assert.equal((await all(second, id)).filter(ended(id)).length, 1, 'one end');
+  });
+  check(`a kept turn of ${agent} that ended while no P9 was there is over once the new P9 has read it`, async (t) => {
+    const { second, id } = await midTurn(t, 'gate', 'gating', { ...more, meanwhile: async (first) => { go(first); await wait(500); } });
+    await events(second, ended(id));
+    assert.ok(await until(async () => await stateOf(second, id) === 'running', 3000), 'idle after its end');
+    const seen = await all(second, id);
+    assert.equal(seen.filter(ended(id)).length, 1, 'one end');
+    assert.ok(seen.some(text(id, 'gated')), 'what it said meanwhile is kept');
+  });
+  check(`a kept turn of ${agent} is stopped by Stop on the turn`, async (t) => {
+    const { second, id } = await midTurn(t, 'slow', 'working', more);
+    assert.equal(await stateOf(second, id), 'turn');
+    assert.equal((await call(second, `/chat/${id}/cancel`, 'POST', {})).status, 200);
+    const { hit } = await events(second, ended(id));
+    assert.equal(hit.data.stopReason, 'cancelled');
+    assert.ok(await until(async () => await stateOf(second, id) === 'running', 3000), 'idle after the Stop');
+  });
+}
+check('a kept turn whose agent dies is not left working', async (t) => {
+  const { second, id, agent } = await midTurn(t, 'gate', 'gating');
+  assert.equal(await stateOf(second, id), 'turn');
+  process.kill(agent, 'SIGKILL');
+  await events(second, (e) => e.conversation === id && e.type === 'exited');
+  assert.ok(await until(async () => await stateOf(second, id) === 'stopped'), 'stopped once its agent is gone, not ' + await stateOf(second, id));
+});
+check('a kept turn whose end never comes is over after the silence limit, never working for ever', async (t) => {
+  const { second, id } = await midTurn(t, 'gate', 'gating', { env: { P9_UNPROMPTED_MARK_MS: '2000' } });
+  assert.equal(await stateOf(second, id), 'turn');
+  await events(second, ended(id));
+  assert.ok(await until(async () => await stateOf(second, id) === 'running', 3000));
 });
 
 check('an update in the middle of an approval: the new P9 asks it again and the turn finishes with the answer', async (t) => {

@@ -199,7 +199,7 @@ overrides:
   asn1js: 4.1.0
 
 patchedDependencies:
-  '@agentclientprotocol/claude-agent-acp@0.119.2': e999e72216ed41936c74271e1f1b69bc274cf898191762bd81f9a47261996d9d
+  '@agentclientprotocol/claude-agent-acp@0.119.2': 82b83e0eca5a71a8bc0dfb89c6c3dca0e4faeef3058705923c23b38b4bf59fae
 
 importers:
 
@@ -207,7 +207,7 @@ importers:
     dependencies:
       '@agentclientprotocol/claude-agent-acp':
         specifier: 0.119.2
-        version: 0.119.2(patch_hash=e999e72216ed41936c74271e1f1b69bc274cf898191762bd81f9a47261996d9d)(@anthropic-ai/sdk@0.135.0(zod@4.6.7))(@modelcontextprotocol/sdk@1.32.1(zod@4.6.7))(@modelcontextprotocol/server@2.4.0)
+        version: 0.119.2(patch_hash=82b83e0eca5a71a8bc0dfb89c6c3dca0e4faeef3058705923c23b38b4bf59fae)(@anthropic-ai/sdk@0.135.0(zod@4.6.7))(@modelcontextprotocol/sdk@1.32.1(zod@4.6.7))(@modelcontextprotocol/server@2.4.0)
       '@agentclientprotocol/codex-acp':
         specifier: 2.18.0
         version: 2.18.0(@modelcontextprotocol/server@2.4.0)
@@ -5020,7 +5020,7 @@ ignoredOptionalDependencies:
 
 snapshots:
 
-  '@agentclientprotocol/claude-agent-acp@0.119.2(patch_hash=e999e72216ed41936c74271e1f1b69bc274cf898191762bd81f9a47261996d9d)(@anthropic-ai/sdk@0.135.0(zod@4.6.7))(@modelcontextprotocol/sdk@1.32.1(zod@4.6.7))(@modelcontextprotocol/server@2.4.0)':
+  '@agentclientprotocol/claude-agent-acp@0.119.2(patch_hash=82b83e0eca5a71a8bc0dfb89c6c3dca0e4faeef3058705923c23b38b4bf59fae)(@anthropic-ai/sdk@0.135.0(zod@4.6.7))(@modelcontextprotocol/sdk@1.32.1(zod@4.6.7))(@modelcontextprotocol/server@2.4.0)':
     dependencies:
       '@agentclientprotocol/sdk': 2.15.0(@modelcontextprotocol/server@2.4.0)(zod@4.6.7)
       '@anthropic-ai/claude-agent-sdk': 0.3.355(@anthropic-ai/sdk@0.135.0(zod@4.6.7))(@modelcontextprotocol/sdk@1.32.1(zod@4.6.7))(zod@4.6.7)
