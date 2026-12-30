@@ -9,12 +9,13 @@ import { loadNew, newBuild } from "./new-build"
 // name: which of the file's exports is the part; left out, its default one.
 export function lazy<M, K extends keyof M = "default" & keyof M>(load: () => Promise<M>, name = "default" as K) {
   type T = M[K] extends React.ComponentType<any> ? M[K] : never
-  let got: T | null = null
+  let got: T | null = null, seen = false
+  const seenBefore = () => seen || !(seen = true)
   const get = () => load().then((m) => (got = m[name] as T))
   return React.lazy<T>(() => get().then((part) => ({ default: part }), async (e) => {
     console.error("a part of P9 did not load", e)
     const lost = await newBuild()
-    return { default: ((props: React.ComponentProps<T>) => <Retry first={lost} again={get} got={() => got} props={props} />) as unknown as T }
+    return { default: ((props: React.ComponentProps<T>) => <Retry first={lost} seenBefore={seenBefore} again={get} got={() => got} props={props} />) as unknown as T }
   }))
 }
 
@@ -28,12 +29,12 @@ export function Later({ asked, unask, children }: { asked: boolean; unask: () =>
   return late && <Unask.Provider value={unask}><div className={asked ? "fixed right-4 bottom-28 z-50" : "hidden"}><React.Suspense fallback={null}>{children}</React.Suspense></div></Unask.Provider>
 }
 
-function Retry({ first, again, got, props }: { first: string[] | null; again: () => Promise<React.ComponentType<any>>; got: () => React.ComponentType<any> | null; props: object }) {
+function Retry({ first, seenBefore, again, got, props }: { first: string[] | null; seenBefore: () => boolean; again: () => Promise<React.ComponentType<any>>; got: () => React.ComponentType<any> | null; props: object }) {
   const [Part, setPart] = React.useState(() => got())
   const [busy, setBusy] = React.useState(false)
   const [lost, setLost] = React.useState(first) // a new build is there: what loading it would lose
   // Shown again later, what stood in the way may be saved or sent: then the new build loads after all.
-  React.useEffect(() => { if (first) void newBuild().then(setLost) }, []) // eslint-disable-line react-hooks/exhaustive-deps
+  React.useEffect(() => { if (first && seenBefore()) void newBuild().then(setLost) }, []) // eslint-disable-line react-hooks/exhaustive-deps
   const unask = React.useContext(Unask)
   if (Part) return <Part {...props} />
   return (

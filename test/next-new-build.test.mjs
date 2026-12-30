@@ -31,7 +31,7 @@ async function ownApp(t) {
     for (const f of names) { await writeFile(path.join(astro, 'n2-' + f), renamed(await readFile(path.join(astro, f), 'utf8'))); await rm(path.join(astro, f)); }
     const html = path.join(next, 'next/index.html');
     await writeFile(html, renamed(await readFile(html, 'utf8')));
-    await rename(dist, dist + '-old'); await rename(next, dist);
+    await rename(dist, `${dist}-old-${Date.now()}`); await rename(next, dist);
   };
   return { entry: path.join(at, 'apps/server/main.mjs'), update };
 }
@@ -99,7 +99,7 @@ for (const [screen, size] of SCREENS) {
     assert.deepEqual([loads(), await failed.count(), errors], [1, 0, []]);
   });
 
-  test(`/next on a ${screen}, left open over an update, comes back to the pull request that was open in the chat`, { timeout: 120000 }, async (t) => {
+  test(`/next on a ${screen}, left open over an update, comes back to what was open: a pull request in the chat, a page of Settings, a project`, { timeout: 120000 }, async (t) => {
     const { app, page, openChat, loads } = await openPage(t, size, 'new-build-pull-' + screen);
     await openChat('Prices');
     await page.getByText('echo:hello prices', { exact: true }).waitFor({ timeout: 15000 });
@@ -113,6 +113,27 @@ for (const [screen, size] of SCREENS) {
     await shot(page, `new-build-${screen}-pull`);
     await page.waitForTimeout(1500);
     assert.equal(loads(), 1);
+    // The next update, with Settings open: the page of it that was asked for.
+    await page.locator('[data-slot="dialog-close"]').first().click();
+    if (screen === 'phone') await page.getByRole('button', { name: 'Open threads sidebar' }).click();
+    await page.locator('[data-slot="sidebar-footer-settings"]').click();
+    const git = page.locator('[data-slot="settings-window"]').getByRole('button', { name: 'Git', exact: true });
+    await git.waitFor({ timeout: 15000 });
+    await app.update();
+    await git.click();
+    await page.waitForEvent('load', { timeout: 15000 });
+    await page.locator('[data-slot="settings-window"] section[aria-label="Git"]').waitFor({ timeout: 20000 });
+    await page.waitForTimeout(1500);
+    assert.equal(loads(), 2);
+    // And the project's page.
+    await page.locator('[data-slot="dialog-close"]').first().click();
+    await app.update();
+    await page.getByTitle("Open this project's page").first().click();
+    await page.waitForEvent('load', { timeout: 15000 });
+    await page.locator('[data-slot="project-page"]').waitFor({ timeout: 20000 });
+    await page.waitForTimeout(1500);
+    assert.ok(await page.locator('[data-slot="project-page"]').isVisible(), 'it stays once the chats are in');
+    assert.equal(loads(), 3);
   });
 
   test(`/next on a ${screen}, left open over an update, does not load by itself while a message is sent or over a typed answer: it says so with Reload`, { timeout: 120000 }, async (t) => {
