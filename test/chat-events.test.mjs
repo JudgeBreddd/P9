@@ -230,7 +230,7 @@ test('chat-events: the daemon keeps a too-big call\'s command under its size onc
     assert.equal(typeof kept.command, 'string', 'kept as { command }, the shape memory.mjs reads');
     assert.ok(JSON.stringify(kept).length <= 16 * 1024 + 64, `stored size ${JSON.stringify(kept).length}`);
     assert.ok(kept.command.endsWith('…') && command.startsWith(kept.command.slice(0, -1)), 'the start of the command, the cut marked');
-    assert.equal(inputText(kept), cutText(kept.command), 'the row shows it');
+    assert.equal(inputText(kept), kept.command, 'the row shows all of it');
   }
   // A Codex list: kept as the shell line the row shows, so the memory reads it like a string command.
   const list = ['bash', '-lc', 'grep "a b" ' + 'src/'.repeat(10000)], kept = inputKept({ command: list, cwd: '/w' });

@@ -1,6 +1,6 @@
 // Settings > Remote Connect > Same settings on all my machines, in two desktop windows and a signed-in phone, each on a real
 // daemon, with the two daemons linked.
-import test from 'node:test';
+import test, { describe } from 'node:test';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { chatRoutes } from '../apps/desktop/chat-routes.mjs';
@@ -70,6 +70,7 @@ async function signedInPhone(browser, peer) {
   return phone;
 }
 
+describe('settings shared by linked machines', { concurrency: 2 }, () => {
 test('one switch makes linked machines share settings, both ways; the screen\'s own stay, and off leaves each as it is', { timeout: 180000 }, async (t) => {
   const [a, b] = await Promise.all([startPeer(t, 'home'), startPeer(t, 'studio')]);
   await a.desk('/machine', 'POST', { name: 'Home Server', kind: 'server' });
@@ -192,4 +193,5 @@ test('turned on, every machine takes the values of the machine it was pressed at
   await here.page.waitForTimeout(4000);
   assert.deepEqual([await warns(a), await warns(b)], [false, false]);
   assert.deepEqual([here.errors, there.errors], [[], []]);
+});
 });

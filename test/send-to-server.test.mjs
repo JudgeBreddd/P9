@@ -2,7 +2,7 @@
 // The window's half (the button, the moved pane) is in remote.test.mjs, which the dev space runs with Electron's sandbox.
 // Two real daemons in throwaway homes, the stand-in ssh (test/fake-ssh.mjs) between them as in remote.test.mjs, and the fake
 // agent with claude-home: it keeps a transcript where Claude Code does and resumes only a session whose transcript is there.
-import test from 'node:test';
+import test, { describe } from 'node:test';
 import assert from 'node:assert/strict';
 import { appendFile, chmod, copyFile, mkdir, mkdtemp, readFile, readdir, symlink, writeFile } from 'node:fs/promises';
 import { existsSync, statSync, truncateSync } from 'node:fs';
@@ -66,6 +66,7 @@ async function pair(t) {
   return { laptop, server, directory, ssh, local, sshCalls, move };
 }
 
+describe('sending a chat to a server', { concurrency: 3 }, () => {
 test('Send to server: refused while a turn runs, and nothing reaches the server', { skip, timeout: 60000 }, async (t) => {
   const { laptop, server, sshCalls, move } = await pair(t);
   const { id } = await chat(laptop, 'hello');
@@ -611,4 +612,5 @@ test('Send to remote from outside the workspace: File protection stays on and th
   assert.equal(await readFile(path.join(picked, 'notes.md'), 'utf8'), await readFile(path.join(outside, 'notes.md'), 'utf8'));
   assert.equal((await listed(server, id)).folder, picked);
   assert.equal((await call(server, '/file-protection')).on, true);
+});
 });

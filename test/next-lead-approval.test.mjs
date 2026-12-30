@@ -1,4 +1,4 @@
-// /next: a worker's approval its lead left to the user opens with the lead's sentence, the command behind Show command,
+// /next: a worker's approval its lead left to the user opens with the lead's sentence, the request behind Show the request,
 // in the lead's chat and the worker's, wide and narrow; and the worker's chat says who answered and why.
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -37,7 +37,7 @@ test('/next: an approval left to the user opens with the lead\'s sentence, and t
   assert.equal(await ask.count(), 1, 'the two events are one card');
   assert.equal(await ask.locator('[data-slot="ask-card"] p.whitespace-pre-wrap').first().innerText(), SENTENCE);
   assert.ok(await ask.getByText('P9 was not given all of what this would do.').isVisible());
-  assert.match(await command.innerText(), /In the words of “Lead”\. Show command/);
+  assert.match(await command.innerText(), /In the words of “Lead”\. Show the request, as much as P9 kept/);
   assert.equal(await command.locator('pre').isVisible(), false);
   await ask.scrollIntoViewIfNeeded();
   await shot('left-to-the-user');

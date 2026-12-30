@@ -622,7 +622,7 @@ export function createMultiStore(primaryStore, catalog, { sendCap, preload, usag
       const live = store?.getState(false).live;
       // With no store it is still being tried, or it said why not (outdated, sign-in): that needs no wait.
       const trying = !!store || tried(m);
-      return { id: m.id, name: m.name, local: m.local, store, down: !store || !!live?.offline, lost: !trying || lostNow(m, live), ...(!trying && { why: noStore(m) }) };
+      return { id: m.id, name: m.name, local: m.local, store, listed: !!live?.listed, down: !store || !!live?.offline, lost: !trying || lostNow(m, live), ...(!trying && { why: noStore(m) }) };
     }),
     // Settings changes this page's own profiles, whichever machine the open chat is on.
     reloadProfiles: () => primaryStore.reloadProfiles?.(),

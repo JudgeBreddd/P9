@@ -15,10 +15,12 @@ const AGENT = { initialize: 'initialize', newSession: 'session/new', forkSession
 // translated to v1 there. O194: the adapter's asyncTasks updates (async_task_*) are not in the SDK's schema, which refuses
 // them as invalid params; renamed to a method of P9's own, they reach handlers.asyncTask in order with the other updates.
 // O214: an ACP v2 agent took the prompt into its thread (acp-v2.mjs) reaches handlers.promptTaken.
-// The answer to a prompt the last daemon sent, from an agent kept through an update (holders.mjs heldChild), reaches handlers.oldAnswer.
+// The answer to a prompt the last daemon sent, from an agent kept through an update (holders.mjs heldChild), reaches handlers.oldAnswer,
+// and so does an ACP v2 agent's end of a turn this connection never prompted, with its sessionId (acp-v2.mjs).
 // O190: claude-agent-acp's ext notification '_claude/sdkMessage' (a raw SDK message P9 opted in to) reaches handlers.sdkMessage.
-export function connectClient(raw, handlers) {
-  const v1 = v1Stream(raw);
+// version: the ACP version a kept agent is known to speak: what it said meanwhile comes before the answer to initialize.
+export function connectClient(raw, handlers, version) {
+  const v1 = v1Stream(raw, version === 2);
   const tasks = new TransformStream({ transform: (message, controller) => controller.enqueue(message?.method === 'session/update'
     && String(message.params?.update?.sessionUpdate).startsWith('async_task_') ? { ...message, method: '_p9/async_task' } : message) });
   const stream = { readable: v1.readable.pipeThrough(tasks), writable: v1.writable, version: v1.version };

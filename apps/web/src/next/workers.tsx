@@ -123,7 +123,7 @@ export function WorkersSection({ workers, asks = [], onAsk, onOpen, onClear, onC
           {asks.map((a) => (
             <Button key={a.id} type="button" variant="ghost" size="sm" title="Go to this ask" onClick={() => onAsk?.(a.id)}
               className="h-8 min-w-0 justify-start gap-1.5 rounded-lg border border-border bg-card px-2.5 text-xs font-normal">
-              <span className={cn("shrink-0 font-medium", a.kind === "Approval" ? "text-warning" : "text-foreground")}>{a.kind}</span>
+              <span className={cn("shrink-0 font-medium", a.kind === "Approval" ? "text-(--status-amber)" : "text-foreground")}>{a.kind}</span>
               <span className="truncate text-foreground">{a.text}</span>
               {a.at && <span className="ml-auto shrink-0 text-muted-foreground">waited {ageOf(a.at)}</span>}
             </Button>

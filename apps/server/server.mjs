@@ -1176,8 +1176,10 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
   // A job that runs a macro (script-jobs.mjs): its runs and what it was approved with, and Stop for the run it has going.
   api.get('/jobs/:sid/runs', async (c) => planned(c, await mcp.jobs.detail(c.req.param('sid'))));
   api.post('/jobs/:sid/stop', async (c) => planned(c, await mcp.jobs.stop(c.req.param('sid'))));
-  // The Library page (delegate.mjs allSchedules): every chat's scheduled prompts, and Run now on a job or one of the person's own.
+  // The Library page (delegate.mjs allSchedules): every chat's scheduled prompts, Remove all on the archived chats', and Run now on
+  // a job or one of the person's own.
   api.get('/schedules', (c) => planned(c, mcp.allSchedules.list()));
+  api.post('/schedules/remove', async (c) => planned(c, mcp.allSchedules.clear(await json(c).catch(() => null))));
   api.post('/schedules/:sid/run', async (c) => planned(c, await mcp.allSchedules.run(c.req.param('sid'))));
   // Asks (asks.mjs): the open questions agents put to the user, answered or dismissed here and delivered to the chat that
   // asked. The phone answers and turns Asks on or off as the desktop does.
