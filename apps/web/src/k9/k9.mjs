@@ -59,7 +59,9 @@ globalThis.addEventListener?.('p9:space-deleted', (e) => {
   deletes.set(name, (deletes.get(name) ?? 0) + 1);
   for (const k of [...held.keys()]) if (k.startsWith(name + '\n')) held.delete(k);
 });
-let lastSave = Promise.resolve(), pendingKey = null; // the save on its way and the space file it writes
+let pending = null; // the save on its way: { key: the space file it writes, done: a promise that ends with its answer }
+const SAVE_WAIT_MS = 5000; // a phone's save can go unanswered: Bento then opens with the change held for it
+const answered = (save) => new Promise((resolve) => { const t = setTimeout(resolve, SAVE_WAIT_MS); void save.done.then(() => { clearTimeout(t); resolve(); }); });
 const browserStore = () => { try { return globalThis.localStorage ?? noStore; } catch { return noStore; } };
 
 // A widget that has no Minimal line of its own gets K9's: its icon and title.
@@ -126,9 +128,15 @@ export async function mountK9(outer, opts = {}) {
   outer.addEventListener('k9:stop', end, { once: true });
   if (!given) outer.innerHTML = '<p class="k9-note" role="status">Loading Bento…</p>';
   const readOverview = () => Promise.resolve().then(() => bridge.mission('overview')).catch(() => null);
+  // A save from the mount before this one, on its way to this same file as this read starts: P9 may answer the read from before
+  // it, also when the save's own answer comes first. So it is waited for, and P9 is read again.
+  const save = pending;
   let r = given ? { status: 200, body: given } : await readOverview();
-  // A save from the mount before this one still on its way to this same file: its answer is part of what this one draws.
-  if (!wasStopped && !given && pendingKey && r?.body && heldKey(r.body.spaceName, r.body.spaceId ?? null) === pendingKey) { await lastSave; r = await readOverview(); }
+  if (!wasStopped && !given && save && r?.body && heldKey(r.body.spaceName, r.body.spaceId ?? null) === save.key) {
+    await answered(save);
+    if (pending === save) pending = null; // no answer: the next board does not wait for it again
+    r = await readOverview();
+  }
   const fail = (why) => {
     outer.innerHTML = `<div class="k9-error" role="alert"><p>Bento could not load (${esc(why)}). Check that P9 is running, then try again.</p>`
       + '<button type="button" class="k9-action" data-k9="retry">Try again</button></div>';
@@ -338,12 +346,14 @@ export async function mountK9(outer, opts = {}) {
     const board = structuredClone(fileForm()), text = boardText(board);
     if (text === boardSeen) { drawNote(null); return; }
     sending += 1; saves += 1;
-    let landed; lastSave = new Promise((resolve) => { landed = resolve; });
-    const mine = heldKey(space, fileNow); pendingKey = mine;
+    let landed;
+    const mine = heldKey(space, fileNow), save = { key: mine, done: new Promise((resolve) => { landed = resolve; }) }; pending = save;
     for (const b of noteEl.querySelectorAll('button')) b.disabled = true;
-    const r = await Promise.resolve().then(() => bridge.mission('board', { space, board, base: JSON.parse(boardSeen),
+    let r = await Promise.resolve().then(() => bridge.mission('board', { space, board, base: JSON.parse(boardSeen),
       ...(Object.hasOwn(data, 'spaceId') ? { file: fileNow } : {}), ...(confirm ? { confirm: true } : {}) })).catch(() => null);
     sending -= 1;
+    // Refused because the file already holds this very board (an earlier send of it landed late): that is saved.
+    if (r?.body?.error === 'board-changed' && boardText(r.body.board) === text) r = { status: 200, body: {} };
     const error = r?.body?.error, next = again; again = null;
     if (r?.status === 200) {
       boardSeen = text; viewsInFile ||= hasBoardViews(board); pinsInFile ||= Object.hasOwn(board, 'pins');
@@ -356,7 +366,8 @@ export async function mountK9(outer, opts = {}) {
     if (h && r?.status === 200) { h.seen = text; h.legacy = fromLegacy; if (boardText(formOf(h.st, h.views, h.pins)) === text) held.delete(mine); else if (mine !== heldKey(space, fileNow)) { held.delete(mine); held.set(heldKey(space, fileNow), h); } }
     else if (h && error === 'board-changed') { h.why = 'changed'; h.theirs = r.body.board ?? null; }
     else if (h && r?.status === 403 && shout) h.why = 'protected';
-    pendingKey = null; landed();
+    if (pending === save) pending = null;
+    landed();
     if (stopped) return;
     for (const b of noteEl.querySelectorAll('button')) b.disabled = false;
     if (r?.status === 200) { drawNote(null); drawAdd(); } // an installed copy the file now holds drops its Not saved yet

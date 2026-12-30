@@ -133,6 +133,9 @@ test('archive: a sprint script\'s message to a chat archived after it was sent n
   // 5. A script note steered into a turn whose start snapshot still runs, archived in that wait: refused, not sent or parked.
   await archive(false);
   await settle();
+  // The archived chat's agent was stopped. A turn first, so it is up: a note that comes while it starts is parked, not steered.
+  await call(instance, `/chat/${worker}/prompt`, 'POST', { text: 'start the agent' });
+  await wait(async () => await echoed('start the agent') && ['idle', 'running'].includes(await state()), 'the agent up, its turn over');
   const turn = call(instance, `/chat/${worker}/prompt`, 'POST', { text: 'a turn to steer into' });
   await wait(() => userEvent('a turn to steer into'), 'its user event');
   await pause(300);

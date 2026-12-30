@@ -149,6 +149,98 @@ test('the merge button has a menu of the methods the repository allows, squash f
   }
 });
 
+// The PR view's code comes after the page: it is held here until the test lets it go, so every press lands before it.
+test('a press that opens a pull request while the view\'s code still loads opens it once the code is there', { timeout: 180000 }, async (t) => {
+  const { openDist, LIST, HISTORY } = await import('./next-live-shared.mjs');
+  const { server, browser } = await openDist(t);
+  const repo = 'example/shop', history = HISTORY.map(e => e.cursor === 7 ? { ...e, data: { ...e.data, content: { type: 'text', text: 'Review #13 and #14.' } } } : e);
+  history.push({ ...history.find(e => e.cursor === 7), cursor: 9, conversation: LIST[1].id, data: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'Review #15.' }, messageId: 'm9' } });
+  const list = LIST.map((c) => ({ ...c, project: 'p1' })); // the other chat has the same repository
+  const link = (page, n) => page.getByRole('button', { name: linkName(n) }).first();
+  const viewPr = (page, n) => page.evaluate((n) => window.dispatchEvent(new CustomEvent('p9-github', { detail: n })), n); // what the Git card's View PR sends
+  const views = (page) => page.locator('[data-slot="github-reference"], [data-slot="github-pulls"]');
+  const held = async (what, { phone = false, fails = false } = {}, act) => {
+    const context = await browser.newContext(phone ? { viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true, serviceWorkers: 'block' } : { viewport: { width: 1440, height: 900 } });
+    const page = await context.newPage(), errors = []; page.on('pageerror', (e) => errors.push(e.message));
+    const gate = Promise.withResolvers(); let asked = 0;
+    await page.route(/\.js(\?|$)/, async (route) => {
+      const got = await route.fetch(), body = await got.text();
+      if (body.includes('pr-merge-error')) { asked += 1; await gate.promise; if (fails) return route.abort(); }
+      return route.fulfill({ response: got, body });
+    });
+    // A phone's /next: the daemon marks the page, and it asks over HTTP.
+    if (phone) await page.route('**/next/', async (route) => { const got = await route.fetch(); await route.fulfill({ response: got, body: (await got.text()).replace('</head>', '<meta name="p9-remote"></head>') }); });
+    await page.addInitScript(({ list, history, repo, phone }) => {
+      window.reads = [];
+      const answer = async (action, body) => {
+        if (action === 'list') return { status: 200, body: { conversations: list, lists: {} } };
+        if (action === 'projects') return { status: 200, body: { projects: [{ id: 'p1', name: 'Card shop', github: { repo, folder: 'checkout' } }] } };
+        if (action === 'events' && body.only) return { status: 200, body: { events: history.filter(e => body.only.includes(e.conversation)), cursor: 9 } };
+        if (action === 'githubPulls') return { status: 200, body: { repo, pulls: [] } };
+        if (action === 'githubReference') {
+          if (!body.summary) { window.reads.push(body.number); window.readFor = body.id; }
+          return { status: 200, body: { repo, number: body.number, title: 'Update prices', kind: 'pull', state: 'OPEN', head: 'a'.repeat(40), url: `https://github.com/${repo}/pull/${body.number}`, comments: [], checks: [] } };
+        }
+        return new Promise(() => {});
+      };
+      if (!phone) return void (window.p9 = { chat: answer });
+      const real = window.fetch.bind(window);
+      window.fetch = async (url, init) => {
+        const { pathname, searchParams } = new URL(url, location.href), only = searchParams.get('only')?.split(',');
+        if (pathname.startsWith('/_astro/')) return real(url, init);
+        const action = { '/chat': 'list', '/projects': 'projects', '/chat/events': 'events' }[pathname] ?? (/^\/chat\/[^/]+\/github$/.test(pathname) ? 'githubPulls' : null);
+        return action ? Response.json((await answer(action, { only })).body) : Response.json({}, { status: 404 });
+      };
+    }, { list, history, repo, phone });
+    await page.goto(`http://127.0.0.1:${server.address().port}/next/`);
+    await link(page, 13).waitFor({ timeout: 15000 });
+    await act(page, async () => {
+      for (const end = Date.now() + 15000; !asked; await page.waitForTimeout(20)) assert.ok(Date.now() < end, what + ': the view\'s code was never asked for');
+      gate.resolve();
+    });
+    assert.deepEqual(errors, [], what);
+    await context.close();
+  };
+  const reads = async (page) => [...new Set(await page.evaluate(() => window.reads))];
+  // Nothing opened, and the view works: the next press opens its own number, and the one before it was never read.
+  const dropped = async (page, what) => {
+    await page.waitForTimeout(1000);
+    assert.equal(await views(page).count(), 0, what);
+    await viewPr(page, 14);
+    await refView(page, '#14 Update prices').waitFor();
+    assert.deepEqual(await reads(page), [14], what);
+  };
+  await held('a #N in the chat', {}, async (page, go) => { await link(page, 13).click(); await go(); await refView(page, '#13 Update prices').waitFor(); });
+  await held('View PR', {}, async (page, go) => { await viewPr(page, 13); await go(); await refView(page, '#13 Update prices').waitFor(); });
+  await held('the phone\'s list', { phone: true }, async (page, go) => { await page.getByRole('button', { name: 'PRs', exact: true }).click(); await go(); await page.getByText('No open pull requests.').waitFor(); });
+  await held('two presses', {}, async (page, go) => {
+    await link(page, 13).click(); await link(page, 14).click(); await go();
+    await refView(page, '#14 Update prices').waitFor();
+    assert.equal(await views(page).count(), 1, 'one view');
+    assert.deepEqual(await reads(page), [14], 'the last press wins');
+  });
+  await held('another chat opened meanwhile', {}, async (page, go) => {
+    await link(page, 13).click();
+    await page.locator('[data-slot="sidebar-thread"]', { hasText: 'Old chat' }).click();
+    await link(page, 13).waitFor({ state: 'detached' }); await go();
+    await dropped(page, 'it opened over the other chat');
+  });
+  for (const [where, leave] of [
+    ['Bento', (page) => page.locator('[data-slot="focus-switcher"] button', { hasText: /^Bento$/ }).click()],
+    ['the Library', (page) => page.locator('[data-slot="sidebar-footer-library"]').click()],
+  ]) await held(where + ' opened meanwhile', {}, async (page, go) => { await link(page, 13).click(); await leave(page); await link(page, 13).waitFor({ state: 'hidden' }); await go(); await dropped(page, 'it opened over ' + where); });
+  await held('the split view\'s right pane', {}, async (page, go) => {
+    await page.locator('[data-slot="sidebar-thread"]', { hasText: 'Old chat' }).click({ button: 'right' });
+    await page.locator('[data-slot="thread-menu"]').getByRole('menuitem', { name: 'Split view' }).click();
+    await page.locator('[data-slot="split-pane"]').getByRole('button', { name: linkName(15) }).first().click(); await go();
+    await refView(page, '#15 Update prices').waitFor();
+    assert.equal(await views(page).count(), 1, 'one view');
+    assert.deepEqual([await reads(page), await page.evaluate(() => window.readFor)], [[15], LIST[1].id], 'read for the right pane\'s chat');
+  });
+  await held('a press over 5 s old', {}, async (page, go) => { await link(page, 13).click(); await page.waitForTimeout(5500); await go(); await dropped(page, 'it opened long after the press'); });
+  await held('code that does not load', { fails: true }, async (page, go) => { await link(page, 13).click(); await go(); await page.locator('[data-slot="part-failed"]').first().waitFor(); assert.equal(await views(page).count(), 0); });
+});
+
 test('the PR viewer confirms a merge before sending the reviewed head', { timeout: 60000 }, async (t) => {
   const { openDist, LIST, HISTORY } = await import('./next-live-shared.mjs');
   const { server, browser } = await openDist(t);
