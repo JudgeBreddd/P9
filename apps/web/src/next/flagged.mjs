@@ -20,7 +20,12 @@ const after = (text, at) => text.slice(at, at + SIDE).split('\n').slice(0, LINES
  * @param {string} text @param {string} [reason]
  */
 export function flagged(text, reason) {
-  const hits = quotesIn(reason).map(q => [...text.matchAll(new RegExp(q.split(/\s+/).map(w => w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('\\s+'), 'g'))].map(m => ({ at: m.index, end: m.index + m[0].length })));
+  // A quoted word counts where it stands alone, and inside other words only when it stands alone nowhere.
+  const alone = m => !(/^\w/.test(m[0]) && /[\w-]/.test(text[m.index - 1] ?? '')) && !(/\w$/.test(m[0]) && /[\w-]/.test(text[m.index + m[0].length] ?? ''));
+  const hits = quotesIn(reason).map(q => {
+    const all = [...text.matchAll(new RegExp(q.split(/\s+/).map(w => w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('\\s+'), 'g'))], own = all.filter(alone);
+    return (own.length ? own : all).map(m => ({ at: m.index, end: m.index + m[0].length }));
+  });
   const places = [];
   let more = 0;
   for (const hit of [...hits.flatMap(list => list.slice(0, 1)), ...hits.flatMap(list => list.slice(1))]) {

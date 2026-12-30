@@ -61,9 +61,10 @@ type ChatMessage = {
     why?: string // an approval: the tool's own description of the call, then why the agent asked
     reason?: string // the second of those alone: what it quotes picks the lines a long command shows
     input?: string // the command or input, when the title does not show it
-    isInput?: boolean // what is asked is a tool's input, not a command
+    isCommand?: boolean // what is asked is a command, not a tool's input
     more?: string // the fields sent with a command, one a line
-    files?: string[] // paths the request names that its change does not show
+    files?: string[] // every file the request names
+    told?: boolean // the change is not in the request, but in the row of its call
     left?: number // lines of the change left out
     missing?: boolean // an edit whose change P9 was not given
     plan?: string // Claude's plan-mode plan an approval asks about, Markdown (Open plan)

@@ -30,7 +30,7 @@ import { listDirectory } from '../../packages/files/index.mjs';
 import { inside, rootRefused, wideFolderKind } from './mission.mjs';
 import { createMove, movedNote, failedMoveNote } from './move.mjs';
 import { NOTES_FROM, createChatNotes } from './chat-notes.mjs';
-import { createProjectMemory, joinTyped, typedOk } from './project-memory.mjs';
+import { coded, createProjectMemory, joinTyped, typedOk } from './project-memory.mjs';
 import { FRAMES, createProjectPages } from './project-pages.mjs';
 import { createProfiles } from './profiles.mjs';
 import { credentialHash, hitKeyOf, isRateLimitError, polledKeyHash, poolOfProfile } from './provider-usage.mjs';
@@ -363,6 +363,8 @@ const measured = new WeakMap();
 // What an approval card says beside the tool's name: why (the tool's own description of the call and, when a hook or a
 // rule asked, its reason), reason (that reason alone, so the agent's own words never pick the lines the card shows), input
 // (the whole command or input) and more (the fields sent with a command). Plain text; empty parts are left out.
+// A name or value as the card shows it: as it is, or quoted when it has characters that cannot be seen or that turn the reading direction.
+const clear = (v) => (typeof v === 'string' && !/[\p{C}\p{Zl}\p{Zp}]/u.test(v) ? v : coded(v));
 const MAX_COMMAND = 128 * 1024; // the longest command Linux takes as one argument, so one that can run is kept whole
 export function askText(call, reason) {
   const raw = call?.rawInput && typeof call.rawInput === 'object' ? call.rawInput : {}, title = String(call?.title ?? '');
@@ -373,10 +375,14 @@ export function askText(call, reason) {
   if (typeof rest.description === 'string') delete rest.description; // it is in why, or is the title
   // A command is the input: one the title already shows is not repeated as JSON either.
   const input = isCommand ? said(command, MAX_COMMAND) : Object.keys(raw).length ? said(JSON.stringify(raw, null, 2), 20000) : '';
-  // One line a field: a text with a line break in it is quoted, so it cannot pass for another field.
-  const more = isCommand ? cut(Object.entries(rest).map(([k, v]) => `${k}: ${typeof v === 'string' && !/[\r\n\u2028\u2029]/.test(v) ? v : JSON.stringify(v)}`).join('\n'), 20000) : '';
+  // One line a field: a line break cannot make one pass for another.
+  const more = isCommand ? cut(Object.entries(rest).map(([k, v]) => `${clear(k)}: ${clear(v)}`).join('\n'), 20000) : '';
   return { ...(why && { why }), ...(because && { reason: because }), ...(input && { input }), ...(more && { more }) };
 }
+
+// Every file a request names, each once: in its change (a rename's old name too), its places and its input.
+export const askFiles = (call) => { const list = (v) => (Array.isArray(v) ? v : []), raw = call?.rawInput;
+  return [...new Set([...list(call?.content).filter(isDiff).flatMap((c) => [c.path, c._meta?.from]), ...list(call?.locations).map((l) => l?.path), raw?.file_path, raw?.notebook_path])].filter((p) => typeof p === 'string' && p).map(clear); };
 
 // The whole request as the chat that started the worker judges it: the title, why, the input, what the call would change and
 // the files it names.
@@ -3023,7 +3029,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
         resolve(answer ?? (kind === 'approval' ? { outcome: { outcome: 'cancelled' } } : { action: 'cancel' }));
       } });
       const card = kind === 'approval'
-        ? { request: id, toolCall: trim(request.toolCall), options: request.options, ...askText(request.toolCall, askReason(request)), ...(!known && isEdit(request) && { missing: true }) }
+        ? { request: id, toolCall: trim(request.toolCall), options: request.options, ...askText(request.toolCall, askReason(request)), files: askFiles(request.toolCall), ...(!known && isEdit(request) && { missing: true }) }
         : { request: id, message: request.message, schema: request.requestedSchema, form };
       session.pending.get(id).card = card;
       emit(conversation.id, kind, card);
@@ -4935,11 +4941,10 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
     },
     readAsk: (id, request, reader) => live.get(id)?.pending.get(request)?.readers?.has(reader) === true,
     // The parent chat leaves an approval to the user: the same card again under the same request, opening with its sentence.
-    // Without its change: the window keeps the first card's, so a large one is stored once.
     forUser(id, request, by, text) {
       const pending = live.get(id)?.pending.get(request);
       if (pending?.kind !== 'approval') return false;
-      emit(id, 'approval', { ...pending.card, toolCall: { title: pending.card.toolCall?.title }, said: { by, text, ...(!pending.known && { missing: true }) } });
+      emit(id, 'approval', { ...pending.card, said: { by, text, ...(!pending.known && { missing: true }) } });
       return true;
     },
     // from (answer_chat): the parent chat whose agent answered; kept in the answered event, with by (its name) and why.

@@ -6,7 +6,6 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { start, call, until, events, agent, connect, pause } from './delegate-helpers.mjs';
 import { daemon, root } from './helpers.mjs';
-import { applyEvent } from '../apps/web/src/chat-events.mjs';
 
 const allow = { optionId: 'allow-once' };
 // A lead in Auto with one worker (in the mode child, else the lead's), and what a test does with them.
@@ -122,14 +121,15 @@ test('Lead approvals: a yes counts only for the open request the lead read', { t
 });
 
 test('Lead approvals: forUser returns at once, and the worker\'s own approval opens with the sentence and stays until the user answers', { timeout: 120000 }, async (t) => {
-  const l = await lead(t, { env: { P9_ASK_MS: '500' } });
-  const request = await l.asks('sudo ls');
+  const l = await lead(t, { env: { P9_ASK_MS: '500' } }), content = [{ type: 'diff', path: '/w/a.txt', oldText: 'a', newText: 'b' }];
+  const request = await l.asks('sudo ls', { content });
   for (const bad of [{ forUser: '' }, { forUser: 'x'.repeat(301) }, { forUser: 'Lists files.', answer: allow }]) assert.equal((await l.say(request, bad)).error, 'request-refused');
   const at = Date.now();
   assert.equal((await l.say(request, { forUser: 'Lists files\nas\u202e root, d\u00e9j\u00e0 vu.' })).action, 'left-to-the-user');
   assert.ok(Date.now() - at < 5000, 'it waited for the user');
   const card = await l.last('approval');
   assert.deepEqual([card.request, card.said.text, card.toolCall.title], [request, 'Lists files as root, déjà vu.', 'sudo ls'], 'one line, no direction characters, accents kept');
+  assert.deepEqual([card.toolCall.content, card.files], [content, ['/w/a.txt']], 'the second event holds the whole request: a window may have only that one');
   await pause(1500); // past the time P9's own questions stay up
   assert.equal((await l.read()).request, request, 'the approval was taken down');
   assert.equal(await l.asked(), 0, 'a second question in the lead\'s chat');
@@ -313,20 +313,4 @@ test('Lead approvals: a Codex grant of extra permissions for a turn or session i
     assert.equal(no.error, 'user-only', optionId); assert.match(no.detail, /more than this one request/, optionId);
   }
   await l.clear(request, 'reject_permissions');
-});
-
-test('Lead approvals: a large Write left to the user is stored once', { timeout: 120000 }, async (t) => {
-  const l = await lead(t), newText = 'LINE\n'.repeat(8000);
-  const request = await l.asks('Write a.txt', { kind: 'edit', rawInput: { file_path: '/w/a.txt' }, content: [{ type: 'diff', path: '/w/a.txt', oldText: 'a', newText }] });
-  assert.equal((await l.say(request, { forUser: 'Replaces a.txt.' })).action, 'left-to-the-user');
-  const asks = (await events(l.instance, l.kid)).filter((e) => e.type === 'approval');
-  assert.equal(asks.length, 2);
-  assert.equal(asks[0].data.toolCall.content[0].newText, newText);
-  assert.ok(JSON.stringify(asks[1].data).length < 2000, `${JSON.stringify(asks[1].data).length} characters stored again`);
-  // The window's card keeps the change and gains the sentence.
-  const s = { events: [], working: true };
-  for (const e of asks) applyEvent(s, e);
-  const cards = s.events.filter((e) => e.t === 'approval');
-  assert.deepEqual([cards.length, cards[0].said.text, cards[0].diff[0], cards[0].diff.length], [1, 'Replaces a.txt.', ['file', '/w/a.txt'], 200]);
-  await l.clear(request);
 });

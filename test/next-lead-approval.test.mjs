@@ -37,7 +37,7 @@ test('/next: an approval left to the user opens with the lead\'s sentence, and t
   assert.equal(await ask.count(), 1, 'the two events are one card');
   assert.equal(await ask.locator('[data-slot="ask-card"] p.whitespace-pre-wrap').first().innerText(), SENTENCE);
   assert.ok(await ask.getByText('P9 was not given all of what this would do.').isVisible());
-  assert.match(await command.innerText(), /In the words of “Lead”\. Show command/);
+  assert.match(await command.innerText(), /In the words of “Lead”\. Show the whole request/);
   assert.equal(await command.locator('pre').isVisible(), false);
   await ask.scrollIntoViewIfNeeded();
   await shot('left-to-the-user');

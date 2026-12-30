@@ -48,12 +48,12 @@ import {
 
 import { cn } from "@/lib/utils"
 import { AskCard } from "@/components/ui/ask-card"
+import ApprovalCard from "./approval-card"
 import type { Artifact } from "./artifact-view"
 import type { SideTab, SideTabs } from "./side-panel"
 import type { Att, Back, Change, ChatMessage, ChatThread, Draft, FileNode, Kept, Quote } from "./chat-types"
 import { composerIn, copyOf, HeldEdit, keepBoxFocus, markBox, Markdown, named, NearView, NO_NAMES, QueuedLine, QuoteBox, ReplyLine, replyNodes, sawPaths, sentBody, type HeldEdits } from "./message-text"
 const QuestionForm = lazy(() => import("./question-form"), "QuestionForm")
-const ApprovalCard = lazy(() => import("./approval-card"))
 const QUEUED_HINT = "A message sent now waits on this phone and goes once you answer this."
 import { Button } from "@/components/ui/button"
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogTitle } from "@/components/ui/dialog"
@@ -3617,7 +3617,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
                               /></React.Suspense>
                             </AskCard>
                           ) : (
-                            <React.Suspense fallback={null}><ApprovalCard
+                            <ApprovalCard
                               ask={msg.ask}
                               text={msg.text}
                               eyebrow={msg.ask.sending ? "Sending your answer…" : msg.ask.from ? "Worker needs approval" : "Needs your decision"}
@@ -3638,7 +3638,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
                                   {queuedHere ? QUEUED_HINT : "Sending a message declines this and sends the message instead."}
                                 </p>
                               )}
-                            </ApprovalCard></React.Suspense>
+                            </ApprovalCard>
                           )
                         )}
                       </div>

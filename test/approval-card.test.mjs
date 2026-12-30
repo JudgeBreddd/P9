@@ -1,7 +1,7 @@
 // What an approval's card shows of a request too long for it: the lines the reason quotes, the files, and what is left out.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { askText } from '../apps/server/chat.mjs';
+import { askFiles, askText } from '../apps/server/chat.mjs';
 import { applyEvent } from '../apps/web/src/chat-events.mjs';
 import { inputText } from '../apps/web/src/helpers.mjs';
 import { flagged, isLong, opening } from '../apps/web/src/next/flagged.mjs';
@@ -9,9 +9,10 @@ import { toMessages } from '../apps/web/src/next/live-store.mjs';
 
 const RM = 'rm -rf "$OUT/cache"', filler = (n) => Array.from({ length: n }, (_, i) => `echo "step ${i} of the build"`);
 const long = (at) => { const lines = filler(700); lines.splice(at, 0, RM); return lines.join('\n'); };
-const card = (toolCall, reason) => {
-  const s = { events: [], working: true };
-  applyEvent(s, { cursor: 1, type: 'approval', at: 1, data: { request: 'r', toolCall, options: [{ optionId: 'y', name: 'Yes', kind: 'allow_once' }], ...askText(toolCall, reason) } });
+const card = (toolCall, reason, told) => {
+  const s = { events: [], working: true }, files = askFiles(toolCall);
+  if (told) applyEvent(s, { cursor: 0, type: 'update', at: 0, data: { sessionUpdate: 'tool_call', status: 'pending', ...told } });
+  applyEvent(s, { cursor: 1, type: 'approval', at: 1, data: { request: 'r', toolCall, options: [{ optionId: 'y', name: 'Yes', kind: 'allow_once' }], ...askText(toolCall, reason), files } });
   return toMessages({ ...s, id: 'x' }).at(-1);
 };
 
@@ -63,16 +64,43 @@ test('approval card: the fields sent with a command are listed, one a line', () 
   assert.equal(card({ title: 'ls', rawInput }).ask.more.split('\n').length, 4);
 });
 
-test('approval card: a change names its file, says how many lines are left out, and lists the files it does not show', () => {
+test('approval card: a change names its file, says how many lines are left out, and every file is listed once', () => {
   const lines = (n) => Array.from({ length: n }, (_, i) => 'line ' + i).join('\n');
   let m = card({ title: 'Edit files', kind: 'edit', content: [{ type: 'diff', path: '/w/a.md', oldText: 'one', newText: 'two' }] });
   assert.equal(m.text, '/w/a.md\n− one\n+ two');
-  assert.deepEqual([m.ask.left, m.ask.files], [undefined, undefined]);
+  assert.deepEqual([m.ask.left, m.ask.files], [undefined, ['/w/a.md']]);
   m = card({ title: 'Edit files', kind: 'edit', locations: [{ path: '/w/c.md' }], content: [{ type: 'diff', path: '/w/a.md', oldText: '', newText: lines(300) }, { type: 'diff', path: '/w/b.md', oldText: 'x', newText: 'y' }] });
   assert.equal(m.text.split('\n').length, 200);
-  assert.deepEqual([m.ask.left, m.ask.files], [104, ['/w/b.md', '/w/c.md']]);
+  assert.deepEqual([m.ask.left, m.ask.files], [104, ['/w/a.md', '/w/b.md', '/w/c.md']]);
   m = card({ title: 'Delete file', kind: 'delete', content: [{ type: 'diff', path: '/w/a.md', newText: '', _meta: { deleted: true, hunks: [] } }] });
   assert.equal(m.text, '/w/a.md\nDeleted');
   m = card({ title: 'Delete file', kind: 'delete', locations: [{ path: '/w/a.md' }] });
   assert.deepEqual([m.text, m.ask.files], ['', ['/w/a.md']]);
+});
+
+test('approval card: a rename lists both names once, and a file whose name starts another one is listed', () => {
+  assert.deepEqual(askFiles({ locations: [{ path: '/w/new.md' }], content: [{ type: 'diff', path: '/w/new.md', newText: '', _meta: { from: '/w/old.md', hunks: [] } }] }), ['/w/new.md', '/w/old.md']);
+  assert.deepEqual(card({ title: 'Edit /w/notes.md.bak', kind: 'edit', locations: [{ path: '/w/notes.md' }] }).ask.files, ['/w/notes.md']);
+});
+
+test('approval card: a short quoted word marks the line where it stands alone, not the words that hold it', () => {
+  const words = ['docker run --rm x', 'confirm', 'format', 'terraform plan', 'permission', 'normal'].map((w) => `${w}\n${'x\n'.repeat(300)}`).join('');
+  assert.deepEqual(flagged(words + 'rm -rf /w/out', 'It has `rm`').places.map((p) => p.hit + p.tail), ['rm -rf /w/out']);
+  assert.equal(flagged(words, 'It has `rm`').places.length, 5, 'inside words only when it stands alone nowhere');
+});
+
+test('approval card: an edit whose change is in its call\'s row points there; one with no change anywhere does not', () => {
+  const call = { toolCallId: 'e1', title: 'Edit a.md', rawInput: { file_path: '/w/a.md' } }, diff = [{ type: 'diff', path: '/w/a.md', oldText: 'a', newText: 'b' }];
+  assert.equal(card(call, '', { toolCallId: 'e1', title: 'Edit a.md', kind: 'edit', content: diff }).ask.told, true);
+  assert.equal(card(call, '', { toolCallId: 'e2', title: 'Edit a.md', kind: 'edit', content: diff }).ask.told, undefined);
+});
+
+test('approval card: a request with a change and a command keeps the command', () => {
+  assert.equal(card({ title: 'Apply', rawInput: { command: 'make fix' }, content: [{ type: 'diff', path: '/w/a.md', oldText: 'a', newText: 'b' }] }).ask.input, 'make fix');
+});
+
+test('approval card: no field or file name can look like another one', () => {
+  const { more } = askText({ title: 'ls', rawInput: { command: 'ls', 'a\ncwd': '/safe', note: 'x\u202ey' } });
+  assert.equal(more, '"a\\ncwd": /safe\nnote: "x\\u{202e}y"');
+  assert.deepEqual(askFiles({ locations: [{ path: '/w/x\u202ey' }] }), ['"/w/x\\u{202e}y"']);
 });
