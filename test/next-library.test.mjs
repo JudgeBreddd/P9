@@ -48,7 +48,7 @@ async function answer(w, method, url, body) {
   // A live poll is held open; with health to tell, the first one a page makes is answered (cursor 9), as the daemon does.
   if (at === '/chat/events') return q.has('only') || Number(q.get('wait')) < 2 || (w.health && q.get('after') !== '9') ? ok({ events: [], cursor: w.health && Number(q.get('wait')) ? 9 : 8, ...(w.health && { health: w.health }) }) : new Promise((done) => { w.tell = (...events) => done(ok({ events, cursor: 9 })); });
   if (at === '/agents') return ok({ agents: [{ id: 'claude', name: 'Claude', modes: [{ name: 'Ask', tier: 1 }, { name: 'Free', tier: 4 }] }, ...(w.agents ?? [])] });
-  if (at === '/projects') return ok({ projects: w.projects });
+  if (at === '/projects') { await w.listed; return ok({ projects: w.projects }); } // listed: a promise that holds the list back
   if (at === '/work-memory') {
     const { memory } = w, rule = memory.rules.find((x) => x.key === body?.rule);
     if (body?.words && w.refuse) return no(400, w.refuse);
@@ -336,6 +336,18 @@ test("/next project page: when its machine is unlinked its rows go, and nothing 
   for (const list of LISTS) assert.equal(await said(list, 'This project is no longer listed here.').count(), 1, list + ' does not say it');
   for (const name of ADDS) assert.equal(await button(name).isDisabled(), true, name + ' would go to this computer');
   assert.deepEqual(here(), [], 'this computer was asked about it');
+  assert.deepEqual(errors, []);
+});
+
+test('/next project page: opened before the projects are listed it says Reading, not that the project is no longer listed', { timeout: 90000 }, async (t) => {
+  const w = world(); let list; w.listed = new Promise((done) => { list = done; });
+  const { page, errors } = await open(t, { w });
+  await page.locator('button[title="Open this project\'s page"]').click();
+  for (const name of LISTS) await page.locator(`[data-slot="project-${name}"]`).getByText('Reading…', { exact: true }).waitFor();
+  assert.equal(await page.getByText('This project is no longer listed here.').count(), 0);
+  list(); await page.locator('[data-slot="project-macros"]').getByText('Water timer', { exact: true }).waitFor();
+  assert.equal(await page.locator('[data-slot="project-page"]').getByText('Reading…', { exact: true }).count(), 0);
+  assert.equal(await page.locator('[data-slot="project-page"]').getByRole('button', { name: 'New macro', exact: true }).isDisabled(), false);
   assert.deepEqual(errors, []);
 });
 

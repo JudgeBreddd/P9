@@ -349,7 +349,8 @@ export function ProjectItems({ lib: all, project, tab }: { lib: Lib; project: { 
   // A lost machine lists no projects: this one is kept as last listed, so its lists still name its machine and are not read from this computer. Not once that machine is unlinked.
   const now = projectOf(all, project.id), kept = React.useRef(now); if (now) kept.current = now
   const lib = now || !all.machines.some((m) => m.id === kept.current?.machineId) ? all : { ...all, archived: [...all.archived, kept.current!] }
-  const { items, say, reading } = useItems(lib, tab, project.id), w = useWindows(lib), title = { macros: "Macros", schedules: "Schedules", decisions: "Decisions", pageIdeas: "Ideas" }[tab]
+  const { items, say: words, reading } = useItems(lib, tab, project.id), w = useWindows(lib), title = { macros: "Macros", schedules: "Schedules", decisions: "Decisions", pageIdeas: "Ideas" }[tab]
+  const say = kept.current ? words : ["Reading…"] // not listed yet, as before the first read of the projects: that is not "no longer"
   const macros = items.flatMap((x) => (x.kind === "macro" ? [x.raw] : []))
   return (
     <section aria-label={title} data-slot={"project-" + tab} className="flex flex-col gap-1">
