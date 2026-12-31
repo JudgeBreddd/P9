@@ -12,7 +12,8 @@ import { Button } from "@/components/ui/button"
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog"
 import { DropdownMenu, DropdownMenuContent, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
 import { cn } from "@/lib/utils"
-import { copy, dragBar as drag } from "../helpers.mjs"
+import { copy } from "../helpers.mjs"
+import { dragBar as drag } from "../helpers-later.mjs"
 import { SIDE_GAP, SIDE_MIN } from "../side.mjs"
 import { reachedOver, shown, underDialog } from "./over-view"
 import { openTab, phoneRequest } from "./phone-chat.mjs"
@@ -357,7 +358,7 @@ export function TerminalDrawer({ onHide, target, inDialog, run, float, onFloat }
             </DropdownMenuContent>
           </DropdownMenu>
         ) : <span className="font-medium text-foreground">{run ? "Run" : "Shell"}</span>}
-        <span data-slot="dev-terminal-state" className={cn("min-w-0 flex-1 truncate", state.on || run?.ended ? "text-muted-foreground" : "text-warning")}>{run?.ended ? "Stopped" : state.text}</span>
+        <span data-slot="dev-terminal-state" className={cn("min-w-0 flex-1 truncate", state.on || run?.ended ? "text-muted-foreground" : "text-(--status-amber)")}>{run?.ended ? "Stopped" : state.text}</span>
         {!state.on && !run?.ended && (!phone || online) && <Button type="button" variant="ghost" size="xs" onClick={() => term.current?.start()}>Refresh</Button>}
         {run?.buttons}
         {phone && !run && <>

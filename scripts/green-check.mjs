@@ -46,7 +46,8 @@ export function rowOf(plan, item) {
 // slashes. file-limit's own `✖ failed now:` duplicates its P9 line.
 export function results(log) {
   const out = [];
-  for (const line of log.split('\n')) {
+  // PowerShell colours what a Windows step writes to stderr, the P9 lines too.
+  for (const line of log.replace(/\x1b\[[\d;]*m/g, '').split('\n')) {
     const p9 = /^(?:\S+Z )?P9_(PASS|FAIL|FLAKE|FAIL_FILE|FAIL_PARENT) (\S+) :: (.+?)\s*$/.exec(line), fail = /^(?:\S+Z )?\s*✖ (.+?)(?: \([\d.]+m?s\))?\s*$/.exec(line);
     if (p9) {
       const id = p9[2].replaceAll('\\', '/'), file = /^(.+?)(?::\d+:\d+(?::\(\d+\))?)?$/.exec(id)[1];
@@ -129,7 +130,8 @@ async function main() {
   }
   // One run must carry the whole heavy result: both platforms ran and passed, and its `tests` job passed.
   const heavyRan = (r) => {
-    const jobs = blocking(r), heavy = jobs.filter((j) => /^(linux|windows) \(/.test(j.name));
+    // \w: a matrix job GitHub skipped whole keeps its unread name, `linux (${{ matrix.shard }})`; on a PR that is linux_main.
+    const jobs = blocking(r), heavy = jobs.filter((j) => /^(linux|windows) \(\w/.test(j.name));
     return ['linux', 'windows'].every((p) => heavy.some((j) => j.name.startsWith(p + ' ('))) && heavy.every((j) => j.conclusion === 'success')
       && jobs.some((j) => j.name === 'tests' && j.conclusion === 'success');
   };

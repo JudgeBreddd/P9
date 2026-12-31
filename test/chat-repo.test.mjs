@@ -1,6 +1,6 @@
 // A chat's git repository folder: set by the user when the repository P9's git rows and the agent should use is not the
 // chat's own folder (prefs repo:<chat>). Checked like a chat folder when set and at every use.
-import test from 'node:test';
+import test, { describe } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { mkdir, mkdtemp, readFile, readdir, rename, rm, writeFile } from 'node:fs/promises';
@@ -15,6 +15,7 @@ import { start, call, until, events, rows, pause } from './delegate-helpers.mjs'
 const said = (conversation, prefix) => (event) => event.conversation === conversation && event.type === 'update'
   && event.data.sessionUpdate === 'agent_message_chunk' && event.data.content.text?.startsWith(prefix);
 
+describe('a chat\'s git repository folder', { concurrency: 3 }, () => {
 test('git repository folder: the git rows and the agent use the folder the user set; a gone one is unavailable, never the chat folder\'s repository; cleared, the chat folder\'s again', { timeout: 120000 }, async (t) => {
   const instance = await start(t);
   await call(instance, '/file-protection', 'POST', { on: true }); // an absolute path is refused outside Unrestricted mode
@@ -380,4 +381,5 @@ test('git repository folder: a fork of a fork, cut before the change, is told it
   assert.equal(await told(await fork(chat, (await replies(chat))[0].cursor)), 'own');
   const plain = await open(); await send(plain, 'tmp');
   assert.equal(await told(await fork(plain, (await replies(plain))[0].cursor)), null);
+});
 });

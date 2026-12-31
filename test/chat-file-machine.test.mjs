@@ -9,7 +9,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { _electron, chromium } from '@playwright/test';
 import { chatRoutes, NEXT_ACTIONS } from '../apps/desktop/chat-routes.mjs';
 import { createPeerChat } from '../apps/desktop/peer-chat.mjs';
-import { openWords, saveWords } from '../apps/web/src/helpers.mjs';
+import { openWords, saveWords } from '../apps/web/src/helpers-later.mjs';
 import { createMultiStore } from '../apps/web/src/next/multi-store.mjs';
 import { fileHome, fileTab } from '../apps/web/src/next/panel-tabs.mjs';
 import { closeApp, enrollDevice, passkeyDevice, root } from './helpers.mjs';
@@ -249,7 +249,8 @@ test('a phone opens and saves a chat\'s file on the machine the chat runs on, an
   await fileTextIs(page, 'edited on the phone\n', { timeout: 15000 });
   // The sign-in ends with text typed: after signing in again it is back on screen, still for that machine's file.
   await text.fill('typed before the sign-in\n');
-  await context.clearCookies(); await text.press('Control+s');
+  // The page's keyboard, not text.press: another refused request may take the page to the login first, with no editor left to press in.
+  await context.clearCookies(); await page.keyboard.press('Control+s');
   await page.waitForURL(/\/login/, { timeout: 30000 });
   await context.addCookies([{ name: 'p9s', value: session.token, url: here.origin, httpOnly: true, secure: true, sameSite: 'Strict' }]);
   await page.evaluate((csrf) => sessionStorage.setItem('p9-csrf', csrf), session.csrf);

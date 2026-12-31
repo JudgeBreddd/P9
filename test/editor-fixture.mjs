@@ -1,4 +1,4 @@
-// The pinned editor server (VSCodium REH) for tests that run it: test/dev.test.mjs (Dev Focus) and test/remote.test.mjs
+// The pinned editor server (VSCodium REH) for tests that run it: test/dev.test.mjs (Dev Focus) and test/remote-2.test.mjs
 // (Server mode's Dev Focus, where the server's daemon starts it). Returns { host, path } for P9_EDITOR_HOST and PATH, or null.
 import assert from 'node:assert/strict';
 import { mkdtemp, mkdir, writeFile } from 'node:fs/promises';

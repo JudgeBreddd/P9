@@ -1,7 +1,8 @@
 # The nightly cuts itself with no version PR when a maintainers' timer dispatches it (its times: AGENTS.md section 9), and by hand
-# (Actions -> Nightly -> Run workflow, from main only). It builds main's head as it is when the run starts, and cuts only when the Tests push run
-# of the newest commit that changed more than Markdown is green (waited on up to an hour; a Markdown-only merge gets no run), main's last full Tests run is green, and it is ahead of the last published nightly.
-# When those Tests, or a version that must be raised first, keep new code back, the run fails; with nothing new to build it ends green. Order: the draft pre-release, then every installer built with that version and attached, the merged feeds, a check that every
+# (Actions -> Nightly -> Run workflow, from main only). It builds one commit of main: the newest whose Tests push run is green, up to main's
+# head as it is when the run starts (waited on up to an hour; a Markdown-only merge gets no run, the code under it answers for it). When that is not
+# the head, the run and the release notes name the commits left out. It must be ahead of the last published nightly; main's last full Tests run must be green, and so must the last one on that commit or under it.
+# When Tests, or a version that must be raised first, keep new code back, the run fails; with nothing new to build it ends green. Order: the draft pre-release, then every installer built with that version and attached, the merged feeds, a check that every
 # file is on the draft, publish (asked again live first, so a rerun never puts an older build out after a newer nightly), which pushes its tag first,
 # and a check that the update feeds answer with the new version. A failure before
 # publish leaves the draft unpublished and no tag: GitHub's releases feed lists a bare tag too, and every installed nightly
@@ -14,7 +15,7 @@ on:
   workflow_dispatch:
     inputs:
       notes:
-        description: 'Optional update list, one line each; used when whats-new.mjs gained no lines, else main''s commit subjects are'
+        description: 'Optional update list, one line each; used when whats-new.mjs gained no lines and main''s newest commit is the one built, else main''s commit subjects are'
         required: false
         default: ''
 
@@ -44,7 +45,8 @@ jobs:
       go: ${{ steps.next.outputs.go }}
       version: ${{ steps.next.outputs.version }}
       tag: ${{ steps.next.outputs.tag }}
-      head: ${{ steps.head.outputs.sha }}
+      head: ${{ steps.next.outputs.head }}
+      left: ${{ steps.next.outputs.left }}
       notes: ${{ steps.notes.outputs.notes }}
     env:
       GH_TOKEN: ${{ github.token }}
@@ -59,73 +61,80 @@ jobs:
       - uses: actions/checkout@v7
         with:
           ref: ${{ steps.head.outputs.sha }}
-          # ponytail: 100 commits to walk back over Markdown-only merges; past that, git fails the gate.
-          fetch-depth: 100
+          fetch-depth: 0 # the commits since the last nightly, and every one under the commit it builds
           persist-credentials: false
       - uses: actions/setup-node@v7
         with:
           node-version: 26.15.1
           package-manager-cache: false
-      - name: Main is green and ahead of the last nightly; the next version
+      - name: The newest green commit ahead of the last nightly; the next version
         id: next
         env:
+          GIVEN: ${{ inputs.notes }}
           HEAD_SHA: ${{ steps.head.outputs.sha }}
         run: |
           releases() { gh release list -R "$GITHUB_REPOSITORY" --limit 100 --json tagName,isDraft; }
+          # The last nightly of the checked-out version, and the main commit its tag's version commit sits on (the publish job).
+          last_nightly() {
+            last=$(node scripts/nightly.mjs last "$releases")
+            base=''
+            if [ -n "$last" ]; then base=$(gh api "repos/$GITHUB_REPOSITORY/commits/$last" -q "$ON_MAIN"); fi
+          }
+          picked() { sed -n "s/^$1=//p" "$RUNNER_TEMP/pick"; }
           releases=$(releases)
-          last=$(node scripts/nightly.mjs last "$releases")
-          base='' compare=''
-          # A nightly's tag is a version commit on top of main's (the publish job): compare from that main commit.
-          if [ -n "$last" ]; then
-            base=$(gh api "repos/$GITHUB_REPOSITORY/commits/$last" -q "$ON_MAIN")
-            compare=$(gh api "repos/$GITHUB_REPOSITORY/compare/$base...$HEAD_SHA" -q .status)
-          fi
-          # The newest commit that changed more than Markdown: a Markdown-only merge starts no Tests, so the code under it is
-          # what to ask about. Back at the last nightly's commit there is no new code (docs).
-          # ponytail: a commit's files stand for its push's (merges to main are squashed, one commit a push).
-          code=$HEAD_SHA docs=false
-          while true; do
-            if [ "$code" = "$base" ]; then docs=true; break; fi
-            files=$(git diff --no-renames --name-only "$code^" "$code") # a renamed code file counts as code
-            only=$(node scripts/nightly.mjs docs-only "$files")
-            if [ "$only" != true ]; then break; fi
-            code=$(git rev-parse "$code^")
-          done
-          # That commit's Tests push run, waited on for up to an hour (one takes about 25 minutes, and can take a while to be
-          # listed). Each wait is followed by a look, so the last look is at the deadline.
+          last_nightly
+          # Main's commits since then with the files each changed; a renamed code file counts as code.
+          # ponytail: the newest 100 commits and Tests runs; older ones are never built.
+          git log --first-parent --no-renames --name-only -n 100 --format='>%H %s' "${base:+$base..}$HEAD_SHA" > "$RUNNER_TEMP/commits"
+          # The newest of them whose Tests passed, waiting up to an hour for a newer one's (one takes about 25 minutes, and can
+          # take a while to be listed). Each wait is followed by a look, so the last look is at the deadline.
           for i in $(seq 0 60); do
             if [ "$i" -gt 0 ]; then sleep 60; fi
-            tests=$(gh run list -R "$GITHUB_REPOSITORY" -w test.yaml -b main -e push -c "$code" -L 1 --json headSha,status,conclusion)
-            test "$(node scripts/nightly.mjs poll "$tests" "$docs")" = done && break
+            runs=$(gh run list -R "$GITHUB_REPOSITORY" -w test.yaml -b main -e push -L 100 --json headSha,status,conclusion)
+            node scripts/nightly.mjs pick "$HEAD_SHA" "$runs" < "$RUNNER_TEMP/commits" > "$RUNNER_TEMP/pick"
+            test "$(picked wait)" = false && break
           done
+          head=$(picked head) left=$(picked left)
+          # This run's workflow files drive the scripts of the commit it builds, so both must be from the same release code.
+          if ! git diff --quiet "$GITHUB_SHA" "$head" -- .github/workflows/nightly.yaml .github/workflows/windows-installer.yaml; then
+            echo "::error::No nightly: the commit to build, $head, has other release workflows than this run. Run the nightly again once main's newest commit is green"; exit 1
+          fi
+          # From here on everything is read from that commit: its version, its update list and its scripts.
+          git checkout -q "$head"
+          git rev-list "$head" > "$RUNNER_TEMP/under"
           tags=$(git ls-remote --tags origin)
           releases=$(releases) # read again: the wait can be an hour
-          # main's last finished scheduled Tests run and its runs by hand, newest first; nightly.mjs takes the newest full one (fullRun):
+          last_nightly
+          compare=''
+          if [ -n "$last" ]; then compare=$(gh api "repos/$GITHUB_REPOSITORY/compare/$base...$head" -q .status); fi
+          # main's last finished scheduled Tests runs and its runs by hand, newest first; nightly.mjs takes the newest full one (fullRun):
           # the only kind with the editor host, so the only one that runs the Dev Focus tests. Two lists, so push runs never crowd one out.
-          runs() { gh run list -R "$GITHUB_REPOSITORY" -w test.yaml -b main -s completed "$@" --json headSha,conclusion,event,displayTitle,createdAt; }
+          full_runs() { gh run list -R "$GITHUB_REPOSITORY" -w test.yaml -b main -s completed "$@" --json headSha,conclusion,event,displayTitle,createdAt; }
           # Each list on its own line, so a failed gh stops the step (-e) instead of leaving one list out.
-          scheduled=$(runs -e schedule -L 1); by_hand=$(runs -e workflow_dispatch -L 50)
+          scheduled=$(full_runs -e schedule -L 20); by_hand=$(full_runs -e workflow_dispatch -L 50)
           full=$(printf '%s\n%s' "$scheduled" "$by_hand" | jq -cs 'add | sort_by(.createdAt) | reverse')
-          node scripts/nightly.mjs next "$HEAD_SHA" "$code" "$tests" "$docs" "$tags" "$releases" "$compare" "$full" > out.txt
+          node scripts/nightly.mjs next "$head" "$(picked code)" "$(picked tests)" "$(picked docs)" "$tags" "$releases" "$compare" "$full" "$left" < "$RUNNER_TEMP/under" > out.txt
           cat out.txt
           cat out.txt >> "$GITHUB_OUTPUT"
           # main has new code and its Tests or its version kept it back: the run fails, so a missed nightly does not look like a good one.
           stop=$(sed -n 's/^stop=//p' out.txt)
           if grep -q '^missed=true' out.txt; then echo "::error::No nightly: $stop"; exit 1; fi
           if [ -n "$stop" ]; then echo "::notice::No nightly: $stop"; fi
-          echo "last=$last" >> "$GITHUB_ENV"
+          if [ -z "$stop" ] && [ "$left" != '[]' ]; then echo "::warning::Main's newest code has no green Tests, so this nightly is built from $head. Left out: $(picked names).${GIVEN:+ The notes given were not used}"; fi
+          printf 'head=%s\nleft=%s\n' "$head" "$left" >> "$GITHUB_OUTPUT"
+          printf 'last=%s\nbase=%s\n' "$last" "$base" >> "$GITHUB_ENV"
       - name: The update list since the last nightly
         id: notes
         if: steps.next.outputs.go == 'true'
         env:
-          GIVEN: ${{ inputs.notes }}
-          HEAD_SHA: ${{ steps.head.outputs.sha }}
+          # Written for main's head: with commits left out it could name a change this build does not have.
+          GIVEN: ${{ steps.next.outputs.left == '[]' && inputs.notes || '' }}
+          HEAD_SHA: ${{ steps.next.outputs.head }}
         run: |
           before='' subjects=''
           if [ -n "$last" ]; then
             before="$RUNNER_TEMP/before.mjs"
             # Main's whole list at the last nightly's main commit: a version commit's own list holds only that nightly's changes.
-            base=$(gh api "repos/$GITHUB_REPOSITORY/commits/$last" -q "$ON_MAIN")
             gh api "repos/$GITHUB_REPOSITORY/contents/apps/web/src/whats-new.mjs?ref=$base" -H 'Accept: application/vnd.github.raw' > "$before"
             # The fallback list, newest first: main's commit subjects since then.
             subjects=$(gh api "repos/$GITHUB_REPOSITORY/compare/$base...$HEAD_SHA" -q '[.commits[].commit.message | split("\n")[0]] | reverse | .[]') || subjects=''
@@ -146,6 +155,7 @@ jobs:
       TAG: ${{ needs.gate.outputs.tag }}
       HEAD_SHA: ${{ needs.gate.outputs.head }}
       NOTES: ${{ needs.gate.outputs.notes }}
+      LEFT: ${{ needs.gate.outputs.left }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -166,7 +176,7 @@ jobs:
             test "$state" = "true $HEAD_SHA" || { echo "::error::Draft $TAG is for ${state#* }, not for $HEAD_SHA: it is another run's"; exit 1; }
             echo "Draft $TAG is already there"
           else
-            node scripts/nightly.mjs body "$NOTES" "$HEAD_SHA" > "$RUNNER_TEMP/body.md"
+            node scripts/nightly.mjs body "$NOTES" "$HEAD_SHA" "$LEFT" > "$RUNNER_TEMP/body.md"
             gh release create "$TAG" -R "$GITHUB_REPOSITORY" --draft --prerelease --target "$HEAD_SHA" --title "$TAG" --notes-file "$RUNNER_TEMP/body.md"
           fi
 
@@ -221,7 +231,7 @@ jobs:
           node scripts/nightly.mjs check-draft "$VERSION" "$assets" "$(cat "$RUNNER_TEMP/sha256")" "$(cat "$RUNNER_TEMP/sha512")" \
             "$(cat "$d/latest.yml")" "$(cat "$d/latest-linux.yml")" "$(cat "$d/SHA256SUMS-x64")" "$(cat "$d/SHA256SUMS-arm64")" "$(cat "$d/SHA256SUMS-linux-x64")" \
             "$(cat "$d/latest-mac.yml")" "$(cat "$d/SHA256SUMS-mac-x64")" "$(cat "$d/SHA256SUMS-mac-arm64")"
-      # What the tag holds: one commit on top of main's that writes the version (and the update list) in, as the installers
+      # What the tag holds: one commit on top of the one built that writes the version (and the update list) in, as the installers
       # built it. A server updating itself downloads the tag's source and refuses one whose package.json names another
       # version (apps/server/update.mjs). Main itself is not changed.
       - name: The version commit

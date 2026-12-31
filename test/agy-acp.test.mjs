@@ -217,9 +217,9 @@ test('agy usage: /usage in print mode becomes the 5 h and 7 d windows; failures 
   assert.deepEqual([shown.fiveHour.usedPercent, shown.sevenDay.usedPercent, shown.sevenDay.windowMins, shown.sevenDay.resetsAt, shown.asOf], [0, 22.7, 10080, Date.parse('2026-12-09T01:58:31Z'), 2000], 'the newer poll wins');
   assert.deepEqual([shown.group, shown.models], ['Gemini Models', [{ name: 'Claude and GPT models', usedPercent: 50, resetsAt: Date.parse('2026-12-02T18:00:00Z'), windowMins: 300 },
     { name: 'Claude and GPT models', usedPercent: 0, resetsAt: null, windowMins: 10080 }]]);
-  const { planWindows } = await import('../apps/web/src/helpers.mjs');
+  const { planWindows } = await import('../apps/web/src/helpers-later.mjs');
   assert.deepEqual(planWindows(shown).map(([label]) => label), ['Session · Gemini Models', 'Weekly · Gemini Models', 'Session · Claude and GPT models', 'Weekly · Claude and GPT models']);
-  const { limitLine } = await import('../apps/web/src/helpers.mjs');
+  const { limitLine } = await import('../apps/web/src/helpers-later.mjs');
   assert.match(limitLine('AGY', shown, 3000).text, /^Gemini Models: 5 h /); // r3 7
   const dir = await mkdtemp(path.join(os.tmpdir(), 'p9-agy-usage-'));
   t.after(() => rm(dir, { recursive: true }));

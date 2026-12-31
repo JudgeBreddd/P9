@@ -58,6 +58,14 @@ type ChatMessage = {
     chosen?: string
     from?: string // a worker's ask drawn in the chat that started it: the worker's title (the answer goes to the worker)
     said?: { by: string; text: string; missing?: boolean } // the chat that started this one left the approval to the user, with its one sentence; missing: P9 was not told all of what it would do
+    why?: string // an approval: the tool's own description of the call, then why the agent asked
+    reason?: string // the second of those alone: what it quotes picks the lines a long command shows
+    input?: string // the command or input, when the title does not show it
+    isCommand?: boolean // what is asked is a command, not a tool's input
+    more?: string // the fields sent with a command, one a line
+    files?: string[] // every file the request names
+    left?: number | true // lines of the change left out; true: not counted
+    missing?: boolean // an edit whose change P9 was not given
     plan?: string // Claude's plan-mode plan an approval asks about, Markdown (Open plan)
     at?: number // when it was asked (the card's Waiting on you says how long)
   }
@@ -80,6 +88,8 @@ type Draft = { text: string; chips: string[]; back?: string; files?: Att[]; quot
 type AtName = { id: string; title: string; agent?: string }
 
 type ChatThread = {
+  /** Why its machine cannot be asked now (multi-store.mjs); it is shown as last read. */
+  away?: string
   /** Its wait after a usage limit stopped it (limit-line.tsx). */
   limit?: Limit
   compacting?: boolean // P9 is compacting it while idle

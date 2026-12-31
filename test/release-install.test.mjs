@@ -1,11 +1,11 @@
 // Phase 13: install-path fixes from the README cold read.
-import test from 'node:test';
+import test, { describe } from 'node:test';
 import assert from 'node:assert/strict';
 import os from 'node:os';
 import path from 'node:path';
 import { existsSync, readFileSync, readdirSync, rmSync } from 'node:fs';
 import { mkdtemp, mkdir, writeFile, chmod, symlink, rm } from 'node:fs/promises';
-import { spawnSync } from 'node:child_process';
+import { execFile, spawnSync } from 'node:child_process';
 import { createRequire } from 'node:module';
 import { root } from './helpers.mjs';
 import { startEditorHost } from '../apps/desktop/editor-host.mjs';
@@ -20,6 +20,10 @@ test('Phase 13: an editor host that is not the pinned VSCodium commit is refused
   assert.ok(!existsSync(path.join(dir, 'ran')));
 });
 
+// Not spawnSync: each run waits up to 15 s for a daemon that never answers, and the tests below wait side by side.
+const runInstaller = (args, env) => new Promise((resolve) => execFile(process.execPath, [path.join(root, 'scripts', 'install-service.mjs'), ...args], { env },
+  (error, stdout, stderr) => resolve({ status: error ? error.code : 0, stdout, stderr })));
+describe('install-service with a stand-in systemctl', { concurrency: 5 }, () => {
 test('Phase 13: a unit that fails to start is removed, so the installer can be run again', { skip: process.platform !== 'linux' }, async () => {
   const home = await mkdtemp(path.join(os.tmpdir(), 'p9-install-home-')), bin = path.join(home, 'bin'), workspace = path.join(home, 'ws');
   await mkdir(bin); await mkdir(workspace);
@@ -32,7 +36,7 @@ test('Phase 13: a unit that fails to start is removed, so the installer can be r
     const env = { ...process.env, HOME: home, XDG_RUNTIME_DIR: home, PATH: bin + ':' + process.env.PATH };
     const unit = path.join(home, '.config', 'systemd', 'user', 'p9-foundation.service');
     for (const attempt of [1, 2]) {
-      const result = spawnSync(process.execPath, [path.join(root, 'scripts', 'install-service.mjs'), workspace], { env, encoding: 'utf8' });
+      const result = await runInstaller([workspace], env);
       assert.notEqual(result.status, 0, 'attempt ' + attempt);
       assert.doesNotMatch(result.stderr, /EEXIST/, 'attempt ' + attempt + ' was refused by the leftover unit');
       assert.ok(!existsSync(unit), fails + ' attempt ' + attempt + ' left the unit behind');
@@ -48,25 +52,25 @@ test('Phase 13: a unit that starts but whose daemon never answers is removed too
   await writeFile(path.join(bin, 'systemctl'), '#!/bin/sh\ncp "$HOME/.config/systemd/user/p9-foundation.service" "$HOME/unit.copy" 2>/dev/null\nexit 0\n');
   await chmod(path.join(bin, 'systemctl'), 0o755);
   const env = { ...process.env, HOME: home, XDG_RUNTIME_DIR: path.join(home, 'run'), PATH: bin + ':' + process.env.PATH };
-  const slice = path.join(home, '.config', 'systemd', 'user', 'p9.slice'), install = (more) => spawnSync(process.execPath, [path.join(root, 'scripts', 'install-service.mjs'), workspace], { env: { ...env, ...more }, encoding: 'utf8' });
+  const slice = path.join(home, '.config', 'systemd', 'user', 'p9.slice'), install = (more) => runInstaller([workspace], { ...env, ...more });
   // P9_MEMORY_HIGH alone keeps the automatic hard cap.
-  const result = install({ P9_MEMORY_HIGH: '5G' });
+  const result = await install({ P9_MEMORY_HIGH: '5G' });
   // The unit carries the installer's PATH, so tmux and agent CLIs found here are found by the service (R1-10).
   assert.ok(readFileSync(path.join(home, 'unit.copy'), 'utf8').includes('\nEnvironment="PATH=' + bin + ':'));
   // The daemon runs in p9.slice, capped so P9 can only take itself down (half of RAM when unset).
   assert.ok(readFileSync(path.join(home, 'unit.copy'), 'utf8').includes('\nSlice=p9.slice\n'));
   assert.ok(readFileSync(slice, 'utf8').includes('\n# P9 limit: P9_MEMORY_MAX\nMemoryHigh=5G\nMemoryMax=50%\n'));
   // Unset, the slice has no throttle of its own (each chat's scope has one), only the hard cap.
-  install({});
+  await install({});
   assert.ok(readFileSync(slice, 'utf8').includes('\n# P9 limit: automatic\nMemoryHigh=infinity\nMemoryMax=50%\n'));
   // A share picked in Settings and a value a person wrote themselves both live through a reinstall (systemctl fails here, so
   // it ends right after the files are written).
   await writeFile(path.join(bin, 'systemctl'), '#!/bin/sh\nexit 1\n');
   for (const kept of ['# P9 limit: 60%\nMemoryHigh=infinity\nMemoryMax=60%\n', 'MemoryMax=6G\n']) {
-    await writeFile(slice, '[Slice]\n' + kept); install({});
+    await writeFile(slice, '[Slice]\n' + kept); await install({});
     assert.equal(readFileSync(slice, 'utf8'), '[Slice]\n' + kept);
   }
-  const bad = install({ P9_MEMORY_MAX: '10G\nExecStart=/bin/sh' });
+  const bad = await install({ P9_MEMORY_MAX: '10G\nExecStart=/bin/sh' });
   assert.match(bad.stderr, /invalid-P9_MEMORY_MAX/);
   assert.notEqual(result.status, 0);
   assert.match(result.stderr, /daemon-not-answering/);
@@ -83,13 +87,13 @@ test('O6: a dev unit has its own name, state, ownership and port, and leaves p9-
     + 'case "$*" in *daemon-reload*) cp "$HOME/.config/systemd/user/p9-dev.service" "$HOME/unit.copy" 2>/dev/null;; esac\nexit 0\n');
   await chmod(path.join(bin, 'systemctl'), 0o755);
   const env = { ...process.env, HOME: home, XDG_RUNTIME_DIR: path.join(home, 'run'), PATH: bin + ':' + process.env.PATH };
-  const install = (...args) => spawnSync(process.execPath, [path.join(root, 'scripts', 'install-service.mjs'), workspace, ...args], { env, encoding: 'utf8' });
+  const install = (...args) => runInstaller([workspace, ...args], env);
   for (const bad of [['--unit', 'p9-foundation\nExecStart=/bin/sh'], ['--unit', 'other'], ['--unit', 'p9-dev', '--remote-port', '8744']]) {
-    const refused = install(...bad);
+    const refused = await install(...bad);
     assert.match(refused.stderr, /p9-unit-required|remote-port-and-origin-together/, bad.join(' '));
     assert.ok(!existsSync(path.join(home, 'systemctl.txt')), bad.join(' ') + ' reached systemctl');
   }
-  const result = install('--unit', 'p9-dev', '--remote-port', '8744', '--remote-origin', 'https://host.example:8446');
+  const result = await install('--unit', 'p9-dev', '--remote-port', '8744', '--remote-origin', 'https://host.example:8446');
   assert.match(result.stderr, /daemon-not-answering: see journalctl --user -u p9-dev /);
   const unit = readFileSync(path.join(home, 'unit.copy'), 'utf8'), owned = path.join(home, '.local', 'state', 'p9-dev');
   assert.match(unit, /\nRuntimeDirectory=p9-dev\n/);
@@ -113,14 +117,14 @@ async function leftoverHome() {
     + 'case "$*" in *daemon-reload*) cp "$HOME/.config/systemd/user/p9-foundation.service" "$HOME/unit.copy" 2>/dev/null;; esac\nexit 0\n');
   await chmod(path.join(bin, 'systemctl'), 0o755);
   const env = { ...process.env, HOME: home, XDG_RUNTIME_DIR: path.join(home, 'run'), PATH: bin + ':' + process.env.PATH };
-  return { home, workspace, env, run: () => spawnSync(process.execPath, [path.join(root, 'scripts', 'install-service.mjs'), workspace], { env, encoding: 'utf8' }) };
+  return { home, workspace, env, run: () => runInstaller([workspace], env) };
 }
 
 test('0.1.7 hotfix: a reinstall over a leftover unit rewrites it and restarts the daemon, so the old code does not keep running', { skip: process.platform !== 'linux', timeout: 60000 }, async () => {
   const h = await leftoverHome();
   // The unit a moved-aside ~/p9 left behind (cortanabot, 2026-11-03), its daemon still running.
   await writeFile(path.join(h.home, '.config', 'systemd', 'user', 'p9-foundation.service'), '[Service]\nExecStart=/old/p9/node /old/p9/apps/server/main.mjs\n');
-  const result = h.run();
+  const result = await h.run();
   assert.doesNotMatch(result.stderr, /EEXIST/, 'the leftover unit stopped the install');
   const unit = readFileSync(path.join(h.home, 'unit.copy'), 'utf8');
   assert.ok(!unit.includes('/old/p9/') && unit.includes(path.join(root, 'apps', 'server', 'main.mjs')) && unit.includes(h.workspace), unit);
@@ -132,11 +136,12 @@ test('0.1.7 hotfix: a reinstall over a leftover unit rewrites it and restarts th
 
 test('0.1.7 hotfix: a daemon that never answers names both journal commands, the one that works where the journal is in memory too', { skip: process.platform !== 'linux', timeout: 60000 }, async () => {
   const h = await leftoverHome();
-  const result = h.run();
+  const result = await h.run();
   assert.notEqual(result.status, 0);
   assert.match(result.stderr, /journalctl --user -u p9-foundation/);
   assert.match(result.stderr, /journalctl _SYSTEMD_USER_UNIT=p9-foundation\.service/);
   // The same hint in the window's notice for a remote that could not roll back: next-remote-notices.test.mjs shows it.
+});
 });
 
 // Release r2 R2-1: every module the desktop app loads ships in app.asar, and the Job script it hands PowerShell

@@ -26,6 +26,29 @@ export function Later({ asked, unask, children }: { asked: boolean; unask: () =>
   return late && <Unask.Provider value={unask}><div className={asked ? "fixed right-4 bottom-28 z-50" : "hidden"}><React.Suspense fallback={null}>{children}</React.Suspense></div></Unask.Provider>
 }
 
+// A press that opens a pull request: a #N reference in the chat, or the "p9-github" event (View PR, the phone's button: 0 is
+// the list). One listener for the PR view and for what stands in while its code loads, which keeps the press for it.
+export function useGithubPress(pane: boolean | "page" | undefined, open: (n: number) => void) {
+  const now = React.useRef(open)
+  now.current = open
+  React.useLayoutEffect(() => { // layout: the view takes over from its stand-in in one step, with no press lost between
+    const click = (event: MouseEvent) => {
+      const button = (event.target as Element | null)?.closest?.<HTMLElement>("[data-github-reference]")
+      const at = button?.closest<HTMLElement>('[data-slot="split-pane"], [data-github-pane]')
+      if (button && String(at?.dataset.githubPane ?? !!at) === String(pane ?? false)) now.current(Number(button.dataset.githubReference))
+    }
+    const asked = (event: Event) => now.current((event as CustomEvent<number>).detail)
+    const ev = pane ? "p9-github-pane" : "p9-github"
+    document.addEventListener("click", click)
+    if (pane !== "page") window.addEventListener(ev, asked)
+    return () => { document.removeEventListener("click", click); if (pane !== "page") window.removeEventListener(ev, asked) }
+  }, []) // eslint-disable-line react-hooks/exhaustive-deps
+}
+export function GithubSoon({ pane, open }: { pane: boolean; open: (n: number) => void }) {
+  useGithubPress(pane, open)
+  return null
+}
+
 function Retry({ again, got, props }: { again: () => Promise<React.ComponentType<any>>; got: () => React.ComponentType<any> | null; props: object }) {
   const [Part, setPart] = React.useState(() => got())
   const [busy, setBusy] = React.useState(false)

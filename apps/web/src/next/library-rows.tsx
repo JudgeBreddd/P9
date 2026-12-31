@@ -4,7 +4,7 @@
 import * as React from "react"
 import { ChevronRightIcon, PlusIcon } from "lucide-react"
 import { Button } from "@/components/ui/button"
-import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog"
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogTitle } from "@/components/ui/dialog"
 import { Input } from "@/components/ui/input"
 import { LIVE, plan, repeat, seen, upper, waits, wentHow, when, wentBad, runsSay } from "../schedule-rules.mjs"
 import { ArchivedMark } from "./archived-mark"
@@ -13,6 +13,7 @@ import JobForm, { type Job, type JobStore } from "./jobs"
 import { ORDER, type Macro, type MacroProject } from "./macro-form"
 import { Said, WordsWindow, ideaText, memoActs, newIdea, readMemory, type Memo } from "./memory"
 import { AddSkill, SkillWindow, why as skillWhy, type Skill, type SkillsApi } from "./project-skills"
+import { notDone, refusal } from "../helpers.mjs"
 
 type Answer = { status?: number; body?: any }
 type Prompt = { id: string; text: string; paused: boolean; nextRun: string; everyMinutes?: number; last?: string; by: "you" | "agent"; chat: string; home: string; title: string; project: string | null; start?: { provider: string } }
@@ -21,6 +22,7 @@ export type LibStore = JobStore & {
   jobs: (job?: object | string) => Promise<Answer & { status: number }>
   allSchedules: () => Promise<Answer>
   runSchedule: (id: string) => Promise<Answer>
+  clearSchedules: (ids: string[]) => Promise<Answer>
   jobRuns: (id: string, stop?: true) => Promise<Answer>
   projectMacros: (id: string) => Promise<Answer>
   memory: (body?: object) => Promise<Answer>
@@ -30,7 +32,7 @@ export type LibStore = JobStore & {
   saveSchedule: (chat: string, schedule: object) => Promise<Answer>
   removeSchedule: (chat: string, id: string, by: string) => Promise<Answer>
 }
-export type Machine = { id: string | null; name: string; local: boolean; down: boolean; lost?: boolean; why?: string; store: LibStore | null } // why: it answers, but cannot be used (its P9 is too old, sign-in needed)
+export type Machine = { id: string | null; name: string; local: boolean; down: boolean; lost?: boolean; listed?: boolean; why?: string; store: LibStore | null } // why: it answers, but cannot be used (its P9 is too old, sign-in needed)
 export type Project = { id: string; name: string; folder?: string; machineId?: string }
 type Chat = { id: string; title: string; projectId?: string | null; projectName?: string; archived?: boolean; updated?: string; usedAt?: number; worker?: boolean; parentId?: string | null; machineId?: string }
 // What NextApp hands the Library page and a project's page. stamp: the lists are read again when it changes; bump changes it.
@@ -64,7 +66,7 @@ type Got = { items?: Item[]; bad?: string }
 type Source = { key: string; what: string; machine: Machine; read: () => Promise<Got> }
 
 const one = (s: string) => s.replace(/\s+/g, " ").trim()
-const words = (r: Answer) => r.body?.detail ?? r.body?.reason ?? r.body?.error ?? (r.status ? `P9 answered ${r.status}` : "P9 did not answer")
+const words = refusal
 const item = (x: Kind & Omit<Item, "hay" | "kind" | "raw">, text = ""): Item => ({ ...x, hay: `${x.name}\n${x.where}\n${x.machine.name}\n${text}`.toLowerCase() }) as Item
 const failed = (last?: string) => (last && /^\S+ not sent/.test(last) ? one(last.replace(/^\S+ /, "")) : undefined)
 const projectOf = (lib: Lib, id?: string | null) => lib.projects.find((p) => p.id === id) ?? lib.archived.find((p) => p.id === id)
@@ -192,8 +194,10 @@ export function useWindows(lib: Lib) {
   const pick = (chat: string | null) => { close(); if (at && "run" in at) lib.runMacro(at.project, at.run, chat); else if (at && "idea" in at) lib.sendIdea(at.idea, at.project, at.machine, chat, ideaText(at.idea, chat, lib)) }
   // An archived project is offered only for its own job, or from its own page.
   const own = at && "job" in at ? at.job?.start?.project ?? at.job?.script?.project ?? at.project : null
+  // The job's machine as it is now, once it has listed its projects: only then is one it does not list gone.
+  const of = at && "job" in at && at.job && at.machine && lib.machines.find((m) => m.id === at.machine!.id)
   const node = (<>
-    {at && "job" in at && <JobForm job={at.job} project={at.project} macro={at.macro} close={(saved) => { close(); if (saved) lib.bump() }}
+    {at && "job" in at && <JobForm job={at.job} project={at.project} macro={at.macro} home={of && !of.down && of.listed !== false ? of.store : null} close={(saved) => { close(); if (saved) lib.bump() }}
       projects={[...lib.projects, ...lib.archived.filter((p) => p.id === own)].flatMap((p) => { const m = machineOf(lib, p.id); return m.store && (at.machine ? m.id === at.machine.id : !m.down) ? [{ id: p.id, name: p.name + (lib.machines.length > 1 ? " · " + m.name : ""), store: m.store }] : [] })} />}
     {at && ("run" in at || "idea" in at) && (
       <Dialog open onOpenChange={(o) => { if (!o) close() }}>
@@ -285,7 +289,7 @@ const Row = React.memo(function Row({ x, at, many, down }: { x: Item; at: React.
     const r = await p.catch((): Answer => ({}))
     setBusy(false)
     if (r === OPEN) return setOpen(true)
-    if (r.status !== 200) setErr(r.body?.error === "outcome-unknown" ? "No answer yet: it may still go through." : `${a.fail}: ${words(r).replace(/\.$/, "")}.`)
+    if (r.status !== 200) setErr(notDone(a.fail, r))
     else at.current!.w.setDid(a.done ?? "")
     // The row is about to go: the keyboard goes on from the one after it.
     if (r.status === 200 && a.gone) ((li.current?.nextElementSibling ?? li.current?.previousElementSibling)?.querySelector("button"))?.focus()
@@ -332,6 +336,54 @@ const Row = React.memo(function Row({ x, at, many, down }: { x: Item; at: React.
   )
 })
 
+// The Schedules list: the rows, and below them, in their own group, those of archived chats, with one button that removes the
+// rows of that group. In the group: a prompt an archived chat keeps for an archived chat (none of them runs). One an open
+// chat is part of stays above, and so does one on a machine that cannot be read now, whose chats may be open again.
+export function ScheduleRows({ items, lib, w, label }: { items: Item[]; lib: Lib; w: Windows; label: string }) {
+  const shut = new Set(lib.chats.filter((c) => c.archived).map((c) => c.id)), away = new Set(lib.machines.filter((m) => m.down || m.lost).map((m) => m.id))
+  const old = items.filter((x) => x.kind === "prompt" && shut.has(x.raw.home) && shut.has(x.raw.chat) && !away.has(x.machine.id)), set = new Set(old)
+  // The rows shown when Remove all was pressed: what the question counts and all that goes, whatever is listed by then.
+  const [asked, setAsked] = React.useState<Item[] | null>(null), [open, setOpen] = React.useState(false), [busy, setBusy] = React.useState(false)
+  const n = asked?.length ?? 0, some = (k: number) => (k === 1 ? "1 schedule" : `${k} schedules`)
+  const remove = async () => {
+    setBusy(true)
+    const said = await Promise.all([...new Set(asked!.map((x) => x.machine))].map(async (m) => {
+      const ids = asked!.filter((x) => x.machine === m).map((x) => x.key), on = lib.machines.length > 1 ? ` on ${m.name}` : ""
+      let r: Answer = { status: 200 }, gone = 0, left = ids.length
+      for (let i = 0; r.status === 200 && i < ids.length; i += 1000) { // the most one request may name
+        r = await m.store!.clearSchedules(ids.slice(i, i + 1000)).catch((): Answer => ({}))
+        if (r.status === 200) gone += r.body?.removed?.length ?? 0, left = ids.length - gone
+      }
+      if (r.status !== 200) return (gone ? `Removed ${some(gone)}${on}, then stopped. ` : "") + (r.body?.error === "outcome-unknown" ? `No answer yet${on}: they may still be removed.` : `Not removed${on}: ${r.status === 404 ? "that P9 is too old for Remove all. Update it, or remove them one by one" : words(r).replace(/\.$/, "")}.`)
+      return `Removed ${some(gone)}${on}.${left ? ` ${left === 1 ? "1 was" : `${left} were`} left: gone already, or the chat is open again.` : ""}`
+    }))
+    setBusy(false); setOpen(false); w.setDid(said.join(" ")); lib.bump()
+  }
+  const rest = items.filter((x) => !set.has(x))
+  return (<>
+    {!!rest.length && <Rows items={rest} lib={lib} w={w} label={label} />}
+    {!!old.length && (
+      <section aria-label="Archived chats" data-slot="schedules-archived" className="mt-4 flex flex-col gap-1">
+        <div className="flex items-center gap-2">
+          <h3 className="text-xs font-medium tracking-wide text-muted-foreground uppercase">Archived chats <span className="ml-1 font-normal">{old.length}</span></h3>
+          <Button type="button" variant="ghost" size="xs" className="ml-auto text-muted-foreground max-sm:h-9" onClick={() => { w.setDid(""); setAsked(old); setOpen(true) }}>Remove all</Button>
+        </div>
+        <Rows items={old} lib={lib} w={w} label="Archived chats" />
+      </section>
+    )}
+    <Dialog open={open} onOpenChange={(o) => { if (!o && !busy) setOpen(false) }}>
+      <DialogContent data-slot="schedules-remove" showCloseButton={false} finalFocus={() => document.querySelector<HTMLElement>("[data-did]") ?? true} className="sm:max-w-md">
+        <DialogTitle>Remove {some(n)} of archived chats?</DialogTitle>
+        <DialogDescription>{n === 1 ? "It does not run while its chat is archived. The chat stays" : "They do not run while their chats are archived. The chats stay"} in Archived. This can't be undone.</DialogDescription>
+        <DialogFooter>
+          <Button variant="outline" autoFocus disabled={busy} onClick={() => setOpen(false)}>Cancel</Button>
+          <Button variant="destructive" disabled={busy} onClick={() => void remove()}>Remove {some(n)}</Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  </>)
+}
+
 const FIRST = 100 // drawn at once; the rest follow without holding up a press or a key
 export function Rows({ items, lib, w, label }: { items: Item[]; lib: Lib; w: Windows; label: string }) {
   const at = React.useRef({ lib, w }); at.current = { lib, w }
@@ -345,23 +397,25 @@ export function Rows({ items, lib, w, label }: { items: Item[]; lib: Lib; w: Win
 }
 
 // A project's page: its schedules or its macros, the Library's own rows for that one project.
-export function ProjectItems({ lib: all, project, tab }: { lib: Lib; project: { id: string; name: string }; tab: "schedules" | "macros" | PageTab }) {
+// away: the page says at its top that the project's machine is, so the list does not say it again.
+export function ProjectItems({ lib: all, project, tab, away }: { lib: Lib; project: { id: string; name: string }; tab: "schedules" | "macros" | PageTab; away?: boolean }) {
   // A lost machine lists no projects: this one is kept as last listed, so its lists still name its machine and are not read from this computer. Not once that machine is unlinked.
   const now = projectOf(all, project.id), kept = React.useRef(now); if (now) kept.current = now
   const lib = now || !all.machines.some((m) => m.id === kept.current?.machineId) ? all : { ...all, archived: [...all.archived, kept.current!] }
   const { items, say: words, reading } = useItems(lib, tab, project.id), w = useWindows(lib), title = { macros: "Macros", schedules: "Schedules", decisions: "Decisions", pageIdeas: "Ideas" }[tab]
-  const say = kept.current ? words : ["Reading…"] // not listed yet, as before the first read of the projects: that is not "no longer"
-  const macros = items.flatMap((x) => (x.kind === "macro" ? [x.raw] : []))
+  const say = away ? [] : kept.current ? words : ["Reading…"] // not listed yet, as before the first read of the projects: that is not "no longer"
+  const macros = items.flatMap((x) => (x.kind === "macro" ? [x.raw] : [])), List = tab === "schedules" ? ScheduleRows : Rows
   return (
     <section aria-label={title} data-slot={"project-" + tab} className="flex flex-col gap-1">
       <div className="flex items-center gap-2">
         <h2 className="text-xs font-medium tracking-wide text-muted-foreground uppercase">{title} {!!items.length && <span className="ml-1 font-normal">{items.length}</span>}</h2>
-        {tab !== "decisions" && <Button type="button" variant="ghost" size="xs" className="ml-auto text-muted-foreground" disabled={!projectOf(lib, project.id) || machineOf(lib, project.id).down || (tab === "macros" && !!reading.length)}
+        {tab !== "decisions" && <Button type="button" variant="ghost" size="xs" className="ml-auto text-muted-foreground" disabled={away || !projectOf(lib, project.id) || machineOf(lib, project.id).down || (tab === "macros" && !!reading.length)}
           onClick={() => (tab === "pageIdeas" ? w.words(newIdea(lib, project.id)) : tab === "macros" ? w.macro({ ...project, macros }, null) : w.job(null, project.id))}>{tab === "pageIdeas" ? "Add idea" : tab === "macros" ? "New macro" : "New job"}</Button>}
       </div>
       {say.map((s) => <p key={s} role="status" className="text-xs text-muted-foreground">{s}</p>)}
-      {items.length ? <Rows items={items} lib={lib} w={w} label={title} /> : !reading.length && !say.length && (
-        <p className="text-sm text-muted-foreground">{tab === "decisions" ? "None yet. What you decide in this project's chats is kept here, and new chats read it." : tab === "pageIdeas" ? "No ideas yet. One you raise in a chat is kept here." : tab === "macros" ? "No macros yet. One runs a command or sends a prompt from any chat in this project." : "Nothing scheduled in this project."}</p>
+      {tab === "schedules" && w.did && <p role="status" data-did tabIndex={-1} className="text-xs text-muted-foreground">{w.did}</p>}
+      {items.length ? <List items={items} lib={lib} w={w} label={title} /> : !reading.length && !say.length && (
+        <p className="text-sm text-muted-foreground">{away ? "Not shown." : tab === "decisions" ? "None yet. What you decide in this project's chats is kept here, and new chats read it." : tab === "pageIdeas" ? "No ideas yet. One you raise in a chat is kept here." : tab === "macros" ? "No macros yet. One runs a command or sends a prompt from any chat in this project." : "Nothing scheduled in this project."}</p>
       )}
       {w.node}
     </section>

@@ -67,9 +67,9 @@ concurrency:
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 jobs:
-  # C2 (O287): what a machine can see in 2 minutes, before any shard or Windows job starts: the web app's type check (`pnpm check`,
-  # astro check, about 10 s; O295), the licence inventory, the scan (gitleaks included) and the convention tests
-  # (node test/shard.mjs quick). No build, no browser.
+  # C2 (O287): what a machine can see in 2 minutes, before any shard or Windows job starts, except on a push to main, where
+  # linux_main starts beside it: the web app's type check (`pnpm check`, astro check, about 10 s; O295), the licence
+  # inventory, the scan (gitleaks included) and the convention tests (node test/shard.mjs quick). No build, no browser.
   quick:
     # Not on a run by hand naming files (#574 r2): those tests start at once, and a named convention test runs only once.
     if: ${{ !inputs.bare && !inputs.files }}
@@ -124,12 +124,12 @@ jobs:
         run: node scripts/check-quick.mjs
 
   linux:
-    # On a push the inputs are empty: !inputs.bare is !null, true, so the tests run as before. C2/C3: after quick passes,
-    # when the change needs it, and not on a draft PR (on a push github.event.pull_request is null, so !draft is true).
+    # On a PR the inputs are empty: !inputs.bare is !null, true, so the tests run. C2/C3: after quick passes,
+    # when the change needs it, and not on a draft PR. On a push the linux_main job below runs these shards instead.
     # A run by hand naming files runs them whatever quick says (#574 r1: a red quick must not hide the test being diagnosed).
     needs: quick
-    if: ${{ !cancelled() && !inputs.bare && !inputs.windows && (inputs.files != '' && inputs.files != null || needs.quick.result == 'success' && needs.quick.outputs.heavy == 'true' && !github.event.pull_request.draft) }}
-    strategy:
+    if: ${{ !cancelled() && github.event_name != 'push' && !inputs.bare && !inputs.windows && (inputs.files != '' && inputs.files != null || needs.quick.result == 'success' && needs.quick.outputs.heavy == 'true' && !github.event.pull_request.draft) }}
+    strategy: &linux-strategy
       # One shard failing still finishes the others, so a red run names every failing file.
       fail-fast: false
       matrix:
@@ -262,6 +262,18 @@ jobs:
           retention-days: 7
           if-no-files-found: warn
 
+  # A merge to main (the only push that runs this file): the same shards, started beside quick instead of a minute after it.
+  # Every such push needs them (its paths leave out what does not), and `tests` still needs quick to pass. `needs` cannot
+  # depend on the event, so this is a job of its own, under linux's names.
+  linux_main:
+    name: linux (${{ matrix.shard }})
+    if: ${{ github.event_name == 'push' }}
+    strategy: *linux-strategy
+    runs-on: ubuntu-26.04
+    timeout-minutes: 30
+    env: *linux-env
+    steps: *linux-steps
+
   # Runs test/quarantine.json's tests and next-bundle's warm-usable timing (P9_TIMED), prints pass or fail for each, and
   # never blocks. Its own job, not a leg of linux, so `tests` (which needs linux) never waits for it; the linux job's env
   # and steps (YAML anchors), with a one-entry matrix so matrix.shard reads quarantine.
@@ -291,10 +303,10 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # arm64 took the longest of all jobs, so its steps run on two machines: part 1 has the steps up to the worker
-        # setup stop test, part 2 the rest. x64 has no part and runs them all. test/shard.test.mjs holds each step to one run
-        # on each architecture. Named files (dispatch) run once on each.
-        include: ${{ fromJSON(inputs.files && '[{"arch":"x64"},{"arch":"arm64"}]' || '[{"arch":"x64"},{"arch":"arm64","part":1},{"arch":"arm64","part":2}]') }}
+        # One machine for all steps took the longest of all jobs, so each architecture runs them on two: part 1 has the
+        # steps up to the worker setup stop test, part 2 the rest. test/shard.test.mjs holds each step to one run on each
+        # architecture. Named files (dispatch) run once on each.
+        include: ${{ fromJSON(inputs.files && '[{"arch":"x64"},{"arch":"arm64"}]' || '[{"arch":"x64","part":1},{"arch":"x64","part":2},{"arch":"arm64","part":1},{"arch":"arm64","part":2}]') }}
     runs-on: ${{ matrix.arch == 'arm64' && 'windows-11-arm' || 'windows-latest' }}
     timeout-minutes: 30
     defaults:
@@ -404,7 +416,7 @@ jobs:
   # `review` (R5), the reviewer's pass on that exact head, which a change to this job needs like any other.
   tests:
     name: ${{ github.event_name == 'workflow_dispatch' && 'tests (by hand)' || github.event.pull_request.draft && 'tests (draft)' || 'tests' }}
-    needs: [quick, linux, windows]
+    needs: [quick, linux, linux_main, windows]
     if: ${{ always() }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -415,7 +427,7 @@ jobs:
           QUICK: ${{ needs.quick.result }}
           HEAVY: ${{ needs.quick.outputs.heavy }}
           DRAFT: ${{ github.event.pull_request.draft }}
-          LINUX: ${{ needs.linux.result }}
+          LINUX: ${{ github.event_name == 'push' && needs.linux_main.result || needs.linux.result }}
           WINDOWS: ${{ needs.windows.result }}
         run: |
           echo "event $EVENT, quick $QUICK (heavy $HEAVY, draft ${DRAFT:-no}), linux $LINUX, windows $WINDOWS"

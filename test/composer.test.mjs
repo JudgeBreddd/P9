@@ -3,7 +3,7 @@
 // Elsewhere (stubbed bridges): Steer, Queue and Interrupt each going as its kind, and their place and keys in the box
 // (next-live's mid-turn tests); Take back, Drop, Send now, the queued line and Esc asking again (next-live's waiting
 // message test); the chip whole in the narrowest split pane (next-split-view).
-import test from 'node:test';
+import test, { describe } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
@@ -12,6 +12,7 @@ import { events, said, until, setupNext as setup, users, height } from './compos
 const shot = async (page, name) => { if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT ' + name + ' ' + (await page.screenshot()).toString('base64')); };
 const waiting = (page) => page.getByRole('button', { name: 'Drop it' }); // one per message waiting on the turn
 
+describe('the composer on a real daemon', { concurrency: 3 }, () => {
 test('CP9: answering a question with Enter in its text box leaves the chat updating', { timeout: 90000 }, async (t) => {
   const { page, send, agentSaid, errors } = await setup(t, 'cp9');
   await send('ask-text');
@@ -132,4 +133,5 @@ test('CP4: an edit shows as a line diff, and its long lines wrap', { timeout: 90
     wraps: await height(add) > 2 * await height(del),
     sideways: await diff.evaluate((d) => d.scrollWidth > d.clientWidth),
   }, { changed: [true, true], wraps: true, sideways: false }, 'rows: ' + JSON.stringify(texts.map((r) => r.slice(0, 20))));
+});
 });

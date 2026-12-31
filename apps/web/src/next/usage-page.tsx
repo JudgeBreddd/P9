@@ -1,5 +1,5 @@
 // The Usage page on /next: the desktop footer's Usage and the phone's, one page. Limits are
-// each agent's plan windows with the pace mark (helpers.mjs planWindows, the old screens' rows); Tokens and Cost are the old
+// each agent's plan windows with the pace mark (helpers-later.mjs planWindows, the old screens' rows); Tokens and Cost are the old
 // Usage window's history (usage-history.mjs, loaded the first time one opens). Each agent's sign-in (agent-sign-in.tsx,
 // the wizard's own) sits in one group at the bottom, below every limit, total and tab, so a button never splits the numbers. Reads: the desktop's bridge (p9.usage,
 // p9.usageTurns), else on a phone this origin's /usage routes, which the daemon serves the phone page.
@@ -8,7 +8,8 @@ import * as React from "react"
 import { lazy } from "./lazy"
 import { Button } from "@/components/ui/button"
 import { cn } from "@/lib/utils"
-import { esc, limitLines, paceRow, planWindows, profileLines } from "../helpers.mjs"
+import { esc } from "../helpers.mjs"
+import { limitLines, paceRow, planWindows, profileLines } from "../helpers-later.mjs"
 import { WIZ_ERR, TOO_OLD, TOO_OLD_FIX } from "../wiz-err.mjs"
 import { phoneRequest, toLogin } from "./phone-chat.mjs"
 import { loadSetup, setupStore } from "./setup-open"
@@ -141,7 +142,7 @@ function Limits({ data, names }: { data: any; names: Record<string, string> }) {
           {data.tokens && <p data-tokens className="text-xs text-muted-foreground">Tokens counted: {data.tokens}</p>}
         </>
       )}
-      {/* Each provider profile's spend on its own line, outside the Claude totals and whatever their state (helpers.mjs). */}
+      {/* Each provider profile's spend on its own line, outside the Claude totals and whatever their state (helpers-later.mjs). */}
       {data.profiles?.length > 0 && <div className="text-xs text-muted-foreground" dangerouslySetInnerHTML={{ __html: profileLines(data, "") }} />}
     </div>
   )

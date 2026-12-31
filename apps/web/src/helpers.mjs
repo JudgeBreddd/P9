@@ -3,7 +3,7 @@ import { webLink } from '../../../packages/protocol/web-link.mjs';
 import { artifactInfo, artifactChip } from './artifact.mjs';
 import { codePieces, codeColoursBump } from './code-colours.mjs';
 import { paceOf, shellLine } from '../../../packages/protocol/index.mjs';
-import { WINDOWS, EXTRA_WINDOWS, windowState, limitLine, limitAgents, limitLines } from './k9/limits.mjs';
+import { windowState } from './k9/window-state.mjs';
 /* Popover helper: toggles [hidden] on a panel anchored under a button; closes on outside click / Esc. */
 export const popover = (btn, panel, onOpen, signal) => {
   const open = () => { document.querySelectorAll('.pop').forEach(p => { if (p !== panel) p.hidden = true; }); panel.hidden = false; btn.setAttribute('aria-expanded', 'true'); onOpen && onOpen(); };
@@ -14,29 +14,6 @@ export const popover = (btn, panel, onOpen, signal) => {
   document.addEventListener('keydown', e => { if (e.key === 'Escape') close(); }, { signal });
   return { open, close };
 };
-// Drag and arrow-key resizing for a separator (the terminal grip, the Chat Focus split bar, the side panel's bar).
-// el: the separator. axis: 'x' | 'y'. get(): the size now in px; set(px): apply it. min, max: px or a function of px, the clamp.
-// dir (a number or a function of none): 1 when moving right/down grows the thing (a left pane), -1 when it shrinks it (a right panel, a bottom dock).
-// Keys: the arrow that grows it adds 24 px, the other takes 24 px, Home = min, End = max. done(px) runs once at pointerup
-// or keyup: the place to persist. signal ends the listeners with the page.
-export function dragBar(el, { axis = 'x', dir = 1, get, set, min = 0, max = Infinity, done = () => {}, signal }) {
-  const val = v => typeof v === 'function' ? v() : v, clamp = px => Math.max(val(min), Math.min(val(max), px)), at = e => axis === 'x' ? e.clientX : e.clientY;
-  const d = () => val(dir), grow = () => ({ x: d() > 0 ? 'ArrowRight' : 'ArrowLeft', y: d() > 0 ? 'ArrowDown' : 'ArrowUp' })[axis], shrink = () => ({ x: d() > 0 ? 'ArrowLeft' : 'ArrowRight', y: d() > 0 ? 'ArrowUp' : 'ArrowDown' })[axis];
-  let from = null, size = 0, stepped = false;
-  el.style.touchAction = 'none';
-  // The move and the release are heard on the window, not the bar: the bar's own pointer capture was lost mid-drag in Electron
-  // (the editor view beside it moves with the bar), and the old terminal grip listened on the window too.
-  const move = e => { if (from !== null) set(clamp(size + d() * (at(e) - from))); };
-  const end = () => { if (from === null) return; from = null; removeEventListener('pointermove', move); removeEventListener('pointerup', end); removeEventListener('pointercancel', end); done(get()); };
-  el.addEventListener('pointerdown', e => { if (e.button) return; from = at(e); size = get(); e.preventDefault(); addEventListener('pointermove', move); addEventListener('pointerup', end); addEventListener('pointercancel', end); }, { signal });
-  signal?.addEventListener('abort', end);
-  el.addEventListener('keydown', e => {
-    const to = e.key === grow() ? get() + 24 : e.key === shrink() ? get() - 24 : e.key === 'Home' ? val(min) : e.key === 'End' ? val(max) : null;
-    if (to === null) return;
-    e.preventDefault(); set(clamp(to)); stepped = true;
-  }, { signal });
-  el.addEventListener('keyup', () => { if (stepped) { stepped = false; done(get()); } }, { signal });
-}
 const strokeIcon = (body) => '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">' + body + '</svg>'; // every stroke icon below shares this frame
 export const svg = {
   pin: strokeIcon('<path d="M12 17v5"/><path d="M9 3h6l-1 6 4 4v2H6v-2l4-4Z"/>'),
@@ -85,6 +62,10 @@ export const info = (tip, section) => `<button class="info" type="button" data-d
 // to a client that takes no notices, as a whole reply chunk "Warning: <message>\n\n"; claude-agent-acp sends none.
 // agentWarning gives the message when a chunk is exactly that, and warnHtml draws it as a small grey line above the reply,
 // its "i" opening what it means: a known warning in plain words, any other with the generic line and the raw text.
+// Why a change was refused, in words and without its full stop: a screen adds what was not done, and its own words for a code.
+export const refusal = (r) => { const b = r?.body, code = b?.error !== 'daemon-unavailable' && b?.error; return String(b?.detail ?? b?.reason ?? (code || (r?.status && !b?.error ? 'P9 answered ' + r.status : 'P9 did not answer'))).replace(/\.$/, ''); };
+// The whole line for a change that was not made; with no answer to it nobody can say that, so it says so instead.
+export const notDone = (what, r) => r?.body?.error === 'outcome-unknown' ? 'No answer yet: it may still go through.' : `${what}: ${refusal(r)}.`;
 // A chat call main could not get an answer to says so in words, not as daemon-unavailable: which P9, for how long when it
 // was a while (a send waits up to 90 s, twice), and for a send that the message is back in the box (liveChat.prompt).
 const CHAT_VERB = { prompt: 'send', upload: 'send the file', answer: 'send your answer', cancel: 'stop the turn', create: 'start the chat', stop: 'stop the chat' };
@@ -103,6 +84,8 @@ export function chatFailed(action, body, ms, macro) {
   if (action === 'prompt' && body?.error === 'outcome-unknown') return 'Still not sure your message arrived: P9 has not finished it after ' + (ms >= 120000 ? Math.round(ms / 60000) + ' minutes' : Math.round(ms / 1000) + ' seconds') + (macro ? `. Check the chat before ${macro === 'button' ? 'pressing the button' : 'running the macro'} again.` : '. It is back in the box; check the chat before sending it again.');
   if (action === 'prompt' && (body?.error === 'macro-changed' || body?.error === 'unknown-macro')) return 'Not sent: this macro changed or is gone since the card read it. The menu shows it as it is now.'; // U11 (#645 B5)
   if (action === 'prompt' && /^turn-[rs]/.test(body?.error)) return macro ? `Not sent: the agent is busy. ${macro === 'button' ? 'Press the button' : 'Run the macro'} again when it is free.` : 'Not sent: the agent is busy; it is back in the box.';
+  // The link was cut while it was on its way (multi-store.mjs lineTo).
+  if (action === 'prompt' && body?.error === 'machine-away') return body.detail + ' If this message had already left, it may have arrived.' + (macro ? '' : ' It is back in the box.');
   if (body?.error === 'profile-gone') return 'This chat\'s provider profile was removed in Settings. The chat can be read, not continued.';
   if (body?.error !== 'daemon-unavailable') return null;
   const who = body.host ? 'P9 on ' + body.host : 'P9 on this computer', minutes = Math.round(ms / 60000);
@@ -127,41 +110,11 @@ export const warnHtml = (raw, attrs = '') => {
   return `<details class="agent-warn"${attrs}><summary><span>${esc(line)}</span><span class="i" title="What this means">i</span></summary><p>${esc(say)}</p>${line.startsWith('Warning: ') ? `<code>${esc(raw)}</code>` : ''}</details>`;
 };
 // The pace mark (A3): paceOf is packages/protocol's, the same function the plan_usage tool and the usage history use (CAT-2).
-export { paceOf, WINDOWS, EXTRA_WINDOWS, windowState, limitLine, limitAgents, limitLines };
-export const PACE = { ahead: ['Over pace', 'Using it faster than the window passes'], on: ['On pace', 'Using it about as fast as the window passes'], headroom: ['Under pace', 'Using it slower than the window passes'] };
-// "1h 42m", "3d 4h", "12m": the time left to a reset.
-export const countdown = (ms) => { const m = Math.max(0, Math.round(ms / 60000)), d = Math.floor(m / 1440), h = Math.floor(m % 1440 / 60); return d ? d + 'd ' + h + 'h' : h ? h + 'h ' + m % 60 + 'm' : m + 'm'; };
-// One agent's windows as [label, window, minutes]: Session, Weekly, any non-standard account window (daily/monthly/budget/credits),
-// then a week window per model family when the plan has them.
-// group: the name the agent gives the main reading's models (AGY: Gemini Models), added to its labels.
-export const planWindows = (limits) => {
-  if (limits?.notReported) return [];
-  const extras = EXTRA_WINDOWS.filter(([key]) => limits?.[key]).map(([key, label, mins]) => [label, limits[key], limits[key].windowMins ?? mins]);
-  const main = limits?.fiveHour || limits?.sevenDay || !extras.length
-    ? WINDOWS.map(([key, label, mins]) => [label + (limits?.group ? ' · ' + limits.group : ''), limits?.[key] ?? null, mins])
-    : [];
-  return [...main, ...extras, ...(limits?.models || []).map((w) => [(w.windowMins === 300 ? 'Session · ' : 'Weekly · ') + String(w.name).replace(/^./, (c) => c.toUpperCase()), w, w.windowMins === 300 ? 300 : 10080])];
-};
-// One window as a row, the same on the desktop and the phone: label, "NN% left", the pace word, the bar (the fill is what is
-// used, the tick is where even use would be now) and the time to the reset. Every value is a number or one of P9's own words.
-export function paceRow(label, w, mins, now = Date.now()) {
-  const st = windowState(w, now), fresh = st?.fresh ?? false, used = st ? Math.round(st.used) : 0;
-  const pace = paceOf(w, mins, now), at = pace && Math.round(pace.elapsed * 1000) / 10;
-  // O244 (a): the daemon's projection (usage-history.mjs projectAt), shown only beside a pace word; the word and the
-  // forecast each stay whole, and the forecast wraps under the word on a narrow row.
-  const proj = pace && Number.isFinite(w.projected) ? w.projected : null;
-  const left = !w ? '—' : (100 - used) + '% left', word = !w ? 'not recorded' : fresh ? 'new window' : pace ? (proj === null ? PACE[pace.state][0] : `<span>${PACE[pace.state][0]}</span> <span>· ${proj}% at reset</span>`) : '';
-  const reset = w?.resetsAt && !fresh ? `<span class="prow-r" title="Resets ${esc(new Date(w.resetsAt).toLocaleString([], { weekday: 'short', hour: 'numeric', minute: '2-digit' }))}">resets in ${countdown(w.resetsAt - now)}</span>` : '';
-  return `<div class="prow"${pace ? ` data-pace="${pace.state}"` : ''}${used >= 90 ? ' data-hot="2"' : used >= 75 ? ' data-hot="1"' : ''}><div class="prow-h"><span class="prow-l">${esc(label)}</span><b>${left}</b>`
-    + `<span class="prow-p"${pace ? ` title="${PACE[pace.state][1]}"` : ''}>${word}</span>${reset}</div>`
-    + `<div class="pbar" role="img" aria-label="${esc(label)}: ${!w ? 'not recorded' : used + '% used' + (pace ? ', ' + Math.round(pace.elapsed * 100) + '% of the window gone. ' + PACE[pace.state][1] + (proj === null ? '' : `. Projected use at the reset: ${proj}%.`) : '')}"><i style="width:${used}%"></i>${pace ? `<u style="left:${at}%"></u>` : ''}</div></div>`;
-}
+export { paceOf, windowState };
 
 // A screen used by finger: its keyboard's return is a new line and its buttons are the only way to save.
 export const touchScreen = () => !!globalThis.matchMedia?.('(pointer: coarse)').matches;
 
-// One line per provider for the plan limits from /usage (apps/server/limits.mjs). A window whose reset time has passed
-// shows "new window": the old figure expired and the new one is not known until the tool records it again.
 // Markdown (threat model row 18): marked escapes text and code; raw HTML shows as text, an image as its alt text. md
 // (notes, pinned cards, file previews): a link is its text with the address in a tooltip (nothing to click). mdReply
 // (agent replies, P9): a link opens outside P9 only when it is one plain http(s) address (webLink); then the host shows
@@ -310,8 +263,6 @@ export function sentParts(text) {
   return out;
 }
 export const pastedFiles = (data, plain) => { const files = [...data.files], text = data.getData('text/plain'); return files.length || plain || text.length <= BIG_PASTE ? files : [new File([text], 'pasted.txt', { type: 'text/plain' })]; };
-// The unused-chats check's line: how many it archived, after how long unused, and that nothing was deleted.
-export const archivedWords = (n, hours) => `Archived ${n} chat${n === 1 ? '' : 's'} unused for ${hours < 168 ? hours + ' hours' : hours / 24 + ' days'}. Nothing was deleted: the Archived page brings them back.`;
 export const imgSrc = b => b?.type === 'image' && IMG_OK.includes(b.mimeType) && (typeof b.data === 'string' && /^[A-Za-z0-9+/]+={0,2}$/.test(b.data) ? `data:${b.mimeType};base64,${b.data}`
   : typeof b.shot === 'string' && /^\d{1,15}\/\d{1,2}$/.test(b.shot) ? 'shot:' + b.shot : null) || null; // O249: shot: a place, fetched when seen (agentImgs)
 // A tool row's own updates, with a run of streamed output pieces (acp-v2.mjs: only text,
@@ -353,8 +304,11 @@ export function grow(kept, more) {
 }
 // What a tool call was asked to do, from its rawInput, for every agent: a command string (Claude, or a too-big call's
 // command the daemon cut, chat.mjs inputKept), a command list (Codex), a text the daemon cut to size, else the input as JSON.
+// A command stays whole (the row's title holds it whole too): a cut could hide the line the user looks for.
 export function inputText(raw) {
-  const c = raw?.command, t = typeof raw === 'string' ? raw : typeof c === 'string' ? c : Array.isArray(c) && c.every(x => typeof x === 'string') ? shellLine(c)
+  const c = raw?.command;
+  if (typeof c === 'string') return c;
+  const t = typeof raw === 'string' ? raw : Array.isArray(c) && c.every(x => typeof x === 'string') ? shellLine(c)
     : raw && typeof raw === 'object' && Object.keys(raw).length ? JSON.stringify(raw, null, 2) : '';
   return cutText(t);
 }
@@ -371,44 +325,6 @@ export const toolImages = content => (content || []).map(c => imgSrc(c?.type ===
 /** @param {string[] | undefined} list @param {string} who @param {(src: string) => string} [got] */
 export const agentImgs = (list, who, got = () => '', attrs = '') => list?.length ? `<div class="agent-imgs"${attrs}>${list.map(src => src.startsWith('shot:')
   ? `<img data-shot="${src.slice(5)}"${got(src) ? ` src="${got(src)}"` : ''} alt="Image from ${esc(who)}">` : `<img src="${src}" alt="Image from ${esc(who)}">`).join('')}</div>` : '';
-// O191: a provider profile's chats (/usage profiles), outside the Claude totals; its cost is the adapter's estimate, never a
-// Claude bill. Drawn whatever /usage's state: state counts Claude records only. Old daemon (no profiles): nothing.
-export const profileLines = (usage, cls = 'sm') => (usage.profiles ?? []).map(p => `<p class="${cls}" data-profile>${esc(p.name)} (profile): ${p.inputTokens.toLocaleString()} input · ${p.outputTokens.toLocaleString()} output tokens · ${p.turns} turn${p.turns === 1 ? '' : 's'} · $${p.costUsd.toFixed(2)} estimated at Claude prices, not billed by Claude</p>`).join('');
-// Mission Control's Usage list items; an agent's name and text are the daemon's, so both are escaped here.
-export const limitItems = (limits, names) => limitLines(limits, names).map((l) => `<li class="sm${l.stale ? ' muted' : ''}"><b>${esc(l.name)}</b> ${esc(l.text)}${esc(l.spent)}</li>`).join('');
-// The Usage card's one line: the first agent with a reading, else the first agent's line.
-export const limitCard = (limits, names) => { const lines = limitLines(limits, names); return lines.find((l) => limits[l.id]) ?? lines[0]; };
-
-// A workspace image from the Files pane, desktop and phone (rows 23/26/27 adds): read-only, through GET /files/image, which names
-// the type from the bytes (png, jpeg, gif, webp, svg+xml). fileImageSrc lets only an image type and plain base64 into an img tag (where
-// even an svg runs no script and fetches nothing); anything else is null.
-export const FILE_IMAGE = /\.(png|jpe?g|gif|webp|svg)$/i;
-export const fileImageError = { 'not-an-image': 'Not a PNG, JPEG, GIF or WebP image. P9 checks the file\'s first bytes, not its name.',
-  'request-refused': 'P9 does not show this file: it is over 6 MB, a link, or a locked name.', 'not-found': 'This file is no longer on disk.' };
-export const fileImageSrc = body => /^image\/[\w+]+$/.test(body?.mimeType) && typeof body.data === 'string' && /^[A-Za-z0-9+/]+=*$/.test(body.data)
-  ? 'data:' + body.mimeType + ';base64,' + body.data : null;
-// One Provider / Model / Effort picker (it lists Claude, Codex and provider profiles) wherever a chat's runner is chosen (a sprint's role rows), so
-// both offer the same agents, models and efforts. w: { agent, model, effort }; first: the Agent list's empty choice;
-// attr(kind) and aria(kind) give each select ('agent', 'model', 'effort') its attributes and label. empty: the agent's
-// lists are not known yet (they arrive when one chat of it has started). O170: the Model pick shows what the file holds
-// (Not set for ""), and picking a profile saves its first model (profileModel), as no change event comes for a pick already shown.
-export const profileModel = (o, a) => o.profiles.find(p => 'profile:' + p.id === a)?.models[0] ?? '';
-// One worker's choices, shared by every runner picker (this HTML one and /next's Settings): the agent a pick runs (a
-// profile runs claude), its model and effort lists, and whether that agent offers nothing to pick yet.
-export function runnerChoices(o, w) {
-  const prof = o.profiles.find(p => 'profile:' + p.id === w.agent), a = prof ? 'claude' : w.agent;
-  const models = [['', 'Not set'], ...(prof ? prof.models.map(m => [m, m]) : (o.lastModels[a]?.options || []).map(x => [x.value, x.name]))];
-  const efforts = [['', 'Not set'], ...(o.lastPickers[a]?.find(p => o.pickerKind(p) === 'effort')?.options || []).map(x => [x.value, x.name])];
-  return { a, models, efforts, empty: !!a && models.length < 2 && efforts.length < 2 };
-}
-export function runnerPicks(o, w, { first, attr, aria, off = '' }) {
-  const sel = (kind, label, opts, now) => `<label class="set-pick">${label}<select data-slot="input" ${attr(kind)}${off} aria-label="${esc(aria(kind))}">${(now && !opts.some(([v]) => v === now) ? [...opts, [now, now]] : opts).map(([v, n]) => `<option value="${esc(v)}"${v === (now ?? '') ? ' selected' : ''}>${esc(n)}</option>`).join('')}</select></label>`;
-  const { a, models, efforts, empty } = runnerChoices(o, w);
-  const agents = [first, ...Object.keys(modes).map(x => [x, o.names[x]]), ...o.profiles.map(p => ['profile:' + p.id, p.name])];
-  return { a, empty, html: sel('agent', 'Provider', agents, w.agent)
-    + (w.agent ? sel('model', 'Model', models, w.model) + sel('effort', 'Effort', efforts, w.effort) : '') };
-}
-
 // O301: what a remote still lacks after an update (apps/server/deps.mjs ensureDependencies), as its own notice.
 // Only these phases come after the dependency check; before it the job's list is still empty, which is not "all fixed".
 export const AFTER_CHECK = new Set(['waiting-turns', 'restarting', 'done']);
@@ -480,40 +396,6 @@ export function cardLoader(call, later, wait = 2000) {
     reset: () => { reads.clear(); tries.clear(); },
   };
 }
-// The server folder picker's words (next/remote-folders.tsx):
-// why only the workspace is shown, and why a folder was refused (r: the daemon's answer, to: the folder as shown).
-export const FOLDER_WHY = {
-  locked: 'Only the workspace is shown because the agent lock or File protection is on. Turn both off in Settings (Unrestricted mode) to choose any folder on the server.',
-  old: 'Only the workspace is shown because the P9 on this server is older than this app and cannot list other folders. Update P9 on the server to browse all of it; a full path typed above still works in Unrestricted mode.',
-};
-export const folderRefused = (r, to) => r?.body?.error === 'unrestricted-only' ? FOLDER_WHY.locked
-  : r?.body?.error === 'private-folder' ? `${to} holds P9's own files, so a chat cannot start there.`
-  : r?.status === 404 ? `There is no folder at ${to} on the server.`
-  : r?.status === 403 ? `P9 cannot open ${to}: it is a file, or the server does not let P9 read it.`
-  : r?.status === 400 ? 'Type a full path, starting with /.' : 'The server did not answer. Try again.';
-// Why a save failed, in words, desktop and /next; the daemon's code word stays at the end for a bug report. host: the remote P9's, if any.
-export function saveWords(r, host) {
-  const code = r.body?.error || r.body?.code || String(r.status), on = host ? ' on ' + host : '';
-  const words = { 'registry-read-only': 'P9 keeps this file read-only (it holds Mission Control button commands)',
-    'request-refused': 'P9 refused it: a locked or protected name, or not a text file',
-    'daemon-unavailable': 'P9' + on + ' did not answer; check the connection and try again',
-    'daemon-outdated': 'P9' + on + ' is older than this app; update it, then try again',
-    'not-linked': 'the link to ' + (host || 'that machine') + ' is gone or needs checking in Settings',
-    'link-unknown': 'P9 could not check the link to ' + (host || 'that machine') + '; try again',
-    'chat-moved': 'this chat is not' + (on || ' there') + ' any more; copy your text, then open the file from the chat again',
-    'outcome-unknown': 'no answer came' + (host ? ' from ' + host : '') + ', so it may or may not have saved; try again',
-    EACCES: 'no permission to write it', EPERM: 'no permission to write it', EROFS: 'the disk is read-only', ENOSPC: 'the disk is full',
-    EDQUOT: 'the disk quota is full', EBUSY: 'the file is busy; try again', ENOENT: 'its folder is gone' }[code];
-  return (words || 'P9 could not write it') + (['not-linked', 'link-unknown', 'chat-moved'].includes(code) ? '' : ' (' + code + ')');
-}
-// Why a file did not open, in words, naming the machine it was looked for on (name; none: the one this P9 runs on, unnamed).
-// A storage fault keeps its code. far: on a linked machine, not this window's own.
-export function openWords(code, name, far = false) {
-  const on = name || 'the computer P9 runs on', words = { 'not-found': 'This file is not on ' + on + '.', 'daemon-unavailable': on[0].toUpperCase() + on.slice(1) + ' did not answer, so P9 cannot open this file now.',
-    'not-linked': 'The link to ' + on + ' is gone or needs checking in Settings.', 'link-unknown': 'P9 could not check the link to ' + on + '. Try again.', 'chat-moved': 'This chat is not on ' + on + ' any more. Open the file from the chat again.' };
-  if (far) words['request-refused'] = on + ' did not open this file: a locked or protected name, or not a text file in its workspace.';
-  return Object.hasOwn(words, code) ? words[code] : 'Not readable' + (far ? ' on ' + on : '') + ': ' + code;
-}
 // The Files pane's Current project folder, desktop and /next: a P9 project, or one whose work folder is absolute (Unrestricted;
 // /files/list refuses it as a workspace path), is read by its id; a linked one by its work folder; null: no project folder,
 // so the caller falls back to the chat's own.
@@ -527,6 +409,3 @@ const STOPPED = { 'escape-key': 'Stopped by Escape.', 'stop-button': BUTTON, 'ne
   'sprint-stop': 'Stopped from the Sprint View.', 'sprint-restart': 'Restarted from the Sprint View.', 'stop-chat': 'Stopped by another chat.',
   'send-now': NOW, interrupt: NOW };
 export const stopSaid = (d, sep) => Object.hasOwn(STOPPED, d.reason ?? '') ? STOPPED[d.reason] : 'Turn ended' + sep + d.stopReason;
-
-// The usage ping's one sentence: Settings, the setup wizard's You step and What's new (SECURITY.md § Usage ping).
-export const PING_NOTE = 'Sends a random ID for this install, the P9 version and the system (Linux, Windows or Mac), once a day at most, so the project can count who uses which version. Nothing else: no chats, files, names or addresses. Off forgets the ID. This machine only.';

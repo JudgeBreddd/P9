@@ -141,8 +141,8 @@ const bare = (command) => {
 const tool = (call) => (call ? { ...call, ...(Array.isArray(call.content) && { content: content(call.content) }),
   ...(typeof call.rawInput?.command === 'string' && { rawInput: { ...call.rawInput, command: bare(call.rawInput.command) } }) } : call);
 
-export function v1Stream(stream) {
-  let v2 = false;
+// v2: the agent is known to speak it already (one an update kept).
+export function v1Stream(stream, v2 = false) {
   let initId;
   const sent = new Map(); // request id -> what its reply needs: { prompt: sessionId } or { config: true }
   const turns = new Map(); // sessionId -> { id, live }: the held v1 prompt request; live once the agent took it
@@ -244,15 +244,17 @@ export function v1Stream(stream) {
       const bg = ids ? [{ jsonrpc: '2.0', method: 'session/update', params: { sessionId, update: { sessionUpdate: 'async_task_background', ids, kinds } } }] : [];
       const turn = turns.get(sessionId);
       if (u.state === 'running') { if (turn) turn.live = true; return bg; }
-      // An idle with no prompt taken is not a turn's end: both agents send one after session/resume.
       if (u.state !== 'idle') return bg;
       const held = [...bg, ...flush(sessionId, undefined, true, ids)];
       for (const key of early.keys()) if (key.startsWith(sessionId + '\n')) early.delete(key);
-      if (!turn?.live) return held;
+      if (turn && !turn.live) return held;
       turns.delete(sessionId);
-      if (u.stopReason === 'error') return [...held, { jsonrpc: '2.0', id: turn.id, error: { code: u.error?.code ?? -32603, message: String(u.error?.message ?? 'The agent reported an error'), ...(u.error?.data !== undefined && { data: u.error.data }) } }];
       const usage = turnUsage(u);
-      return [...held, { jsonrpc: '2.0', id: turn.id, result: { stopReason: u.stopReason ?? 'end_turn', ...(usage && { usage }), ...(u._meta && { _meta: u._meta }) } }];
+      const end = u.stopReason === 'error' ? { error: { code: u.error?.code ?? -32603, message: String(u.error?.message ?? 'The agent reported an error'), ...(u.error?.data !== undefined && { data: u.error.data }) } }
+        : { result: { stopReason: u.stopReason ?? 'end_turn', ...(usage && { usage }), ...(u._meta && { _meta: u._meta }) } };
+      // No prompt of this connection: the end of a turn an update kept running, if the chat is in one (chat.mjs oldAnswer), else
+      // of none: both agents send an idle after session/resume.
+      return [...held, turn ? { jsonrpc: '2.0', id: turn.id, ...end } : { jsonrpc: '2.0', method: '_p9/old_answer', params: { sessionId, ...end } }];
     }
     if (kind === 'session_info_update' && !Object.keys(u).some((k) => k !== 'sessionUpdate' && k !== '_meta')) {
       const promptSuggestions = u._meta?.promptSuggestions;

@@ -1,8 +1,8 @@
 // Send to server (D14, threat model row 51): a Claude or Codex chat moves, between turns, from this computer's daemon to a server's.
-// The window's half (the button, the moved pane) is in remote.test.mjs, which the dev space runs with Electron's sandbox.
-// Two real daemons in throwaway homes, the stand-in ssh (test/fake-ssh.mjs) between them as in remote.test.mjs, and the fake
+// The window's half (the button, the moved pane) is in remote-2.test.mjs, which the dev space runs with Electron's sandbox.
+// Two real daemons in throwaway homes, the stand-in ssh (test/fake-ssh.mjs) between them as in remote-fixture.mjs, and the fake
 // agent with claude-home: it keeps a transcript where Claude Code does and resumes only a session whose transcript is there.
-import test from 'node:test';
+import test, { describe } from 'node:test';
 import assert from 'node:assert/strict';
 import { appendFile, chmod, copyFile, mkdir, mkdtemp, readFile, readdir, symlink, writeFile } from 'node:fs/promises';
 import { existsSync, statSync, truncateSync } from 'node:fs';
@@ -51,7 +51,7 @@ async function transcripts(instance, session) {
   return found;
 }
 
-// The stand-in ssh reaching the server daemon (remote.test.mjs's stage, for one server).
+// The stand-in ssh reaching the server daemon (remote-fixture.mjs's stage, for one server).
 async function pair(t) {
   const laptop = await daemon(t, undefined, false, markers), server = await daemon(t, undefined, false, markers);
   const directory = await mkdtemp(path.join(os.tmpdir(), 'p9-move-'));
@@ -66,6 +66,7 @@ async function pair(t) {
   return { laptop, server, directory, ssh, local, sshCalls, move };
 }
 
+describe('sending a chat to a server', { concurrency: 3 }, () => {
 test('Send to server: refused while a turn runs, and nothing reaches the server', { skip, timeout: 60000 }, async (t) => {
   const { laptop, server, sshCalls, move } = await pair(t);
   const { id } = await chat(laptop, 'hello');
@@ -479,7 +480,7 @@ test('O10: the failed-move note waits past a slash command and is gone after a m
 
 // Item 23: outside a Syncthing folder the move sends the chat's folder over its own tunnel first, so the
 // server never waits for a sync; its bytes are in the move's total (specs/move-progress-events.md). The page's prompt and the
-// Syncthing check are main's and the window's (remote.test.mjs).
+// Syncthing check are main's and the window's (remote-2.test.mjs).
 test('Send to server with the chat folder: the edited file goes over P9\'s tunnel first, no Syncthing wait, its bytes counted', { skip, timeout: 60000 }, async (t) => {
   const { laptop, server, directory, ssh, local, move } = await pair(t);
   const { id } = await chat(laptop, 'hello', 'edit moved-notes.md');
@@ -523,7 +524,7 @@ test('Send to remote: a chat that cannot leave says why before its files are lis
 
 // U4: a chat with an approved outside folder can Send to remote. The same full
 // path on the remote when it is there and usable, else the window's remote picker gives one (planFolder's pick-folder); its
-// folder's files go by the same rules as a workspace chat's, relative to the two folders. The window's half is remote.test.mjs.
+// folder's files go by the same rules as a workspace chat's, relative to the two folders. The window's half is remote-2.test.mjs.
 async function outsideChat(laptop, folder, mode) {
   await mkdir(folder, { recursive: true });
   const empty = await call(laptop, '/chat', 'POST', { provider: 'claude' });
@@ -611,4 +612,5 @@ test('Send to remote from outside the workspace: File protection stays on and th
   assert.equal(await readFile(path.join(picked, 'notes.md'), 'utf8'), await readFile(path.join(outside, 'notes.md'), 'utf8'));
   assert.equal((await listed(server, id)).folder, picked);
   assert.equal((await call(server, '/file-protection')).on, true);
+});
 });

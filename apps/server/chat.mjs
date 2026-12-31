@@ -30,7 +30,7 @@ import { listDirectory } from '../../packages/files/index.mjs';
 import { inside, rootRefused, wideFolderKind } from './mission.mjs';
 import { createMove, movedNote, failedMoveNote } from './move.mjs';
 import { NOTES_FROM, createChatNotes } from './chat-notes.mjs';
-import { createProjectMemory, joinTyped, typedOk } from './project-memory.mjs';
+import { coded, createProjectMemory, joinTyped, typedOk } from './project-memory.mjs';
 import { FRAMES, createProjectPages } from './project-pages.mjs';
 import { createProfiles } from './profiles.mjs';
 import { credentialHash, hitKeyOf, isRateLimitError, polledKeyHash, poolOfProfile } from './provider-usage.mjs';
@@ -196,7 +196,7 @@ export const helloCapabilities = (provider, guesses, protocolVersion) => (!GUESS
 // (usage_update), so those runs' tokens were never counted. Asked at session/new and session/resume
 // (_meta.claudeCode.emitRawSDKMessages), it also sends each SDK result from these origins, usage included, as the ext
 // notification '_claude/sdkMessage': the origins its AUTONOMOUS_RESULT_ORIGINS lists (result-end.js).
-const OWN_RUNS = ['task-notification', 'peer', 'coordinator', 'observer', 'observer-activity'];
+const OWN_RUNS = ['task-notification', 'peer', 'coordinator', 'observer', 'observer-activity', 'plugin'];
 export const rawResults = OWN_RUNS.map((origin) => ({ type: 'result', origin }));
 const mcpRelay = fileURLToPath(new URL('./mcp-relay.mjs', import.meta.url));
 // The approval a P9 MCP tool asks for (run_script, answer_needs_you): the chat's own prompt, two buttons.
@@ -361,16 +361,28 @@ function agentImages(update) {
 // call's input: whole up to MAX_INPUT as JSON, else its command (a Codex list as its shell line) as { command } (or the JSON as text), cut to fit MAX_INPUT.
 const measured = new WeakMap();
 // What an approval card says beside the tool's name: why (the tool's own description of the call and, when a hook or a
-// rule asked, its reason) and input (the whole command or input, shown on expand). Plain text; empty parts are left out.
+// rule asked, its reason), reason (that reason alone, so the agent's own words never pick the lines the card shows), input
+// (the whole command or input) and more (the fields sent with a command). Plain text; empty parts are left out.
+// A name or value as the card shows it: as it is, or quoted when it has characters that cannot be seen or that turn the reading direction.
+const clear = (v) => (typeof v === 'string' && !/[\p{C}\p{Zl}\p{Zp}]/u.test(v) ? v : coded(v));
+const MAX_COMMAND = 128 * 1024; // the longest command Linux takes as one argument, so one that can run is kept whole
 export function askText(call, reason) {
   const raw = call?.rawInput && typeof call.rawInput === 'object' ? call.rawInput : {}, title = String(call?.title ?? '');
-  const said = (v) => typeof v === 'string' && v.trim() && v.trim() !== title.trim() ? v.trim() : '';
-  const why = [said(raw.description), said(reason)].filter(Boolean).join('\n');
-  // A command is the input: one the title already shows is not repeated as JSON either.
-  const input = typeof raw.command === 'string' ? said(raw.command) : Object.keys(raw).length ? said(JSON.stringify(raw, null, 2)) : '';
   const cut = (text, max) => text.length > max ? text.slice(0, max) + `\n(cut here: ${text.length} characters in all)` : text;
-  return { ...(why && { why: cut(why, 4000) }), ...(input && { input: cut(input, 20000) }) };
+  const said = (v, max) => typeof v === 'string' && v.trim() && v.trim() !== title.trim() ? cut(v.trim(), max) : '';
+  const because = said(reason, 4000), why = [said(raw.description, 4000), because].filter(Boolean).join('\n');
+  const { command, ...rest } = raw, isCommand = typeof command === 'string';
+  if (typeof rest.description === 'string') delete rest.description; // it is in why, or is the title
+  // A command is the input: one the title already shows is not repeated as JSON either.
+  const input = isCommand ? said(command, MAX_COMMAND) : Object.keys(raw).length ? said(JSON.stringify(raw, null, 2), 20000) : '';
+  // One line a field: a line break cannot make one pass for another.
+  const more = isCommand ? cut(Object.entries(rest).filter(([, v]) => v !== undefined).map(([k, v]) => `${clear(k)}: ${clear(v)}`).join('\n'), 20000) : '';
+  return { ...(why && { why }), ...(because && { reason: because }), ...(input && { input }), ...(more && { more }) };
 }
+
+// Every file a request names, each once: in its change (a rename's old name too), its places and its input.
+export const askFiles = (call) => { const list = (v) => (Array.isArray(v) ? v : []), raw = call?.rawInput;
+  return [...new Set([...list(call?.content).filter(isDiff).flatMap((c) => [c.path, c._meta?.from]), ...list(call?.locations).map((l) => l?.path), raw?.file_path, raw?.notebook_path])].filter((p) => typeof p === 'string' && p).map(clear); };
 
 // The whole request as the chat that started the worker judges it: the title, why, the input, what the call would change and
 // the files it names.
@@ -383,8 +395,9 @@ export function askWhole(request) {
 const isDiff = (c) => c?.type === 'diff';
 // A request that would change a file. Claude's names only the file and leaves the kind out; its Read names one too.
 const EDITS = new Set(['edit', 'delete', 'move']);
-const isEdit = ({ toolCall: call, _meta }) => EDITS.has(call?.kind) || (Array.isArray(call?.content) && call.content.some(isDiff)) || call?.rawInput?.notebook_path !== undefined
-  || (call?.rawInput?.file_path !== undefined && _meta?.claudeCode?.toolName !== 'Read');
+const isEdit = ({ toolCall: call, _meta }) => { const raw = call?.rawInput, tool = String(_meta?.claudeCode?.toolName ?? '');
+  // An MCP tool's file_path is only a field of its input, which comes whole.
+  return EDITS.has(call?.kind) || (Array.isArray(call?.content) && call.content.some(isDiff)) || (!tool.startsWith('mcp__') && (raw?.notebook_path !== undefined || (raw?.file_path !== undefined && tool !== 'Read'))); };
 // Claude's tools whose input its adapter does not pass on whole: a sandbox's network request holds only a host, the others
 // lose their text. The list belongs to the pinned adapter: check it at each update of it.
 const NOT_WHOLE = new Set(['SandboxNetworkAccess', 'ExitPlanMode', 'Edit', 'Write']);
@@ -1161,6 +1174,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
   // #646: called when a chat is archived, and at each turn end of an archived chat, so the idle stop (idle-stop.mjs) frees
   // an archived chat's agent as soon as it is idle, never mid-turn.
   const archivedHooks = new Set();
+  const unsentHooks = new Set(); // called when a waiting message is handed back unsent, not when it only moves or the user takes it out (delegate.mjs: carry)
   settledHooks.add((id) => { if (archivedHooks.size && row(id)?.archived) for (const hook of archivedHooks) { try { hook(id); } catch {} } });
   const unarchivedHooks = new Set(); // called when a chat is brought back from Archived (delegate.mjs: its Asks)
   const askedHooks = new Set(); // O84: called when a chat starts waiting on an approval or question (delegate.mjs: the parent's note)
@@ -1229,6 +1243,9 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
     if (shape && held?.shape === shape && held.size + size <= MAX_EVENT && held.text.length + piece.length <= READ_MAX
       && !(held.text.length < WARN.length && warns(held.text + piece))) { held.text += piece; held.size += size; return; }
     flushChunks(conversation);
+    // stopped: the chat itself was stopped or its agent died. Sent again, a line to an agent that dies at each start would go
+    // without end, each time with a turn of the lead, which is told of the failure. A Stop on a turn says cancelled or turn-stopping.
+    if (type === 'unheld' && !['resumed', 'replaced', 'noted', 'removed', 'dropped', 'stopped'].includes(data.why)) for (const hook of unsentHooks) { try { hook(conversation, data.text); } catch {} }
     if (type === 'turn-end') visualImages(conversation); // its pictures go before the end that closes the reply
     if (!shape) return write(conversation, type, data, also, strict);
     const timer = setTimeout(() => flushChunks(conversation), CHUNK_MS);
@@ -1465,6 +1482,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
         setResuming(lead, resumingOf(lead).map((i) => (i.id === item.id ? { ...i, body: item.body, sending: db.prepare('SELECT max(cursor) AS c FROM events').get().c ?? 0 } : i)));
         const { repeat, ...kept } = item.body, body = { ...kept, ...(picked.mode !== undefined && { mode: picked.mode }), when: 'queue' };
         if (repeat) repeats.add(body);
+        if (item.now) nows.add(body);
         if (item.mixed) mixed.set(body, item.mixed);
         if ('fromTitle' in item) titles.set(body, item.fromTitle); // O73 FIX1: the title it was sent under, not the sender's now
         origins.set(body, { lead, id: item.id }); // a busy chat holds it: hold() takes this entry over (O109 FIX1)
@@ -1694,11 +1712,14 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
   // O252's test widens the turn start snapshot's window (test homes only).
   const NOTE_MS = process.env.P9_TEST_HOME && Number(process.env.P9_NOTE_MS) > 0 ? Number(process.env.P9_NOTE_MS) : 0; // tests: widen the note read
   const RELOAD_MS = process.env.P9_TEST_HOME && Number(process.env.P9_RELOAD_MS) > 0 ? Number(process.env.P9_RELOAD_MS) : 0; // tests: widen a reload's start
+  const CONNECT_MS = process.env.P9_TEST_HOME && Number(process.env.P9_CONNECT_MS) > 0 ? Number(process.env.P9_CONNECT_MS) : 0; // tests: widen any other start
   const SHELL_START_MS = process.env.P9_TEST_HOME && Number(process.env.P9_SHELL_START_MS) > 0 ? Number(process.env.P9_SHELL_START_MS) : 0;
   // A P9 tool's ask waits 45 s: agents' MCP clients cut a call at 60 s with a bare "timed out" (Claude Code, Codex).
   const ASK_MS = process.env.P9_TEST_HOME && Number(process.env.P9_ASK_MS) > 0 ? Number(process.env.P9_ASK_MS) : 45000;
   const SET_CAP_MS = process.env.P9_TEST_HOME && Number(process.env.P9_SET_CAP_MS) > 0 ? Number(process.env.P9_SET_CAP_MS) : 30000; // setOption
   const UNPROMPTED_MARK_MS = process.env.P9_TEST_HOME && Number(process.env.P9_UNPROMPTED_MARK_MS) > 0 ? Number(process.env.P9_UNPROMPTED_MARK_MS) : 300000;
+  // 15 min: an agent may think that long with nothing said, and a message sent into its turn is worse than a late end.
+  const KEPT_SILENT_MS = 3 * UNPROMPTED_MARK_MS;
   const quiet = (session, id) => {
     clearTimeout(session.quiet);
     const ms = () => (session.marked ? UNPROMPTED_MARK_MS : UNPROMPTED_QUIET_MS);
@@ -1844,7 +1865,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
     began?.();
     try {
       const got = await writeOnce({ provider: d.fromProfile ? 'profile:' + d.fromProfile.id : d.from, model: d.fromProfile?.model }, HANDOVER_ASK(agentLabel(d.to, d.profile)), cwd, { session: kept, ms: HAND_MS, until });
-      emit(id, 'handover', got.text ? { by: 'agent', text: quoted(got.text).slice(0, AGENT_MAX) } : { by: 'p9', why: closing ? 'interrupted' : sweeping || got.error === 'stopping' || stopped() ? 'stopped' : got.error.replace(/^writer-/, '') }); // Stop All ends the writer before the chat
+      emit(id, 'handover', got.text ? { by: 'agent', text: quoted(got.text).slice(0, AGENT_MAX) } : { by: 'p9', why: closing ? 'interrupted' : got.error === 'stopping' || stopped() ? 'stopped' : got.error.replace(/^writer-/, '') });
     } finally { clearInterval(poll); writing.delete(id); }
     return true; // the prompt waited on the writer: a stop meanwhile hands its message back (dispatch)
   }
@@ -2860,7 +2881,8 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
   // The shared process's messages go to the chat whose session they name. One for a session not yet known (sent before
   // session/new answers) waits for it; a question for none is cancelled.
   // held: a pool an update kept. It only carries the chats it had (heldPools); a new chat starts a pool on this version.
-  function poolOf(provider, env, held) {
+  // spoken: the ACP version it speaks (connectClient).
+  function poolOf(provider, env, held, spoken) {
     const had = held ? heldPools.get(held) : pools.get(provider);
     if (had) return had;
     const pool = { provider, proc: held ?? launchTree(command(provider), workspace, { instance, scope: true, env, shared: true, hold: holderArgv }), users: new Set(), sessions: new Map(), early: new Map(), stderr: '' };
@@ -2872,14 +2894,14 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
       if (session) return session.handlers[name]?.(params);
       if (none) return none;
       const held = pool.early.get(params?.sessionId) ?? [];
-      if (held.length < 500) held.push([name, params]);
+      if (held.length < 500 || name === 'oldAnswer') held.push([name, params]); // a kept turn's end is never the one dropped
       pool.early.set(params?.sessionId, held);
       for (const key of [...pool.early.keys()].slice(0, -20)) pool.early.delete(key); // held for a session never named
     };
     pool.agent = acp.connectClient(acp.ndJsonStream(Writable.toWeb(pool.proc.child.stdin), Readable.toWeb(pool.proc.child.stdout)), {
       sessionUpdate: to('sessionUpdate'), asyncTask: to('asyncTask'), promptTaken: to('promptTaken'), sdkMessage: to('sdkMessage'),
-      requestPermission: to('requestPermission', Promise.resolve({ outcome: { outcome: 'cancelled' } })), createElicitation: to('createElicitation', Promise.resolve({ action: 'cancel' })),
-    });
+      requestPermission: to('requestPermission', Promise.resolve({ outcome: { outcome: 'cancelled' } })), createElicitation: to('createElicitation', Promise.resolve({ action: 'cancel' })), oldAnswer: to('oldAnswer'),
+    }, spoken);
     if (held) heldPools.set(held, pool); else pools.set(provider, pool);
     return pool;
   }
@@ -2929,7 +2951,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
       emit(conversation.id, 'error', { message: error.cli }); emit(conversation.id, 'stopped', { result: 'stopped', failed: true });
       throw Object.assign(new Error(error.message), { status: 409, reason: error.message });
     }
-    if (wanted && RELOAD_MS) await wait(RELOAD_MS);
+    if (wanted ? RELOAD_MS : CONNECT_MS) await wait(wanted ? RELOAD_MS : CONNECT_MS);
     // The check above is the one wait before this start registers itself: a start or Stop that came meanwhile wins.
     if (live.has(conversation.id)) return live.get(conversation.id);
     if (stops.has(conversation.id) || wanted?.() === false) throw Object.assign(new Error('stopping'), { status: 409 });
@@ -2944,7 +2966,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
       ...(profile ? { ANTHROPIC_MODEL: profile.model, ANTHROPIC_CUSTOM_MODEL_OPTION: profile.model }
         : typeof kept === 'string' && kept !== 'default' && /^[\w.:\[\]@/-]{1,128}$/.test(kept) ? { ANTHROPIC_MODEL: kept } : {}) };
     if (held && !!held.pool !== shared) throw new Error('changed');
-    const pool = shared ? poolOf(conversation.provider, env, held?.proc) : null;
+    const pool = shared ? poolOf(conversation.provider, env, held?.proc, held?.acp) : null;
     const proc = pool ? pool.proc : held ? held.proc : launchTree(command(conversation.provider), workspace, { instance, scope: true, env, hold: holderArgv, watch: true });
     // On Linux a chat without its scope runs in the daemon's own cgroup, and a scope without the memory controller has no
     // cap either: a runaway tool can freeze P9. A Mac never has one. Said once per chat per daemon run, to the user only (not parked for the agent).
@@ -2965,6 +2987,8 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
       session.tasks = new Set(held.tasks.filter((x) => typeof x === 'string')); session.tasksTold = session.tasks.size;
       session.taskInfo = new Map((Array.isArray(held.taskInfo) ? held.taskInfo : []).filter((t) => session.tasks.has(t?.id)).map(({ id: key, title, kind, at }) => [key, { title: String(title ?? ''), kind: String(kind ?? 'Task'), at: Number.isFinite(at) ? at : null }]));
     }
+    // The turn it was in, unless its end was written as the last daemon stopped.
+    const keptTurn = held?.prompted && !endedSince(conversation.id, held.prompted.since) ? held.prompted : null;
     pool?.users.add(session);
     // O316: an agent that takes HTTP MCP calls the daemon's loopback listener itself (server.mjs), so no relay process
     // runs per chat; any other gets the relay. Chosen after initialize, which says what the agent takes.
@@ -3000,6 +3024,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
       proc.child.once('error', onError);
       session.unwatch = () => { proc.child.off('exit', onExit); proc.child.off('error', onError); };
     });
+    if (keptTurn) keepTurn(session, conversation.id, keptTurn);
     // signal (P9 MCP approvals only): the tool call was cancelled or its relay went away, so the prompt is withdrawn.
     const ask = (kind) => (request, signal) => new Promise((resolve) => {
       // session.solo: a turn answering another chat's question acts on nothing, whatever the chat's own mode allows.
@@ -3009,13 +3034,16 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
       if (kind === 'question' && session.copy) return resolve({ action: 'cancel' });
       const id = randomUUID(), form = kind === 'question' ? formSpec(request.requestedSchema) : undefined;
       const withdraw = () => { if (!session.pending.has(id)) return; session.pending.get(id).resolve(null); emit(conversation.id, 'answered', { request: id, answer: { outcome: { outcome: 'cancelled' } } }); };
-      session.pending.set(id, { kind, request, known: kind === 'approval' && askKnown(request), form, withdraw, resolve: (answer) => {
+      const known = kind === 'approval' && askKnown(request);
+      session.pending.set(id, { kind, request, known, form, withdraw, resolve: (answer) => {
         session.pending.delete(id);
         signal?.removeEventListener('abort', withdraw);
+        session.oldTurn?.heard();
         resolve(answer ?? (kind === 'approval' ? { outcome: { outcome: 'cancelled' } } : { action: 'cancel' }));
       } });
+      session.oldTurn?.heard();
       const card = kind === 'approval'
-        ? { request: id, toolCall: trim(request.toolCall), options: request.options, ...askText(request.toolCall, askReason(request)) }
+        ? { request: id, toolCall: trim(request.toolCall), options: request.options, ...askText(request.toolCall, askReason(request)), files: askFiles(request.toolCall), ...(!known && isEdit(request) && { missing: true }) }
         : { request: id, message: request.message, schema: request.requestedSchema, form };
       session.pending.get(id).card = card;
       emit(conversation.id, kind, card);
@@ -3110,6 +3138,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
         if (g !== undefined && stored.truncated) stored = { ...stored, _meta: { jetbrains: { air: { goal: g } } } };
         emit(conversation.id, 'update', stored);
         if (session.ghost) session.ghost.refresh();
+        session.oldTurn?.heard();
         if (update?.sessionUpdate === 'tool_call' || update?.sessionUpdate === 'tool_call_update') toolStep(conversation.id, session, update);
         unprompted(session, conversation.id, update);
       },
@@ -3118,8 +3147,14 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
       // O214: an ACP v2 agent took this turn's message (v1 has no such answer): it reached the agent even if P9 stops
       // before the turn ends. A failed turn undoes it (the prompt's failure handler).
       promptTaken: () => { if (live.get(conversation.id) === session && session.turn) take(conversation.id, session.turn); },
-      // The last daemon's prompt ended (an agent kept through an update, holders.mjs). A pool cannot tell whose it was: quiet time ends that one.
-      oldAnswer: (m) => { if (!pool && m?.result?.stopReason) unpromptedEnd(session, conversation.id, true); },
+      // The last daemon's prompt ended (an agent kept through an update, holders.mjs). An ACP v2 agent's end names its session
+      // (acp-v2.mjs); an ACP 1 agent's error may answer another request of that daemon's, so it counts once the chat is quiet.
+      oldAnswer: (m) => {
+        const old = session.oldTurn;
+        if (old && (m?.result?.stopReason || (m?.sessionId && m.error))) old.resolve(m);
+        else if (old && m?.error) { old.failed = m.error; old.soon(); old.last = true; }
+        else if (!old && !m?.sessionId && m?.result?.stopReason) unpromptedEnd(session, conversation.id, true);
+      },
       // O190: a result from a run Claude Code started itself (OWN_RUNS) is stored as a 'usage' event, which the ledger adds
       // to the chat's tokens. Only with no prompted turn open: during one, a result from these origins that names the
       // pending prompt (user_message_uuids) is in that turn's usage (stored at turn-end), and the raw message does not say
@@ -3141,7 +3176,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
         return ask('question')(request);
       },
     };
-    session.agent = pool ? pool.agent : acp.connectClient(acp.ndJsonStream(Writable.toWeb(proc.child.stdin), Readable.toWeb(proc.child.stdout)), session.handlers);
+    session.agent = pool ? pool.agent : acp.connectClient(acp.ndJsonStream(Writable.toWeb(proc.child.stdin), Readable.toWeb(proc.child.stdout)), session.handlers, held?.acp);
     live.set(conversation.id, session);
     let timer;
     const limit = new Promise((resolve, reject) => { timer = setTimeout(() => reject(new Error('adapter-start-timeout')), START_MS); });
@@ -3176,13 +3211,14 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
       // the adapter keeps neither between runs. Never the adapter's environment or a command line; the adapter itself puts
       // both in the environment of the agent it starts, so that agent's commands can read the key (SECURITY.md).
       if (held) {
-        // The agent never left: its session, settings and MCP token are the last daemon's. Its old prompt, if one was
-        // still running, shows as a run the agent started itself, ended by that prompt's answer (oldAnswer) or quiet time.
+        // The agent never left: its session, settings and MCP token are the last daemon's. A turn it was in goes on as one
+        // (keepTurn); a run nobody prompted goes on as that, ended by quiet time.
         for (const key of KEPT) if (held[key] !== undefined) session[key] = held[key];
         // No resume line: nothing was resumed, and the chat shows as it was before the update.
         if (pool && !session.stopping) joinPool(pool, session);
         if (session.models) emit(conversation.id, 'config', configOf(session));
-        if (held.turn) quiet(session, conversation.id);
+        if (keptTurn) void endKept(session, conversation.id, keptTurn.turn);
+        else if (held.turn && !held.prompted) quiet(session, conversation.id);
       } else {
         // rawResults above. With Suggest my next message off, the agent makes no guesses (the adapter asks for them itself).
         const own = conversation.provider === 'claude' ? { emitRawSDKMessages: rawResults, ...(!api.nextMessage().on && { options: { promptSuggestions: false } }) } : {};
@@ -3339,7 +3375,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
           if (session.models) emit(conversation.id, 'config', configOf(session));
         }
       }
-      if (!session.stopping) setState(conversation.id, 'running');
+      if (!session.stopping) setState(conversation.id, session.turn ? 'turn' : 'running');
       session.ready = true; // #540 review 13: started; until now an Interrupt is refused (prompt), as with no session yet
       reconcileWorkers(session, ownMode(session.id).tier < previousTier);
       return session;
@@ -3374,7 +3410,8 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
   // Only under an update's pass (holders.mjs): every started chat with a holder is left running and written down for the
   // next daemon, which takes it back (reattach). Its open asks are not answered (an answer would reach the agent as a
   // cancel): they close on screen here, and the holder asks them again of the next daemon. The rest stop as always.
-  const keepable = (session) => !!session && session.ready && !session.stopping && !session.solo && !session.copy && !session.warm && !!session.proc.unit && session.proc.child.exitCode === null;
+  // Nor a turn whose prompt is still on its way out (promptSent): the agent never got it, so the update waits.
+  const keepable = (session) => !!session && session.ready && (!session.turn || session.promptSent === session.turn) && !session.stopping && !session.solo && !session.copy && !session.warm && !!session.proc.unit && session.proc.child.exitCode === null;
   function detach() {
     const kept = [], ids = new Set();
     for (const [id, session] of live) {
@@ -3382,7 +3419,9 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
       live.delete(id);
       session.unwatch?.();
       for (const [request] of session.pending) emit(id, 'answered', { request, answer: { outcome: { outcome: 'cancelled' } } });
-      const entry = { conversation: id, provider: session.provider, unit: session.proc.unit, turn: !!session.turn || unpromptedOn(id), ...(session.shared && { pool: true }) };
+      const entry = { conversation: id, provider: session.provider, unit: session.proc.unit, turn: !!session.turn || unpromptedOn(id), acp: session.agent.version(), ...(session.shared && { pool: true }) };
+      // Its turn goes on as one (keepTurn). since: an end written after this is that turn's.
+      if (session.turn) entry.prompted = { turn: session.turn, actionTier: session.turnActionTier, providerTier: session.turnProviderTier, tools: [...session.tools], since: db.prepare('SELECT max(cursor) AS last FROM events').get().last };
       for (const key of KEPT) if (session[key] !== undefined) entry[key] = session[key];
       // Its open background tasks (marked): a Set, so not in KEPT. Without them the next daemon sees an idle chat and the
       // idle stop ends the work still running (idle-stop.mjs).
@@ -3411,6 +3450,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
     session.stopWait?.();
     live.delete(id);
     cancelAsks(session, id);
+    session.oldTurn?.resolve({}); // a shared agent does not exit with this chat, so nothing later may end its kept turn
     // In a shared process only this chat's session ends (its turn cancelled, then closed); the process runs on for the others.
     if (session.shared && session.sessionId && session.proc.child.exitCode === null) await Promise.race([session.agent.cancel({ sessionId: session.sessionId }).catch(() => {}), wait(200)]);
     if (session.sessionId && session.capabilities?.sessionCapabilities?.close && session.proc.child.exitCode === null) {
@@ -3510,8 +3550,13 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
     await recovered;
     // A row still cleanup-failed from startup (its scope query failed) is in no map, so it is swept here (release r2 R2-3).
     const stale = db.prepare("SELECT id FROM conversations WHERE state = 'cleanup-failed'").all().map(({ id }) => id);
+    // The chats first: a message that waits for a writer goes to its agent once the writer ends, unless its chat is stopping by then.
+    const owned = () => [...new Set([...live.keys(), ...stops.keys(), ...failed.keys()])];
+    const first = new Set([...owned(), ...stale]), waiting = [...live.values()].filter((s) => s.handing), stopping = [...first].map(stopConversation);
     await Promise.all([...writers].map((p) => endTree(p).catch(() => {})));
-    const results = await Promise.all([...new Set([...live.keys(), ...stops.keys(), ...failed.keys(), ...stale])].map(stopConversation));
+    const results = await Promise.all([...stopping, ...owned().filter((id) => !first.has(id)).map(stopConversation)]);
+    // Each message that waited is back in its box before this answers: a restart right after Stop All would lose its hand-back.
+    for (const end = Date.now() + 1000; waiting.some((s) => s.turn) && Date.now() < end;) await wait(10);
     return results.includes('cleanup-failed') ? 'cleanup-failed' : 'stopped';
   }
 
@@ -3647,7 +3692,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
       db.exec('BEGIN');
       try {
         if (origin) setResuming(origin.lead, resumingOf(origin.lead).filter((i) => i.id !== origin.id));
-        setResuming(id, [...resumingOf(id).filter((i) => !old || i.queued !== old.id), { id: item.id, chat: id, from: senders.get(body) ?? null, fromTitle: titles.get(body) ?? null, mixed: mixed.get(body) ?? null, queued: item.id, ...(prior.length && { prior }),
+        setResuming(id, [...resumingOf(id).filter((i) => !old || i.queued !== old.id), { id: item.id, chat: id, from: senders.get(body) ?? null, fromTitle: titles.get(body) ?? null, mixed: mixed.get(body) ?? null, queued: item.id, ...(prior.length && { prior }), ...(nows.has(body) && { now: true }),
           body: { text: body.text, ...(body.typed && { typed: body.typed }), ...(images.length && { images }), ...(body.mode !== undefined && { mode: body.mode }), ...(body.model !== undefined && { model: body.model }), ...(body.config !== undefined && { config: body.config }), ...(repeats.has(body) && { repeat: true }),
             ...(body.macro !== undefined && { macro: body.macro, rev: body.rev, macroProject: body.macroProject }) } }]); // #645 R2-6: still that macro after a restart
         db.exec('COMMIT');
@@ -3866,6 +3911,88 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
       models: (provider) => (lists[provider]?.model?.options ?? []).map((o) => o.value), write: (who, text, cwd) => writeOnce(who, text, cwd, { tools: false }) }));
     seeding.then((s) => s.start(id)).catch((error) => console.error(JSON.stringify({ event: 'P9_SEED_FAILED', code: error?.code ?? error?.message })));
   };
+  // The agent ended a turn: its turn-end, a usage limit it hit, and the hooks of a turn's end.
+  const turnEnds = (id, session, turn, result, solo) => {
+    if (session.turn !== turn) return;
+    const all = counted(result), copied = copyOf(id), owner = copied && row(copied) ? copied : null;
+    if (owner && (all ?? result.usage)) emit(owner, 'usage', { usage: all ?? result.usage, origin: 'copy', _meta: { 'p9/ledger': true } });
+    emit(id, 'turn-end', { stopReason: result.stopReason, ...(session.cut === turn && session.cutWhy && { reason: session.cutWhy }), ...(!owner && result.usage && { usage: result.usage }), ...(!owner && all && { counted: all }), ...(session.profile && { origin: { pool: session.account, model: session.profile.model } }) });
+    if (result.stopReason !== 'cancelled') replyLimited(id, session);
+    for (const hook of turnEndedHooks) { try { hook(id, turn, Boolean(solo), result.usage, result.stopReason); } catch {} }
+  };
+  // The turn failed: its hooks (hooks: not when a Stop's end told them already), and the error line, which ends every open
+  // ask on every screen, so the agent's waits end too.
+  const turnFails = (id, session, turn, error, solo, hooks = true) => {
+    if (session.turn === turn && hooks) for (const hook of turnFailedHooks) { try { hook(id, turn, Boolean(solo)); } catch {} }
+    recordLimitHit(session, error);
+    if (session.turn !== turn || session.stopping || error?.told) return;
+    cancelAsks(session, id);
+    emit(id, 'error', { message: profileError(error, session), ends: true });
+    if (isRateLimitError(error)) sayLimited(id, session, error.message, error);
+  };
+  // The turn is over, however it ended (ended: the agent's own end; none: it failed): the chat is free, whoever waits on it
+  // is told, and what waited for the end goes.
+  const turnOver = (id, session, turn, { solo = null, ended, toldBack = false } = {}) => {
+    if (session.turn !== turn) return;
+    session.lastTurn = { turn, tool: toolNow(session), at: Date.now() }; // onExit's, for a death that ends the turn first
+    session.turn = null; session.turnEdits = null;
+    if (!solo && sprintOf(id).task && !sprintOf(id).ready) setSprint(id, { idleSince: Date.now() });
+    if (!solo) dropCopy(id); // the chat takes its next question itself, or a copy from this turn does
+    session.tools.clear(); session.toolKinds?.clear();
+    if (live.get(id) === session) setState(id, 'running');
+    // A7: not when more work waits (drain sends it next), nor on a cancel or a stop: someone ended it on purpose.
+    const more = session.held.length + session.queued.length > 0;
+    if (solo) {
+      session.solo = null;
+      if (session.resumes && live.get(id) === session && !session.stopping) quiet(session, id);
+      // Read now: the next prompt's own user event (drain, below) would make the newest reply empty.
+      solo.end(ended && ended.stopReason !== 'cancelled' ? { reply: api.reply(id) } : { error: ended ? 'cancelled' : 'failed' });
+      // Back to the chat's own mode for whatever the agent does unprompted. Not awaited and not relied on: the next
+      // prompt sets its mode itself. With more waiting, that prompt is next and this would be a wasted set.
+      const to = locked ? modeFor(session.provider) : session.back;
+      // A hidden copy has no mode of its own to go back to: whatever its agent does unprompted stays read-only.
+      if (!more && to && !session.copy && live.get(id) === session && !session.stopping) {
+        setMode(session, session.provider, to).catch(() => {
+          if (live.get(id) !== session || session.stopping || row(id)?.state === 'turn') return;
+          emit(id, 'error', { message: 'The agent could not restore ' + modeName(session.provider, to)
+            + ' mode after answering another chat. Send your next message to try again.' });
+        });
+      }
+    }
+    // Nor after a turn that answered another chat: its asker has the reply, and it was not the parent's task.
+    else if (!more && !session.stopping && !toldBack && ended?.stopReason !== 'cancelled') {
+      if (ended?.stopReason === 'end_turn' && session.turnCompacted && !session.typedCompact && live.get(id) === session && !api.reply(id)) { session.resumes = true; quiet(session, id); }
+      else for (const hook of settledHooks) { try { hook(id, Boolean(ended)); } catch {} }
+    }
+    drain(id, session, ended?.stopReason === 'cancelled' || session.halt === turn); // a Stop as it ended: still stopped
+  };
+  // The turn an update left running in its agent (detach): this chat's turn again, before the connection reads anything, as
+  // the holder sends at once what the agent said meanwhile. old.end is its end: the agent's own (oldAnswer), or none when the
+  // agent is gone. An end can be lost with the daemon that left, so the turn never waits for ever: with no update
+  // and no ask open for KEPT_SILENT_MS, it is over (4 times that with a tool call open, whose end may be
+  // lost too: a silent command may run that long); soon: a Stop, or an answer that may not be its own. last: that answer was an
+  // error and nothing came after it, so no open tool call is waited for; an agent that goes on is still in its turn.
+  const keepTurn = (session, id, was) => {
+    const { promise: end, resolve } = Promise.withResolvers();
+    let ms = KEPT_SILENT_MS, timer, left;
+    Object.assign(session, { turn: was.turn, promptSent: was.turn, turnActionTier: was.actionTier, turnProviderTier: was.providerTier, tools: new Set(was.tools) });
+    const over = () => (session.cut !== was.turn && (session.pending.size || (!old.last && session.tools.size && --left > 0)) ? arm()
+      : resolve(old.failed ? { error: old.failed } : { result: { stopReason: session.cut === was.turn ? 'cancelled' : 'end_turn' } }));
+    const arm = () => { clearTimeout(timer); timer = setTimeout(over, ms); timer.unref?.(); };
+    const old = session.oldTurn = { end, resolve, heard: () => { old.last = false; left = 4 * KEPT_SILENT_MS / ms; arm(); }, soon: () => { ms = UNPROMPTED_QUIET_MS; old.heard(); } };
+    old.heard();
+    session.exited.then(() => resolve({}));
+    end.then(() => clearTimeout(timer));
+  };
+  const endKept = async (session, id, turn) => {
+    const { result, error } = await session.oldTurn.end;
+    session.oldTurn = null;
+    if (result) { untake(id); turnEnds(id, session, turn, result, null); }
+    else { untake(id, turn); if (error) turnFails(id, session, turn, error, null); }
+    turnOver(id, session, turn, { ended: result });
+  };
+  // Whether a turn's end was written after that event: the daemon that left heard it as it stopped, so none is to come.
+  const endedSince = (id, cursor) => Boolean(db.prepare("SELECT 1 FROM events WHERE conversation = ? AND cursor > ? AND (type = 'turn-end' OR (type = 'error' AND json_valid(data) AND data ->> '$.ends')) LIMIT 1").get(id, cursor));
   const api = {
     // The chats from before P9 (SECURITY.md § Earlier chats): { find, bring, remove }.
     importChats: () => imports ??= import('./import-chats.mjs').then(({ createImportChats }) => createImportChats({ db, ledger, projects, workspace, folderCheck, outsideFolder: api.outsideFolder,
@@ -4764,7 +4891,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
       // account pool of the address it started with, and the profile's model), so Cost prices it by that, not by a later edit.
       // A hidden copy's turn is its chat's to pay: a usage line there, as an unprompted run's or a keep-warm message's is
       // (the usage totals count it; Cost's per-turn rows leave all three out), and none on its own turn end.
-      const done = (result) => { ended = result; untake(id); if (result.stopReason === 'cancelled' && !(leftAt !== null && heardBack(id, leftAt))) putBack(true); else if (rules?.started) startSent(id); if (session.turn === turn) { const all = counted(result), copied = copyOf(id), owner = copied && row(copied) ? copied : null; if (owner && (all ?? result.usage)) emit(owner, 'usage', { usage: all ?? result.usage, origin: 'copy', _meta: { 'p9/ledger': true } }); emit(id, 'turn-end', { stopReason: result.stopReason, ...(session.cut === turn && session.cutWhy && { reason: session.cutWhy }), ...(!owner && result.usage && { usage: result.usage }), ...(!owner && all && { counted: all }), ...(session.profile && { origin: { pool: session.account, model: session.profile.model } }) }); if (result.stopReason !== 'cancelled') replyLimited(id, session); for (const hook of turnEndedHooks) { try { hook(id, turn, Boolean(solo), result.usage, result.stopReason); } catch {} } } };
+      const done = (result) => { ended = result; untake(id); if (result.stopReason === 'cancelled' && !(leftAt !== null && heardBack(id, leftAt))) putBack(true); else if (rules?.started) startSent(id); turnEnds(id, session, turn, result, solo); };
       // new Promise: a synchronous throw is a failed prompt too, so the start block is freed, not held as on its way.
       // MC-15: the files the turn changed outside its edit calls, as one finished edit call, before its turn-end (or error).
       const shellEdits = () => shellFrom.then((from) => shellEnd(from, session.cwd, edits.named, [...edits.runs.values()])).then((content) => {
@@ -4879,42 +5006,9 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
           // attach again the error line has already ended the turn on screen, so only the hooks run.
           if ((error?.ends || error?.stopped) && session.turn === turn) { ended = { stopReason: 'cancelled' }; if (error.ends) emit(id, 'turn-end', { stopReason: 'cancelled', ...(session.cutWhy && { reason: session.cutWhy }) }); for (const hook of turnEndedHooks) { try { hook(id, turn, Boolean(solo), undefined, 'cancelled'); } catch {} } }
           putBack(Boolean(error?.stopped));
-          if (session.turn === turn && !ended) for (const hook of turnFailedHooks) { try { hook(id, turn, Boolean(solo)); } catch {} }
-          recordLimitHit(session, error); if (session.turn === turn && !session.stopping && !error?.told) { cancelAsks(session, id); emit(id, 'error', { message: profileError(error, session), ends: true }); if (isRateLimitError(error)) sayLimited(id, session, error.message, error); } }, // the error line ends every open ask on every screen, so the agent's waits end too
-      ).finally(() => {
-        if (session.turn !== turn) return;
-        session.lastTurn = { turn, tool: toolNow(session), at: Date.now() }; // onExit's, for a death that ends the turn first
-        session.turn = null; session.turnEdits = null;
-        if (!solo && sprintOf(id).task && !sprintOf(id).ready) setSprint(id, { idleSince: Date.now() });
-        if (!solo) dropCopy(id); // the chat takes its next question itself, or a copy from this turn does
-        session.tools.clear(); session.toolKinds?.clear();
-        if (live.get(id) === session) setState(id, 'running');
-        // A7: not when more work waits (drain sends it next), nor on a cancel or a stop: someone ended it on purpose.
-        const more = session.held.length + session.queued.length > 0;
-        if (solo) {
-          session.solo = null;
-          if (session.resumes && live.get(id) === session && !session.stopping) quiet(session, id);
-          // Read now: the next prompt's own user event (drain, below) would make the newest reply empty.
-          solo.end(ended && ended.stopReason !== 'cancelled' ? { reply: api.reply(id) } : { error: ended ? 'cancelled' : 'failed' });
-          // Back to the chat's own mode for whatever the agent does unprompted. Not awaited and not relied on: the next
-          // prompt sets its mode itself. With more waiting, that prompt is next and this would be a wasted set.
-          const to = locked ? modeFor(conversation.provider) : session.back;
-          // A hidden copy has no mode of its own to go back to: whatever its agent does unprompted stays read-only.
-          if (!more && to && !session.copy && live.get(id) === session && !session.stopping) {
-            setMode(session, conversation.provider, to).catch(() => {
-              if (live.get(id) !== session || session.stopping || row(id)?.state === 'turn') return;
-              emit(id, 'error', { message: 'The agent could not restore ' + modeName(conversation.provider, to)
-                + ' mode after answering another chat. Send your next message to try again.' });
-            });
-          }
-        }
-        // Nor after a turn that answered another chat: its asker has the reply, and it was not the parent's task.
-        else if (!more && !session.stopping && !toldBack && ended?.stopReason !== 'cancelled') {
-          if (ended?.stopReason === 'end_turn' && session.turnCompacted && !session.typedCompact && live.get(id) === session && !api.reply(id)) { session.resumes = true; quiet(session, id); }
-          else for (const hook of settledHooks) { try { hook(id, Boolean(ended)); } catch {} }
-        }
-        drain(id, session, ended?.stopReason === 'cancelled' || session.halt === turn); // a Stop as it ended: still stopped
-      });
+          turnFails(id, session, turn, error, solo, !ended);
+        },
+      ).finally(() => turnOver(id, session, turn, { solo, ended, toldBack }));
       return { status: 202, turn };
     },
     // The whole of an approval a chat waits on, handed to reader: that chat may then say yes to it (readAsk). known: nothing of
@@ -5004,6 +5098,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
         if (cutter === null) db.prepare('DELETE FROM prefs WHERE key = ?').run('cut-by:' + id); else cutBy(id, cutter);
         throw error;
       }
+      session.oldTurn?.soon();
       return { status: 200, ok: true };
     },
     // CP1: the x on a message still waiting in this turn. Gone already (sent, or handed back at the turn's end): 409.
@@ -5979,6 +6074,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
     }),
     settled: (hook) => { settledHooks.add(hook); },
     archived: (hook) => { archivedHooks.add(hook); },
+    unsent: (hook) => { unsentHooks.add(hook); },
     unarchived: (hook) => { unarchivedHooks.add(hook); },
     projectsChanged: (hook) => { projectHooks.add(hook); },
     wakeAll: () => { for (const wake of listeners) wake('github'); }, // not an event: the live poll answers now, with server.mjs's counts
