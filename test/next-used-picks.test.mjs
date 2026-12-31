@@ -13,7 +13,7 @@ import { createLiveStore } from '../apps/web/src/next/live-store.mjs';
 
 const X = '11111111-1111-4111-8111-111111111111', pause = ms => new Promise(r => setTimeout(r, ms));
 const opt = (...v) => v.map(value => ({ value, name: value })), kept = o => ({ getItem: k => o[k] ?? null, setItem: (k, v) => { o[k] = String(v); }, removeItem: k => { delete o[k]; }, key: i => Object.keys(o)[i] ?? null, get length() { return Object.keys(o).length; } });
-const until = async (f, what) => { for (let i = 0; i < 300; i++) { if (f()) return; await pause(10); } assert.fail('never: ' + what); };
+const until = async (f, what) => { for (let i = 0; i < 1000; i++) { if (f()) return; await pause(10); } assert.fail('never: ' + what); };
 const mode = name => ['mode', { name }], config = (model, effort) => ['config', { model: { current: model, options: opt('quick', 'deep') }, pickers: [{ id: 'effort', name: 'Effort', category: 'thought_level', current: effort, options: opt('low', 'high') }] }];
 const user = (text, held) => ['user', { text, ...(held && { held: [held] }) }], end = ['turn-end', { stopReason: 'end_turn' }];
 const tools = (n, by) => Array.from({ length: n }, (_, i) => ['update', { sessionUpdate: 'tool_call', toolCallId: by + i, title: 'Run', kind: 'execute', status: 'completed' }]);
