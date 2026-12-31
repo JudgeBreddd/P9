@@ -9,6 +9,7 @@ import { wideFolderWarning } from "../../../desktop/dev-folder.mjs"
 import { cn } from "@/lib/utils"
 import { FOLDER_WHY, folderRefused } from "../helpers-later.mjs"
 import { ORDER } from "./macro-form"
+import { seen } from "../schedule-rules.mjs"
 
 type Entry = { path: string; name: string; closed?: string }
 export type FolderAnswer = { status?: number; body?: { error?: string; workspace?: string; path?: string; parent?: string | null; dirs?: Entry[]; entries?: { name: string; dir?: boolean }[]; home?: string; drives?: string[]; nearest?: string | null } } | null
@@ -34,7 +35,7 @@ const CLOSED: Record<string, string> = { "private-folder": "P9's own", "sign-in-
 export default function RemoteFolders({ pick }: { pick: FolderPick | null }) {
   // whole: null until the first answer, true for the whole server (full paths), false for the workspace walk (paths
   // relative to it, "" its top). shown: the newest walk, so a slow older answer is not drawn over it.
-  const w = React.useRef({ whole: null as boolean | null, ws: "", limit: "", shown: 0, edits: 0 })
+  const w = React.useRef({ whole: null as boolean | null, ws: "", limit: "", home: "~", shown: 0, edits: 0 })
   const [v, setV] = React.useState<View>(EMPTY)
   const [review, setReview] = React.useState<{ path: string; token: string; machine?: string; wideKind?: string | null } | null>(null)
   const [busy, setBusy] = React.useState(false)
@@ -67,7 +68,7 @@ export default function RemoteFolders({ pick }: { pick: FolderPick | null }) {
     if (W.whole !== false) {
       const r = await pick.ask("folders", to).catch(() => null)
       if (mine !== W.shown) return
-      if (r?.status === 200 && r.body) { W.whole = true; W.ws = r.body.workspace ?? ""; draw(r.body.path ?? to, r.body.parent ?? null, (r.body.dirs ?? []).map((e) => [e.path, e.name, e.closed]), { home: r.body.home, drives: r.body.drives }); return r.body.path ?? to }
+      if (r?.status === 200 && r.body) { W.whole = true; W.ws = r.body.workspace ?? ""; W.home = r.body.home ?? W.home; draw(r.body.path ?? to, r.body.parent ?? null, (r.body.dirs ?? []).map((e) => [e.path, e.name, e.closed]), { home: r.body.home, drives: r.body.drives }); return r.body.path ?? to }
       if (W.whole || pick.browse) return void say(pick.browse ? pick.browse.why(r?.body?.error ?? "") : folderRefused(r, to), r?.body?.nearest ?? (W.whole ? undefined : to), pick.browse && (r?.status ?? 500) < 500 ? to : undefined) // stays where it was, and says why
       // The first ask is the workspace itself: 403 means a switch is on; any other refusal, a server P9 without the route.
       W.whole = false; W.limit = r?.body?.error === "unrestricted-only" ? FOLDER_WHY.locked : FOLDER_WHY.old; to = ""
@@ -84,7 +85,7 @@ export default function RemoteFolders({ pick }: { pick: FolderPick | null }) {
   // Each opening starts again at the top (the workspace, or the server's answer for it).
   React.useEffect(() => {
     if (!pick) return
-    w.current = { whole: null, ws: "", limit: "", shown: w.current.shown + 1, edits: 0 }
+    w.current = { whole: null, ws: "", limit: "", home: "~", shown: w.current.shown + 1, edits: 0 }
     setReview(null)
     setV({ ...EMPTY, why: pick.note ?? "" })
     if (!pick.exact) void go(pick.browse?.start ?? "")
@@ -102,7 +103,7 @@ export default function RemoteFolders({ pick }: { pick: FolderPick | null }) {
     const path = pick.exact ?? (pick.browse && f && f !== v.at ? await go(f) : f)
     if (path === undefined) return
     // A link on the typed path leads elsewhere: the real folder is shown first, and the next tap is its yes.
-    if (pick.browse && f && path !== bare(f.replace(/^~(?=[/\\]|$)/, v.home ?? "~"))) return setV((o) => ({ ...o, why: "That path leads to the folder below." }))
+    if (pick.browse && f && path !== bare(f.replace(/^~(?=[/\\]|$)/, w.current.home))) return setV((o) => ({ ...o, why: "That path leads to the folder below." }))
     const name = pick.exact ?? asWorkspace(path)
     if (!pick.authorize || (!pick.exact && (path === "" || !w.current.whole || name !== path))) return pick.done(name)
     setBusy(true)
@@ -133,6 +134,7 @@ export default function RemoteFolders({ pick }: { pick: FolderPick | null }) {
     window.clearTimeout(wait.current)
     const over = split(bar)[0]
     if (pick?.browse && over && bare(over) !== v.at) wait.current = window.setTimeout(() => void go(over, true), 200)
+    else if (pick?.browse && over) w.current.shown++ // back at the folder listed: a list still on its way is not drawn
   }
   // A folder's name, with the folders above it where another shortcut ends the same.
   const quick = pick?.browse ? [...new Set([...(v.drives ?? []), ...pick.browse.recent])] : []
@@ -154,7 +156,7 @@ export default function RemoteFolders({ pick }: { pick: FolderPick | null }) {
           </DialogFooter>
         </> : pick?.exact ? <>
           <DialogTitle>{pick.title}</DialogTitle>
-          <DialogDescription className={"wrap-anywhere " + ORDER}>{pick.exact}</DialogDescription>
+          <DialogDescription className={"wrap-anywhere " + ORDER}>{seen(pick.exact)}</DialogDescription>
           {v.why && <p role="status" className="text-sm text-muted-foreground">{v.why}</p>}
           <DialogFooter>
             <Button type="button" variant="outline" autoFocus onClick={() => pick.done(undefined)}>Cancel</Button>
@@ -162,9 +164,9 @@ export default function RemoteFolders({ pick }: { pick: FolderPick | null }) {
           </DialogFooter>
         </> : <>
         <DialogTitle>{pick?.title ?? "Choose a folder on the server"}</DialogTitle>
-        <DialogDescription role="status" hidden={!v.why}>{v.why}{v.near && <> <Button type="button" variant="link" className="h-auto p-0 wrap-anywhere" onClick={() => void go(v.near!)}>Go to <span className={ORDER}>{v.near}</span></Button></>}</DialogDescription>
+        <DialogDescription role="status" hidden={!v.why}>{v.why}{v.near && <> <Button type="button" variant="link" className="h-auto p-0 wrap-anywhere" onClick={() => void go(v.near!)}>Go to <span className={ORDER}>{seen(v.near)}</span></Button></>}</DialogDescription>
         {shortcuts.length > 0 && <div role="group" aria-label="Shortcuts" className="flex gap-1 overflow-x-auto">
-          {shortcuts.map(([at, name]) => <Button key={at} type="button" variant="outline" size="xs" title={at} className="max-w-40 shrink-0 pointer-coarse:h-9" onClick={() => void go(at)}><span className={"truncate " + ORDER}>{name}</span></Button>)}
+          {shortcuts.map(([at, name]) => <Button key={at} type="button" variant="outline" size="xs" title={at} className="max-w-40 shrink-0 pointer-coarse:h-9" onClick={() => void go(at)}><span className={"truncate " + ORDER}>{seen(name)}</span></Button>)}
         </div>}
         <div className="flex items-center gap-1">
           <Button type="button" variant="ghost" size="icon-sm" title="Up" aria-label="Up" disabled={v.up === null} onClick={() => { if (v.up !== null) void go(v.up) }}><ArrowUpIcon /></Button>
@@ -176,7 +178,7 @@ export default function RemoteFolders({ pick }: { pick: FolderPick | null }) {
           {crumbs.map(([key, name], i) => (
             <React.Fragment key={key || "top"}>
               {(i > 1 || (i > 0 && !whole)) && <span aria-hidden="true">›</span>}
-              <Button type="button" variant="ghost" size="xs" data-fcrumb={key} aria-current={i === crumbs.length - 1 ? "location" : undefined} className="max-w-full" onClick={() => void go(key)}><span className={"truncate " + ORDER}>{name}</span></Button>
+              <Button type="button" variant="ghost" size="xs" data-fcrumb={key} aria-current={i === crumbs.length - 1 ? "location" : undefined} className="max-w-full" onClick={() => void go(key)}><span className={"truncate " + ORDER}>{seen(name)}</span></Button>
             </React.Fragment>
           ))}
         </nav>
@@ -190,12 +192,12 @@ export default function RemoteFolders({ pick }: { pick: FolderPick | null }) {
                 onClick={() => { if (!pick?.tap) return setV((o) => ({ ...o, picked: key })); setV((o) => ({ ...o, bar: key, picked: null, hint: false })); void go(key) }}
                 onDoubleClick={() => void go(key)}
                 onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); void go(key) } }}>
-                <FolderIcon /><span className={"truncate " + ORDER}>{name}</span>{closed && <span className="ml-auto text-xs">Closed: {CLOSED[closed] ?? "private"}</span>}
+                <FolderIcon /><span className={"truncate " + ORDER}>{seen(name)}</span>{closed && <span className="ml-auto text-xs">Closed: {CLOSED[closed] ?? "private"}</span>}
               </Button>
             ))}
         </div>
         <DialogFooter className="items-center sm:justify-between">
-          <span data-slot="folder-at" className="w-full min-w-0 wrap-anywhere text-sm text-muted-foreground sm:w-auto">{v.drawn && !off ? <>{pick?.verb ?? "Start in"}: <span className={ORDER}>{asWorkspace(f) || "Workspace"}</span></> : ""}</span>
+          <span data-slot="folder-at" className="w-full min-w-0 wrap-anywhere text-sm text-muted-foreground sm:w-auto">{v.drawn && !off ? <>{pick?.verb ?? "Start in"}: <span className={ORDER}>{seen(asWorkspace(f) || "Workspace")}</span></> : ""}</span>
           <div className="flex shrink-0 gap-2">
             <Button type="button" variant="outline" onClick={() => pick?.done(undefined)}>Cancel</Button>
             <Button type="button" disabled={busy || off} onClick={() => void select()}>{pick?.browse ? "Open this folder" : "Select"}</Button>

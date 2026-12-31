@@ -188,14 +188,21 @@ test('at 320 px the folder picker survives a slow list, a lost one and a drive t
 
   // The list is the typed path's own, or none; ~ alone is the home folder.
   await change(); await row('docker').waitFor(); await box.fill('/made-up/do'); await page.waitForTimeout(1000); assert.equal(await pick.locator('[data-fdir]').count(), 0, 'no folder of another place'); await shot('typed-nowhere');
-  await box.fill('~'); await row('docker').waitFor(); await row('notes').waitFor(); await box.fill(at('notes/link') + '/'); await row('site').waitFor(); await away();
+  await box.fill('~'); await row('docker').waitFor(); await row('notes').waitFor(); await box.fill(at('notes/link') + '/'); await row('site').waitFor();
+  // Back at a folder while the list of one in it is on its way: the late list is not drawn, nor said to be empty.
+  await box.fill(at('/')); await row('docker').waitFor(); await page.route(folders, async (r) => { await new Promise((ok) => setTimeout(ok, 1200)); await r.continue(); }, { times: 1 });
+  await box.fill(at('docker/')); await page.waitForTimeout(500); await box.fill(at('/')); await page.waitForTimeout(1500); await row('docker').waitFor({ timeout: 3000 }); await away();
+  // ~ is read before any list has come: no link, so one tap opens it.
+  await page.route(folders, async (r) => { await new Promise((ok) => setTimeout(ok, 1500)); await r.continue().catch(() => {}); }, { times: 1 });
+  await change(); await box.fill(typed('docker')); await press('Open this folder'); await where.getByText(at('docker'), { exact: true }).waitFor({ timeout: 5000 });
 
   // Which folder it is can be read: two of one name, a long name, and a name with a mark that turns the reading round.
   await open(at('other/web')); await change(); await row('docker').waitFor();
   const quick = pick.getByRole('group', { name: 'Shortcuts' }); for (const name of ['docker/web', 'other/web']) await quick.getByRole('button', { name, exact: true }).waitFor(); await shot('same-names'); await away();
   await open(at(long)); const [path320, button] = [await where.boundingBox(), await view.getByRole('button', { name: 'Change folder' }).boundingBox()]; const card = await view.boundingBox();
   assert.ok(path320.width > 230 && path320.y >= button.y + button.height, 'the path has its own line'); assert.ok(button.x + button.width <= card.x + card.width - 8, 'the buttons stay in the card'); await shot('long-open');
-  await change(); await row('odd').tap(); await pick.locator('[data-fdir]').nth(0).waitFor(); assert.equal(await row(odd).locator('span').first().evaluate((el) => getComputedStyle(el).unicodeBidi), 'bidi-override'); await shot('turned-name'); await away();
+  await change(); await row('odd').tap(); await pick.locator('[data-fdir]').nth(0).waitFor(); const plain = 'safe\\u{202e}gnp.stcejorp'; await row(plain).waitFor(); await shot('turned-name');
+  await row(plain).tap(); await line.getByText(at('odd/' + plain)).waitFor(); await press('Open this folder'); await where.getByText(at('odd/' + plain), { exact: true }).waitFor();
 
   // Only a folder said yes to opens by itself: not one only named on the phone, nor a new one in its place.
   const last = (folder) => page.evaluate((f) => localStorage.setItem('p9-files-folders', JSON.stringify({ last: f, recent: [f] })), folder), back = async () => { await forget(); await page.reload(); await tab('Files'); await view.getByRole('button', { name: 'Change folder' }).and(page.locator(':enabled')).waitFor({ timeout: 30000 }); return where.innerText(); };

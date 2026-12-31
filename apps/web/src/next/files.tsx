@@ -26,6 +26,7 @@ import { subscribeCatalog, type MachineCatalog } from "./machines.mjs"
 import { draftAt, panelTabs } from "./panel-tabs.mjs"
 import { beforeLogin, phoneRequest, shownChat } from "./phone-chat.mjs"
 import { ORDER } from "./macro-form"
+import { seen } from "../schedule-rules.mjs"
 import { say } from "./say"
 import { useInTab, useKept, View, ViewContent, ViewDescription, ViewTitle } from "./view-frame"
 import { toast } from "@/components/ui/toast"
@@ -1047,9 +1048,9 @@ export function PhoneFiles({ net, openAt, find, found, ask, changes }: { net?: N
     linkSeen = openAt
     void again(openAt.dir).then(async (at) => {
       if (at) return opened(at)
-      const seen = await allow(openAt.dir)
-      if (seen.status !== 200) return say({ kind: "files", txt: openAt.dir + " did not open: " + seen.body.why, level: "warn" }, true)
-      choose(seen.body.folder, seen.body.machine)
+      const shows = await allow(openAt.dir)
+      if (shows.status !== 200) return say({ kind: "files", txt: openAt.dir + " did not open: " + shows.body.why, level: "warn" }, true)
+      choose(shows.body.folder, shows.body.machine)
     })
   }, [openAt, place === undefined]) // eslint-disable-line react-hooks/exhaustive-deps
   return (
@@ -1061,7 +1062,7 @@ export function PhoneFiles({ net, openAt, find, found, ask, changes }: { net?: N
           <Button type="button" variant="ghost" size="xs" disabled={place === undefined} onClick={() => choose()}><FolderOpenIcon />Change folder</Button>
         </div>
       </div>
-      <p data-slot="files-where" className={"font-mono text-xs wrap-anywhere text-muted-foreground " + ORDER}>{place || "Workspace"}</p>
+      <p data-slot="files-where" className={"font-mono text-xs wrap-anywhere text-muted-foreground " + ORDER}>{seen(place || "Workspace")}</p>
       {changes && changed > 0 && (
         <Button type="button" variant="outline" size="sm" data-slot="files-changes" className="justify-start" onClick={() => { changes.refresh(); setReviewing(changes.chatId) }}>
           <FileDiffIcon /><span className="min-w-0 truncate">{changed} changed {changed === 1 ? "file" : "files"} in {changes.title}</span>
