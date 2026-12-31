@@ -429,7 +429,7 @@ type Store = ReturnType<typeof createFakeStore>
 // pane: split view's right pane, a chat on its own store view. drafts: the window's boxes, one per chat, kept by the main
 // pane, so a chat's unsent words stay with it in either pane and a handed-back message goes in its box once.
 type Drafts = [Record<string, Draft>, React.Dispatch<React.SetStateAction<Record<string, Draft>>>]
-export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: boolean; drafts: Drafts }; demo?: Store } = {}) {
+export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: boolean; drafts: Drafts; adding: React.RefObject<Map<string, Promise<boolean>>> }; demo?: Store } = {}) {
   const [own, setStore] = React.useState<Store>(() => pane?.store ?? makeStore(demo))
   const store = pane?.store ?? own // a pane whose chat is replaced is handed the new chat's
   const storeRef = React.useRef(store)
@@ -461,6 +461,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
   }, []) // eslint-disable-line react-hooks/exhaustive-deps
 
   const [snap, setSnap] = React.useState(() => store.getState())
+  const boxMoving = React.useRef(false) // a box is going to the chat the store shows next (handOver)
   // What comes back when Reload loads a new build (new-build.ts); a split view's right pane keeps nothing.
   const at = (name: string) => (pane ? null : name)
   const [focusWas, setFocusWas] = useBack(at("focus"), snap.focus)
@@ -469,11 +470,13 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
   React.useEffect(() => {
     // A streaming reply sends many updates per frame; drawing each one laid the whole thread out several times a frame.
     // The first update draws at once (a click shows in its own frame); more in that frame wait and the newest draws on the
-    // next one. A hidden page gets no frames, so it takes each update as it comes.
+    // next one. A hidden page gets no frames, so it takes each update as it comes. So does one whose box is moving, or the
+    // box would be drawn empty until its chat is, and a key typed then would take the place of its words.
     let next: ReturnType<Store["getState"]> | null = null, frame = 0
     const unsub = store.subscribe((s: ReturnType<Store["getState"]>) => {
       if (typeof document !== "undefined" && document.hidden) { cancelAnimationFrame(frame); frame = 0; next = null; setSnap(s); return }
-      if (frame) { next = s; return }
+      if (frame && !boxMoving.current) { next = s; return }
+      cancelAnimationFrame(frame); next = null
       setSnap(s)
       frame = requestAnimationFrame(() => { frame = 0; const n = next; next = null; if (n) setSnap(n) })
     })
@@ -1171,7 +1174,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
   // So too a file still being read into this pane's box, and an answer to an agent's question.
   React.useEffect(() => {
     const s = store as unknown as { allOpenAsks?: () => { id: string; state: string }[]; editsLeft?: () => boolean; heldFiles?: () => boolean; questionOpen?: (id: string) => boolean }
-    const left = () => [addingRef.current.size ? ADDING : null, ...(pane ? [] : [s.allOpenAsks?.().some((a) => a.state === "open" && (askDrafts.get(a.id)?.text?.trim() || askDrafts.get(a.id)?.picked?.length)) ? "your answer to an Ask" : null,
+    const left = () => [...(pane ? [] : [addingRef.current.size ? ADDING : null, s.allOpenAsks?.().some((a) => a.state === "open" && (askDrafts.get(a.id)?.text?.trim() || askDrafts.get(a.id)?.picked?.length)) ? "your answer to an Ask" : null,
       s.editsLeft?.() ? "your edit of a queued message" : null,
       s.heldFiles?.() ? "the files of a queued message, if you take it back" : null,
       questionLeft((id) => !!s.questionOpen?.(id)) ? "your answer to an agent's question" : null])]
@@ -1461,6 +1464,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
     if (!old && addingRef.current.has(old) && movedRef.current.has(old)) return
     if (old) for (let p; (p = addingRef.current.get(old)); ) await p.catch(() => {})
     const to = boxAt(id)
+    boxMoving.current = true; setTimeout(() => { boxMoving.current = false }) // the store shows the chat in this same task
     draftsRef.current = moveBox(draftsRef.current, old, to)
     setDrafts((all) => moveBox(all, old, to))
     if (!pane) for (const k of [old, old + MINE]) if (!keptSeen.current?.some(([x]) => x === k)) goes(k, to)
@@ -1749,7 +1753,8 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
   // One chat's picks attach one after another (the old screen's adding): a send waits for none of them, it is refused
   // while one reads, so no message leaves without the file just picked. true: every file attached.
   // A picker opened before its chat was replaced attaches to the chat that took its box.
-  const addingRef = React.useRef(new Map<string, Promise<boolean>>())
+  // Split view's panes share it, as they do the boxes: each hears of a replaced chat, and neither moves its box before its files are in.
+  const ownAdding = React.useRef(new Map<string, Promise<boolean>>()), addingRef = pane?.adding ?? ownAdding
   // Opening a chat again (an old one a lost delete left in the list) ends its hand-over: what is added there now stays there.
   React.useLayoutEffect(() => { movedRef.current.delete(activeId) }, [activeId])
   const addFiles = (picked: File[]): Promise<boolean> => !picked.length ? Promise.resolve(false) : queueAdd((id) => attachNow(id, picked))
@@ -4164,7 +4169,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
             stays put. In a short window this gives way first, so the greeting stays in sight. */}
         {boxMiddle && <div aria-hidden="true" className="shrink-[999] basis-2/5" />}
       </main>
-      {splitShown && splitStore && <NextApp key={split.key ?? split.id} pane={{ store: splitStore, clear: floatStack && hasRightPanel, drafts: [drafts, setDrafts] }} />}
+      {splitShown && splitStore && <NextApp key={split.key ?? split.id} pane={{ store: splitStore, clear: floatStack && hasRightPanel, drafts: [drafts, setDrafts], adding: addingRef }} />}
 
       {/* Desktop right-side floating glass overlay: sits above everything in main area */}
       {floatStack && hasRightPanel && (
