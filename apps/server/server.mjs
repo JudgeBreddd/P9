@@ -96,6 +96,9 @@ function cookieValue(header, name) {
 }
 const READS = ['GET', 'HEAD', 'OPTIONS'];
 const isPublic = (route) => PUBLIC_ROUTES.some((prefix) => route === prefix || route.startsWith(prefix + '/'));
+// What a browser loads by itself, with no header of the page's: the page, its files, the frame's, the worker, the manifest
+// and the icons. None holds anything of the user's; every other route asks a phone for its session's token.
+const BY_BROWSER = /^\/(?:(?:next|phone)?\/?|(?:_astro|frame)\/[\w.-]*|manifest\.webmanifest|sw\.js|p9-(?:mark|icon|touch-icon)\.png)$/;
 const CHAT_ID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
 const TERMINAL_SOCKET = /^\/terminals\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/socket$/;
 // An upgrade's path, or null. Only an origin-form target ('/x') is parsed: 'GET //' throws in new URL, and an upgrade
@@ -142,8 +145,8 @@ export function authorize(headers, method, transport, credentials) {
 }
 
 // The remote check: this device's passkey session, the pinned Serve origin (or an active linked machine's exact
-// origin for HTTP requests and /auth/pass) and host, and the session's CSRF token on writes. Tailscale identity headers
-// and source IP are never consulted.
+// origin for HTTP requests and /auth/pass) and host, and the session's CSRF token on all but BY_BROWSER. Tailscale
+// identity headers and source IP are never consulted.
 export function authorizeRemote(headers, method, route, auth, remote, linkedOrigins = null) {
   if (headers.host !== remote.host) return { status: 403 };
   const sameOrigin = headers.origin === remote.origin;
@@ -165,8 +168,15 @@ export function authorizeRemote(headers, method, route, auth, remote, linkedOrig
   const originOk = sameOrigin || linkedOrigin;
   // A browser sends Origin on every mutation, so a missing one is refused like a foreign one.
   if ((headers.origin !== undefined || mutating) && !originOk) return { status: 403 };
-  if (mutating && !equal(headers['x-p9-csrf'], session.csrf)) return { status: 403 };
-  return session;
+  const token = headers['x-p9-csrf'];
+  if (equal(token, session.csrf)) return session;
+  if (mutating) return { status: 403 };
+  // A linked machine's app (link:) may be an older one that sends no token on a read; no browser holds its cookie.
+  if (BY_BROWSER.test(route) || session.device.startsWith('link:')) return session;
+  // Another session's token: sign in again (a linked machine's page gets a new pass). None at all is a page from before
+  // this rule, which shows the words; its Terminal shows a reason only beside this error.
+  const reason = sameOrigin || !linkedOrigin ? 'P9 was updated: close and open it again' : 'update the P9 you opened this page on, then open it again';
+  return token ? { status: 401 } : { status: 403, error: route === '/terminals' ? 'terminal-unavailable' : reason, reason };
 }
 
 // D7/D8: the agents' sign-in commands. P9 ships no agent program; a missing one is named with its official install
@@ -1264,8 +1274,6 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
   api.get('/chat/:id/quick-note', (c) => reply(c, chat.quickNote(c.req.param('id'))));
   api.post('/chat/:id/quick-note', async (c) => reply(c, chat.saveQuickNote(c.req.param('id'), await json(c))));
   api.get('/terminals', async (c) => {
-    // A phone's page sends its token here as with the socket. One from before that shows these words at its Refresh.
-    if (c.get('device') && !equal(c.req.header('x-p9-csrf'), c.get('csrf'))) return c.json({ error: 'terminal-unavailable', reason: 'P9 was updated: close and open it again' }, 403);
     try { return c.json({ terminals: fileRuns.named(await terminals.list()) }); } catch (error) {
       if (error.message === 'tmux-not-found') return c.json({ error: 'tmux-not-found' }, 503);
       if (error.message === 'terminal-unavailable') return c.json({ error: 'terminal-unavailable', reason: error.reason }, 503);
@@ -1582,12 +1590,11 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
   const ownDevice = (c, next) => (c.req.method !== 'GET' && c.get('device')?.startsWith('link:') ? c.json({ error: 'device-required' }, 403) : next());
   api.use('/devices/*', ownDevice, (c, next) => (auth ? next() : c.json({ error: 'remote-disabled' }, 404)));
   api.use('/machines/links/*', ownDevice);
-  // self: the caller's own device, so a phone knows which row is the one in your hand. A linked machine's window, and a
-  // request without its session's token, get no audit and no enrollment ids: whoever has an approved id can finish that
-  // enrollment, and the audit names it too.
+  // self: the caller's own device, so a phone knows which row is the one in your hand. A linked machine's window gets no
+  // audit and no enrollment ids: whoever has an approved id can finish that enrollment, and the audit names it too.
   api.get('/devices', (c) => {
     const { audit, ...list } = auth.list(), self = c.get('device');
-    if (self && (self.startsWith('link:') || !equal(c.req.header('x-p9-csrf'), c.get('csrf')))) return c.json({ ...list, enrollments: list.enrollments.map(({ id, ...asking }) => asking), self });
+    if (self?.startsWith('link:')) return c.json({ ...list, enrollments: list.enrollments.map(({ id, ...asking }) => asking), self });
     return c.json({ ...list, audit, ...(self && { self }) });
   });
   api.post('/devices/enrollments/:id/approve', (c) => reply(c, auth.approve(c.req.param('id'), actor(c))));
@@ -1860,7 +1867,7 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
       if (result.status === 401 && c.req.method === 'GET' && headers['sec-fetch-mode'] === 'navigate') return c.redirect('/login');
       if (result.status) {
         if (linkedOrigin) setCors(c, headers.origin);
-        return c.json({ error: { 401: 'login-required', 423: 'locked' }[result.status] ?? 'request-refused' }, result.status);
+        return c.json({ error: result.error ?? { 401: 'login-required', 423: 'locked' }[result.status] ?? 'request-refused', reason: result.reason }, result.status);
       }
       // A keep-alive socket belongs to the devices with a request still running on it plus this request's device: a
       // public login on it must not be cut by that login's own rotation, one device's revoke must not cut another
@@ -1877,7 +1884,6 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
       const device = result.device, token = cookieValue(headers.cookie, 'p9s');
       c.set('device', device);
       c.set('sessionCreated', result.created);
-      c.set('csrf', result.csrf);
       track(device, socket);
       running.set(device, (running.get(device) ?? 0) + 1);
       // Handlers call stillAuthorized() before a side effect that follows an await; this is the check they run.
@@ -1911,7 +1917,7 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
     remoteApp.post('/auth/enroll/:id/verify', async (c) => login(c, await auth.enrollVerify(c.req.param('id'), await json(c))));
     remoteApp.post('/auth/login/options', async (c) => reply(c, await auth.loginOptions(c.req.header('content-type') === 'application/json' ? await json(c) : {})));
     remoteApp.post('/auth/login/verify', async (c) => login(c, await auth.loginVerify(await json(c))));
-    remoteApp.post('/auth/pass', async (c) => login(c, auth.redeemPass((await json(c))?.pass)));
+    remoteApp.post('/auth/pass', async (c) => login(c, auth.redeemPass((await json(c))?.pass, cookieValue(c.req.header('cookie'), 'p9s'))));
     // The body can take a while to arrive: re-check the session once it has, before any handler acts on it.
     remoteApp.use('*', async (c, next) => {
       if (!['GET', 'HEAD'].includes(c.req.method)) { await c.req.text(); stillAuthorized(); }

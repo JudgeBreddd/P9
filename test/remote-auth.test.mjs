@@ -267,7 +267,7 @@ test('Phase 10: revoke and lock close that device\'s terminal socket and long po
     assert.ok(output.includes('P9-MARK-42'), 'terminal round trip: ' + JSON.stringify(output.slice(-200)));
     // A chat long poll held open on the same device.
     const poll = http({ port: server.port, route: '/chat/events?after=999999999&wait=8000', timeout: 15000,
-      headers: { host: server.host, origin: server.origin, cookie: 'p9s=' + auth.token } }).then((result) => ({ ended: Date.now(), result }), (error) => ({ ended: Date.now(), error }));
+      headers: { host: server.host, origin: server.origin, cookie: 'p9s=' + auth.token, 'x-p9-csrf': auth.csrf } }).then((result) => ({ ended: Date.now(), result }), (error) => ({ ended: Date.now(), error }));
     await wait(200);
     return { ws, frames, poll, terminal: created.body.terminal };
   }
@@ -362,7 +362,7 @@ test('Phase 10: a request pipelined behind a long poll on one connection does no
   const closed = once(socket, 'close').then(() => Date.now());
   const head = (route, extra = '') => 'GET ' + route + ' HTTP/1.1\r\nHost: ' + server.host + '\r\nOrigin: ' + server.origin + '\r\n' + extra + '\r\n';
   // One write: the authenticated long poll, then a public request behind it on the same keep-alive connection.
-  socket.write(head('/chat/events?after=999999999&wait=8000', 'Cookie: p9s=' + auth.token + '\r\n') + head('/login'));
+  socket.write(head('/chat/events?after=999999999&wait=8000', 'Cookie: p9s=' + auth.token + '\r\nX-P9-CSRF: ' + auth.csrf + '\r\n') + head('/login'));
   await wait(300);
   const id = (await server.desk('/devices')).body.devices[0].id;
   const started = Date.now();
@@ -659,9 +659,41 @@ test('A device that asks to join: its id is listed for a request with the sessio
   await nowhere('asking');
   assert.equal((await server.remote('/devices/enrollments/' + id + '/approve', { method: 'POST', session: auth })).status, 200);
   await nowhere('approved');
-  // The list is still there to read, and the page, which sends the token, gets the ids to answer with.
-  const seen = (await server.remote('/devices', { headers: bare })).body, whole = (await server.remote('/devices', { session: auth })).body;
-  assert.deepEqual([seen.audit, seen.enrollments.map((e) => [e.name, e.id]), seen.self], [undefined, [['new-tablet', undefined]], auth.device]);
+  // The page, which sends the token, gets the ids to answer with.
+  const whole = (await server.remote('/devices', { session: auth })).body;
   assert.deepEqual([whole.audit.some((row) => row.detail?.startsWith(id)), whole.enrollments.map((e) => e.id)], [true, [id]]);
-  assert.equal((await server.remote('/devices', { headers: { ...bare, 'x-p9-csrf': 'x'.repeat(43) } })).body.audit, undefined);
+});
+
+test('Every read asks for the session\'s token, but for what a browser loads by itself', async (t) => {
+  const server = await start(t, {}), browser = await chromium.launch();
+  t.after(() => browser.close());
+  const auth = await enroll(server, await device(browser, server, 'phone-reads')), other = await enroll(server, await device(browser, server, 'tablet-reads'));
+  const bare = { cookie: 'p9s=' + auth.token }, WORDS = 'P9 was updated: close and open it again';
+  // Every GET route the daemon's own files name, so a new one is here without being added.
+  const folder = path.join(root, 'apps/server'), id = randomUUID(), routes = new Set([...ROUTES, '/unknown', '/%66iles/list', '/next/x', '/frame/x/y']);
+  for (const file of (await readdir(folder)).filter((f) => f.endsWith('.mjs')))
+    for (const [, route] of (await readFile(path.join(folder, file), 'utf8')).matchAll(/\.get\('(\/[^'*]*)'/g)) routes.add(route.replaceAll(/:\w+\??/g, id));
+  assert.ok(routes.size > 100, routes.size + ' routes found');
+  const free = [];
+  for (const route of routes) {
+    const got = await server.remote(route, { headers: bare });
+    if (got.status !== 403) { free.push(route); continue; }
+    assert.deepEqual(got.body, route === '/terminals' ? { error: 'terminal-unavailable', reason: WORDS } : { error: WORDS, reason: WORDS }, route);
+  }
+  // What is left holds nothing of the user's. A route that lands here has to be meant to.
+  assert.deepEqual(free.sort(), ['/', '/_astro/' + id, '/frame/', '/frame/' + id, '/login', '/login.js', '/manifest.webmanifest', '/next', '/next/', '/p9-icon.png', '/p9-mark.png', '/p9-touch-icon.png', '/phone', '/phone/', '/sw.js']);
+  assert.equal((await server.remote('/chat', { method: 'HEAD', headers: bare })).status, 403);
+  // Files in the project and in a folder opened with Change folder.
+  for (const route of ['/files?path=note.txt&root=' + encodeURIComponent(server.workspace), '/files/folders', '/files/root']) {
+    assert.deepEqual(await server.remote(route, { headers: bare }).then((r) => [r.status, r.body]), [403, { error: WORDS, reason: WORDS }], route);
+    assert.notEqual((await server.remote(route, { session: auth })).status, 403, route);
+  }
+  // Another session's token asks for a sign-in, as an ended session does; the right one reads.
+  assert.equal((await server.remote('/chat', { headers: { ...bare, 'x-p9-csrf': other.csrf } })).status, 401);
+  assert.equal((await server.remote('/chat', { session: auth })).status, 200);
+  // A locked device and a removed one hear that first.
+  assert.equal((await server.desk('/devices/' + auth.device + '/lock', 'POST')).status, 200);
+  assert.equal((await server.remote('/chat', { headers: bare })).status, 423);
+  assert.equal((await server.desk('/devices/' + auth.device + '/revoke', 'POST')).status, 200);
+  assert.equal((await server.remote('/chat', { headers: bare })).status, 401);
 });

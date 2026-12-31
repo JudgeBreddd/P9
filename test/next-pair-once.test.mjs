@@ -16,6 +16,38 @@ import { addLinkedPeers, createPhonePeerTransport, syncLinkedPeers } from '../ap
 import { daemon, http, authenticated, passkeyDevice, enrollDevice } from './helpers.mjs';
 import { openDist } from './next-live-shared.mjs';
 
+test('a phone page\'s first look at a linked machine that knows its cookie gets one pass, then every read carries that machine\'s token', async () => {
+  const seen = []; let passes = 0;
+  const phone = createPhonePeerTransport({ baseUrl: 'https://peer.tail1234.ts.net', machineId: randomUUID(),
+    primaryChat: async () => { passes++; return { status: 200, body: { pass: 'fixture-pass', origin: 'https://peer.tail1234.ts.net' } }; },
+    fetch: async (url, { headers }) => {
+      if (url.endsWith('/auth/pass')) return Response.json({ csrf: 'theirs' });
+      seen.push(headers['x-p9-csrf']);
+      return headers['x-p9-csrf'] === 'theirs' ? Response.json({}) : Response.json({}, { status: 403 });
+    } });
+  assert.equal((await phone('machine')).status, 200);
+  assert.equal((await phone('list')).status, 200);
+  assert.deepEqual([seen, passes], [[undefined, 'theirs', 'theirs'], 1]);
+});
+
+test('a first look at a linked machine that is refused after another request got a pass uses that pass', async () => {
+  let passes = 0, refuse, out; const refused = new Promise((resolve) => { refuse = resolve; }), asked = new Promise((resolve) => { out = resolve; });
+  const phone = createPhonePeerTransport({ baseUrl: 'https://peer.tail1234.ts.net', machineId: randomUUID(),
+    primaryChat: async () => { passes++; return { status: 200, body: { pass: 'fixture-pass', origin: 'https://peer.tail1234.ts.net' } }; },
+    fetch: async (url, { headers }) => {
+      if (url.endsWith('/auth/pass')) return Response.json({ csrf: 'theirs' });
+      if (headers['x-p9-csrf']) return Response.json({});
+      out();
+      await refused;
+      return Response.json({}, { status: 403 });
+    } });
+  const look = phone('machine');
+  await asked;
+  assert.equal((await phone('list')).status, 200);
+  refuse();
+  assert.deepEqual([(await look).status, (await phone('list')).status, passes], [200, 200, 1]);
+});
+
 test('linked machine probes recover through the desktop and phone peer transports', async () => {
   const address = 'https://peer.tail1234.ts.net';
   const id = randomUUID();
@@ -24,9 +56,11 @@ test('linked machine probes recover through the desktop and phone peer transport
   let desktopPasses = 0, phonePasses = 0, phoneOnline = false, phoneSignedIn = false;
   const desk = createPeerChat({
     daemonRequest: async () => ++desktopPasses < 3 ? { status: 503 } : pass,
-    fetch: async (url) => url.endsWith('/auth/pass')
-      ? Response.json({ csrf: 'fixture' }, { headers: { 'set-cookie': 'p9s=fixture' } })
-      : Response.json(machine),
+    fetch: async (url, { headers }) => {
+      if (url.endsWith('/auth/pass')) return Response.json({ csrf: 'fixture' }, { headers: { 'set-cookie': 'p9s=fixture' } });
+      assert.equal(headers['x-p9-csrf'], 'fixture', 'the desktop app sends the token with a read');
+      return Response.json(machine);
+    },
   });
   const desktop = () => desk.request({}, id, 'GET', '/machine');
   const phone = createPhonePeerTransport({

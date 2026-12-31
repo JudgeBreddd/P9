@@ -7,7 +7,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { mkdir, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { chromium } from '@playwright/test';
-import { remoteDaemon, passkeyDevice, enrollDevice, inView } from './helpers.mjs';
+import { remoteDaemon, passkeyDevice, enrollDevice, loginDevice, inView } from './helpers.mjs';
 import { sticksOut } from './next-live-shared.mjs';
 import { beforeLogin, cantKeep, keepUnsaved, phoneChat, phoneRequest, shownChat, toLogin } from '../apps/web/src/next/phone-chat.mjs';
 import { chatRoutes, NEXT_ACTIONS, uuid } from '../apps/desktop/chat-routes.mjs';
@@ -27,14 +27,14 @@ const fakeFetch = (answer = () => ({ status: 200, json: async () => ({ ok: true 
   return { calls, fetch: async (url, init) => { calls.push({ url, ...init }); return answer(url, init); } };
 };
 
-test('the phone chat names the shared routes, with the CSRF token and operation ID on writes', async () => {
+test('the phone chat names the shared routes, with the CSRF token on each and an operation ID on writes', async () => {
   const f = fakeFetch();
   let logins = 0;
   const chat = phoneChat({ fetch: f.fetch, csrf: () => 'tok', toLogin: () => logins++ });
   assert.deepEqual(await chat('list', {}), { status: 200, body: { ok: true } });
   assert.equal(f.calls[0].url, '/chat?lists=fresh');
   assert.equal(f.calls[0].method, 'GET');
-  assert.deepEqual(f.calls[0].headers, {}, 'a read carries no token');
+  assert.deepEqual(f.calls[0].headers, { 'x-p9-csrf': 'tok' }, 'a read carries the token and no operation ID');
   // Provider profiles: the desktop's list; from a linked machine whose older P9 answers a phone 404, their names alone.
   await chat('profiles', {});
   assert.equal(f.calls.pop().url, '/profiles');
@@ -118,13 +118,13 @@ test('the phone chat\'s sign-in hands back the chat on screen, only an exact cha
     try { await toLogin(); await toLogin(); } finally { beforeLogin.delete(keep); }
     assert.deepEqual([kept, went.length], [2, 4]);
     // This page is still here after an answer that is no refusal, or none: the load may have failed, so the next refusal asks again.
-    const reads = (answer) => phoneRequest('GET', '/chat', undefined, { fetch: async () => { if (!answer) throw new TypeError('network'); return { status: answer, json: async () => ({}) }; }, toLogin: () => {} });
+    const reads = (answer) => phoneRequest('GET', '/chat', undefined, { csrf: () => 'tok', fetch: async () => { if (!answer) throw new TypeError('network'); return { status: answer, json: async () => ({}) }; }, toLogin: () => {} });
     for (const answer of [0, 200, 503]) { await reads(answer); await toLogin(); await reads(401); await toLogin(); }
     assert.equal(went.length, 7, 'once after each');
     await phoneRequest('GET', '/chat', undefined, { baseUrl: 'https://peer.example', fetch: async () => ({ status: 200, json: async () => ({}) }) }); await toLogin();
     assert.equal(went.length, 7, 'a linked machine\'s answer says nothing about this one');
     // Nor does an answer to a request sent before the login page was asked for, like a poll that was held.
-    let answer; const poll = phoneRequest('GET', '/chat', undefined, { fetch: () => new Promise((r) => { answer = r; }) });
+    let answer; const poll = phoneRequest('GET', '/chat', undefined, { csrf: () => 'tok', fetch: () => new Promise((r) => { answer = r; }) });
     t.mock.timers.tick(60000); await toLogin(); assert.equal(went.length, 8);
     answer({ status: 200, json: async () => ({}) }); await poll; await toLogin();
     assert.equal(went.length, 8, 'the load was started over by an older answer');
@@ -187,6 +187,27 @@ test('a reopened phone app (no tab storage) still has its CSRF token for 7 days,
 
 // Two phones at once, each with a daemon and a browser of its own.
 describe('a phone\'s /next', { concurrency: 2 }, () => {
+test('a tab left open over a sign-in in another tab reads and sends with the new token; a token of no session here leads to the sign-in page', { timeout: 120000 }, async (t) => {
+  const server = await remoteDaemon(t, { setup }), made = await server.desk('/chat', 'POST', { provider: 'claude' });
+  assert.equal((await server.desk('/chat/' + made.body.conversation + '/prompt', 'POST', { text: 'hello from the desk' })).status, 202);
+  const { device } = await signedIn(t, server, 'two-tabs'), { page, context } = device;
+  await page.goto(server.origin + '/next/');
+  await page.getByText('echo:hello from the desk', { exact: true }).waitFor({ timeout: 30000 });
+  // The other tab signs in: one cookie for both, its token kept for both, and this tab's own copy stays the older one.
+  const other = await context.newPage(); await other.goto(server.origin + '/login');
+  const again = await loginDevice(server, device);
+  assert.equal(again.result.status, 200, again.result.text);
+  await other.evaluate((token) => localStorage.setItem('p9-csrf', JSON.stringify({ token, at: Date.now() })), again.csrf);
+  await context.addCookies([{ name: 'p9s', value: again.token, url: server.origin, httpOnly: true, secure: true, sameSite: 'Strict' }]);
+  assert.notEqual(await page.evaluate(() => sessionStorage.getItem('p9-csrf')), again.csrf);
+  await page.getByRole('textbox', { name: 'Message composer' }).first().fill('still here');
+  await page.getByRole('button', { name: 'Send', exact: true }).first().click();
+  await page.getByText('echo:still here', { exact: true }).waitFor({ timeout: 20000 });
+  assert.equal(new URL(page.url()).pathname, '/next/');
+  await page.evaluate(() => { for (const s of [localStorage, sessionStorage]) s.setItem('p9-csrf', JSON.stringify({ token: 'x'.repeat(43), at: Date.now() })); });
+  await page.waitForURL('**/login*', { timeout: 20000 });
+});
+
 test('a signed-in phone opens /next on the daemon and chats with the real agent', { timeout: 120000 }, async (t) => {
   const server = await remoteDaemon(t, { setup });
   const created = await server.desk('/chat', 'POST', { provider: 'claude' });
@@ -995,7 +1016,7 @@ test('a phone\'s /next has Chat, Usage and Files at the bottom, and Files edits,
   await editor.getByText('saved', { exact: true }).waitFor();
   assert.equal(await readFile(path.join(server.workspace, 'notes', 'plan.txt'), 'utf8'), 'kept through sign-in\n');
   // The 0.1.8 phone page's one kept file (p9-file-draft) opens once in Files, over the version it was read as.
-  const disk = await page.evaluate(() => fetch('/files?path=notes%2Fplan.txt').then((r) => r.json()));
+  const disk = await page.evaluate(() => fetch('/files?path=notes%2Fplan.txt', { headers: { 'x-p9-csrf': sessionStorage.getItem('p9-csrf') } }).then((r) => r.json()));
   await page.evaluate((d) => localStorage.setItem('p9-file-draft', JSON.stringify({ path: 'notes/plan.txt', hash: d.hash, content: d.content, text: 'typed in 0.1.8\n' })), disk);
   await page.goto(server.origin + '/next/');
   await editor.getByText('draft', { exact: true }).waitFor({ timeout: 30000 });
@@ -1088,7 +1109,7 @@ test('a phone\'s /next Usage page shows each agent\'s sign-in and starts Codex\'
   await codex.getByRole('button', { name: /^(Sign in to|Retry the) Codex/ }).click();
   await codex.getByText('Getting a code…').waitFor({ timeout: 30000 });
   await page.waitForTimeout(2500);
-  const state = await page.evaluate(async () => (await fetch('/phone/sign-in')).json());
+  const state = await page.evaluate(async () => (await fetch('/phone/sign-in', { headers: { 'x-p9-csrf': sessionStorage.getItem('p9-csrf') } })).json());
   assert.deepEqual(state.codex, { signedIn: false, running: true, url: null, code: null, unsupported: false, exit: null });
   assert.equal(await codex.getByRole('link').count(), 0);
   await codex.getByRole('button', { name: 'Cancel the Codex sign-in' }).click();
@@ -1235,7 +1256,7 @@ test('a phone\'s /next Files makes, renames and deletes files and folders throug
   await page.getByText('Deleted permanently').waitFor();
   assert.deepEqual((await readdir(path.join(trash, 'files'))).filter((name) => name.startsWith('stuff')), [], 'Delete permanently: not in the trash');
   // A refusal in front of the route (a CSRF token that no longer matches) says to sign in again, not that the name is locked.
-  await page.evaluate(() => sessionStorage.setItem('p9-csrf', 'stale'));
+  await page.route('**/files', (r) => r.continue(r.request().method() === 'POST' ? { headers: { ...r.request().headers(), 'x-p9-csrf': 'stale' } } : {}));
   await view.getByRole('button', { name: 'New file' }).click();
   await name.fill('late.txt');
   await ask.getByRole('button', { name: 'Create' }).click();

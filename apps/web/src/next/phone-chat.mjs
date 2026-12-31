@@ -56,14 +56,14 @@ export function toLogin() {
 // form). going, picked: the store's (NextApp sets them): whether words are between a box and the server, and whether a chat has a pick.
 export const writesOut = /** @type {{ n: number, going?: () => boolean, picked?: () => boolean }} */ ({ n: 0 });
 
-// One request from a phone's /next to this origin (or a peer machine's baseUrl): a write carries the CSRF token and an
-// operation ID (op, else a new one), the lists of terminals and devices the token, a 401 signs in again on the primary origin. Cross-origin writes never fall back to
-// the primary origin's CSRF token and require a peer-scoped csrf getter. Answers { status, body, gateway? }; no answer at all is 503.
+// One request from a phone's /next to this origin (or a peer machine's baseUrl): every one carries the CSRF token, a
+// write an operation ID too (op, else a new one); a 401 signs in again on the primary origin. Cross-origin requests never fall back to
+// the primary origin's CSRF token: a write requires a peer-scoped csrf getter, a read with no token yet goes out without. Answers { status, body, gateway? }; no answer at all is 503.
 /** @param {string} method @param {string} path @param {unknown} [body] @param {{ fetch?: typeof globalThis.fetch, csrf?: typeof csrfToken, toLogin?: typeof toLogin, op?: string, baseUrl?: string, signal?: AbortSignal }} [o] */
 export async function phoneRequest(method, path, body, { fetch = globalThis.fetch, csrf, toLogin: leave = toLogin, op, baseUrl = '', signal } = {}) {
-  const write = method !== 'GET', guarded = write || path === '/terminals' || path === '/devices', token = guarded ? (csrf ? csrf() : baseUrl ? '' : csrfToken()) : '';
+  const write = method !== 'GET', token = csrf ? csrf() : baseUrl ? '' : csrfToken();
   // A reopened phone with no token left signs in again for a fresh one, as the phone page does.
-  if (guarded && !token) { if (!baseUrl) leave(); return { status: 401, body: { error: 'login-required' } }; }
+  if (!token && (write || !baseUrl)) { if (!baseUrl) leave(); return { status: 401, body: { error: 'login-required' } }; }
   const request = baseUrl ? 0 : phoneAsked(), sent = Date.now();
   let response, answer;
   // Reads the page makes by itself, though they go out as POST: a link's preview, which file paths exist.
@@ -71,7 +71,7 @@ export async function phoneRequest(method, path, body, { fetch = globalThis.fetc
   if (counts) writesOut.n++;
   try {
     response = await fetch(baseUrl + path, { method, signal, cache: 'no-store', ...(baseUrl && { credentials: 'include' }), body: body === undefined ? undefined : JSON.stringify(body),
-      headers: { ...(guarded && { 'x-p9-csrf': token }), ...(write && { 'x-p9-op': op ?? crypto.randomUUID() }), ...(body !== undefined && { 'content-type': 'application/json' }) } });
+      headers: { ...(token && { 'x-p9-csrf': token }), ...(write && { 'x-p9-op': op ?? crypto.randomUUID() }), ...(body !== undefined && { 'content-type': 'application/json' }) } });
     // Only a body that is not JSON is an empty answer; a connection lost while reading it is no answer at all.
     answer = await response.json().catch((error) => { if (error instanceof SyntaxError) return {}; throw error; });
   } catch {

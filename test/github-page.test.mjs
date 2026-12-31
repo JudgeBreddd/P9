@@ -260,6 +260,7 @@ test('the GitHub page: Needs me first over every linked repository, main\'s line
     const outside = []; page.on('request', (r) => { if (r.url().startsWith('https://outside.example/')) outside.push(r.url()); });
     const given = { list, HISTORY, projects, wide, view };
     if (phone) {
+      await page.addInitScript(() => { try { sessionStorage.setItem('p9-csrf', 'token'); } catch {} });
       await page.route('**/next/', async (route) => {
         const response = await route.fetch();
         await route.fulfill({ response, body: (await response.text()).replace('</head>', '<meta name="p9-remote"></head>') });

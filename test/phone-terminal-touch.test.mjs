@@ -287,9 +287,9 @@ test('the terminal of a reopened phone opens with the kept token; one with none 
   assert.equal(new URL(old.url()).pathname, '/next/', 'it is still signed in');
   await shot(old, 'terminal-older-page');
   await old.close();
-  // No token anywhere: the sign-in page, as for any change.
+  // No token anywhere: the sign-in page.
   await page.evaluate(() => { sessionStorage.clear(); localStorage.removeItem('p9-csrf'); });
-  await page.reload(); await openTerminal(page);
+  await page.reload();
   await page.waitForURL('**/login*', { timeout: 15000 });
   await state.waitFor({ state: 'detached' });
 });

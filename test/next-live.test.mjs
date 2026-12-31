@@ -265,6 +265,7 @@ test('live card: the plan lines stay through a failed or empty read, a hidden wi
 test('live card: a phone\'s plan read that never answers is given up: the lines stay and the next read comes', async (t) => {
   const tick = () => new Promise(r => setTimeout(r, 0)), limits = { claude: { fiveHour: { usedPercent: 40, resetsAt: Date.now() + 9e6 } }, signedOut: [] };
   const giveUp = new AbortController(), waits = []; let hang = false, reads = 0;
+  sessionStorage.setItem('p9-csrf', 'token'); t.after(() => sessionStorage.removeItem('p9-csrf'));
   t.mock.method(AbortSignal, 'timeout', ms => { waits.push(ms); return giveUp.signal; });
   t.mock.method(globalThis, 'fetch', async (url, { signal }) => {
     assert.equal(url, '/usage'); reads++;
@@ -2933,6 +2934,7 @@ test('/next: GitHub checkout links and unlinks from a project page', { timeout: 
     const project = { id: '11111111-1111-4111-8111-111111111111', name: 'Card shop', work: { kind: 'linked', folder: 'projects/card-shop' }, found: true, ...(phone && { github }) };
     const list = LIST.map(c => c.project === 'p1' ? { ...c, project: project.id } : c);
     if (phone) {
+      await page.addInitScript(() => { try { sessionStorage.setItem('p9-csrf', 'token'); } catch {} });
       await page.route('**/next/', async (route) => {
         const response = await route.fetch();
         await route.fulfill({ response, body: (await response.text()).replace('</head>', '<meta name="p9-remote"></head>') });

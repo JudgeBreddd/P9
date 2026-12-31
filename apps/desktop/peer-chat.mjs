@@ -116,7 +116,8 @@ export function createPeerChat({ daemonRequest, fetch: customFetch = null }) {
     const write = method !== 'GET' && method !== 'HEAD';
     const res = await rawRequest(sess.origin, method, route, {
       cookie: 'p9s=' + sess.token,
-      ...(write ? { 'x-p9-csrf': sess.csrf, 'x-p9-op': op } : {}),
+      'x-p9-csrf': sess.csrf,
+      ...(write ? { 'x-p9-op': op } : {}),
     }, body, timeoutMs, customFetch);
     const refreshed = parseSessionCookie(res.setCookie);
     if (refreshed) sess.token = refreshed;
