@@ -14,6 +14,7 @@ import { chromium } from '@playwright/test';
 import { askEnrollment, enrollDevice, http, ledgerPath, passkeyDevice, remoteDaemon, remoteSession, root } from './helpers.mjs';
 import { limitText, sliceFile, writeLimit } from '../apps/server/memory-limit.mjs';
 import { sticksOut } from './next-live-shared.mjs';
+import { fillFile } from './file-text.mjs';
 import { openTab } from '../apps/web/src/next/phone-chat.mjs';
 import { CATALOG } from '../apps/server/agents.mjs';
 
@@ -669,7 +670,7 @@ test('at 390 px a save in Files brings up the changed files, and the view keeps 
   await until(() => asked && !out && Date.now() - askedAt > 2000, 'the pull request was read and answered');
   asked = 0;
   const editor = page.locator('[data-slot="file-editor"]');
-  await editor.locator('[data-slot="file-text"]').fill('edited\n');
+  await fillFile(editor.locator('[data-slot="file-text"]'), 'edited\n');
   await editor.getByRole('button', { name: 'Save', exact: true }).click();
   await editor.getByText('saved', { exact: true }).waitFor();
   await page.keyboard.press('Escape');
