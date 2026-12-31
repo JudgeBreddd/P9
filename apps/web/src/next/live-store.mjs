@@ -767,7 +767,7 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
     const a = s?.agent, { own, options = [], pk = [], modelPick, pick = {}, mine, lost = [], modePick, planP, plan, modeNow } = s ? live(s) : {};
     const eff = pk.find(p => pickerKind(p) === 'effort'), fast = pk.find(p => pickerKind(p) === 'model'), runner = agentList?.find(x => x.id === a);
     const startEffort = eff && (starts ? defaultEffort(eff.options, starts, a, runner?.effortDefaultFrom) : listMark[a]?.pickers?.[eff.id]);
-    const val = p => pick[p.id] ?? (s.pickers ? p.current : p === eff && runner?.effortDefaultFrom && fresh(s) ? startEffort || '' : '');
+    const val = p => pick[p.id] ?? (s.pickers ? p.current ?? '' : p === eff && runner?.effortDefaultFrom && fresh(s) ? startEffort || '' : '');
     // "(Default)" marks what a new chat starts on (the old screen's isDefault): the saved New chats default while the agent
     // still offers it, else the agent's own start value. A save in this window's Settings (starts) counts at once; else the
     // daemon's list says it (listMark). Once this window has
@@ -914,7 +914,7 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
         qWait.delete(id); qDone.add(q.qid); keepQ(id, localQ(id));
         if (r.status !== 200 && r.status !== 202) { refused.set(id, `Not sent: ${chatFailed('prompt', r.body, 0) ?? e ?? 'HTTP ' + r.status}`); back(id, q.text, [], q.names && { names: q.names }); break; }
         // Taken: what it carried is what later messages run after, as a send's (send() sets s.taken).
-        const c = chats.get(id); if (c) { c.taken = { ...config, '': model, [MODE]: mode }; refused.delete(id); c.earlierError = null; }
+        const c = chats.get(id); if (c) { c.taken = { ...config, '': model }; refused.delete(id); c.earlierError = null; }
       }
     } finally { qBusy.delete(id); emit(); }
   };
@@ -930,19 +930,16 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
     const { planP, plan, planOn } = live(s), to = v => { s.pick = { ...s.pick }; if (s.pickers && v === planP.current) delete s.pick[planP.id]; else s.pick[planP.id] = v; };
     if (plan && m === 'Plan') return to(plan.value);
     if (planOn) to(planP.options.find(o => o !== plan).value);
-    unsent(s, MODE); s.modePick = m === s.mode ? null : m; store('p9-mode:' + s.agent, m);
+    s.modePick = m === s.mode ? null : m; store('p9-mode:' + s.agent, m);
   };
   const TIERS = ['Reads only: changes nothing.', 'Asks before each action.', 'Edits files.', 'Acts with a reviewer.'];
-  const MODE = Symbol('mode'); // the mode in s.taken, beside the picker ids
-  // Picked after the send, also the same value again: it is the next message's, so a report of the last one does not end it.
-  const unsent = (s, k) => { if (s.taken) s.taken = { ...s.taken, [k]: undefined }; };
   const picks = s => ({ modelPick: s.modelPick, pick: { ...s.pick } });
   // Plays a chat's read history into f. One that holds a switch is played from the agent the chat had before it, with
   // none of the lists it has now, so each agent's model list is filed as its own; it ends on the chat's agent as the list gave it.
-  const replay = (f, events, each) => {
+  const replay = (f, events) => {
     const d = events.find(e => e.type === 'switched')?.data, now = [f.agent, f.profile, f.modePick];
     if (d) { f.agent = d.from; f.profile = d.fromProfile ?? null; for (const k of SWITCHED) f[k] = undefined; }
-    for (const ev of events) try { apply(f, ev, null, { lists: newLists, commands: on.commands }); each?.(ev); } catch {}
+    for (const ev of events) try { apply(f, ev, null, { lists: newLists, commands: on.commands }); } catch {}
     if (d) [f.agent, f.profile, f.modePick] = now;
   };
   const said = lost => lost.length ? `No longer offered: ${lost.join(', ')}. Your next message goes without it; pick again.` : null;
@@ -1094,19 +1091,10 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
     // moved-in, keeping only what came after it.
     const mv = s.buf.findLast(e => e.type === 'moved-in');
     if (mv) { s.reading = false; return load(s, mv.cursor, s.buf.slice(s.buf.indexOf(mv) + 1), bg); }
-    const was = picks(s), opts = s.events.filter(e => e.opt != null), used = s.taken ?? {}, heard = s.heard ?? s.upTo;
-    const f = { ...s, events: [], held: [], loose: undefined, early: undefined, buf: undefined, reading: false, loadError: null, loadDenied: false, loadClock: null, loaded: true, stale: false, heard: undefined, endSeen: false, guess: null, upTo: s.buf.at(-1)?.cursor ?? top };
+    const was = picks(s), opts = s.events.filter(e => e.opt != null);
+    const f = { ...s, events: [], held: [], loose: undefined, early: undefined, buf: undefined, reading: false, loadError: null, loadDenied: false, loadClock: null, loaded: true, stale: false, endSeen: false, guess: null, upTo: s.buf.at(-1)?.cursor ?? top };
     tailed(f, r?.body ?? { events: [] });
-    // A pick the last send carried ends where the chat reports it, also when it was changed again before this read.
-    let mode = s.modePick;
-    replay(f, [...r?.body.events ?? [], ...s.buf], ev => {
-      if (!(ev.cursor > heard)) return;
-      if (mode && used[MODE] === mode && ev.type === 'mode' && [ev.data?.name, ev.data?.asked].includes(mode)) mode = null;
-      if (ev.type !== 'config') return;
-      if (was.modelPick && used[''] === was.modelPick && f.models?.current === was.modelPick) was.modelPick = null;
-      for (const k in was.pick) if (used[k] === was.pick[k] && f.pickers?.find(p => p.id === k)?.current === was.pick[k]) delete was.pick[k];
-    });
-    Object.assign(f, was, { modePick: mode });
+    replay(f, [...r?.body.events ?? [], ...s.buf]);
     if (s.goal !== undefined) f.goal = s.goal; // the list's goal is newer than an older one in the tail (the old screen's rule)
     if (s.limit !== undefined) f.limit = s.limit;
     f.tasks = s.tasks; // likewise the list's count of background tasks: the tail's last one may be from a process now gone
@@ -1289,15 +1277,14 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
     const [head, l] = got;
     if (head?.status !== 200 || l?.status !== 200) { userName ??= ''; failed(head?.status === 200 ? l : head); return false; }
     userName = l.body.name ?? '';
-    const heard = cursor; era++; cursor = head.body.cursor; timed?.caughtUp(cursor); memory = head.body.memory?.txt ?? null;
-    // The picks made for the next message are the user's, not the daemon's: a rebuilt chat keeps them, with its own lists, which
-    // say what it offers until it is read (the agent's last list can be another chat's, on another model; which one it is on now only the read knows), and what its last
-    // send carried and up to where it was heard, which tell the read what was used meanwhile.
+    era++; cursor = head.body.cursor; timed?.caughtUp(cursor); memory = head.body.memory?.txt ?? null;
+    // The picks made for the next message are the user's, not the daemon's: a rebuilt chat keeps them, with its own lists, which say
+    // what it offers until it is read (the agent's last list can be another chat's, on another model). Which one it is on now only the read knows.
     const was = new Map(chats); chats.clear();
     for (const c of l.body.conversations ?? []) {
       const o = was.get(c.id), s = stubOf(c);
       seenHeld(o);
-      if (o && agentKey(o.agent, o.profile) === agentKey(s.agent, s.profile)) { for (const k of ['modelPick', 'pick', 'modePick', 'models', 'modelsAt', 'pickers', 'taken']) if (o[k] !== undefined) s[k] = o[k]; if (s.models) s.models = { ...s.models, current: undefined }; s.pickers = s.pickers?.map(p => ({ ...p, current: undefined })); s.heard = o.heard ?? (heard || cursor); } // not a chat switched meanwhile: they were the other agent's
+      if (o && agentKey(o.agent, o.profile) === agentKey(s.agent, s.profile)) { for (const k of ['modelPick', 'pick', 'modePick', 'models', 'modelsAt', 'pickers']) if (o[k] !== undefined) s[k] = o[k]; if (s.models) s.models = { ...s.models, current: undefined }; s.pickers = s.pickers?.map(p => ({ ...p, current: undefined })); } // not a chat switched meanwhile: they were the other agent's
       // Keep cached/loaded events on screen while the fresh tail loads in the background so reopening never flashes blank.
       if (o?.loaded && isRemotePhone()) Object.assign(s, { events: o.events, held: o.held ?? [], more: o.more, early: o.early, loaded: true, stale: true });
       chats.set(c.id, s);
@@ -1453,8 +1440,7 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
     const { pick } = live(s), told = s.unoffered, { model, mode, config } = picksOf(s);
     // A new send is what the line under the box is about now: an old Show earlier failure goes (its button still retries).
     // What the latest send carried, once accepted, is what every later message runs after: only that record ends picks (s.taken).
-    // A report from before this send, still to be read, says nothing about it (s.heard).
-    const no = sendNo.set(id, (sendNo.get(id) ?? 0) + 1).get(id); s.taken = null; if (s.heard !== undefined) s.heard = cursor;
+    const no = sendNo.set(id, (sendNo.get(id) ?? 0) + 1).get(id); s.taken = null;
     const optimistic = !files.length && !macro && !when && !s.pending && !s.held?.length && text.trim();
     if (optimistic) s.events.push({ t: 'user', text, at: Date.now(), opt: no });
     s.guess = null; s.earlierError = null; s.swapNote = null; refused.delete(id); failedAnswer.delete(id); sending.set(id, (sending.get(id) ?? 0) + 1); emit();
@@ -1492,7 +1478,7 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
         if (!stopped && !macro) if (code === 'turn-stopping' && ours.get(id)?.size) { const l = later.get(id) ?? { backs: [], t: setTimeout(() => { ours.delete(id); behind(id, true); }, STOP_WAIT) }; l.backs.push(put); later.set(id, l); } else put();
       }
       // A taken send ends the notices it went without; a refused one keeps them for the retry, as one recorded meanwhile.
-      const c = chats.get(id); if (!why && c && sendNo.get(id) === no) c.taken = { ...pick, '': model, [MODE]: mode }; if (!why && c?.unoffered) { c.unoffered = { ...c.unoffered }; for (const k in told) if (c.unoffered[k] === told[k]) delete c.unoffered[k]; }
+      const c = chats.get(id); if (!why && c && sendNo.get(id) === no) c.taken = { ...pick, '': model }; if (!why && c?.unoffered) { c.unoffered = { ...c.unoffered }; for (const k in told) if (c.unoffered[k] === told[k]) delete c.unoffered[k]; }
       if (!stopped) emit();
       return why;
     });
@@ -2057,10 +2043,10 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
         return;
       }
       const { options, pk, mine } = live(s); s.unoffered = { ...s.unoffered };
-      if (patch.modelId !== undefined && options.some(o => o.value === patch.modelId)) { unsent(s, ''); s.modelPick = patch.modelId === mine && !busy(s) ? null : patch.modelId; delete s.unoffered['']; }
+      if (patch.modelId !== undefined && options.some(o => o.value === patch.modelId)) { s.modelPick = patch.modelId === mine && !busy(s) ? null : patch.modelId; delete s.unoffered['']; }
       for (const [k, kind] of [['effort', 'effort'], ['speed', 'model']]) {
         const p = patch[k] !== undefined && pk.find(x => pickerKind(x) === kind);
-        if (p && p.options.some(o => o.value === patch[k])) { s.pick = { ...s.pick }; delete s.unoffered[p.id]; unsent(s, p.id); if (s.pickers && patch[k] === p.current && !busy(s)) delete s.pick[p.id]; else s.pick[p.id] = patch[k]; }
+        if (p && p.options.some(o => o.value === patch[k])) { s.pick = { ...s.pick }; delete s.unoffered[p.id]; if (s.pickers && patch[k] === p.current && !busy(s)) delete s.pick[p.id]; else s.pick[p.id] = patch[k]; }
       }
       if (patch.permission === 'Plan' && live(s).plan) setMode(s, 'Plan');
       else if (patch.permission !== undefined && modes[s.agent]?.includes(patch.permission)) {
