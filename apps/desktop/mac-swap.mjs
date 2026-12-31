@@ -21,8 +21,8 @@ export async function swapBlock(app) {
 // Clears folders that can hold an app. Electron's fs takes the app.asar in one for a folder and cannot remove it, so rm does.
 // -> why something is left, or null.
 export const clearApp = (folders, start = run) => start('/bin/rm', ['-rf', ...folders]).then(() => null, why);
-// A program's own reason, on one line: the update log keeps only the first.
-export const why = (error) => String(error.stderr || error.message).trim().replace(/\s+/g, ' ');
+// A program's own reason, on one line and cut short: the update log keeps only the first.
+export const why = (error) => String(error.stderr || error.message).trim().replace(/\s+/g, ' ').slice(0, 500);
 
 // Unpacks a downloaded zip into a new folder, dir-XXXXXX, and returns the .app in it, its signature intact. Earlier ones are
 // cleared first; one that cannot be stops nothing. log: takes a line. start: runs the Mac's programs.

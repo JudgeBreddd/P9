@@ -6,7 +6,7 @@ import { createRequire } from 'node:module';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
-import { bundleOf, swapBlock, SWAP } from '../apps/desktop/mac-swap.mjs';
+import { bundleOf, swapBlock, SWAP, why } from '../apps/desktop/mac-swap.mjs';
 
 const posix = { skip: process.platform === 'win32' };
 function folder() {
@@ -101,4 +101,9 @@ test('a prepared update that cannot be cleared does not stop a newer one, is nam
     chmodSync(held, 0o755); const last = version(await unpack('3')); return { first, said, last, more: lines.length - said.length, left: readdirSync(dir).filter((name) => name.startsWith('next')).length };`);
   assert.equal(out.said.length, 1); assert.match(out.said[0], /^could not clear an earlier update: .*next\/P9\.app\/Contents\/Resources[^\n]*$/);
   assert.deepEqual([out.first, out.last, out.more, out.left], ['2', '3', 0, 1]);
+});
+
+test('a program that says a lot gives the update log one short line', () => {
+  assert.equal(why({ stderr: 'rm: a: Permission denied\n'.repeat(1000) }).length, 500);
+  assert.equal(why(new Error('no such program')), 'no such program');
 });
