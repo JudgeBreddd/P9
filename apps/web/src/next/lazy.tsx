@@ -1,6 +1,6 @@
 import * as React from "react"
 import { Button } from "@/components/ui/button"
-import { type Load, load, newBuild } from "./new-build"
+import { type Load, load, mayLoad, newBuild } from "./new-build"
 
 // React.lazy keeps a failed import for good, and /next has no error boundary, so a part whose code did not load (a
 // dropped connection, a phone holding an older build) used to take the whole window down. With this lazy a failed load
@@ -55,15 +55,16 @@ const SAID = "flex flex-wrap items-center gap-2 p-2 text-left text-sm text-muted
 /** A new build is there, and the press loads it. lost: what that loses, in words; then: what the user does, and why. The press
  * looks again: what the line did not name yet is named first. quiet: it stands in an area that is read out already. self: after
  * an update started here it loads without a press when nothing is lost, lost being each new look; not again once that did not
- * get through. */
-export function Updated({ lost: first, then, quiet, self, children }: { lost: string[]; then: string; quiet?: boolean; self?: boolean; children?: React.ReactNode }) {
+ * get through. "once": it stands for a part, and loads without a press only when mayLoad says so. */
+export function Updated({ lost: first, then, quiet, self, children }: { lost: string[]; then: string; quiet?: boolean; self?: boolean | "once"; children?: React.ReactNode }) {
   const [{ lost, going, late }, set] = React.useState<Load>({ lost: first })
-  const go = (lost: string[]) => { set({ lost, going: true }); void load(lost).then(set) }
+  const line = React.useRef<HTMLDivElement>(null)
+  const go = (lost: string[], once = false) => { set({ lost, going: true }); void load(lost, once).then(set) }
   React.useEffect(() => {
     if (!self || going) return
-    if (first.length || late) set({ lost: first, late }); else go(first)
+    if (first.length || late || (self === "once" && !mayLoad(line.current))) set({ lost: first, late }); else go(first, self === "once")
   }, [first]) // eslint-disable-line react-hooks/exhaustive-deps
-  return <div role={quiet ? undefined : "alert"} data-slot="p9-updated" className={SAID}>
+  return <div ref={line} role={quiet ? undefined : "alert"} data-slot="p9-updated" className={SAID}>
     <span>P9 was updated. {then}.{lost.length > 0 && ` A reload loses ${lost.join(", and ")}.`}{late && " The server did not answer in time."}</span>
     <Button type="button" variant="outline" size="xs" onClick={() => go(lost)}>{going ? "Reloading…" : "Reload"}</Button>
     {children}
@@ -77,7 +78,7 @@ function Retry({ first, again, got, props }: { first: string[] | null; again: ()
   const unask = React.useContext(Unask)
   if (Part) return <Part {...props} />
   const close = unask && <Button type="button" variant="outline" size="xs" onClick={unask}>Close</Button>
-  if (lost) return <Updated lost={lost} then="Reload to open this part">{close}</Updated>
+  if (lost) return <Updated self="once" lost={lost} then="Reload to open this part">{close}</Updated>
   return (
     <div role="alert" data-slot="part-failed" className={SAID}>
       This part of P9 did not load.

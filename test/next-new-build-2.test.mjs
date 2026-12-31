@@ -21,7 +21,7 @@ for (const [screen, size] of SCREENS) {
     assert.notEqual(own, 'Plan');
     await mode('Plan');
     await at('Plain');
-    await app.update();
+    await app.update(true);
     await nav('Usage').click();
     await says(loses(PICKED));
     assert.equal(loads(), 0);
@@ -46,7 +46,7 @@ for (const [screen, size] of SCREENS) {
     await box.press('Tab'); // it waits for the turn
     await page.locator('[data-slot="attach-chip"]').waitFor({ state: 'detached', timeout: 10000 });
     await page.waitForTimeout(1000);
-    await app.update();
+    await app.update(true);
     await nav('Usage').click();
     await says(loses('the files of a queued message, if you take it back'));
     assert.equal(loads(), 0);
@@ -87,7 +87,7 @@ for (const [screen, size] of SCREENS) {
     await box.fill('do this instead');
     await box.press('Enter');
     await page.waitForTimeout(1000);
-    await app.update();
+    await app.update(true);
     await nav('Usage').click();
     await says(loses('what is being sent or stopped right now'));
     assert.equal(loads(), 0);
@@ -107,7 +107,7 @@ for (const [screen, size] of SCREENS) {
     const form = page.locator('[data-slot="question-form"]');
     await form.waitFor({ timeout: 30000 });
     await form.getByRole('group', { name: 'colour' }).getByRole('button', { name: 'red' }).click();
-    await app.update();
+    await app.update(true);
     await openChat('Prices');
     await page.getByText('echo:hello prices', { exact: true }).waitFor({ timeout: 15000 });
     await nav('Usage').click();
@@ -190,7 +190,7 @@ for (const [screen, size] of SCREENS) {
     const { app, page, nav, loads, failed, says } = await openPage(t, size, 'new-build-net-' + screen);
     const field = await plainField(page), tick = await plainField(page, 'checkbox');
     await tick.check();
-    await app.update();
+    await app.update(true);
     await nav('Usage').click();
     await says(OPEN);
     await field.fill('words nobody keeps');

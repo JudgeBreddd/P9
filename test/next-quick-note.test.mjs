@@ -2,6 +2,7 @@
 // pause, never overwritten silently, a failed save kept on screen. Then the box in the built page over a stand-in bridge.
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { stays } from '../apps/web/src/next/phone-chat.mjs';
 import { createNote, noteFor, settleNote, NOTE_LIMIT } from '../apps/web/src/next/quick-note-state.mjs';
 import { bridge, openDist, waitFor } from './next-live-shared.mjs';
 
@@ -75,6 +76,16 @@ test('a failed save keeps the text and says so; Retry saves it; a lost answer is
   at.down = 'lost'; note.type('a slip'); await pause();
   at.down = null; note.type('saved, unheard, and more'); await pause();
   assert.equal(at.text, 'saved, unheard, and more');
+});
+
+test('a cleared note keeps the page from loading by itself while it can still be undone', async () => {
+  const note = noteFor('cleared', server().call), held = () => [...stays].some((there) => there());
+  await note.read(); note.type('milk'); await note.save();
+  assert.equal(held(), false);
+  await note.clear();
+  assert.equal(held(), true);
+  await note.undo();
+  assert.equal(held(), false);
 });
 
 test('before a chat is replaced, what was typed is saved first; a save that failed or a choice still open says no', async () => {

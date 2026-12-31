@@ -20,6 +20,9 @@ export const beforeLogin = new Set();
 // Before an update restarts this window: keeps the same things, and answers what is left that only the user can save, in words
 // (cantKeep: each function gives them, or nothing).
 export const cantKeep = new Set();
+// What a load would end that is no unsent word (a cleared note's Undo): each function says whether it is there. It keeps the
+// page from loading by itself (new-build.ts), and is named nowhere.
+export const stays = new Set();
 export async function keepUnsaved() {
   const kept = await Promise.all([...beforeLogin].map(async (keep) => keep()).map((p) => p.catch(() => false)));
   return [...(kept.flat(Infinity).includes(false) ? ['your unsent messages and unsaved file edits (this window has no room to keep them)'] : []), ...new Set([...cantKeep].flatMap((left) => left()).filter(Boolean))];
