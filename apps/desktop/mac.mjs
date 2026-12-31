@@ -3,7 +3,7 @@
 import { openSync } from 'node:fs';
 import { mkdir, readFile } from 'node:fs/promises';
 import path from 'node:path';
-import { bundleOf, clearApp, swapAfterQuit, swapBlock, unpackApp } from './mac-swap.mjs';
+import { bundleOf, clearApp, swapAfterQuit, swapBlock, unpackApp, why } from './mac-swap.mjs';
 import { shareRoot } from './rollback.mjs';
 
 // P9_MAC=1 lets the Linux tests see a Mac's window; a packaged app never reads it.
@@ -12,7 +12,7 @@ export const isMac = ({ packaged, platform = process.platform, env = process.env
 const WHY = { 'not-in-applications': 'P9 is not in Applications. Quit P9, drag it there and open it again',
   'not-writable': 'this account cannot change the folder P9 is in', 'not-an-app': 'P9 is not running as an app' };
 // What an update that did not unpack says (also over the links, fleet-ask.mjs).
-export const UNPACK = 'the update was downloaded but could not be unpacked. Free some disk space and check again, or download P9 from its GitHub releases page and drag it to Applications';
+export const UNPACK = 'the update was downloaded but could not be unpacked. Check again. If it still fails, free some disk space, or download P9 from its GitHub releases page and drag it to Applications';
 // Why updates cannot replace this P9, in words for Settings, or null.
 export const placeReason = async (exe = process.execPath) => WHY[await swapBlock(bundleOf(exe))] ?? null;
 
@@ -25,8 +25,8 @@ export async function macUpdater({ app, share = shareRoot(), exe = process.execP
   class Updater extends MacUpdater {
     async updateDownloaded(_zip, event) {
       next = null;
-      try { next = await unpack(event.downloadedFile, path.join(share, 'next')); } catch (error) {
-        this.logger?.error('unpack failed: ' + error.message); // the cause, for the update log; the window gets words
+      try { next = await unpack(event.downloadedFile, path.join(share, 'next'), (line) => this.logger?.warn(line)); } catch (error) {
+        this.logger?.error('unpack failed: ' + why(error)); // the cause, for the update log; the window gets words
         throw new Error(UNPACK);
       }
       this.dispatchUpdateDownloaded(event);
@@ -52,8 +52,8 @@ export async function previousVersion(share = shareRoot()) {
   const plist = await readFile(path.join(share, 'previous.app', 'Contents', 'Info.plist'), 'utf8').catch(() => '');
   return /<key>CFBundleShortVersionString<\/key>\s*<string>([^<]+)<\/string>/.exec(plist)?.[1] ?? null;
 }
-// The app a rollback took out, kept until a start is healthy again.
-export const dropFailed = (share = shareRoot()) => clearApp([path.join(share, 'failed.app')]);
+// The app a rollback took out, kept until a start is healthy again, and what a swap that did not finish left. -> why something is left, or null.
+export const dropFailed = (share = shareRoot()) => clearApp(['failed.app', 'failed.app.older', 'previous.app.partial'].map((name) => path.join(share, name)));
 
 // The red button closes the window and P9 stays in the Dock, connected; Cmd+Q, the Dock's Quit and a logout quit it.
 export function keepRunning(app, window) {

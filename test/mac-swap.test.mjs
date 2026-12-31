@@ -76,26 +76,29 @@ const inElectron = (dir, body) => {
     [4, json.length + 8, json.length + 4, json.length].forEach((n, i) => head.writeUInt32LE(n, i * 4));
     const make = (app, version) => { const inside = path.join(app, 'Contents', 'Resources'); mkdirSync(inside, { recursive: true }); writeFileSync(path.join(inside, 'app.asar'), Buffer.concat([head, Buffer.from(json + 'x')])); writeFileSync(path.join(inside, 'v'), version); };
     const run = async (file, args) => { if (file.endsWith('ditto')) make(path.join(args[3], 'P9.app'), args[2]); else if (!file.endsWith('codesign')) return promisify(execFile)(file, args); };
-    const unpack = (version) => unpackApp(version, at('next'), run), version = (app) => readFileSync(path.join(app, 'Contents', 'Resources', 'v'), 'utf8');
+    const lines = [], unpack = (version) => unpackApp(version, at('next'), (line) => lines.push(line), run), version = (app) => readFileSync(path.join(app, 'Contents', 'Resources', 'v'), 'utf8');
     const out = await (async () => { ${body} })().catch((error) => ({ error: error.message }));
     console.log(JSON.stringify(out));`);
   return JSON.parse(execFileSync(createRequire(import.meta.url)('electron'), [file], { encoding: 'utf8', env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' } }).trim().split('\n').at(-1));
 };
 
-test('an update that was ready and never installed makes way for a newer one', posix, () => {
+test('an update put off with Later is made ready again at the next start, and a newer one after it', posix, () => {
   const out = inElectron(folder().at('.'), `make(at('next', 'P9.app'), '1');
-    const asFolder = statSync(at('next', 'P9.app', 'Contents', 'Resources', 'app.asar')).isDirectory(), app = await unpack('2');
-    return { asFolder, app: path.relative(dir, app), version: version(app) };`);
-  assert.deepEqual(out, { asFolder: true, app: 'next/P9.app', version: '2' });
+    const asFolder = statSync(at('next', 'P9.app', 'Contents', 'Resources', 'app.asar')).isDirectory(), again = version(await unpack('1')), app = await unpack('2');
+    return { asFolder, again, version: version(app), only: readdirSync(dir).filter((name) => name.startsWith('next')).join() === path.basename(path.dirname(app)), lines };`);
+  assert.deepEqual(out, { asFolder: true, again: '1', version: '2', only: true, lines: [] });
 });
 
-test('the app a rollback took out is cleared whole', posix, () => {
-  assert.deepEqual(inElectron(folder().at('.'), `make(at('failed.app'), '1'); await dropFailed(dir); return existsSync(at('failed.app'));`), false);
+test('the app a rollback took out is cleared whole, with what an unfinished swap left; the one to go back to stays', posix, () => {
+  const out = inElectron(folder().at('.'), `for (const name of ['failed.app', 'failed.app.older', 'previous.app.partial', 'previous.app']) make(at(name), '1');
+    return { said: await dropFailed(dir), left: readdirSync(dir).filter((name) => name.includes('.app')) };`);
+  assert.deepEqual(out, { said: null, left: ['previous.app'] });
 });
 
-test('a prepared update that cannot be cleared does not stop a newer one, and goes once it can', { skip: posix.skip || process.getuid() === 0 }, () => {
+test('a prepared update that cannot be cleared does not stop a newer one, is named in the log, and goes once it can', { skip: posix.skip || process.getuid() === 0 }, () => {
   const out = inElectron(folder().at('.'), `make(at('next', 'P9.app'), '1'); const held = at('next', 'P9.app', 'Contents', 'Resources');
-    chmodSync(held, 0o555); const app = await unpack('2'), first = { version: version(app), apart: path.dirname(app) !== at('next') };
-    chmodSync(held, 0o755); await unpack('3'); return { ...first, left: readdirSync(dir).filter((name) => name.startsWith('next')), version3: version(at('next', 'P9.app')) };`);
-  assert.deepEqual(out, { version: '2', apart: true, left: ['next'], version3: '3' });
+    chmodSync(held, 0o555); const first = version(await unpack('2')), said = [...lines];
+    chmodSync(held, 0o755); const last = version(await unpack('3')); return { first, said, last, more: lines.length - said.length, left: readdirSync(dir).filter((name) => name.startsWith('next')).length };`);
+  assert.equal(out.said.length, 1); assert.match(out.said[0], /^could not clear an earlier update: .*next\/P9\.app\/Contents\/Resources[^\n]*$/);
+  assert.deepEqual([out.first, out.last, out.more, out.left], ['2', '3', 0, 1]);
 });

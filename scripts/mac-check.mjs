@@ -4,7 +4,7 @@
 // and .local folders in the home folder. The remote is this Mac too: its own sshd on a spare port and a stand-in that answers
 // /health as a remote's P9 does.
 import { execFileSync, spawn, spawnSync } from 'node:child_process';
-import { createReadStream } from 'node:fs';
+import { createReadStream, existsSync } from 'node:fs';
 import { appendFile, chmod, mkdir, readFile, readdir, stat, writeFile } from 'node:fs/promises';
 import http from 'node:http';
 import os from 'node:os';
@@ -169,6 +169,8 @@ try {
   console.log('ok   Update now quit P9');
   const plist = (bundle) => run('/usr/libexec/PlistBuddy', '-c', 'Print :CFBundleShortVersionString', path.join(bundle, 'Contents', 'Info.plist')).trim();
   await until('the new version is in place', () => plist(app) === NEXT);
+  if (existsSync(skipped)) throw new Error('the update made ready earlier is still on the disk');
+  console.log('ok   the update made ready earlier is gone');
   if (plist(path.join(shareRoot(), 'previous.app')) !== version) throw new Error('the old version was not kept');
   console.log('ok   the old version is kept');
   await until('P9 opened again by itself', () => run('pgrep', '-f', exe));

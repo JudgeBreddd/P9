@@ -1,7 +1,6 @@
 // Replaces P9's own .app on a Mac: electron-updater needs a paid Apple signature there, P9 has a free one.
 // Nothing here removes a quarantine mark: a file the person downloaded keeps it, and one P9 downloads never had one.
 import { execFile, spawn } from 'node:child_process';
-import { existsSync } from 'node:fs';
 import { access, constants, mkdir, mkdtemp, readdir } from 'node:fs/promises';
 import path from 'node:path';
 import { promisify } from 'node:util';
@@ -20,16 +19,19 @@ export async function swapBlock(app) {
 }
 
 // Clears folders that can hold an app. Electron's fs takes the app.asar in one for a folder and cannot remove it, so rm does.
-export const clearApp = (folders, start = run) => start('/bin/rm', ['-rf', ...folders]).catch(() => {});
+// -> why something is left, or null.
+export const clearApp = (folders, start = run) => start('/bin/rm', ['-rf', ...folders]).then(() => null, why);
+// A program's own reason, on one line: the update log keeps only the first.
+export const why = (error) => String(error.stderr || error.message).trim().replace(/\s+/g, ' ');
 
-// Unpacks a downloaded zip into dir (emptied first) and returns the .app in it, its signature intact. What cannot be cleared
-// there does not stop it: a folder beside it is used, which goes at a later update. start: runs the Mac's programs.
-export async function unpackApp(zip, dir, start = run) {
+// Unpacks a downloaded zip into a new folder, dir-XXXXXX, and returns the .app in it, its signature intact. Earlier ones are
+// cleared first; one that cannot be stops nothing. log: takes a line. start: runs the Mac's programs.
+export async function unpackApp(zip, dir, log = () => {}, start = run) {
   const parent = path.dirname(dir), name = path.basename(dir);
   await mkdir(parent, { recursive: true });
-  await clearApp((await readdir(parent)).filter((one) => one === name || one.startsWith(name + '-')).map((one) => path.join(parent, one)), start);
-  if (existsSync(dir)) dir = await mkdtemp(dir + '-');
-  else await mkdir(dir);
+  const left = await clearApp((await readdir(parent)).filter((one) => one === name || one.startsWith(name + '-')).map((one) => path.join(parent, one)), start);
+  if (left) log('could not clear an earlier update: ' + left);
+  dir = await mkdtemp(dir + '-');
   await start('/usr/bin/ditto', ['-x', '-k', zip, dir]);
   const apps = (await readdir(dir)).filter((name) => name.endsWith('.app'));
   if (apps.length !== 1) throw new Error('update-has-no-app');
