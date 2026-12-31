@@ -1980,8 +1980,16 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
     if (!saved) return null;
     return keptPref('outside:' + id) ?? { folder: saved };
   };
+  // One look at a time per folder, shared by all who ask meanwhile: a folder that does not answer (a Mac's open question about
+  // it, a dead share) holds one of Node's 4 file threads, and four held stop every other file P9 reads.
+  // ponytail: four such folders opened at once still hold all four.
+  const outsideLooks = new Map();
+  const outsideList = (folder) => {
+    if (!outsideLooks.has(folder)) outsideLooks.set(folder, listDirectory(folder, '').finally(() => outsideLooks.delete(folder)));
+    return outsideLooks.get(folder);
+  };
   const outsideCheck = async (folder, expected) => {
-    await listDirectory(folder, '');
+    await outsideList(folder);
     const also = await Promise.all([state, ownership].filter(Boolean).map((own) => realpath(own).catch(() => own)));
     const root = await realpath(workspace);
     if (!recovery || await rootRefused(folder, { workspace: root, recovery: await realpath(recovery).catch(() => recovery), also, loose: true })) throw new Error('unsafe-path');

@@ -8,7 +8,7 @@ import { ownCall } from "./phone-chat.mjs"
 import { say } from "./say"
 import { setupStore } from "./setup-open"
 
-export type Found = { chats: number; from: string[]; projects: number }
+export type Found = { chats: number; from: string[] }
 export type Import = { asked: boolean; running: "find" | "bring" | "remove" | "use" | null; found: Found | null; imported: number; outside: { folder: string; chats: number }[]
   ended: { do: string; error?: string; failed?: number; chats?: number; kept?: number; projects?: number } | null; last: { chats: number; failed: number; left: Record<string, number> } | null }
 const ask = (body = {}): Promise<Import | null> => ownCall("importChats", body).then((r: any) => (r?.status === 200 || r?.status === 202 ? r.body : null), () => null)

@@ -51,6 +51,11 @@ export default function EarlierChats() {
       setChecking(false)
       if (r?.status === 200) { setNow(r.body); setUsed(usedText(r.body.used.chats, r.body.used.name)) } else setBad("P9 could not use that folder; try again in a moment.")
     } })
+  // Their real names are looked up on this press only: a Mac may ask the user about a folder P9 looks up.
+  const showFolders = () => {
+    setFolders(!folders)
+    if (!folders) void ownCall("importChats", { do: "folders" }).then((r: any) => { if (r?.status === 200 && !gone.current) setNow(r.body) }, () => {})
+  }
   if (!now) return bad ? <p role="status" className="py-2 text-xs text-destructive">Earlier chats: {bad}</p> : null
   const running = now.running ?? null, ended = running ? null : now.ended
   const said = bad || used || (ended?.error ? "That did not work; try again in a moment."
@@ -69,7 +74,7 @@ export default function EarlierChats() {
       {!running && !!now.outside.length && (
         <div data-slot="import-outside" className="pb-2 text-xs">
           <p><b className="font-medium">{outsideText(now.outside)}</b>{" "}
-            <Button variant="link" size="xs" className="h-auto p-0" aria-expanded={folders} onClick={() => setFolders((on) => !on)}>{folders ? "Hide folders" : "Show folders"}</Button></p>
+            <Button variant="link" size="xs" className="h-auto p-0" aria-expanded={folders} onClick={showFolders}>{folders ? "Hide folders" : "Show folders"}</Button></p>
           <p className="text-muted-foreground">They are in P9 and in search, with no project. To give them one, press {USE}.</p>
           {folders && <ul className="mt-1 flex flex-col gap-1">{now.outside.map((o) => (
             <li key={o.folder} className="flex flex-wrap items-center gap-x-3 gap-y-1"><span className="min-w-0 flex-1 basis-48 font-mono break-all">{o.folder}</span><span className="shrink-0 text-muted-foreground">{plural(o.chats, "chat")}</span>

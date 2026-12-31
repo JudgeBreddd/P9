@@ -2072,13 +2072,14 @@ copied before the yes, and that yes covers "Learning from them" below, as the qu
 short goes on after the next start, on the yes already given.
 
 - **What is read.** `~/.claude/projects` and `~/.codex/sessions`, with Codex's list of titles, by a worker that only opens files for reading.
-  The originals are never written, moved or deleted. To tell which project a chat belongs to, P9 also lists the names in the folders that
+  The originals are never written, moved or deleted. The look P9 takes by itself, for the question, stops there: it opens no folder a chat worked in.
+  After your yes, to tell which project a chat belongs to, P9 also lists the names in the folders that
   chat worked in, below the folder it started in, and looks for a project file above it: up to your home folder, or up to the top of the drive for a chat that
   started outside it. It opens none of those files. A chat is left out when its start folder is a network path (`\\server`, `//server`), is not a
   whole path or is over 4,096 characters. P9 cannot tell a mapped drive, a mounted share or a link to one from a folder of this computer, so
   listing names there does reach that machine; a link inside a work folder is followed the same way.
 - **Folders outside the workspace.** An earlier chat joins an existing project only when its saved folder identity still matches.
-  A chat from an unapproved folder comes in as text with no project. Its original folder stays recorded so Settings can list it.
+  A chat from an unapproved folder comes in as text with no project. Its original folder stays recorded so Settings can list it; "Show folders" there looks up each one's real path, and nothing does before.
   Bringing in chats gives P9 no additional access to folders. "Use this folder" beside a listed folder does, for that one folder, after its own
   question (§ A chat's folder outside the workspace, "One yes per project"). It makes the project, or takes the one already on that folder, and puts the waiting chats in it; nothing
   is read or brought in again. A chat you moved or deleted stays as you left it.
