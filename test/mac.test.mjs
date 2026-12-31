@@ -9,7 +9,7 @@ import { createRequire } from 'node:module';
 import os from 'node:os';
 import path from 'node:path';
 import { mergeLatest } from '../scripts/merge-latest.mjs';
-import { dropFailed, isMac, keepRunning, macUpdater, menuTemplate, placeReason, previousVersion } from '../apps/desktop/mac.mjs';
+import { dropFailed, isMac, keepRunning, macUpdater, menuTemplate, placeReason, previousVersion, UNPACK } from '../apps/desktop/mac.mjs';
 
 const temp = () => mkdtemp(path.join(os.tmpdir(), 'p9-mac-'));
 
@@ -38,6 +38,7 @@ test('an update is ready only once it is unpacked and checked; Update now swaps 
   const updater = await macUpdater({ app: { quit: () => order.push('quit') }, share, exe: '/Applications/P9.app/Contents/MacOS/P9', load: async () => MacUpdater,
     unpack: async (zip, dir) => { order.push(`unpack ${zip}`); if (broken) throw new Error('a sealed resource is missing or invalid'); return path.join(dir, 'P9.app'); },
     swap: ({ log, ...paths }) => { assert.equal(typeof log, 'number'); order.push(paths); } });
+  const logged = []; updater.logger = { error: (line) => logged.push(line) };
   updater.on('update-downloaded', ({ version }) => order.push('ready ' + version));
   updater.quitAndInstall();
   assert.deepEqual(order, [], 'nothing downloaded: no swap and no quit');
@@ -46,7 +47,9 @@ test('an update is ready only once it is unpacked and checked; Update now swaps 
   assert.deepEqual(order, ['unpack /cache/a.zip', 'ready 1.1.0',
     { app: '/Applications/P9.app', next: path.join(share, 'next', 'P9.app'), old: path.join(share, 'previous.app') }, 'quit']);
   order.length = 0; broken = true;
-  await assert.rejects(updater.updateDownloaded({}, { downloadedFile: '/cache/b.zip', version: '1.2.0' }), /sealed resource/);
+  await assert.rejects(updater.updateDownloaded({}, { downloadedFile: '/cache/b.zip', version: '1.2.0' }), /could not be unpacked\. Free some disk space and check again/);
+  assert.ok(UNPACK.length <= 200, 'the updater shows 200 characters of a reason');
+  assert.deepEqual(logged, ['unpack failed: a sealed resource is missing or invalid'], 'the cause is in the log');
   updater.quitAndInstall();
   assert.deepEqual(order, ['unpack /cache/b.zip'], 'neither the bad one nor the one before it is swapped in');
 });

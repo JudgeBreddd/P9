@@ -44,6 +44,7 @@ export const WHATS_NEW = {
     "Pull no longer loses a staged file when the new commits have a file where its folder is: it stops and names it.",
     "A pull request's view: pick squash, merge commit or rebase by its Merge button, and mark a draft Ready for review.",
     "Windows: Dev Focus works from the first start, offline too. P9 now brings its editor server, on this update as well.",
+    "Mac: an update that was ready but not installed no longer stops the next one from installing.",
     "Updates has a row for Antigravity too: its version, the newest one, and an Update button when it is behind.",
     "Open any localhost page beside the chat, on a remote P9 too: the side panel's + menu, Localhost page, then its port.",
     "What P9 tells a chat's agent is now in the Back lane line, not the conversation. Open the line to read it.",

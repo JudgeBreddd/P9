@@ -79,6 +79,10 @@ const daemon = http.createServer((req, res) => {
 await new Promise((resolve, reject) => daemon.once('error', reject).listen(path.join(p9, 'daemon.sock'), resolve));
 
 const places = macPlaces();
+// An update that was made ready earlier and never installed: this run's own must still get in.
+const skipped = path.join(shareRoot(), 'next', 'skipped.app');
+await mkdir(path.dirname(skipped), { recursive: true });
+run('ditto', app, skipped);
 const exe = path.join(app, 'Contents', 'MacOS', 'P9 Event Horizon');
 let p9app;
 try {

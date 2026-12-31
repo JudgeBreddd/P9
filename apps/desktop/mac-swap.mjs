@@ -2,7 +2,7 @@
 // Nothing here removes a quarantine mark: a file the person downloaded keeps it, and one P9 downloads never had one.
 import { execFile, spawn } from 'node:child_process';
 import { existsSync } from 'node:fs';
-import { access, constants, mkdir, readdir, rm } from 'node:fs/promises';
+import { access, constants, mkdir, mkdtemp, readdir } from 'node:fs/promises';
 import path from 'node:path';
 import { promisify } from 'node:util';
 
@@ -19,15 +19,22 @@ export async function swapBlock(app) {
   return access(path.dirname(app), constants.W_OK).then(() => null, () => 'not-writable');
 }
 
-// Unpacks a downloaded zip into dir (emptied first) and returns the .app in it, its signature intact.
-export async function unpackApp(zip, dir) {
-  if (existsSync(dir)) await rm(dir, { recursive: true });
-  await mkdir(dir, { recursive: true });
-  await run('/usr/bin/ditto', ['-x', '-k', zip, dir]);
+// Clears folders that can hold an app. Electron's fs takes the app.asar in one for a folder and cannot remove it, so rm does.
+export const clearApp = (folders, start = run) => start('/bin/rm', ['-rf', ...folders]).catch(() => {});
+
+// Unpacks a downloaded zip into dir (emptied first) and returns the .app in it, its signature intact. What cannot be cleared
+// there does not stop it: a folder beside it is used, which goes at a later update. start: runs the Mac's programs.
+export async function unpackApp(zip, dir, start = run) {
+  const parent = path.dirname(dir), name = path.basename(dir);
+  await mkdir(parent, { recursive: true });
+  await clearApp((await readdir(parent)).filter((one) => one === name || one.startsWith(name + '-')).map((one) => path.join(parent, one)), start);
+  if (existsSync(dir)) dir = await mkdtemp(dir + '-');
+  else await mkdir(dir);
+  await start('/usr/bin/ditto', ['-x', '-k', zip, dir]);
   const apps = (await readdir(dir)).filter((name) => name.endsWith('.app'));
   if (apps.length !== 1) throw new Error('update-has-no-app');
   const app = path.join(dir, apps[0]);
-  await run('/usr/bin/codesign', ['--verify', '--deep', '--strict', app]);
+  await start('/usr/bin/codesign', ['--verify', '--deep', '--strict', app]);
   return app;
 }
 
