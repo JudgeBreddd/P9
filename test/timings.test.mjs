@@ -2,10 +2,12 @@
 // piles real minutes onto one shard. scripts/refresh-timings.mjs rebuilds it from a green Tests run's shard logs.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { chmodSync, copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
+import os from 'node:os';
 import path from 'node:path';
 import { root } from './helpers.mjs';
-import { fileTimes, merged, refusal, SCRIPT, SHARDS, untimed } from '../scripts/refresh-timings.mjs';
+import { fileTimes, LIMIT, merged, refusal, SCRIPT, SHARDS, untimed } from '../scripts/refresh-timings.mjs';
 
 test('--missing adds main\'s times for the files that have none, in order, and changes nothing else', () => {
   const old = { 'b.test.mjs': 40, 'gone.test.mjs': 5 };
@@ -72,4 +74,52 @@ test('--add takes a green run of named files and adds only their times', () => {
   assert.equal(refusal(1, full, fullLogs), null);
   assert.match(refusal(1, full, fullLogs, true), /not a Tests dispatch of named files \(workflow_dispatch, \d+ shards\); --add takes only that, so use node scripts\/refresh-timings\.mjs 1/);
   assert.match(refusal(1, { ...run, event: 'push' }, logs, true), /not a Tests dispatch of named files \(push, 1 shard\)/);
+});
+
+// The script itself in a small checkout, with a gh that answers from here and notes each call. times: seconds per file in main's
+// newest green run; ends: how long each Linux group took there; down: gh does not answer.
+function missing(t, { saved = {}, times, ends = [700, 400], down = false }) {
+  const dir = mkdtempSync(path.join(os.tmpdir(), 'missing-')); t.after(() => rmSync(dir, { recursive: true, force: true }));
+  for (const d of ['scripts', 'test', 'bin']) mkdirSync(path.join(dir, d));
+  for (const f of ['scripts/refresh-timings.mjs', 'test/shard.mjs']) copyFileSync(path.join(root, f), path.join(dir, f));
+  for (const f of new Set([...Object.keys(saved), ...Object.keys(times)])) writeFileSync(path.join(dir, 'test', f), '');
+  const list = path.join(dir, 'test/timings.json'), calls = path.join(dir, 'calls'), at = (s) => new Date(s * 1000).toISOString();
+  writeFileSync(list, JSON.stringify(saved, null, 2) + '\n'); writeFileSync(calls, '');
+  const jobs = Array.from({ length: SHARDS }, (_, i) => ({ name: `linux (${i})`, conclusion: 'success', startedAt: at(0), completedAt: at(ends[i] ?? ends.at(-1)) }));
+  const log = Object.entries({ 'every-shard.test.mjs': 1, ...times }).map(([f, s]) => `P9_TIME test/${f} ${s * 1000}`).join('\n') + '\nP9_RUN_DONE\n';
+  writeFileSync(path.join(dir, 'bin/gh'), `#!${process.execPath}
+const fs = require('node:fs'), a = process.argv.slice(2); fs.appendFileSync(${JSON.stringify(calls)}, a[1] + '\\n');
+if (${down}) { console.error('error connecting to api.github.com'); process.exit(1); }
+if (a[1] === 'list') console.log(7);
+if (a[1] === 'view') console.log(${JSON.stringify(JSON.stringify({ workflowName: 'Tests', event: 'push', conclusion: 'success', headBranch: 'main', headSha: 'abcdef1234', jobs }))});
+if (a[1] === 'download') for (let i = 0; i < ${SHARDS}; i++) { const d = a[a.indexOf('-D') + 1] + '/tests-log-' + i; fs.mkdirSync(d); fs.writeFileSync(d + '/tests.log', ${JSON.stringify(log)}); }
+`);
+  chmodSync(path.join(dir, 'bin/gh'), 0o755);
+  const run = spawnSync(process.execPath, ['scripts/refresh-timings.mjs', '--missing'], { cwd: dir, encoding: 'utf8', env: { ...process.env, PATH: path.join(dir, 'bin') + path.delimiter + process.env.PATH } });
+  return { code: run.status, err: run.stderr, calls: readFileSync(calls, 'utf8').trim().split('\n').filter(Boolean), saved: JSON.parse(readFileSync(list, 'utf8')) };
+}
+const small = (n) => Object.fromEntries(Array.from({ length: n }, (_, i) => [`small-${String(i).padStart(2, '0')}.test.mjs`, 5]));
+
+test('--missing adds one long new file once main\'s groups are uneven, and leaves a few short ones out', (t) => {
+  const got = missing(t, { saved: { 'old.test.mjs': 40 }, times: { 'old.test.mjs': 90, 'long.test.mjs': 250, 'edge.test.mjs': 60, 'under.test.mjs': 59, ...small(3) } });
+  assert.equal(got.code, 0, got.err);
+  assert.deepEqual(got.saved, { 'edge.test.mjs': 60, 'long.test.mjs': 250, 'old.test.mjs': 40 });
+});
+
+test('--missing adds the short files too once more than LIMIT files have no time', (t) => {
+  const got = missing(t, { times: { 'long.test.mjs': 250, ...small(LIMIT) } });
+  assert.equal(got.code, 0, got.err);
+  assert.deepEqual(got.saved, { 'long.test.mjs': 250, ...small(LIMIT) });
+});
+
+test('--missing asks GitHub nothing when every file has a time, and reads no log when main\'s groups are even', (t) => {
+  assert.deepEqual(missing(t, { saved: { 'old.test.mjs': 40 }, times: { 'old.test.mjs': 90 } }).calls, []);
+  const even = missing(t, { times: { 'long.test.mjs': 250, ...small(LIMIT) }, ends: [520, 400] });
+  assert.deepEqual([even.code, even.calls, even.saved], [0, ['list', 'view'], {}], even.err);
+});
+
+test('--missing with GitHub out of reach changes nothing and says why in one line', (t) => {
+  const got = missing(t, { times: { 'long.test.mjs': 250 }, down: true });
+  assert.deepEqual([got.code, got.calls, got.saved], [0, ['list'], {}]);
+  assert.match(got.err, /^test times not added: [^\n]*error connecting to api\.github\.com\n$/);
 });
