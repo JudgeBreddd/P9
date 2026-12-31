@@ -18,7 +18,7 @@ const FIRST = [user('one'), mode('Manual'), config('quick', 'low'), end];
 const elsewhere = (n = 0, m = 'Plan') => [mode(m), config('quick', 'low'), user('elsewhere'), ...tools(n, 'e'), end];
 const LONG = { false: 230, true: 40 };
 
-async function page(t, phone, first = FIRST, state = 'idle') {
+async function page(t, phone, first = FIRST, state = 'idle', peer = false) {
   const as = { sessionStorage: kept({}), localStorage: kept({}), document: { hidden: false, visibilityState: 'visible', hasFocus: () => true, addEventListener() {}, removeEventListener() {}, querySelector: q => phone && q.includes('p9-remote') ? {} : null } };
   const was = Object.keys(as).map(k => [k, Object.getOwnPropertyDescriptor(globalThis, k)]);
   for (const [k, value] of Object.entries(as)) Object.defineProperty(globalThis, k, { configurable: true, writable: true, value });
@@ -30,22 +30,23 @@ async function page(t, phone, first = FIRST, state = 'idle') {
     if (a === 'list') { await gate.list; return { status: 200, body: { conversations: [row], cursor: top() } }; }
     if (a === 'projects') return { status: 200, body: { projects: [] } };
     if (a === 'agents') return { status: 200, body: { agents: [{ id: 'claude', name: 'Claude', modes: opt('Manual', 'Plan', 'Auto') }] } };
-    if (a === 'prompt') { sent.push(x); return reply; }
+    if (a === 'prompt') { sent.push(x); const now = reply; await gate.prompt; return now; }
     if (a === 'events' && x.only?.length) await gate.read;
     if (a === 'events' && x.only) return { status: 200, body: x.after ? db.of(x.only, x.after, x.until) : db.tail(x.only, x.until, x.tail) };
     if (a === 'events') { while (!stop && (asleep || top() <= x.after)) await pause(5); return { status: 200, body: { events: stop ? [] : db.after(x.after), cursor: top() } }; }
     return { status: 404, body: { error: 'not-found' } };
   };
-  let s; const open = () => { const now = s = createLiveStore(createFakeStore(), call, 5000).start(); t.after(() => { stop = true; now.stop(); }); }; open();
+  let s; const open = () => { const now = s = createLiveStore(createFakeStore(), call, 5000, undefined, undefined, undefined, peer).start(); t.after(() => { stop = true; now.stop(); }); }; open();
   const chat = () => s.getState().chats.find(c => c.id === X), hold = k => { let go; gate[k] = new Promise(r => { go = () => { gate[k] = null; r(); }; }); t.after(go); return go; };
   const ready = async () => { await until(() => s.getState().activeChatId === X && chat()?.loading === false && s.getState().modelMenu.permissions.length, 'the chat is read'); await pause(60); };
   const w = {
-    add, row, hold, ready, sent, chat,
+    add, row, hold, ready, sent, chat, store: () => s,
     menu: () => { const { permission, modelId, effort } = s.getState().modelConfig; return [permission, modelId, effort]; },
     said: () => chat().pickNote ?? '',
     pick: p => { s.setModelConfig(p); if (s.getState().modeAsk) s.answerMode('yes'); },
     // held: the ID the daemon says it waits under; none: it runs at once.
     send: async (text, held, body) => { reply = { status: 202, body: body ?? (held ? { held, when: 'queue' } : { turn: 't' }) }; if (held) add(waits(held, text)); assert.equal(await s.sendMessage(X, text), null); const { mode: m, model, config: c } = sent.at(-1); return [m, model, c?.effort]; },
+    answer: held => { reply = { status: 202, body: { held, when: 'queue' } }; },
     refused: text => { reply = { status: 409, body: { error: 'agent-lock-on' } }; return s.sendMessage(X, text); },
     sleep: () => { asleep = true; }, wake: async (...e) => { asleep = true; add(...e); await s.reload(); await ready(); asleep = false; },
     // The app opened anew on the phone: its saved chats are on the screen while the list is held back.
@@ -155,4 +156,49 @@ both('a daemon that does not say how it took the message: the pick is kept, not 
   const w = await page(t, phone, FIRST, 'turn'); w.sleep(); w.pick({ permission: 'Plan' }); await w.send('first', null, {});
   await w.wake(mode('Plan'), user('first'), end, ...elsewhere(LONG[phone], 'Auto'));
   assert.deepEqual([w.menu()[0], w.said(), (await w.send('next'))[0]], ['Plan', '', 'Plan']);
+});
+
+both('the same pick made again while the send is still on its way is a new one', async (t, phone) => {
+  const w = await page(t, phone, FIRST, 'turn'); w.sleep(); w.pick({ permission: 'Auto' });
+  const go = w.hold('prompt'), sent = w.send('first', 'h1'); await pause(30);
+  w.pick({ permission: 'Plan' }); w.pick({ permission: 'Auto' }); go(); await sent;
+  await w.wake(mode('Auto'), user('first', 'h1'), end, ...elsewhere(LONG[phone]));
+  assert.deepEqual([w.menu()[0], w.said()], ['Auto', '']);
+});
+
+both('awake: a pick is over as its message goes, and one made again after the send outlives both messages', async (t, phone) => {
+  const w = await page(t, phone, FIRST, 'turn');
+  w.pick({ permission: 'Auto' }); await w.send('first', 'h1'); await pause(40);
+  w.add(mode('Auto'), user('first', 'h1')); await pause(40); w.add(...elsewhere()); await pause(40);
+  assert.deepEqual([w.menu()[0], w.said()], ['Plan', ''], 'used');
+  const x = await page(t, phone, [...FIRST, user('running')], 'turn');
+  x.pick({ permission: 'Auto' }); await x.send('first', 'h1'); x.pick({ permission: 'Plan' }); await x.send('second', 'h2'); x.pick({ permission: 'Auto' }); await pause(40);
+  x.add(end, mode('Auto'), user('first', 'h1')); await pause(40); x.add(end, mode('Plan'), user('second', 'h2')); await pause(40);
+  assert.deepEqual([x.menu()[0], (await x.send('third', 'h3'))[0]], ['Auto', 'Auto'], 'the third is the user\'s last pick');
+});
+
+both('a paused sprint\'s Resume gives the message a new ID: the pick stays while that one waits', async (t, phone) => {
+  const w = await page(t, phone, FIRST, 'turn'); w.sleep(); w.pick({ permission: 'Auto' }); await w.send('first', 'h1');
+  await w.wake(back('h1', 'resumed', 'first'), ['held', { id: 'h9', text: 'first', when: 'queue', again: true }], ...elsewhere(LONG[phone]));
+  assert.deepEqual([w.menu()[0], w.said()], ['Auto', '']);
+});
+
+test('used picks: a linked machine\'s chat follows the same rule', async (t) => {
+  for (const waiting of [true, false]) {
+    const w = await page(t, false, FIRST, 'turn', true); w.sleep(); w.pick({ permission: 'Auto' }); await w.send('first', 'h1');
+    await w.wake(...(waiting ? [] : [mode('Auto'), user('first', 'h1'), end]), ...elsewhere(LONG.false));
+    assert.equal(w.menu()[0], waiting ? 'Auto' : 'Plan');
+  }
+});
+
+test('used picks: a message in the phone\'s own queue uses nothing until the daemon took it and it went', async (t) => {
+  const w = await page(t, true, FIRST, 'turn'), nav = Object.getOwnPropertyDescriptor(globalThis, 'navigator'), line = onLine => Object.defineProperty(globalThis, 'navigator', { configurable: true, value: { onLine } });
+  t.after(() => Object.defineProperty(globalThis, 'navigator', nav));
+  w.pick({ permission: 'Auto' }); line(false); w.answer('h1'); await w.store().sendMessage(X, 'first', 'user', { phone: true });
+  w.add(mode('Auto'), user('other'), end, mode('Plan')); await pause(60);
+  assert.deepEqual([w.sent.length, w.menu()[0]], [0, 'Auto'], 'still on the phone');
+  line(true); w.add(waits('h1', 'first')); await until(() => w.sent.length === 1, 'it is sent'); await pause(40);
+  assert.deepEqual([w.sent[0].mode, w.menu()[0]], ['Auto', 'Auto'], 'it waits at the daemon');
+  w.sleep(); await w.wake(mode('Auto'), user('first', 'h1'), end, ...elsewhere(LONG.true));
+  assert.deepEqual([w.menu()[0], w.said()], ['Plan', LEFT('Auto', 'Plan')]);
 });
