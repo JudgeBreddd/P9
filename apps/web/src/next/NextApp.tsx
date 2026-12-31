@@ -1297,9 +1297,9 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
   const isAdding = (box: string) => [...addingRef.current.keys()].some((id) => boxAt(id) === box)
   const boxEmpty = !draft.trim() && !files.length && !quotes.length
   React.useEffect(() => { if (unsent && boxEmpty && boxAt(unsent.box) === activeId) setUnsent(null) }, [unsent, boxEmpty, activeId])
-  const boxSays = !unsent || boxAt(unsent.box) !== activeId ? attachSay
+  const boxSays = !unsent || firstSend || boxAt(unsent.box) !== activeId ? attachSay
     : attachSay && attachSay !== ADDING_NOW ? <>{attachSay} Your message was not sent.</>
-    : unsent.added ? `Not sent yet${files.length ? ": what you added is in the box now" : ""}. Press Send.` : "Still adding a file or folder. Send again in a moment."
+    : <>{activeChat?.sendError ? activeChat.sendError + " " : ""}{unsent.added ? `Not sent yet${files.length ? ": what you added is in the box now" : ""}. Press Send.` : "Still adding a file or folder. Send again in a moment."}</>
   // When this window last sent (the Stop guard, STOP_GUARD): another chat opened starts clean.
   const sentAt = React.useRef<ReturnType<typeof stamp> | null>(null)
   React.useEffect(() => { setAttachSay(null); sentAt.current = null }, [activeId])
@@ -1465,6 +1465,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
     setDrafts((all) => moveBox(all, old, to))
     if (!pane) for (const k of [old, old + MINE]) if (!keptSeen.current?.some(([x]) => x === k)) goes(k, to)
     movedRef.current.set(old, id)
+    setUnsent((u) => (u?.box === old ? { ...u, box: to } : u))
   }
   React.useEffect(() => store.onReplaced?.(async (old: string, id: string) => {
     if (!pane) setSplit((s) => (s.id === old || s.next === old ? { ...s, id: old, next: id, key: s.key ?? s.id } : s)) // a replaced right-pane chat stays in the right pane
@@ -2490,7 +2491,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
     // Also before a first chat is made for it. A file added with no chat open holds up only the chat its box went to.
     // The same answer again keeps its state: a first send tries at every draw.
     if (isLive && isAdding(activeId)) { setAttachSay(null); return setUnsent((u) => (u?.box === activeId && !u.added ? u : { box: activeId, added: false })) }
-    setUnsent(null)
+    setUnsent((u) => (u && boxAt(u.box) !== activeId ? u : null))
     if (isLive && overLimit(files)) return setAttachSay(`Not sent: one message holds up to ${MAX_IMAGES} pictures, ${MAX_FILES} files and ${Math.round(MAX_SENT / 1048576)} MB. Take some out and press Send again.`)
     if (!activeChat) {
       // While the list loads the words stay in the box, for the chat that opens.
@@ -2546,7 +2547,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
     const typed = draft.trimStart()
     if (!typed.startsWith(firstSend.words)) return drop("the words were changed before the chat was ready")
     if (handleSend(firstSend.words) !== true) return
-    setFirstSend(null)
+    setFirstSend(null); setAttachSay(attachSay)
     const rest = typed.slice(firstSend.words.length).trimStart()
     if (rest) setDraft(rest)
   })
