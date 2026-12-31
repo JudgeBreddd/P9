@@ -8,7 +8,7 @@
 import { readdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 
-const ALONE = new Set(['next-bundle.test.mjs']);
+const ALONE = new Set(['next-bundle.test.mjs', 'next-library-speed.test.mjs']);
 // C2 (O287): convention tests that need no build and no browser run in CI's `quick` job, first, never in a shard.
 // `node test/shard.mjs quick` prints them. acp-contract is the fixture-version check (an adapter bump with a stale fixture).
 const QUICK = new Set(['inventory.test.mjs', 'agent-literals.test.mjs', 'acp-contract.test.mjs', 'ruleset-main.test.mjs', 'next-drift.test.mjs', 'renovate-config.test.mjs', 'comment-history.test.mjs', 'model-literals.test.mjs', 'timings.test.mjs', 'pr-rules.test.mjs', 'code-size.test.mjs']);

@@ -12,6 +12,7 @@ import { root } from './helpers.mjs';
 import { SHARDS } from '../scripts/refresh-timings.mjs';
 
 const BUNDLE = 'test/next-bundle.test.mjs';
+const ALONE = [BUNDLE, 'test/next-library-speed.test.mjs']; // the files that time the app
 
 // The `run: |` block of the Linux job's "Tests" step, unindented.
 // C1 (O286), #573 r1 blockers 2 and 3: each call skips by the entries of its own files only; quarantined files run with the others.
@@ -27,7 +28,7 @@ const testsStep = async () => {
   return block.join('\n');
 };
 
-test('CI runs next-bundle alone after its shard, and a failure in either part fails the job', { timeout: 60000, skip: process.platform !== 'linux' && 'the Linux CI Tests step' }, async (t) => {
+test('CI runs each file that times the app alone after its shard, and a failure in either part fails the job', { timeout: 60000, skip: process.platform !== 'linux' && 'the Linux CI Tests step' }, async (t) => {
   const script = await testsStep();
   const dir = await mkdtemp(path.join(os.tmpdir(), 'p9-shard-'));
   t.after(() => rm(dir, { recursive: true, force: true }));
@@ -55,8 +56,8 @@ test('CI runs next-bundle alone after its shard, and a failure in either part fa
       assert.equal(skipOf(args[i]), own || null, `shard ${shard}: a call skips by its own files' entries only (${c})`);
     });
     const together = calls[0].split(' ');
-    assert.ok(!together.includes(BUNDLE), `shard ${shard} ran next-bundle beside other files: ${calls[0]}`);
-    for (const c of calls.slice(1)) assert.equal(c, BUNDLE, `shard ${shard}: after its files, only next-bundle runs alone`);
+    assert.ok(!together.some((f) => ALONE.includes(f)), `shard ${shard} ran a file that times the app beside other files: ${calls[0]}`);
+    for (const c of calls.slice(1)) assert.ok(ALONE.includes(c), `shard ${shard}: after its files, only one that times the app runs alone: ${c}`);
     ran.push(...calls.flatMap((c) => c.split(' ')));
   }
   // C2 (O287): the convention tests run in the quick job instead.
