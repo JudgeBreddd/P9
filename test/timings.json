@@ -170,7 +170,7 @@
   "macro-preview.test.mjs": 9,
   "macro-process.test.mjs": 2,
   "macro-prompt.test.mjs": 8,
-  "macro-output.test.mjs": 60,
+  "macro-output.test.mjs": 110,
   "macro-runs.test.mjs": 27,
   "macros.test.mjs": 3,
   "maintenance.test.mjs": 25,

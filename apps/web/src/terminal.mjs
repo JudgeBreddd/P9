@@ -7,6 +7,7 @@
 import { Terminal } from '@xterm/xterm';
 import '@xterm/xterm/css/xterm.css';
 import { keyText } from './next/keys.mjs';
+import { TAKEN } from './terminal-relay.mjs';
 // /next loads JetBrains Mono as "JetBrains Mono Variable" (fontsource), the old pages as "JetBrains Mono": the terminal
 // and its measuring probe name both, or /next's terminal drew in the system's monospace.
 const FONT = '"JetBrains Mono Variable", "JetBrains Mono", ui-monospace, monospace';
@@ -24,11 +25,13 @@ for (const type of ['compositionend', 'keydown']) addEventListener(type, (event)
 });
 
 const CLOSED = 'Closed: press Refresh to reconnect';
+const OVER = 'Ended';
 // The daemon's own closes, which the same terminal opened again would not change: ended (1000, 4404), refused input (1008, 4408),
-// no terminals here (4503).
-const ENDED = new Set([1000, 1008, 4404, 4408, 4503]);
+// no terminals here (4503); and the desktop's one line taken by a newer terminal.
+const ENDED = new Set([1000, 1008, 4404, 4408, 4503, TAKEN]);
 
 // ask(action): the daemon's terminal calls (pickShell, below). screen: the box xterm draws in. state(text, live): the page shows the state and turns its own key buttons on or off.
+// one: this view only ever shows one terminal, so once that has ended it says OVER, and Refresh has nothing to open.
 // connect(id): a WebSocket to that terminal, or anything with the same readyState, send, close and on* handlers.
 // What the dock and the phone say when the daemon reports no tmux binary.
 // tmux missing where P9 runs. Never a command to type (installing it needs the admin password, which only the desktop app
@@ -37,7 +40,7 @@ export const TMUX_MISSING = 'Terminals need tmux, and the computer P9 runs on do
 export const TMUX_MISSING_HERE = 'Terminals need tmux, and it is not installed. Open Settings → Setup → Terminal to install it with your admin password, then press Refresh.';
 // What they say when this computer has no terminal backend, or the Windows one could not start (issue #11).
 export const unavailableText = (reason) => "Terminal isn't available on this computer yet" + (reason ? ': ' + reason : '.');
-export function createTerminal({ screen, state, connect, ask, open = null }) {
+export function createTerminal({ screen, state, connect, ask, open = null, one = false }) {
   const term = { view: null, socket: null, leases: [], id: null, lost: null, tries: 0 };
   function show(text, live = false) {
     state(text, live);
@@ -202,7 +205,8 @@ export function createTerminal({ screen, state, connect, ask, open = null }) {
       if (typeof event.data === 'string') {
         const hex = /^\{"lease":"([0-9a-f]{16})"\}$/.exec(event.data)?.[1];
         if (!hex) return;
-        if (!term.leases.length) { term.tries = 0; show('Connected', true); }
+        if (!term.leases.length) show('Connected', true);
+        if (term.leases.length === 3) term.tries = 0; // the line has held for some seconds: one that drops at once is not tried without end
         // Read time, never earlier than arrival; 8 cover 16 s, past the daemon's 5 s, so a stalled
         // key finds the lease it was typed under and is refused, rather than finding none.
         term.leases = [...term.leases.slice(-7), { bytes: Uint8Array.from(hex.match(/../g), (pair) => parseInt(pair, 16)), at: performance.now() }];
@@ -214,10 +218,10 @@ export function createTerminal({ screen, state, connect, ask, open = null }) {
       term.view.write(bytes, () => { unrendered -= bytes.length; });
     };
     socket.onclose = (event) => {
-      if (term.socket !== socket) return;
-      term.socket = null; term.leases = [];
+      if (term.socket !== socket && !(term.lost && event.code === TAKEN)) return;
+      close();
       if (!ENDED.has(event.code)) return lost();
-      show(event.code === 4408 ? 'Closed: keys arrived late and were dropped; press Refresh' : CLOSED);
+      show(event.code === 4408 ? 'Closed: keys arrived late and were dropped; press Refresh' : one && [1000, 4404].includes(event.code) ? OVER : CLOSED);
     };
   }
   // The last 500 lines, scrollback included, trailing blank lines dropped (the phone's copy sheet, P13).

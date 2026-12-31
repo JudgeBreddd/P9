@@ -80,7 +80,7 @@ export function liveCard({ call, usage, chat, emit, later = setTimeout }) {
     const r = await call('macroRuns', { id });
     if (r?.status !== 200 || !Array.isArray(r.body?.runs)) return false;
     // goal: the chat's private goal line, as the old card reads it (the daemon keeps it; it is never sent to the agent).
-    const s = chat(id); if (s) { for (const run of r.body.runs) mergeRun(s, run); s.mrefused = r.body.refused ?? null; s.goalLine ??= typeof r.body.goal === 'string' ? r.body.goal : ''; }
+    const s = chat(id); if (s) { for (const run of r.body.runs) mergeRun(s, run); s.mrefused = r.body.refused ?? null; s.msaved = !!r.body.saved; s.goalLine ??= typeof r.body.goal === 'string' ? r.body.goal : ''; }
     runsRead.add(id); return true;
   });
   // The old screen's rule: a chat's folder is read once, marked asked before the read goes out,

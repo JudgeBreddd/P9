@@ -267,7 +267,7 @@ export function TerminalDrawer({ onHide, target, inDialog, run, float, onFloat }
     void import("../terminal.mjs").then(({ createTerminal, desktopSocket, phoneSocket, pickShell, makeShell, pasteClipboard, terminalNames, touchScreen, KEYS, TMUX_MISSING, TMUX_MISSING_HERE, unavailableText }) => {
       if (!live || !screen.current) return
       const ask = phone ? (a: string) => a === "list" ? phoneRequest("GET", "/terminals", undefined, { signal: AbortSignal.timeout(10000) }) : phoneRequest("POST", "/terminals", {}) : p9().terminal
-      t = (createTerminal as unknown as (o: Record<string, unknown>) => any)({ screen: screen.current, ask, connect: phone ? phoneSocket : desktopSocket(p9()),
+      t = (createTerminal as unknown as (o: Record<string, unknown>) => any)({ screen: screen.current, ask, one: !!target, connect: phone ? phoneSocket : desktopSocket(p9()),
         state: (text: string, on: boolean) => setState({ text, on }),
         open: phone ? openTab : (url: string) => p9().openLink(url).catch(() => {}) })
       ro.observe(screen.current)
@@ -361,7 +361,7 @@ export function TerminalDrawer({ onHide, target, inDialog, run, float, onFloat }
           </DropdownMenu>
         ) : <span className="font-medium text-foreground">{run ? "Run" : phone ? "Terminal" : "Shell"}</span>}
         <span data-slot="dev-terminal-state" className={cn("min-w-0 flex-1 truncate", state.on || run?.ended ? "text-muted-foreground" : "text-(--status-amber)")}>{run?.ended ? "Stopped" : state.text}</span>
-        {!state.on && !run?.ended && (!phone || online) && <Button type="button" variant="ghost" size="xs" onClick={() => term.current?.start()}>Refresh</Button>}
+        {!state.on && !run?.ended && state.text !== "Ended" && (!phone || online) && <Button type="button" variant="ghost" size="xs" onClick={() => term.current?.start()}>Refresh</Button>}
         {run?.buttons}
         {phone && !target && <>
           <Button type="button" variant="ghost" size="icon-sm" aria-label="New terminal" title="New terminal" disabled={!online} onClick={() => term.current?.make()}><PlusIcon className="size-3.5" /></Button>

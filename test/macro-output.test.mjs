@@ -4,12 +4,13 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { mkdtemp } from 'node:fs/promises';
+import { mkdir, mkdtemp } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { promisify } from 'node:util';
+import { _electron } from '@playwright/test';
 import { WebSocket } from 'ws';
-import { authenticated, leased, userBus } from './helpers.mjs';
+import { authenticated, closeApp, leased, root, userBus, versionSeen } from './helpers.mjs';
 import { linkPeers, startPeer } from './link-peers.mjs';
 import { shot, signedIn } from './next-phone-shared.mjs';
 
@@ -37,7 +38,8 @@ async function asking(t, label) {
 async function pageOn(t, peer, width, height) {
   const { device, session, browser } = await signedIn(t, peer, 'browser', { viewport: { width, height } }), { page, context } = device;
   await context.addInitScript(() => { const Real = WebSocket; window.sockets = [];
-    window.WebSocket = class extends Real { constructor(url) { super(window.down ? url.replace(/\/terminals\/.*/, '/down') : url); window.sockets.push(this); } }; });
+    window.WebSocket = class extends Real { constructor(url) { super(window.down ? url.replace(/\/terminals\/.*/, '/down') : url); window.sockets.push(this);
+      this.addEventListener('message', (event) => { if (window.drops && typeof event.data === 'string') this.close(); }); } }; });
   await page.goto(peer.origin + '/next/');
   await page.evaluate((csrf) => sessionStorage.setItem('p9-csrf', csrf), session.csrf);
   await page.reload();
@@ -117,6 +119,15 @@ for (const [name, width, height] of [['desktop', 1440, 900], ['phone', 390, 844]
     assert.doesNotMatch(words, /Closed/);
     assert.match(words, /still running on Shelf/);
     assert.deepEqual(await far.clients(), [], 'it left a client on the other machine');
+    // A Mac or Windows machine keeps a run's output until its end: nothing to open or answer there.
+    await page.addInitScript(() => { const real = window.fetch; window.fetch = async (...a) => { const r = await real(...a);
+      return /\/macro-runs$/.test(r.url) ? new Response(JSON.stringify({ ...await r.json(), saved: true }), { status: r.status, headers: r.headers }) : r; }; });
+    await page.reload();
+    if (name === 'phone') await page.getByRole('button', { name: 'Open workspace panels', exact: true }).click({ timeout: 30000 });
+    await page.locator('[data-macro-id]', { hasText: 'Ask' }).hover({ timeout: 30000 });
+    await page.getByRole('button', { name: 'Output of Ask', exact: true }).click();
+    await view.getByText('Its output shows here once it ends.').waitFor({ timeout: 15000 });
+    assert.doesNotMatch(await view.innerText(), /still running/);
   });
 }
 
@@ -139,8 +150,10 @@ test('two windows on one run both work, and closing one leaves the other; a lock
   assert.equal((await peer.clients()).length, 1);
   const before = await a.page.evaluate(() => window.sockets.length);
   await peer.desk(`/chat/${peer.chat}/macros/${peer.macro}/stop`, 'POST', {}, { 'x-p9-op': randomUUID() });
-  await until(async () => /^Closed: press Refresh/.test(await state(a.page)), 'the ended run is closed');
+  await until(async () => await state(a.page) === 'Ended', 'the ended run is said');
+  await shot(a.page, 'macro-output-ended-desktop');
   await a.page.waitForTimeout(3000);
+  assert.equal(await a.page.getByRole('button', { name: 'Refresh', exact: true }).count(), 0, 'Refresh has nothing to open');
   assert.equal(await a.page.evaluate(() => window.sockets.length), before, 'an ended run was opened again');
 });
 
@@ -161,4 +174,54 @@ test('the local listener: Output opens the run itself, its answer goes back, and
   assert.equal((await peer.desk(`/chat/${peer.chat}/macros/${peer.macro}/stop`, 'POST', {}, { 'x-p9-op': randomUUID() })).status, 200);
   const late = open();
   assert.equal(await new Promise((resolve) => late.once('close', resolve)), 4404, 'an ended run has no terminal');
+});
+
+test('a line that opens and drops at once is tried six times, then waits for Refresh', only, async (t) => {
+  const peer = await asking(t, 'own'), { page } = await pageOn(t, peer, 390, 844);
+  await openOutput(page, 'Chat on own'); await connected(page);
+  // The page's waits run 10 times faster; every socket drops on its first lease.
+  const before = await page.evaluate(() => { const real = window.setTimeout; window.setTimeout = (f, ms, ...rest) => real(f, ms >= 1000 ? ms / 10 : ms, ...rest);
+    window.drops = true; window.sockets.at(-1).close(); return window.sockets.length; });
+  await until(async () => await state(page) === 'Closed: press Refresh to reconnect', 'it stops trying', 30000);
+  await page.waitForTimeout(3000);
+  assert.equal(await page.evaluate(() => window.sockets.length) - before, 6);
+  await page.evaluate(() => { window.drops = false; });
+  await page.getByRole('button', { name: 'Refresh', exact: true }).click();
+  await connected(page); await answer(page, 'after'); await shows(page, 'got:after');
+  await peer.desk(`/chat/${peer.chat}/macros/${peer.macro}/stop`, 'POST', {}, { 'x-p9-op': randomUUID() });
+  await until(async () => await state(page) === 'Ended', 'the ended run is said');
+  await shot(page, 'macro-output-ended-phone');
+});
+
+test('the desktop app: Output keeps its line from the terminal open behind it, which says it is closed and comes back on Refresh', only, async (t) => {
+  const peer = await asking(t, 'own'), profile = path.join(await mkdtemp(path.join(os.tmpdir(), 'p9-out-')), 'profile');
+  await mkdir(profile); await versionSeen(profile);
+  const env = { ...process.env, P9_NEXT: '1' }; delete env.ELECTRON_RUN_AS_NODE;
+  const app = await _electron.launch({ args: [path.join(root, 'apps/desktop/start.cjs'), '--state', path.dirname(peer.credentials.socketPath), '--user-data-dir=' + profile], env, chromiumSandbox: true, timeout: 20000 });
+  peer.beforeStop(() => closeApp(app)); t.after(() => closeApp(app).catch(() => {}));
+  const page = await app.firstWindow();
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.locator('[data-slot="sidebar-thread"]', { hasText: 'Chat on own' }).click({ timeout: 40000 });
+  const view = page.locator('[data-slot="macro-output-view"]'), dock = page.locator('[data-slot="dev-terminal"]').first();
+  const says = (box, text) => until(async () => await box.locator('[data-slot="dev-terminal-state"]').innerText().catch(() => '') === text, text);
+  const output = async () => { await page.locator('[data-macro-id]', { hasText: 'Ask' }).hover({ timeout: 20000 }); await page.getByRole('button', { name: 'Output of Ask', exact: true }).click(); await says(view, 'Connected'); };
+  const type = async (text) => { await view.locator('[data-slot="dev-terminal-screen"]').click(); await page.keyboard.type(text); await page.keyboard.press('Enter'); await until(async () => (await peer.capture()).includes('got:' + text), text + ' reaches the macro'); };
+  await page.locator('[data-slot="sidebar-footer"], [data-sidebar="footer"]').getByRole('button', { name: 'Terminal' }).click();
+  await says(dock, 'Connected');
+  await output(); await type('before');
+  // The window hidden for a while and shown again: the test tool keeps a page visible, so the page gets the event itself.
+  await page.waitForTimeout(11000);
+  await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+  await page.waitForTimeout(2000);
+  await type('shown'); await says(dock, 'Closed: press Refresh to reconnect');
+  await view.getByRole('button', { name: 'Hide the terminal', exact: true }).click(); await view.waitFor({ state: 'detached' });
+  await dock.getByRole('button', { name: 'Refresh', exact: true }).click(); await says(dock, 'Connected');
+  // The terminal behind is waiting to try its lost line again (8 s by the fourth loss) when Output opens: it tries no more.
+  for (let i = 0; i < 4; i++) {
+    await says(dock, 'Connected');
+    await app.evaluate(({ BrowserWindow }) => { for (let serial = 0; serial < 99; serial++) BrowserWindow.getAllWindows()[0].webContents.send('p9:terminal', serial, { close: 1006 }); });
+    await says(dock, 'Closed: reconnecting');
+  }
+  await output(); await page.waitForTimeout(10000);
+  await says(view, 'Connected'); await type('kept'); await says(dock, 'Closed: press Refresh to reconnect');
 });

@@ -35,11 +35,12 @@ export const storeClicks = ({ call, chats, card, refused, macroSaid, clicked, ed
     else if (chats.has(id)) gone(s);
     draw(); return null;
   },
-  // far: the linked machine this chat is on. A terminal opens on the page's own P9 only (SECURITY.md § Sessions), so its run is named, not shown.
+  // far: the linked machine this chat is on. A terminal opens on the page's own P9 only (SECURITY.md § Sessions), so its run is named, not shown;
+  // a Mac or Windows machine (msaved) has no terminal for a run there either.
   async macroOutput(s, macroId, run, far) {
     const name = card.macro(s, macroId)?.name ?? run.name ?? 'Removed macro';
     if (!['starting', 'running', 'ending'].includes(run.state)) return { name, run };
-    if (far) return { name, say: `It is still running on ${far}. Open P9 on ${far} to see its output and to type an answer.` };
+    if (far) return { name, say: s.msaved ? MACRO_WHY['output-at-end'] : `It is still running on ${far}. Open P9 on ${far} to see its output and to type an answer.` };
     const r = await call('macroOutput', { id: s.id, macro: run.macro, run: run.id }).catch(() => null);
     return r?.body?.terminal ? { name, terminal: r.body.terminal }
       : { name, say: MACRO_WHY[r?.body?.error] ?? `Output did not show: ${code(r)}.` };
