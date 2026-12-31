@@ -898,7 +898,10 @@ desktop through main, which lets each one through only in its own shape (a path,
 a paired phone's Files view behind the phone's session and CSRF check. These routes used to be desktop-only. A phone's
 request acts in the workspace, or in the phone's own outside folder when one is open, never in Dev Focus's folder. In that
 outside folder the phone neither opens nor changes P9's own files, the usual sign-in and key files (the list in § File paths in chat, `phoneClosed`) or
-anything under `/proc`, `/sys` and `/dev`, and moves or deletes no whole folder that holds one of those places. A
+anything under `/proc`, `/sys` and `/dev`, and moves or deletes no whole folder that holds one of those places.
+The picker's yes is its button beside the folder's full path; a whole drive, the home folder and the like ask again in red each time.
+The daemon forgets the open folder when it restarts or the phone is locked. The phone keeps the last few folders' paths in its own storage, and
+opens the last one again after the sign-in only if its owner said yes to that same folder before (`folder-consent`). A
 new file is made empty and create-only. The panel checks a typed name before sending it (one name, no `/`, `\`, `.` or
 `..`), and the route checks it again. Delete asks first and sends the hash of the bytes it reads at that moment. A
 project's own files offer none of these actions.
@@ -2693,7 +2696,7 @@ change carries its operation id. Deleting a chat (from its menu) removes its row
 memory and telemetry databases recorded from it, and its photos no other chat uses. What it already spent (tokens and
 cost) stays in the usage totals, carried on the ledger's `deleted` event, so the totals are the same after a restart.
 
-**Chat starting folder (row 24).** An empty chat shows its full starting path. The desktop and an authenticated phone may read any chat's path by chat ID. The authenticated folder picker lists directory names across the host, skipping P9's private folders and hiding credential directories. Browsing grants no file access. The owner on desktop or a signed-in phone can approve an exact outside folder as the chat's start (§ A chat's folder outside the workspace). The daemon validates the selected folder again. A deletion keeps anonymous cursor placeholders with no chat ID, message or timestamp so other devices do not mistake it for missing history; the cursor numbers remain in the ledger. Changing the folder replaces the chat only if it has never been sent a message; a race with Send keeps the original chat. Project chats cannot change their folder this way. Revealing a path may reveal user and project names to a signed-in phone.
+**Chat starting folder (row 24).** An empty chat shows its full starting path. The desktop and an authenticated phone may read any chat's path by chat ID. The authenticated folder picker lists directory names across the host, skipping P9's private folders and hiding credential directories. In Files > Change folder a signed-in phone (`for=files`) sees those listed as closed, by name and with the reason, and also gets the home folder, the mounted drives and, for a path that is not there, the nearest folder that is. Browsing grants no file access. The owner on desktop or a signed-in phone can approve an exact outside folder as the chat's start (§ A chat's folder outside the workspace). The daemon validates the selected folder again. A deletion keeps anonymous cursor placeholders with no chat ID, message or timestamp so other devices do not mistake it for missing history; the cursor numbers remain in the ledger. Changing the folder replaces the chat only if it has never been sent a message; a race with Send keeps the original chat. Project chats cannot change their folder this way. Revealing a path may reveal user and project names to a signed-in phone.
 
 Switching an empty chat's agent (the Agent pill) makes a new chat on the other agent, in the same folder or project, and
 deletes the old one with `{ "empty": true }` (threat model row O29). With it, the daemon deletes only a chat never sent

@@ -13,11 +13,11 @@ import { getRequestListener } from '@hono/node-server';
 import { WebSocketServer } from 'ws';
 import { ORIGIN, MAX_BYTES, PUBLIC_ROUTES, FRAME_CSP, parseSave, SIGN_IN_ORIGINS, DEVICE_CODE, signInUrl, LINK_PREVIEW_ROUTE } from '../../packages/protocol/index.mjs';
 import { inReach, phoneClosed, phoneRefusal } from './path-links.mjs';
-import { readFile as readWorkspaceFile, readImage as readWorkspaceImage, listDirectory, guardedSave, createFile, createDirectory, moveFile, removeFile, openTrash, intoTrash, setProtection, protection, guardFolders, isGuarded, holdsWorkspace, lockedName, HEAVY, WALK_SKIP } from '../../packages/files/index.mjs';
+import { credentialPaths, readFile as readWorkspaceFile, readImage as readWorkspaceImage, listDirectory, guardedSave, createFile, createDirectory, moveFile, removeFile, openTrash, intoTrash, setProtection, protection, guardFolders, isGuarded, holdsWorkspace, lockedName, HEAVY, WALK_SKIP } from '../../packages/files/index.mjs';
 import { createXfer } from './xfer.mjs';
 import { createUpdate, toolPath } from './update.mjs';
 import { childEnv, TOOL_NAMES } from './child-env.mjs';
-import { createMission, ATTACH_LIMIT, parseSettings, rootRefused, wideFolder, wideFolderKind, inside, draftAt, stripBom } from './mission.mjs';
+import { createMission, ATTACH_LIMIT, parseSettings, rootRefused, wideFolder, wideFolderKind, mountedDrives, nearestFolder, inside, draftAt, stripBom } from './mission.mjs';
 import { SETTINGS, SPACES_DIR, activeOnly, pickedText } from './mission-fields.mjs';
 import { openLedger, operations } from './ledger.mjs';
 import { createAnymouse } from './anymouse.mjs';
@@ -673,17 +673,21 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
   // U4 on a remote (a picker that steps in and out of folders): in Unrestricted mode the
   // desktop's New chat picker walks the whole computer, folders only, from an absolute path ('': the workspace). Links are
   // not listed; the chat's own start check (chat.mjs folderCheck) still decides. Off: refused.
+  // for=files, a phone's Change folder: also its shortcuts (home, mounted drives), and a folder closed to it is listed with why.
   api.get('/files/folders', async (c) => {
-    const asked = c.req.query('path') || workspace;
+    const browse = isPhone(c) && c.req.query('for') === 'files', places = browse ? credentialPaths() : [];
+    const closed = (full) => (isGuarded(full) ? 'private-folder' : browse && phoneClosed(full, false, places)) || null;
+    const asked = (c.req.query('path') || workspace).replace(/^~(?=[\\/]|$)/, () => os.homedir());
     if (!path.isAbsolute(asked) || asked.length > 4096 || asked.includes('\0')) return c.json({ error: 'request-refused' }, 400);
-    let at; try { at = await realpath(asked); } catch { return c.json({ error: 'not-found' }, 404); }
+    let at; try { at = await realpath(asked); } catch { return c.json({ error: 'not-found', ...(browse && { nearest: await nearestFolder(asked) }) }, 404); }
     // Review 3 L8: P9's own folders (U5) are neither walked nor listed; a chat cannot start in one either (folderCheck).
-    if (isGuarded(at)) return c.json({ error: 'private-folder' }, 403);
-    const entries = await listDirectory(at, '', { wide: true, workspace, opened: true }).catch(() => null);
+    if (closed(at)) return c.json({ error: closed(at) }, 403);
+    const entries = await listDirectory(at, '', { wide: true, workspace, opened: true, ...(browse && { credentials: [] }) }).catch(() => null);
     if (!entries) return c.json({ error: 'not-readable' }, 403);
     const parent = path.dirname(at);
-    return c.json({ path: at, workspace: await realpath(workspace), parent: parent === at ? null : parent,
-      dirs: entries.filter((e) => e.dir && !isGuarded(path.join(at, e.name))).map((e) => e.name).sort().map((name) => ({ name, path: path.join(at, name) })) });
+    const dirs = entries.filter((e) => e.dir).map((e) => e.name).sort().map((name) => { const full = path.join(at, name), why = closed(full); return { name, path: full, ...(why && { closed: why }) }; });
+    return c.json({ path: at, workspace: await realpath(workspace), parent: parent === at ? null : parent, ...(browse && { home: os.homedir(), drives: await mountedDrives() }),
+      dirs: browse ? dirs : dirs.filter((dir) => !dir.closed) });
   });
   api.get('/files/root', (c) => (c.get('device') ? c.json({ root: phoneRoots.get(c.get('device'))?.root ?? null }) : c.json({ error: 'not-found' }, 404)));
   api.post('/files/root', async (c) => {

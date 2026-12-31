@@ -6,9 +6,14 @@ import { mkdir, readFile, realpath, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { chromium } from '@playwright/test';
 import { enrollDevice, passkeyDevice, remoteDaemon } from './helpers.mjs';
+import { startPeer } from './link-peers.mjs';
+import { fillFile } from './file-text.mjs';
+import { putAway } from './next-live-shared.mjs';
 
 const skip = process.platform === 'win32' ? 'Windows CI has no Playwright Chromium' : false;
 const hashOf = (text) => createHash('sha256').update(text).digest('hex');
+// As a person types a folder of the home folder.
+const typed = (name) => '~/' + name;
 const phone = (server, session) => {
   const send = (method, route, body) => server.remote(route, { method, session, body, headers: { 'x-p9-operation': randomUUID() } });
   const get = (route, query) => server.remote(route + '?' + new URLSearchParams(query), { session });
@@ -63,4 +68,91 @@ test('Change folder on a phone keeps sign-in files closed, to open and for every
   assert.equal((await send('PUT', '/files', { root: stack, path: '.env', hash: hashOf('PORT=1'), content: 'PORT=2' })).status, 200);
   assert.equal((await send('POST', '/files', { root: stack, path: 'new.yml', content: '' })).status, 201);
   assert.equal(await readFile(at('stack/.env'), 'utf8'), 'PORT=2');
+});
+
+test('the folder walk answers Files on a phone with home, the nearest folder and what is closed; others get what they got', { skip }, async (t) => {
+  const server = await remoteDaemon(t), browser = await chromium.launch(); t.after(() => browser.close());
+  const session = await enrollDevice(server, await passkeyDevice(browser, server, 'phone')), { get } = phone(server, session);
+  const home = await realpath(server.directory), at = (name) => path.join(home, name);
+  await mkdir(at('.ssh')); await mkdir(at('stack')); await writeFile(at('loose.txt'), 'x');
+  const walk = (folder, more = { for: 'files' }) => get('/files/folders', { path: folder, ...more });
+  const top = (await walk('~')).body, named = (body, name) => body.dirs.find((dir) => dir.name === name);
+  assert.deepEqual([top.path, top.home, named(top, 'stack'), named(top, '.ssh').closed, named(top, 'loose.txt')], [home, server.directory, { name: 'stack', path: at('stack') }, 'sign-in-file', undefined]);
+  assert.equal((await walk(typed('stack'))).body.path, at('stack'));
+  assert.equal(named((await walk(path.dirname(server.state))).body, path.basename(server.state)).closed, 'private-folder');
+  if (process.platform === 'linux') assert.equal(named((await walk('/')).body, 'proc').closed, 'system-file');
+  for (const [folder, status, error, nearest] of [[at('.ssh'), 403, 'sign-in-file'], [server.state, 403, 'private-folder'], [at('stack/no/such'), 404, 'not-found', at('stack')], ['/no-such-folder', 404, 'not-found', '/'], ['stack', 400, 'request-refused']]) {
+    const got = await walk(folder); assert.deepEqual([got.status, got.body.error, got.body.nearest], [status, error, nearest], folder);
+  }
+  // New chat's picker and the desktop: closed folders are left out, with no shortcuts.
+  for (const body of [(await walk('~', {})).body, (await server.desk('/files/folders?' + new URLSearchParams({ path: home, for: 'files' }))).body]) assert.deepEqual([named(body, 'stack')?.name, named(body, '.ssh'), body.home, body.drives], ['stack', undefined, undefined, undefined]);
+});
+
+// By taps on a phone's screen: a docker folder and a repo outside the workspace open, a file is edited and one is added.
+test('at 390 px a phone finds a folder by tapping, edits and adds a file there, and a folder link opens it', { skip, timeout: 180000 }, async (t) => {
+  const server = await startPeer(t, 'here', null, { agents: true }); await server.desk('/machine', 'POST', { name: 'Desk' });
+  const home = await realpath(server.directory), at = (name) => path.join(home, name);
+  for (const dir of ['.ssh', 'docker/web', 'repos/site/src', 'notes']) await mkdir(at(dir), { recursive: true });
+  await writeFile(at('docker/web/compose.yml'), 'services:\n  web:\n    image: made-up\n'); await writeFile(at('repos/site/readme.md'), '# Site\n'); await writeFile(at('notes/today.md'), 'today\n');
+  const chat = (await server.desk('/chat', 'POST', { provider: 'claude' })).body.conversation;
+  await server.desk(`/chat/${chat}/rename`, 'POST', { title: 'Folders' }); await server.desk(`/chat/${chat}/prompt`, 'POST', { text: 'See `' + at('notes') + '` and `' + at('.ssh') + '`' });
+  const browser = await chromium.launch(); t.after(() => browser.close());
+  const tall = { width: 390, height: 844 };
+  const device = await passkeyDevice(browser, server, 'pocket-phone', { viewport: tall, hasTouch: true, isMobile: true, colorScheme: 'dark' }), { page, context } = device, session = await enrollDevice(server, device);
+  await context.addCookies([{ name: 'p9s', value: session.token, url: server.origin, httpOnly: true, secure: true, sameSite: 'Strict' }]);
+  await context.addInitScript(() => Object.defineProperty(navigator, 'onLine', { get: () => true, configurable: true }));
+  await page.goto(server.origin + '/next/'); await page.evaluate((csrf) => sessionStorage.setItem('p9-csrf', csrf), session.csrf); await page.reload();
+  const shot = async (name) => { if (process.env.GITHUB_ACTIONS) return; await page.evaluate(() => document.documentElement.classList.add('dark')); await page.waitForTimeout(500); console.log(`P9_SHOT ${name} ` + (await page.screenshot()).toString('base64')); };
+  const view = page.locator('[data-slot="footer-page"][data-page="files"]'), pick = page.locator('[data-slot="remote-folders"]'), where = view.locator('[data-slot="files-where"]');
+  const tab = (name) => page.locator('[data-slot="phone-nav"]').getByRole('button', { name, exact: true }).tap();
+  const row = (name) => pick.locator('[data-fdir]').filter({ has: page.getByText(name, { exact: true }) }), press = (name) => pick.getByRole('button', { name, exact: true }).tap();
+  const box = pick.getByRole('textbox', { name: 'Folder path' });
+  await tab('Files'); await view.getByRole('button', { name: 'Change folder' }).tap({ timeout: 30000 });
+
+  // It opens at the home folder, by itself; a closed folder says so and takes no tap.
+  await row('docker').waitFor(); assert.equal(await box.inputValue(), home);
+  assert.equal(await box.evaluate((el) => el === document.activeElement), false, 'the keyboard stays down');
+  assert.ok(await row('.ssh').isDisabled()); await pick.getByText('Closed: sign-ins and keys').first().waitFor(); await shot('pick-home');
+  // A path that is not there names the nearest folder that is, to tap; the list and the buttons stay on the screen with the keyboard up.
+  // An iPhone's keyboard leaves the page as it is and shortens what is seen of it.
+  const seen = 440, keyboard = (height) => page.evaluate((h) => { Object.defineProperty(visualViewport, 'height', { configurable: true, get: () => h }); visualViewport.dispatchEvent(new Event('resize')); }, height);
+  const reachable = async () => { for (const name of ['Cancel', 'Open this folder']) { const at = await pick.getByRole('button', { name, exact: true }).boundingBox(); assert.ok(at && at.y >= 0 && at.y + at.height <= seen, name + ' is on the screen with the keyboard up'); } };
+  await keyboard(seen); await box.fill('/made-up-name'); await press('Open this folder');
+  await pick.getByText('No folder there.').waitFor(); await row('docker').waitFor(); await shot('pick-missing'); await reachable();
+  await press('Go to /'); await row('tmp').waitFor(); assert.equal(await box.inputValue(), '/');
+  assert.ok(await pick.getByRole('button', { name: 'Up', exact: true }).isDisabled());
+  // ~ is the home folder, and what goes on from the typed words is listed.
+  await box.fill(typed('do')); await row('docker').waitFor(); assert.equal(await pick.locator('[data-fdir]').count(), 1); await shot('pick-typing'); await reachable();
+  await keyboard(tall.height);
+  await row('docker').tap(); await row('web').tap(); await pick.getByText('No folders here.').waitFor(); await shot('pick-docker'); await press('Open this folder');
+  await view.locator('[data-file="compose.yml"]').tap(); assert.equal(await where.innerText(), 'web'); await shot('docker-open');
+  await fillFile(page.locator('[data-slot="file-editor"] [data-slot="file-text"]'), 'services: {}\n');
+  const editor = page.locator('[data-slot="file-editor"]'); await editor.getByRole('button', { name: 'Save', exact: true }).tap(); await editor.getByText('saved', { exact: true }).waitFor(); await shot('docker-saved');
+  assert.equal(await readFile(at('docker/web/compose.yml'), 'utf8'), 'services: {}\n'); await putAway(page);
+
+  // The repo, up and down by taps, and a new file in it; the docker folder is among the last ones opened.
+  await view.getByRole('button', { name: 'Change folder' }).tap(); await row('repos').waitFor();
+  await pick.getByRole('group', { name: 'Shortcuts' }).getByRole('button', { name: 'web', exact: true }).waitFor();
+  await row('repos').tap(); await row('site').waitFor(); await press('Up'); await row('repos').tap(); await row('site').tap(); await row('src').waitFor(); await shot('pick-repo'); await press('Open this folder');
+  await view.locator('[data-file="readme.md"]').waitFor(); await view.getByRole('button', { name: 'New file' }).tap();
+  const ask = page.getByRole('dialog').filter({ has: page.getByRole('textbox', { name: 'Name', exact: true }) }); await ask.getByRole('textbox').fill('todo.md'); await ask.getByRole('button', { name: 'Create' }).tap();
+  await view.locator('[data-file="todo.md"]').waitFor(); assert.equal(await readFile(at('repos/site/todo.md'), 'utf8'), ''); await putAway(page); await shot('repo-added');
+
+  // P9 forgets the folder when it restarts or the phone locks: the page opens it again by itself. Back to workspace is kept too.
+  const forget = () => server.remote('/files/root', { method: 'POST', session, body: { path: null }, headers: { 'x-p9-operation': randomUUID() } });
+  assert.equal((await forget()).status, 200); await page.reload(); await tab('Files'); await view.locator('[data-file="todo.md"]').waitFor({ timeout: 30000 }); assert.equal(await where.innerText(), 'site');
+  await view.getByRole('button', { name: 'Back to workspace' }).tap(); await where.getByText('Workspace', { exact: true }).waitFor();
+  await page.reload(); await tab('Files'); await view.getByRole('button', { name: 'Change folder' }).waitFor({ timeout: 30000 }); await page.waitForTimeout(1000); assert.equal(await where.innerText(), 'Workspace');
+  // A path typed while the first list is still on its way is the one that opens.
+  await page.route((u) => u.pathname === '/files/folders', async (r) => { await new Promise((ok) => setTimeout(ok, 1000)); await r.continue(); }, { times: 1 });
+  await view.getByRole('button', { name: 'Change folder' }).tap(); await box.fill(typed('docker')); await row('docker').waitFor(); assert.equal(await box.inputValue(), typed('docker')); await press('Open this folder');
+  await where.getByText('docker', { exact: true }).waitFor(); await view.locator('[data-dir="web"]').waitFor(); await view.getByRole('button', { name: 'Back to workspace' }).tap();
+
+  // A folder named in a reply: the first time it asks, naming the folder and the machine; a closed one is refused.
+  await tab('Chat'); await page.getByRole('button', { name: 'Open threads sidebar' }).tap(); await page.locator('[data-slot="sidebar-thread"]', { hasText: 'Folders' }).tap();
+  const link = (p) => page.locator(`[data-reply] [data-path="${p}"][data-path-link]`).first();
+  await link(at('notes')).tap({ timeout: 30000 }); await pick.getByText(at('notes'), { exact: true }).waitFor(); await shot('link-asks'); await press('Open folder');
+  await view.locator('[data-file="today.md"]').waitFor(); assert.equal(await where.innerText(), 'notes');
+  await tab('Chat'); await link(at('.ssh')).tap(); await page.getByText(/did not open: P9 keeps the usual sign-in and key files closed on the phone/).first().waitFor(); await shot('link-closed');
+  assert.equal(await where.innerText(), 'notes');
 });

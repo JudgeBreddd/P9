@@ -35,13 +35,14 @@ const SIGN_IN = [/\/(?:\.(?:ssh|gnupg|aws|azure|kube|password-store)|\.config\/(
   /^\/etc\/shadow$/, /\.(?:pem|key|p12|pfx|ppk|jks|keystore|kdbx)$/i];
 // whole: a folder to be moved or deleted, which may not hold such a file either.
 // ponytail: .docker, .config and .config/git go by name alone here, not by a look inside; the terminal moves one that holds none.
-const signIn = (real, whole) => { const name = real.replaceAll(path.sep, '/');
+const signIn = (real, whole, places = credentialPaths()) => { const name = real.replaceAll(path.sep, '/');
   return SIGN_IN.some((closed) => closed.test(name)) || whole && /\/\.(?:docker|config(?:\/git)?)$/i.test(name)
-    || credentialPaths().some((secret) => within(secret, real) || whole && within(real, secret)) ? 'sign-in-file' : null; };
+    || places.some((secret) => within(secret, real) || whole && within(real, secret)) ? 'sign-in-file' : null; };
 // Why a signed-in phone may not open the linked file at this real path, or null: over what the desktop refuses. folders: the chat's (linkFolders).
 export const phoneRefusal = (real, folders) => outOfReach(real, folders) ?? signIn(real);
-// The same for the folder it opened itself (Files > Change folder), which may lie on a network share.
-export const phoneClosed = (real, whole = false) => (networkPath(real) ? null : outOfReach(real)) ?? signIn(real, whole);
+// The same for the folder it opened itself (Files > Change folder), which may lie on a network share. places: worked out once by a
+// caller that asks for many, as it reads the disk.
+export const phoneClosed = (real, whole = false, places) => (networkPath(real) ? null : outOfReach(real)) ?? signIn(real, whole, places);
 // The folders a chat already uses (o: resolvePath's).
 export const linkFolders = (o) => [o.workspace, o.named, o.home, ...o.bases, o.own, ...o.mine ?? []];
 // phone: a signed-in phone asks. It views a file anywhere, whatever the chat's mode (the page shows it, the agent gets nothing),

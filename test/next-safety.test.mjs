@@ -169,9 +169,9 @@ test('phone safety update, Settings and wide Files folder confirmation', { timeo
   await slot(page, 'settings-window').waitFor({ state: 'detached', timeout });
   await slot(page, 'phone-nav').getByRole('button', { name: 'Files', exact: true }).click();
   await page.getByRole('button', { name: 'Change folder' }).click();
-  await page.locator('#files-folder-path').fill('/');
-  const picker = slot(page, 'files-folder');
-  await picker.getByRole('button', { name: 'Open folder', exact: true }).click();
+  const picker = slot(page, 'remote-folders');
+  await picker.getByRole('textbox', { name: 'Folder path' }).fill('/');
+  await picker.getByRole('button', { name: 'Open this folder', exact: true }).click();
   await wideWarning(picker, false);
   await screenshots(page, 'safety-phone-wide');
   await picker.getByRole('button', { name: 'Cancel', exact: true }).click();

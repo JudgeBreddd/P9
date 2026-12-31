@@ -311,6 +311,22 @@ export async function wideFolderKind(root, workspace) {
     return inside(root, home) || inside(root, workspace) ? 'folder' : null;
   } catch { return 'folder'; }
 }
+// The drives a folder picker offers: what is mounted where a person's drives go, by name only, so a drive that is away is not waited on.
+// ponytail: Linux and Mac; on Windows a drive's letter is typed.
+export async function mountedDrives() {
+  if (process.platform === 'darwin') return (await fsReaddir('/Volumes').catch(() => [])).map((name) => '/Volumes/' + name).slice(0, 8);
+  if (process.platform !== 'linux') return [];
+  const at = (await fsReadFile('/proc/self/mountinfo', 'utf8').catch(() => '')).split('\n').map((line) => (line.split(' ')[4] ?? '').replace(/\\([0-7]{3})/g, (_, octal) => String.fromCharCode(parseInt(octal, 8))));
+  const drives = [...new Set(at.filter((name) => /^\/(?:mnt|media|run\/media)(?:\/|$)/.test(name)))].sort();
+  return drives.filter((name) => !drives.some((other) => other !== name && name.startsWith(other + '/'))).slice(0, 8);
+}
+// The deepest folder on this path that is there, or null.
+export async function nearestFolder(full) {
+  for (let up = path.dirname(full); ; up = path.dirname(up)) {
+    if ((await stat(up).catch(() => null))?.isDirectory()) return up;
+    if (path.dirname(up) === up) return null;
+  }
+}
 export async function rootRefused(root, { workspace, recovery, also = [], loose = false }) {
   const home = await realpath(os.homedir()).catch(() => os.homedir());
   return (!loose && [workspace, recovery, home, ...also].some((guarded) => inside(root, guarded))) || [recovery, ...also].some((folder) => inside(folder, root));
