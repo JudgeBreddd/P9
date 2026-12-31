@@ -80,4 +80,4 @@ jobs:
         run: node --test test/files.test.mjs test/save-faults.test.mjs test/file-protection.test.mjs test/file-edit.test.mjs test/folder-copy.test.mjs test/xfer.test.mjs test/path-links.test.mjs
       - name: The daemon - its lock, terminals, macros, Dev Focus's editor, and the processes a Stop ends
         if: ${{ !cancelled() }}
-        run: node --test --test-timeout=180000 test/startup.test.mjs test/events-escape.test.mjs test/o653-uncapped.test.mjs test/terminals-recovery.test.mjs test/terminal-unavailable.test.mjs test/macros.test.mjs test/editor-mac.test.mjs test/own-programs.test.mjs
+        run: node --test --test-timeout=180000 test/startup.test.mjs test/events-escape.test.mjs test/o653-uncapped.test.mjs test/terminals-recovery.test.mjs test/terminal-unavailable.test.mjs test/macros.test.mjs test/editor-mac.test.mjs test/own-programs.test.mjs test/protected-folders.test.mjs

@@ -1,6 +1,6 @@
 // The folders a Mac asks the user about (Documents, Desktop, Downloads, a removable drive): P9 looks in none by itself, and one
 // that does not answer holds up nothing else. Each file call of the daemon that names such a folder is written down by
-// folder-calls.mjs. Linux only: there every call goes through Node's fs, which that file watches.
+// folder-calls.mjs. Not on Windows, whose file calls do not go through Node's fs; on a Mac the first open of a folder does.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -12,7 +12,7 @@ import { boot, call, pause, until } from './delegate-helpers.mjs';
 import { oldHome } from './old-chats-helpers.mjs';
 import { authenticated, closeApp, http, ledgerPath, restart, root, stopChild, versionSeen } from './helpers.mjs';
 
-const skip = process.platform !== 'linux' && 'the watched calls are Linux ones';
+const skip = process.platform === 'win32' && 'Windows file calls are not watched';
 
 // A home whose Documents hold a project with a chat, a chat's git repository, and the folders of chats from before P9: three
 // brought in and waiting for a folder, three not brought in yet. Then the daemon again, watched.
