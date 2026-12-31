@@ -155,7 +155,7 @@ test('with linked machines it updates P9 on all of them, only this one, or none'
   const all = await ready(fleetView(), ['Update all machines', 'OK']);
   assert.deepEqual([all.answer, all.pressed, all.agreed], ['all', ['p9'], [V]], 'P9 only, no agent program');
   assert.deepEqual([all.shown[0].buttons, all.shown[0].defaultId, all.shown[0].cancelId], [['Update all machines', 'Only this one', 'Later'], 0, 2]);
-  assert.match(all.shown[0].detail, /one other machine first and on this one last; a machine that is off updates when it is back/);
+  assert.match(all.shown[0].detail, /updates P9 on the other machines that need it first and on this one last; a machine that is off updates when it is back/);
   assert.match(all.shown[1].detail, /^Other machines that are on and need it go first, this one last\. When its turn comes, P9 closes here and opens again by itself, without asking again\. That can be within a minute\. Updates, at the bottom of the sidebar/);
   assert.doesNotMatch((await ready(fleetView(), ['Update all machines'], undefined, { away: true })).shown[1].detail, /sidebar/, 'that list is the other computer\'s');
   const one = await ready(fleetView(), ['Only this one']); assert.deepEqual([one.answer, one.pressed, one.agreed], ['now', [], []]);

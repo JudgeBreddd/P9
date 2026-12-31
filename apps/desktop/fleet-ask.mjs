@@ -72,7 +72,7 @@ export async function readyAsk({ next, notes, version, call, show, agree, away =
   const title = 'P9 is ready to update', here = 'closes P9, installs the update and opens P9 again by itself.';
   const pick = await show({ type: 'info', title, message: `P9 ${next} is ready to install.`,
     detail: (notes.length ? 'What changes:\n' + notes.map((line) => '• ' + line).join('\n') + '\n\n' : '')
-      + (linked ? 'Update all machines updates P9 on one other machine first and on this one last; a machine that is off updates when it is back. Only this one ' : 'Update now ') + here
+      + (linked ? 'Update all machines updates P9 on the other machines that need it first and on this one last; a machine that is off updates when it is back. Only this one ' : 'Update now ') + here
       + ' Later asks again the next time you open P9. Your workspace, chats and settings stay.',
     buttons: linked ? ['Update all machines', 'Only this one', 'Later'] : ['Update now', 'Later'], defaultId: 0, cancelId: linked ? 2 : 1, noLink: true });
   if (!linked) return pick === 0 ? 'now' : 'later';

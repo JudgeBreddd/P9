@@ -3569,7 +3569,7 @@ The switch is kept in `update-channel.json` in the profile folder; anything but 
   popover, for P9 only (Linked machines, Updates). Update now, or Only this one (or Settings >
   Maintenance > Updates) closes P9, installs it and opens P9 again. Later, or closing the box without an
   answer, installs nothing: a declined update is only offered again, never applied, and P9 asks at every
-  open until Update now. The exception is an update for linked machines: that press is the yes for each of them. An open window on
+  open until Update now, except in the first hour after a yes for all machines, while this one's turn may still come. The other exception is an update for linked machines: that press is the yes for each of them. An open window on
   another machine counts down a minute with a Later. The machine you pressed on has no countdown and does not ask again: when
   its turn comes, which can be within a minute, P9 closes there and opens again by itself; only text that cannot be kept makes
   it ask. A yes given in this box also answers the same press made on another machine, for ten minutes (Linked machines, Updates).

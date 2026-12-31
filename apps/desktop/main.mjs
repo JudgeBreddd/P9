@@ -1518,13 +1518,16 @@ export async function createDesktop({ state, open } = {}) {
     // One being asked about for all machines (fleetAsk) has its own question, and closes this one.
     ready: async ({ version: next, notes }) => {
       if (fleet?.busy()) return 'later';
+      // A Mac's window may be closed while P9 runs: the question waits until it is opened again. Before the daemon is asked, so
+      // its answer is not an old one, and before each dialog.
+      const seen = async () => { if (mac && !window.isVisible()) await new Promise(resolve => window.once('show', resolve)); };
+      await seen();
       const { signal } = ownAsk = new AbortController();
       // This computer's own daemon, also while the window shows a remote. It may ask GitHub first, hence the longer wait.
       return readyAsk({ next, notes, version, away: Boolean(serverHost), agree: v => fleet?.agree(v),
         call: product => localState ? daemonRequest(localState, product ? 'POST' : 'GET', '/machines/updates', product && { product }, undefined, 30000).catch(() => null) : null,
         show: async options => {
-          // A Mac's window may be closed while P9 runs: the question waits until it is opened again.
-          if (mac && !window.isVisible()) await new Promise(resolve => window.once('show', resolve));
+          await seen();
           // The question for all machines came meanwhile: it is asked there, not here too.
           return fleet?.busy() ? options.cancelId : (await dialog.showMessageBox(window, { ...options, signal })).response;
         } });
