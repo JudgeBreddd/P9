@@ -59,6 +59,12 @@ export async function openPage(t, size, name) {
   await page.getByText('echo:hello plain', { exact: true }).waitFor({ timeout: 30000 });
   await page.waitForFunction(() => navigator.serviceWorker.controller); // it serves the files this build loaded
   await page.waitForTimeout(1500); // what loads by itself after the first draw is in
+  // An update. self: the page may load it by itself; else it counts as tried, so its line stays.
+  const { update } = app;
+  app.update = async (self) => {
+    await update();
+    if (!self) await page.evaluate(async () => sessionStorage.setItem('p9-build-tried', new DOMParser().parseFromString(await (await fetch('/next/', { cache: 'no-store' })).text(), 'text/html').querySelector('script[type="module"][src^="/_astro/"]').getAttribute('src')));
+  };
   let loads = 0;
   page.on('load', () => { loads++; });
   const openChat = async (title) => {

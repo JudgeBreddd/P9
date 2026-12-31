@@ -1,5 +1,7 @@
 // One chat's quick note on this screen: what the box holds, what the chat's machine has saved, and the choice when two
 // devices typed at once. The box is quick-note.tsx; both load only once the note is on or its menu row is drawn.
+import { stays } from './phone-chat.mjs';
+
 export const NOTE_LIMIT = 20000;
 
 // Text the chat's machine does not have yet is kept in this browser too (as the message box's drafts are), so a reload, a
@@ -83,6 +85,7 @@ export function createNote(call, delay = 1000, id) {
 
 // One per chat for the window: text typed and not saved yet survives a chat switch and the note turned off and on.
 const notes = new Map();
+stays.add(() => [...notes.values()].some(note => note.get().cleared)); // its Undo is in this page only
 export function noteFor(chatId, call) {
   let note = notes.get(chatId);
   if (!note) notes.set(chatId, note = createNote(call, 1000, chatId));
