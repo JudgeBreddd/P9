@@ -802,23 +802,9 @@ test('#645 N10: Stop and Output name the run; a stale run id never reaches the r
   const second = (await go(s, macros, m)).run.id, state = (id) => s.db.prepare('SELECT state, session FROM macro_runs WHERE id = ?').get(id);
   const stale = await macros.stop(s.chat, m.id, first);
   assert.deepEqual([stale.status, stale.run?.id, state(second).state], [200, first, 'running'], 'a stale Stop stopped the run started since');
-  assert.deepEqual([macros.output(s.chat, m.id, first).status, macros.output(s.chat, m.id, second).session], [409, state(second).session]);
+  assert.deepEqual([macros.output(s.chat, m.id, first).status, macros.output(s.chat, m.id, second).terminal], [409, second]);
+  assert.deepEqual([macros.session(first), macros.session(second), macros.session(randomUUID())], [undefined, state(second).session, undefined], 'only a live run has a terminal');
   assert.deepEqual([(await macros.stop(s.chat, m.id, 'not-a-run')).status, (await macros.stop(s.chat, m.id, randomUUID())).status], [400, 404]);
-});
-
-// #645 N12: Output's line (server.mjs) on a tmux server with an unrelated terminal and a session whose name starts with
-// the run's: the client it starts is attached to the run's own session.
-test('#645 N12: Output attaches to the running run\'s own session, with an unrelated terminal and a look-alike present', async (t) => {
-  const { attachLine } = await import('../apps/server/macros.mjs'); // a missing export fails this test only
-  const s = await setup(t), macros = make(s), m = await saved(s, macros, { name: 'Serve', command: 'sleep 30' });
-  const id = (await go(s, macros, m)).run.id, out = macros.output(s.chat, m.id, id);
-  assert.equal(out.status, 200, JSON.stringify(out));
-  await s.tmux(['new-session', '-d', '-s', 'terminal-1', 'sleep 30']);
-  await s.tmux(['new-session', '-d', '-s', out.session + '-x', 'sleep 30']);
-  await s.tmux(['new-session', '-d', '-s', 'viewer', '-x', '80', '-y', '24', attachLine(s.socket, out.session)]);
-  let clients = [];
-  for (let i = 0; i < 50 && !clients.length; i++, await wait(100)) clients = (await s.tmux(['list-clients', '-F', '#{client_session}'])).stdout.split('\n').filter(Boolean);
-  assert.deepEqual(clients, [out.session]);
 });
 
 test('the daemon routes: run a macro in a chat, its runs, a phone\'s run is phone, Stop All ends it before the terminals; no user bus refuses the run', { timeout: 60000 }, async (t) => {

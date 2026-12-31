@@ -228,7 +228,8 @@ export function DevFocus({ chat, setChat, left, setLeft, clear, term, setTerm }:
 // the daemon over HTTP and the daemon's socket, and has the old phone page's terminal: a row of the keys a phone keyboard
 // lacks with Paste, the picker of running terminals with New and Stop, and the copy sheet (a press and hold or double tap).
 type Running = { id: string; short: string; long: string }
-// target: a terminal to open on (a macro run's Output) instead of the newest running one.
+// target: a terminal to open on (a macro run's Output) instead of the newest running one; the view is that one's alone, so a
+// phone's has no picker, New or Stop.
 // inDialog: F6 takes the focus out to its X, since the terminal keeps Escape (Claude Code's interrupt) and Tab.
 // run: a file's run terminal (the file editor): its own buttons in place of the picker, New and Stop; ended: it was stopped;
 // pressed: opened by a press, so it takes the cursor (a file opened with its program going keeps it).
@@ -265,11 +266,12 @@ export function TerminalDrawer({ onHide, target, inDialog, run, float, onFloat }
     const ro = new ResizeObserver(() => t?.fit())
     void import("../terminal.mjs").then(({ createTerminal, desktopSocket, phoneSocket, pickShell, makeShell, pasteClipboard, terminalNames, touchScreen, KEYS, TMUX_MISSING, TMUX_MISSING_HERE, unavailableText }) => {
       if (!live || !screen.current) return
-      const ask = phone ? (a: string) => a === "list" ? phoneRequest("GET", "/terminals") : phoneRequest("POST", "/terminals", {}) : p9().terminal
-      t = (createTerminal as unknown as (o: Record<string, unknown>) => any)({ screen: screen.current, connect: phone ? phoneSocket : desktopSocket(p9()),
+      const ask = phone ? (a: string) => a === "list" ? phoneRequest("GET", "/terminals", undefined, { signal: AbortSignal.timeout(10000) }) : phoneRequest("POST", "/terminals", {}) : p9().terminal
+      t = (createTerminal as unknown as (o: Record<string, unknown>) => any)({ screen: screen.current, ask, connect: phone ? phoneSocket : desktopSocket(p9()),
         state: (text: string, on: boolean) => setState({ text, on }),
         open: phone ? openTab : (url: string) => p9().openLink(url).catch(() => {}) })
       ro.observe(screen.current)
+      document.addEventListener("visibilitychange", () => { if (!document.hidden) t.wake() }, { signal: gone.signal })
       // A phone: a tap brings the keyboard up; a press and hold or a double tap opens the copy sheet.
       if (phone) touchScreen(screen.current, { tap: () => t.focus(), copy: () => setCopyText(t.text()) })
       // A phone's picker: the running terminals, newest first, named as the old phone page names them.
@@ -346,7 +348,7 @@ export function TerminalDrawer({ onHide, target, inDialog, run, float, onFloat }
       {!phone && !float && <div ref={grip} role="separator" aria-orientation="horizontal" aria-label="Resize terminal (arrow keys)" tabIndex={0}
         className="absolute inset-x-0 -top-1 z-10 h-2 cursor-row-resize" />}
       <div onPointerDown={drag} className={cn("flex h-8 shrink-0 items-center gap-2 px-3 text-xs", float && "cursor-move touch-none select-none")}>
-        {phone && !run ? (
+        {phone && !target ? (
           <DropdownMenu onOpenChange={(o) => { if (o) term.current?.list() }}>
             <DropdownMenuTrigger render={<Button type="button" variant="ghost" size="xs" aria-label="Choose terminal" disabled={!running.length} className="-ml-2 shrink-0 font-medium text-foreground" />}>
               {running.find((x) => x.id === at)?.short ?? "Terminal"}<ChevronDownIcon className="size-3.5 text-muted-foreground" />
@@ -357,11 +359,11 @@ export function TerminalDrawer({ onHide, target, inDialog, run, float, onFloat }
               </DropdownMenuRadioGroup>
             </DropdownMenuContent>
           </DropdownMenu>
-        ) : <span className="font-medium text-foreground">{run ? "Run" : "Shell"}</span>}
+        ) : <span className="font-medium text-foreground">{run ? "Run" : phone ? "Terminal" : "Shell"}</span>}
         <span data-slot="dev-terminal-state" className={cn("min-w-0 flex-1 truncate", state.on || run?.ended ? "text-muted-foreground" : "text-(--status-amber)")}>{run?.ended ? "Stopped" : state.text}</span>
         {!state.on && !run?.ended && (!phone || online) && <Button type="button" variant="ghost" size="xs" onClick={() => term.current?.start()}>Refresh</Button>}
         {run?.buttons}
-        {phone && !run && <>
+        {phone && !target && <>
           <Button type="button" variant="ghost" size="icon-sm" aria-label="New terminal" title="New terminal" disabled={!online} onClick={() => term.current?.make()}><PlusIcon className="size-3.5" /></Button>
           <Button type="button" variant="ghost" size="icon-sm" aria-label="Stop terminal" title="Stop terminal" disabled={!at || !online} onClick={() => term.current?.stop()}><SquareIcon className="size-3.5" /></Button>
         </>}

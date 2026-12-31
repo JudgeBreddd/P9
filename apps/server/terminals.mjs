@@ -122,7 +122,7 @@ function tmuxTerminals({ ledger, workspace, lifecycle, socket, greeting }) {
   const ready = () => recovered.catch(() => (recovered = recover()));
 
   // start (from server.mjs only, never a request's body): the folder and a command typed in but not run (Hand off; run:
-  // true presses Enter too: a macro's Output, and Files' Run, whose line file-runs.mjs quotes), and
+  // true presses Enter too: Files' Run, whose line file-runs.mjs quotes), and
   // phone: made from a phone, so that session's own environment has P9_PHONE=1 (threat model row 13; a shell config can
   // skip a desktop-only greeting). The tmux server's shared environment is not changed.
   async function create(body, start = {}) {
@@ -193,16 +193,18 @@ function tmuxTerminals({ ledger, workspace, lifecycle, socket, greeting }) {
 
   // A browser terminal (phase 10): tmux control mode needs no PTY. Output arrives as %output lines with octal escapes;
   // input goes back as send-keys -H, so no byte is ever parsed as a tmux command.
-  const attach = (id, ws, raw) => serve(ws, raw, uptime, async ({ end, usable, send }) => {
+  // session: a running macro's own session (macros.mjs session), with no row here; else the id is one of these terminals'.
+  const attach = (id, ws, raw, session = name(id)) => serve(ws, raw, uptime, async ({ end, usable, send }) => {
     await recovered.catch(() => {});
+    const own = session === name(id);
     const row = ID.test(id) && db.prepare("SELECT state FROM terminals WHERE id = ?").get(id);
-    let live = row?.state === 'running';
+    let live = !own || row?.state === 'running';
     // A shell that exited by itself leaves its row 'running'; the ledger learns it here and the ID reads as stopped.
-    if (live) try { live = (await sessions()).includes(name(id)); } catch { return end(1011, 'terminal-query-failed'); }
+    if (live && own) try { live = (await sessions()).includes(name(id)); } catch { return end(1011, 'terminal-query-failed'); }
     if (row?.state === 'running' && !live) db.prepare("UPDATE terminals SET state = 'stopped' WHERE id = ?").run(id);
     if (!usable()) return end(1000, 'closed');
     if (!live) return end(4404, 'unknown-terminal');
-    const client = spawn('tmux', ['-L', socket, '-C', 'attach-session', '-t', '=' + name(id)], { env: childEnv(), stdio: ['pipe', 'pipe', 'ignore'] });
+    const client = spawn('tmux', ['-L', socket, '-C', 'attach-session', '-t', '=' + session], { env: childEnv(), stdio: ['pipe', 'pipe', 'ignore'] });
     client.once('error', () => end(1011, 'terminal-failed'));
     const write = (line) => {
       if (!usable()) return;
@@ -222,7 +224,7 @@ function tmuxTerminals({ ledger, workspace, lifecycle, socket, greeting }) {
     const snapshot = () => {
       if (waiting) return;
       waiting = true; snapping++; held ??= [];
-      drawn = drawn.then(() => { waiting = false; return Promise.all([tmux(['capture-pane', '-p', '-e', '-S', '-2000', '-t', '=' + name(id) + ':']), tmux(['display-message', '-p', '-t', '=' + name(id) + ':', '#{cursor_x} #{cursor_y}'])]); })
+      drawn = drawn.then(() => { waiting = false; return Promise.all([tmux(['capture-pane', '-p', '-e', '-S', '-2000', '-t', '=' + session + ':']), tmux(['display-message', '-p', '-t', '=' + session + ':', '#{cursor_x} #{cursor_y}'])]); })
         .then(([screen, cursor]) => {
           const [x, y] = cursor.stdout.trim().split(' ').map(Number);
           send(Buffer.from('\x1b[3J\x1b[2J\x1b[H' + screen.stdout.replace(/\n$/, '').split('\n').join('\x1b[0m\r\n') + '\x1b[0m\x1b[' + (y + 1) + ';' + (x + 1) + 'H'));
@@ -250,11 +252,11 @@ function tmuxTerminals({ ledger, workspace, lifecycle, socket, greeting }) {
     client.once('exit', () => {
       if (killed) return;
       // The shell can exit between the lookup and attach-session; the ledger learns it here, not at the next attach.
-      sessions().then((list) => { if (!list.includes(name(id))) db.prepare("UPDATE terminals SET state = 'stopped' WHERE id = ?").run(id); }, () => {})
+      sessions().then((list) => { if (own && !list.includes(session)) db.prepare("UPDATE terminals SET state = 'stopped' WHERE id = ?").run(id); }, () => {})
         .finally(() => end(1000, 'terminal-ended'));
     });
     return {
-      keys: (bytes) => write('send-keys -t =' + name(id) + ': -H ' + [...bytes].map((byte) => byte.toString(16).padStart(2, '0')).join(' ') + '\n'),
+      keys: (bytes) => write('send-keys -t =' + session + ': -H ' + [...bytes].map((byte) => byte.toString(16).padStart(2, '0')).join(' ') + '\n'),
       resize: (size) => write('refresh-client -C ' + size + '\n'),
       kill: () => { killed = true; client.kill(); },
     };

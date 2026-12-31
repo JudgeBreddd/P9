@@ -402,7 +402,7 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
   // up. boot: the daemon's start its feed last named; down: what was
   // said about it going away ('closing' or 'lost').
   let boot = null, down = null, memory = null;
-  // others: what the page knows beyond this store (multi-store.mjs): name(), this machine's; answering(), another P9 answers
+  // others: what the page knows beyond this store (multi-store.mjs): name(), this machine's; far(), the same for a linked one only; answering(), another P9 answers
   // this page now (for a linked machine: this page's own does); mayTell(), it may be said now that this one does not.
   let others = {}, heardAt = 0;
   // machine: the linked machine this store is for, on each of its notices. formatNotice(n, now) answers null while the
@@ -1734,6 +1734,8 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
     // Resolves to the daemon's answer: terminal when one opened, else command (run it by hand) or message, or error.
     async handoff(chatId) {
       const r = await call('handoff', { id: chatId });
+      const far = r?.body?.terminal && others.far?.();
+      if (far) return { message: `The chat stopped, and its terminal is on ${far}. Open P9 on ${far} and press Enter in that terminal to go on.` };
       return r?.status === 200 ? r.body ?? {} : { ...r?.body, error: r?.body?.error ?? String(r?.status ?? 'no-answer') };
     },
     // Fork: a new chat holding this one up to the reply whose first event is at (msg-fork.tsx opens it).
@@ -1838,7 +1840,7 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
     // made by the daemon; else why not ({ say }). name: the row's title.
     async macroOutput(macroId) {
       const s = chats.get(active), run = s?.loaded ? card.lastRun(s, macroId) : null;
-      return run && clicks().then(c => c.macroOutput(s, macroId, run), () => ({ name: run.name ?? 'Macro', say: `Output did not show: ${NO_CODE}.` }));
+      return run && clicks().then(c => c.macroOutput(s, macroId, run, others.far?.()), () => ({ name: run.name ?? 'Macro', say: `Output did not show: ${NO_CODE}.` }));
     },
     // The open chat's goal line: one save at a time per chat, and the newest text always goes; a
     // refused save says why in the chat's note line and keeps the text in the box (goal-line.tsx holds the draft until the saved text comes back).

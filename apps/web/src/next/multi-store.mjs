@@ -239,7 +239,7 @@ export function createMultiStore(primaryStore, catalog, { sendCap, preload, usag
             const line = lineTo(transport);
             const st = createStore(createFakeStore(), line.call, sendCap, preload, usage, pickFolder, true);
             st.setNoticeFormatter?.(formatNotice(() => m.id), m.id);
-            st.setOthers?.({ name: () => nameOf(m.id), answering: () => answers(primaryStore), mayTell: () => mayTell(m.id) }, wereTold.delete(m.id));
+            st.setOthers?.({ name: () => nameOf(m.id), far: () => nameOf(m.id) || m.name || 'the linked machine', answering: () => answers(primaryStore), mayTell: () => mayTell(m.id) }, wereTold.delete(m.id));
             st.start();
             st.setDrawn?.(() => ownerStore() === st);
             const unsub = st.subscribe((state) => {
