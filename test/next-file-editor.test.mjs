@@ -3,7 +3,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { A, LIST, chunk, ev, fadesWhole, openDist, putAway } from './next-live-shared.mjs';
-import { fileReadOnly, fileText, fileTextIs } from './file-text.mjs';
+import { fileReadOnly, fileText, fileTextIs, fillFile } from './file-text.mjs';
 
 const LINES = 5000;
 const DISK = {
@@ -634,7 +634,7 @@ test('/next Files editor: after Load disk version the text keeps the focus and e
   const { page, link, errors } = await open(t, { width: 390, height: 844, touch: true });
   await link('look.css').click();
   const text = page.locator('[data-slot="file-text"]');
-  await text.fill('mine\n');
+  await fillFile(text, 'mine\n');
   await page.evaluate(() => { window.saveAnswer = { status: 409, body: { error: 'conflict', diskContent: 'theirs\n', diskHash: 'h9' } }; });
   await text.press('ControlOrMeta+s');
   const load = page.getByRole('button', { name: 'Load disk version' });

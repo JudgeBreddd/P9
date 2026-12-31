@@ -7,6 +7,7 @@ import { writeFile } from 'node:fs/promises';
 import { chromium } from '@playwright/test';
 import { remoteDaemon, passkeyDevice, enrollDevice } from './helpers.mjs';
 import { sticksOut } from './next-live-shared.mjs';
+import { fillFile } from './file-text.mjs';
 import { Client } from '../node_modules/.pnpm/node_modules/@modelcontextprotocol/sdk/dist/esm/client/index.js';
 import { StdioClientTransport } from '../node_modules/.pnpm/node_modules/@modelcontextprotocol/sdk/dist/esm/client/stdio.js';
 import { setup, shot, both, signedIn, phonePage, phoneWithChat, closeNotices, bothThemes } from './next-phone-shared.mjs';
@@ -81,7 +82,7 @@ test('a phone\'s /next shows the black hole until it mounts, says Offline and ho
   await page.locator('[data-slot="phone-nav"]').getByRole('button', { name: 'Files', exact: true }).click();
   await page.locator('[data-file="plan.txt"]').click();
   const editor = page.locator('[data-slot="file-editor"]');
-  await editor.locator('[data-slot="file-text"]').fill('changed offline\n');
+  await fillFile(editor.locator('[data-slot="file-text"]'), 'changed offline\n');
   const save = editor.getByRole('button', { name: 'Save', exact: true });
   assert.ok(await save.isDisabled(), 'Save waits offline');
   // Back online: the banner goes and Save works.

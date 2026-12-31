@@ -969,6 +969,7 @@ test('/next draws live chats when the window has the bridge', { timeout: 60000 }
   });
   await box.fill('see the log');
   await put('paste', [{ name: 'slow.txt', type: 'text/plain', text: 'slow' }]);
+  await page.getByText('Adding…', { exact: true }).waitFor(); // said 300 ms into a read, over what Send said before it
   const before = await page.evaluate(() => window.__calls.filter(c => c[0] === 'prompt').length);
   await box.press('Enter');
   await page.getByText('Still adding a file or folder. Send again in a moment.').waitFor();

@@ -10,7 +10,7 @@ import { createSeededFakeStore } from '../apps/web/src/next/demo-store.mjs';
 import { CATALOG } from '../apps/server/agents.mjs';
 import { modes } from '../apps/web/src/helpers.mjs';
 import { A, B, C, HISTORY, LIST, T0, CLICK_CODE, NOT_LOADED, bridge, chunk, ev, fadesWhole, jump, mine, openDist, opened, putAway, root, sends, until, waitFor } from './next-live-shared.mjs';
-import { fileReadOnly, fileText, fileTextIs } from './file-text.mjs';
+import { fileReadOnly, fileText, fileTextIs, fillFile } from './file-text.mjs';
 
 test('/next: Settings → General controls Agent lock, File protection and Keep asking independently', { timeout: 60000 }, async (t) => {
   const { server, browser } = await openDist(t);
@@ -1294,7 +1294,7 @@ test('/next: the live Files panel browses the project, opens a file in the edito
   // The first save's answer carries the text the daemon wrote (another than the one sent): the editor shows it, saved.
   await page.evaluate(() => window.__answers.push({ status: 200, body: { hash: 'h2', content: '# Hi\nmine, as written\n' } }, { status: 409, body: { diskContent: 'disk text', diskHash: 'h3' } },
     { status: 409, body: { diskContent: 'disk again', diskHash: 'h4' } }, { status: 200, body: { hash: 'h5' } }, { status: 500, body: { error: 'EACCES' } }));
-  await text.fill('# Hi\nmine\n');
+  await fillFile(text, '# Hi\nmine\n');
   await foot.getByText('draft', { exact: true }).waitFor();
   if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT files-editor ' + (await page.screenshot()).toString('base64'));
   await text.press('Control+s');
@@ -1302,7 +1302,7 @@ test('/next: the live Files panel browses the project, opens a file in the edito
   await foot.getByText('saved', { exact: true }).waitFor();
   assert.equal(await fileText(page), '# Hi\nmine, as written\n', 'the editor shows the text the file holds');
   // Changed on disk: the bar says so; Load disk version takes the disk's text and hash.
-  await text.fill('second');
+  await fillFile(text, 'second');
   await text.press('Control+s');
   await toast('proj/README.md changed on disk since you opened it. Your text is still here.');
   const bar = ed.locator('[data-slot="file-conflict"]');
@@ -1312,12 +1312,12 @@ test('/next: the live Files panel browses the project, opens a file in the edito
   await bar.waitFor({ state: 'detached' });
   assert.equal(await fileText(page), 'disk text');
   // Again, then Save mine over it saves with the disk's hash.
-  await text.fill('third');
+  await fillFile(text, 'third');
   await text.press('Control+s');
   await bar.getByRole('button', { name: 'Save mine over it' }).click();
   await bar.waitFor({ state: 'detached' });
   // A refused save says why, in words, and keeps the text; Discard reads the file again.
-  await text.fill('fourth');
+  await fillFile(text, 'fourth');
   // Ctrl S saves from anywhere in the editor, here with a button focused, not only from the text.
   await foot.getByRole('button', { name: 'Discard' }).press('Control+s');
   await toast('Could not save proj/README.md: no permission to write it (EACCES). Your text is still here.');
@@ -1346,7 +1346,7 @@ test('/next: the live Files panel browses the project, opens a file in the edito
   await fileTextIs(page, 'an agent wrote this');
   // A save's answer that lands after another file opened stays off that file: no bar, and its draft is kept.
   await page.evaluate(() => window.__answers.push('hold'));
-  await text.fill('late');
+  await fillFile(text, 'late');
   await text.press('Control+s');
   await page.waitForFunction(() => window.__release);
   // A save on its way cannot be called back, so Discard waits for it.
@@ -1359,7 +1359,7 @@ test('/next: the live Files panel browses the project, opens a file in the edito
   await putAway(page);
   await panel.locator('[data-file="proj/src/a.txt"]').click();
   await fileTextIs(page, 'aaa');
-  await text.fill('b draft');
+  await fillFile(text, 'b draft');
   await page.evaluate(() => window.__release({ status: 409, body: { diskContent: 'README on disk', diskHash: 'h7' } }));
   await toast('proj/README.md changed on disk since you opened it. Your text is still here.');
   assert.equal(await ed.locator('[data-slot="file-conflict"]').count(), 0, 'the other file shows no conflict bar');
@@ -1416,7 +1416,7 @@ test('/next: the live Files panel browses the project, opens a file in the edito
   await panel.locator('[data-file="top.md"]').click();
   await fileTextIs(page, 'top');
   await page.evaluate(() => window.__answers.push({ status: 500, body: { error: 'EACCES' } }));
-  await text.fill('top, edited');
+  await fillFile(text, 'top, edited');
   await text.press('Control+s');
   await toast('Could not save top.md: no permission to write it (EACCES). Your text is still here.');
   await foot.getByRole('button', { name: 'Save' }).click({ trial: true, timeout: 3000 });
@@ -1507,7 +1507,7 @@ test('/next Files panel: New file, New folder, rename and delete go through the 
   await panel.locator('[data-file="proj/README.md"]').click();
   const text = page.locator('[data-slot="file-text"]');
   await fileTextIs(page, '# Hi');
-  await text.fill('# Hi, draft');
+  await fillFile(text, '# Hi, draft');
   await putAway(page);
   await menu('proj/README.md', 'Rename…');
   assert.equal(await name.inputValue(), 'README.md', 'the rename starts from the name');

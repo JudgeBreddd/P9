@@ -17,7 +17,7 @@ import { WIZ_ERR } from '../apps/web/src/wiz-err.mjs';
 import { FRONT_NAME } from '../apps/server/agents.mjs';
 import { Client } from '../node_modules/.pnpm/node_modules/@modelcontextprotocol/sdk/dist/esm/client/index.js';
 import { StdioClientTransport } from '../node_modules/.pnpm/node_modules/@modelcontextprotocol/sdk/dist/esm/client/stdio.js';
-import { fileText, fileTextIs } from './file-text.mjs';
+import { fileText, fileTextIs, fillFile } from './file-text.mjs';
 import { setup, shot, both, signedIn, phoneWithChat, closeNotices } from './next-phone-shared.mjs';
 
 const OP = '11111111-2222-4333-8444-555555555555';
@@ -838,7 +838,7 @@ test('a phone\'s /next has Chat, Usage and Files at the bottom, and Files edits,
   // Edit and save: the file changes on disk.
   await view.locator('[data-file="notes/plan.txt"]').click();
   const text = editor.locator('[data-slot="file-text"]');
-  await text.fill('changed\n');
+  await fillFile(text, 'changed\n');
   await editor.getByRole('button', { name: 'Save', exact: true }).click();
   await editor.getByText('saved', { exact: true }).waitFor();
   assert.equal(await readFile(path.join(server.workspace, 'notes', 'plan.txt'), 'utf8'), 'changed\n');
@@ -857,7 +857,7 @@ test('a phone\'s /next has Chat, Usage and Files at the bottom, and Files edits,
     assert.equal(landed.status(), 200, 'the first try landed');
     await r.abort(); lost();
   }, { times: 1 });
-  await text.fill('changed twice\n');
+  await fillFile(text, 'changed twice\n');
   await editor.getByRole('button', { name: 'Save', exact: true }).click();
   await gone;
   await page.waitForFunction(() => !document.querySelector('[data-slot="file-editor"] button[disabled]'), undefined, { timeout: 10000 }).catch(() => {});
@@ -868,7 +868,7 @@ test('a phone\'s /next has Chat, Usage and Files at the bottom, and Files edits,
   assert.equal(ops[0], ops[1], 'the second save is the same operation');
   assert.equal(await readFile(path.join(server.workspace, 'notes', 'plan.txt'), 'utf8'), 'changed twice\n');
   // Changed on disk meanwhile: the bar, and Load disk version takes the disk's text.
-  await text.fill('mine\n');
+  await fillFile(text, 'mine\n');
   await writeFile(path.join(server.workspace, 'notes', 'plan.txt'), 'theirs\n');
   await editor.getByRole('button', { name: 'Save', exact: true }).click();
   await editor.locator('[data-slot="file-conflict"]').waitFor();
@@ -928,14 +928,14 @@ test('a phone\'s /next has Chat, Usage and Files at the bottom, and Files edits,
   await view.locator('[data-file="away.txt"]').waitFor();
   assert.equal(await view.locator('[data-slot="files-where"]').innerText(), 'outside');
   await view.locator('[data-file="away.txt"]').click();
-  await text.fill('edited away\n');
+  await fillFile(text, 'edited away\n');
   await editor.getByRole('button', { name: 'Save', exact: true }).click();
   await editor.getByText('saved', { exact: true }).waitFor();
   assert.equal(await readFile(path.join(outside, 'away.txt'), 'utf8'), 'edited away\n');
   // P9 restarted (the daemon forgot the folder): a save says so, and the editor keeps the text; opening the folder again
   // and the file brings the draft back, and Save writes it.
   await page.route((u) => u.pathname === '/files', (r) => r.request().method() === 'PUT' ? r.fulfill({ status: 409, json: { error: 'dev-root-unset' } }) : r.fallback(), { times: 1 });
-  await text.fill('after restart\n');
+  await fillFile(text, 'after restart\n');
   await editor.getByRole('button', { name: 'Save', exact: true }).click();
   await page.getByText(/outside folder closed.*Your text is still here/).waitFor();
   assert.equal(await fileText(page), 'after restart\n', 'the editor stays open with the text');
@@ -978,7 +978,7 @@ test('a phone\'s /next has Chat, Usage and Files at the bottom, and Files edits,
   // over the version it was read as, so Save writes it.
   await view.locator('[data-dir="notes"]').click();
   await view.locator('[data-file="notes/plan.txt"]').click();
-  await text.fill('kept through sign-in\n');
+  await fillFile(text, 'kept through sign-in\n');
   await page.route((u) => u.pathname === '/files', (r) => r.request().method() === 'PUT' ? r.fulfill({ status: 401, json: { error: 'login-required' } }) : r.fallback(), { times: 1 });
   await editor.getByRole('button', { name: 'Save', exact: true }).click();
   await page.waitForURL(/\/login(#chat=[0-9a-f-]{36})?$/);
@@ -1373,7 +1373,7 @@ test('a phone\'s /next opens a workspace path in a reply in the Files editor, an
   await fileTextIs(page, 'first line\n');
   await shot(page, 'phone-next-reply-path-editor');
   // Saved through the phone's files route, as from the Files tab.
-  await editor.locator('[data-slot="file-text"]').fill('from the reply\n');
+  await fillFile(editor.locator('[data-slot="file-text"]'), 'from the reply\n');
   await editor.getByRole('button', { name: 'Save', exact: true }).click();
   await editor.getByText('saved', { exact: true }).waitFor();
   assert.equal(await readFile(path.join(server.workspace, 'notes', 'plan.txt'), 'utf8'), 'from the reply\n');

@@ -14,7 +14,7 @@ import { createMultiStore } from '../apps/web/src/next/multi-store.mjs';
 import { fileHome, fileTab } from '../apps/web/src/next/panel-tabs.mjs';
 import { closeApp, enrollDevice, passkeyDevice, root } from './helpers.mjs';
 import { linkPeers, startPeer } from './link-peers.mjs';
-import { fileText, fileTextIs } from './file-text.mjs';
+import { fileText, fileTextIs, fillFile } from './file-text.mjs';
 import { putAway } from './next-live-shared.mjs';
 
 const put = async (peer, name, text) => { const file = path.join(peer.workspace, name); await mkdir(path.dirname(file), { recursive: true }); await writeFile(file, text); };
@@ -59,7 +59,7 @@ test('a chat\'s file link opens and saves the file on the machine the chat runs 
   const { page, open, link } = await openWindow(t, here);
   const text = page.locator('[data-slot="file-text"]'), editor = page.locator('[data-slot="file-editor"]');
   const toast = (words) => page.locator('[data-slot="toast-title"]', { hasText: words }).first().waitFor({ timeout: 15000 });
-  const save = async (words) => { await text.fill(words); await text.press('Control+s'); };
+  const save = async (words) => { await fillFile(text, words); await text.press('Control+s'); };
   await open('Chat on the shelf');
   await link('docs/same.txt').click({ timeout: 30000 });
   await fileTextIs(page, 'the shelf copy\n', { timeout: 15000 });
@@ -70,7 +70,7 @@ test('a chat\'s file link opens and saves the file on the machine the chat runs 
   assert.equal(await on(far, 'docs/same.txt'), 'edited in the window\n', 'the save went to the chat\'s machine');
   assert.equal(await on(here, 'docs/same.txt'), 'the desk copy\n', 'the window\'s own copy is left alone');
   // A draft here, then the other machine's chat and its file of the same name: neither text is in the other's window.
-  await text.fill('a draft for the shelf\n');
+  await fillFile(text, 'a draft for the shelf\n');
   await open('Chat on the desk');
   await link('docs/same.txt').click({ timeout: 30000 });
   await fileTextIs(page, 'the desk copy\n', { timeout: 15000 });
@@ -113,7 +113,7 @@ test('a chat\'s file link opens and saves the file on the machine the chat runs 
   // Unlinked there while the file is open: the save is refused, the text stays, and no copy here is touched.
   await link('docs/same.txt').click();
   await fileTextIs(page, 'a draft for the shelf\n', { timeout: 10000 });
-  await text.fill('typed after the unlink\n');
+  await fillFile(text, 'typed after the unlink\n');
   const desk = (await far.desk('/machines/links')).body.links[0].machineId;
   assert.equal((await far.desk('/machines/links/' + desk + '/unlink', 'POST')).status, 200);
   await text.press('Control+s');
@@ -173,7 +173,7 @@ test('the chat\'s machine stops answering while its file is open: the window nam
   await open('Chat on the shelf');
   await link('docs/same.txt').click({ timeout: 30000 });
   await fileTextIs(page, 'the shelf copy\n', { timeout: 15000 });
-  await text.fill('typed while it was away\n');
+  await fillFile(text, 'typed while it was away\n');
   const gone = new Promise((r) => far.child.once('exit', r)); far.child.kill('SIGKILL'); await gone;
   await text.press('Control+s');
   await page.locator('[data-slot="toast-title"]', { hasText: /Could not save docs\/same\.txt on Shelf: P9 on Shelf did not answer/ }).first().waitFor({ timeout: 90000 });
@@ -237,7 +237,7 @@ test('a phone opens and saves a chat\'s file on the machine the chat runs on, an
   await fileTextIs(page, 'the shelf copy\n', { timeout: 15000 });
   await page.locator('[data-slot="file-machine"]').getByText('on Shelf').waitFor();
   await shot(page, 'phone-open');
-  await text.fill('edited on the phone\n'); await text.press('Control+s');
+  await fillFile(text, 'edited on the phone\n'); await text.press('Control+s');
   await toast('Saved docs/same.txt on Shelf');
   assert.deepEqual([await on(here, 'docs/same.txt'), await on(far, 'docs/same.txt')], ['the desk copy\n', 'edited on the phone\n']);
   await putAway(page);
@@ -248,7 +248,7 @@ test('a phone opens and saves a chat\'s file on the machine the chat runs on, an
   await link('docs/same.txt').click();
   await fileTextIs(page, 'edited on the phone\n', { timeout: 15000 });
   // The sign-in ends with text typed: after signing in again it is back on screen, still for that machine's file.
-  await text.fill('typed before the sign-in\n');
+  await fillFile(text, 'typed before the sign-in\n');
   // The page's keyboard, not text.press: another refused request may take the page to the login first, with no editor left to press in.
   await context.clearCookies(); await page.keyboard.press('Control+s');
   await page.waitForURL(/\/login/, { timeout: 30000 });
@@ -267,14 +267,14 @@ test('a phone opens and saves a chat\'s file on the machine the chat runs on, an
   await link('docs/same.txt').click({ timeout: 30000 });
   await fileTextIs(page, 'typed before the sign-in\n', { timeout: 15000 });
   await put(far, 'docs/same.txt', 'edited on the phone\n');
-  await text.fill('mine\n'); await text.press('Control+s');
+  await fillFile(text, 'mine\n'); await text.press('Control+s');
   await toast('docs/same.txt on Shelf changed on disk');
   assert.equal(await over('[data-slot="file-conflict"] button:last-child'), true, 'Save mine over it can be pressed');
   await shot(page, 'phone-conflict');
   await page.getByRole('button', { name: 'Load disk version' }).click();
   await fileTextIs(page, 'edited on the phone\n');
   // Unlinked there while it is open: refused, the text stays, neither copy is touched.
-  await text.fill('typed after the unlink\n');
+  await fillFile(text, 'typed after the unlink\n');
   const desk = (await far.desk('/machines/links')).body.links[0].machineId;
   assert.equal((await far.desk('/machines/links/' + desk + '/unlink', 'POST')).status, 200);
   await text.press('Control+s');
