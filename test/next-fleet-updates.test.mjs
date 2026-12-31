@@ -101,8 +101,14 @@ async function readNotes(page, pop, name) {
   if (!process.env.GITHUB_ACTIONS) console.log(`P9_SHOT notes-${name} ` + (await page.screenshot({ type: 'png' })).toString('base64'));
   await notes.getByRole('button', { name: 'Close', exact: true }).click();
   await notes.waitFor({ state: 'detached' }); await pop.waitFor();
-  return { notes, button, version: WHATS_NEW.version };
+  return { notes, button };
 }
+// It follows a new window size a moment later: a click before that can miss.
+const still = (pop) => pop.evaluate((e) => new Promise((done) => {
+  let was = '', same = 0;
+  const look = () => { const { x, y, width, height } = e.getBoundingClientRect(), is = [x, y, width, height, e.getAnimations().length].join(); same = is === was ? same + 1 : 0; was = is; if (same < 15) requestAnimationFrame(look); else done(); };
+  look();
+}));
 async function pictures(page, pop, name, set) {
   for (const [what, v] of PICTURES) {
     await set(v);
@@ -145,20 +151,21 @@ test('the desktop\'s Updates popover: one press for all machines, Try again, and
   await reopen();
   await pop.getByRole('button', { name: 'Try again', exact: true }).first().click();
   assert.deepEqual(pressed, ['p9']);
-  const { notes, button: news, version } = await readNotes(page, pop, 'desktop');
+  const { notes, button: news } = await readNotes(page, pop, 'desktop');
+  await news.click(); await notes.waitFor(); await page.keyboard.press('Escape'); await notes.waitFor({ state: 'detached' }); await pop.waitFor();
   await news.click(); await notes.getByRole('button', { name: 'Full list of changes' }).click();
-  assert.equal(await page.evaluate(() => window.__opened), 'https://github.com/JudgeBreddd/P9/releases/tag/v' + version);
+  assert.equal(await page.evaluate(() => window.__opened), 'https://github.com/JudgeBreddd/P9/releases', 'a copy run from source has no release of its own');
   await notes.getByRole('button', { name: 'Close', exact: true }).click();
   await pictures(page, pop, 'desktop', async (v) => { now = v; await reopen(); });
   // More rows than the window is high: the list stays inside it and scrolls, Update all included.
-  await page.setViewportSize({ width: 1440, height: 420 });
+  await page.setViewportSize({ width: 1440, height: 420 }); await still(pop);
   now = PICTURES[0][1]; await reopen();
-  await pop.evaluate((e) => Promise.all(e.getAnimations().map((a) => a.finished.catch(() => {})))); // it grows in: measured once it stands still
+  await still(pop);
   const box = await pop.boundingBox();
   assert.ok(box.y >= 0 && box.y + box.height <= 420, JSON.stringify(box));
   assert.ok(await pop.evaluate((e) => e.scrollHeight > e.clientHeight), 'it scrolls');
   for (const name of ['Update Antigravity', 'Update all']) { const b = pop.getByRole('button', { name, exact: true }); if (await b.count()) { await b.scrollIntoViewIfNeeded(); await b.click({ trial: true }); } }
-  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.setViewportSize({ width: 1440, height: 900 }); await still(pop);
   now = { ...view([waits]) };
   await reopen();
   await pop.getByRole('button', { name: 'Check now', exact: true }).waitFor();
@@ -168,7 +175,8 @@ test('the desktop\'s Updates popover: one press for all machines, Try again, and
     await page.route(/whats-new[^/]*\.js/, (r) => (answer ? r.fulfill(answer) : r.abort()));
     await page.reload(); await button.click(); await news.click();
     await notes.getByText(says, { exact: true }).waitFor();
-    await notes.getByRole('button', { name: 'Full list of changes' }).waitFor();
+    await notes.getByRole('button', { name: 'Full list of changes' }).click();
+    assert.equal(await page.evaluate(() => window.__opened), 'https://github.com/JudgeBreddd/P9/releases' + (answer ? '/tag/v9.9.9' : ''));
     await page.unroute(/whats-new[^/]*\.js/);
   }
   assert.deepEqual(errors, []);

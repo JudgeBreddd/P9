@@ -6,10 +6,11 @@
 import { randomUUID } from 'node:crypto';
 
 export const ASK_MS = 60_000, AGAIN_MS = 3600_000;
+const AGREED_MS = 10 * 60_000; // long enough for the same press in two windows at once, and no longer
 
 // post(body): POST /update/window's answer, or null. updater(): updater.mjs's. show({ id, version, until } or null): the page's question.
 export function fleetAsk({ post, updater, show, now = Date.now }) {
-  let agreed = null; // the version Update all machines was pressed for in this window: its question here is answered already
+  let agreed = null; // { version, at }: Update all machines was pressed for it in this window, so its question here is answered already
   let q = null; // { at, version, state, error, id, until, again, checked, leaving }; id only while the page has a question
   const ask = (until) => { q.id = randomUUID(); q.until = until; };
   // Downloads it. The updater follows its own channel, so what it has may be newer still than the version asked for.
@@ -26,7 +27,7 @@ export function fleetAsk({ post, updater, show, now = Date.now }) {
     if (!got || q !== about) return;
     const { update } = got;
     if (!update) q = null;
-    else if (q?.at !== update.at || q.version !== update.version) { q = { at: update.at, version: update.version, state: 'asking' }; ask(now() + (update.pressed || update.version === agreed ? 0 : ASK_MS)); }
+    else if (q?.at !== update.at || q.version !== update.version) { q = { at: update.at, version: update.version, state: 'asking' }; ask(now() + (update.pressed || (update.version === agreed?.version && now() - agreed.at < AGREED_MS) ? 0 : ASK_MS)); }
     else if (q.state === 'later' && now() >= q.again) { q.state = 'asking'; ask(now() + ASK_MS); }
     else if (q.state === 'yes' || q.state === 'downloading') get(u);
     else if (q.state === 'ready' && update.go && !q.leaving) { q.leaving = true; ask(now()); }
@@ -40,7 +41,7 @@ export function fleetAsk({ post, updater, show, now = Date.now }) {
   return {
     round: () => next(round),
     busy: () => !!q,
-    agree: (version) => { agreed = version; },
+    agree: (version) => { agreed = { version, at: now() }; },
     // The page's answer to one question: now or later. False: that question is over.
     answer: (id, what) => {
       if (!q?.id || q.id !== id || !['now', 'later'].includes(what)) return false;
@@ -59,13 +60,15 @@ export function fleetAsk({ post, updater, show, now = Date.now }) {
 // version: this app's. call(product?): the daemon's /machines/updates, read or pressed, or null with no answer. show(options): the
 // native dialog, giving the button's number. agree: fleetAsk's. away: the window shows another computer's P9.
 const OVER = ['stopped', 'done'], ENDED = ['current', 'failed', 'rolled-back', 'skipped'];
-export async function readyAsk({ next, notes, version, call, show, agree, away = false }) {
+export async function readyAsk({ next, notes, version, call, show, agree, away = false, now = Date.now }) {
   const read = await call(), { machines = [], press, approved } = read?.status === 200 ? read.body : {}, own = machines[0]?.products?.p9;
   // A daemon of another version than this app would not have this app updated, so there the window is for this machine only.
   const linked = machines.length > 1 && own?.version === version;
   // This version was said yes to already, here before a restart or on another machine: this one's turn is coming. A newer one is
-  // asked about also while the older press still goes, and a press for it takes that one's place.
-  if (linked && [approved?.p9?.stable, approved?.p9?.nightly].includes(next) && (press ? !OVER.includes(press.phase) : !ENDED.includes(own.state))) return 'later';
+  // asked about also while the older press still goes, and a press for it takes that one's place. A yes older than AGAIN_MS may be
+  // held up by a machine that never finishes: this one is offered it again. After an earlier press here that is over, a yes given
+  // elsewhere is not seen: this window opens, and closes when the question for all machines comes.
+  if (linked && !(now() - approved?.p9?.at > AGAIN_MS) && [approved?.p9?.stable, approved?.p9?.nightly].includes(next) && (press ? !OVER.includes(press.phase) : !ENDED.includes(own.state))) return 'later';
   const title = 'P9 is ready to update', here = 'closes P9, installs the update and opens P9 again by itself.';
   const pick = await show({ type: 'info', title, message: `P9 ${next} is ready to install.`,
     detail: (notes.length ? 'What changes:\n' + notes.map((line) => '• ' + line).join('\n') + '\n\n' : '')
@@ -78,7 +81,7 @@ export async function readyAsk({ next, notes, version, call, show, agree, away =
   if (sent?.status === 202) {
     agree(next);
     await show({ type: 'info', title: 'P9 is updating your machines', message: 'P9 is updating your machines.',
-      detail: 'One other machine goes first. This one goes last, so P9 stays open here until then.' + (away ? '' : ' Updates, at the bottom of the sidebar, shows how each machine is doing.'),
+      detail: 'Other machines that are on and need it go first, this one last. When its turn comes, P9 closes here and opens again by itself, without asking again. That can be within a minute.' + (away ? '' : ' Updates, at the bottom of the sidebar, shows how each machine is doing.'),
       buttons: ['OK'], defaultId: 0, cancelId: 0, noLink: true });
     return 'all';
   }

@@ -156,7 +156,7 @@ test('with linked machines it updates P9 on all of them, only this one, or none'
   assert.deepEqual([all.answer, all.pressed, all.agreed], ['all', ['p9'], [V]], 'P9 only, no agent program');
   assert.deepEqual([all.shown[0].buttons, all.shown[0].defaultId, all.shown[0].cancelId], [['Update all machines', 'Only this one', 'Later'], 0, 2]);
   assert.match(all.shown[0].detail, /one other machine first and on this one last; a machine that is off updates when it is back/);
-  assert.match(all.shown[1].detail, /P9 stays open here until then\. Updates, at the bottom of the sidebar/);
+  assert.match(all.shown[1].detail, /^Other machines that are on and need it go first, this one last\. When its turn comes, P9 closes here and opens again by itself, without asking again\. That can be within a minute\. Updates, at the bottom of the sidebar/);
   assert.doesNotMatch((await ready(fleetView(), ['Update all machines'], undefined, { away: true })).shown[1].detail, /sidebar/, 'that list is the other computer\'s');
   const one = await ready(fleetView(), ['Only this one']); assert.deepEqual([one.answer, one.pressed, one.agreed], ['now', [], []]);
   const none = await ready(fleetView()); assert.deepEqual([none.answer, none.pressed, none.shown.length], ['later', [], 1]);
@@ -178,8 +178,16 @@ test('a machine whose update was said yes to is not asked again; one that failed
   assert.deepEqual([newer.answer, newer.pressed], ['all', ['p9']], 'an older press that hangs does not hide a newer version');
 });
 
+test('a yes in this window counts for ten minutes: a press on another machine hours later asks again', async () => {
+  for (const [later, wait] of [[9 * 60_000, 0], [5 * 3600_000, ASK_MS]]) {
+    const w = window(); w.ask.agree(V); w.now += later; await w.round();
+    assert.equal(w.q.until - w.now, wait, `${later / 60_000} minutes later`);
+  }
+});
+
 // Machines that link to each other, each with its daemon's update parts, an open window and a downloaded version.
-function linked(...ids) {
+// stuck: one that cannot reach GitHub.
+function linked(ids, stuck) {
   const time = { now: 1_000_000 }, all = {};
   const start = (id) => {
     const m = all[id];
@@ -187,22 +195,22 @@ function linked(...ids) {
     m.fleet = createFleetUpdate({ db: m.db, self: () => id, version: m.version, nightly: () => false, now: () => time.now, engine, links: () => ids.filter((k) => k !== id).map((k) => ({ machineId: k, name: k, origin: 'https://' + k })),
       ask: async (to, body) => { const { status, ...rest } = all[to].fleet.answer(structuredClone(body)); return { status, body: rest }; },
       spread: async () => { for (const k of ids) if (k !== id) { all[k].fleet.receive(structuredClone(m.fleet.send()), id); m.fleet.receive(structuredClone(all[k].fleet.send()), k); } },
-      newest: async () => ({ stable: V, nightly: null }), published: async () => true, files: () => null, programs: { ids: [] } });
+      newest: async () => ({ stable: V, nightly: null }), published: async () => (id === stuck ? null : true), files: () => null, programs: { ids: [] } });
     const updater = { read: () => ({ state: 'ready', available: V }), check() {}, install: () => { m.installs++; m.version = V; start(id); } };
     // The page: it keeps and says yes to a question with no time left, and otherwise a person would be asked.
     m.window = fleetAsk({ now: () => time.now, updater: async () => updater, post: async (body) => (await engine.window(body)),
       show: (q) => { if (!q) return; if (q.until > time.now) m.asked++; else m.window.answer(q.id, 'now'); } });
   };
   for (const id of ids) { all[id] = { version: OLD, installs: 0, asked: 0, db: new DatabaseSync(':memory:') }; start(id); }
-  const press = (id) => readyAsk({ next: V, notes: [], version: all[id].version, agree: (v) => all[id].window.agree(v), show: async () => 0,
+  const press = (id, pick = 'Update all machines', shown = []) => readyAsk({ next: V, notes: [], version: all[id].version, now: () => time.now, agree: (v) => all[id].window.agree(v), show: async (o) => { shown.push(o.buttons); return Math.max(0, o.buttons.indexOf(pick)); },
     call: async (product) => { if (product) return all[id].fleet.start(product); await all[id].fleet.refresh(); return { status: 200, body: all[id].fleet.view() }; } });
   const rounds = async (n) => { while (n--) { time.now += 5000; for (const m of Object.values(all)) { await m.window.round(); await m.fleet.tick(); await tick(); } } };
-  return { all, press, rounds, time };
+  return { all, press, rounds, time, start };
 }
 
 test('Update all machines pressed in two windows at once, or one after the other: each machine updates once, and nobody is asked again', async () => {
   for (const between of [null, 0, 1, 2]) for (const last of [[], ['c']]) {
-    const f = linked('a', 'b', ...last);
+    const f = linked(['a', 'b', ...last]);
     if (between === null) assert.deepEqual(await Promise.all([f.press('a'), f.press('b')]), ['all', 'all']);
     else { assert.equal(await f.press('a'), 'all'); await f.rounds(between); await f.press('b'); }
     await f.rounds(40);
@@ -213,4 +221,13 @@ test('Update all machines pressed in two windows at once, or one after the other
     for (const m of Object.values(f.all)) assert.ok(!m.fleet.busy(), 'nothing is left waiting');
     if (c) assert.equal(c.version, c.installs ? V : OLD);
   }
+});
+
+test('one machine never finishes: this one is offered the version again the next day, and Only this one installs it', async () => {
+  const f = linked(['a', 'b', 'c'], 'c'); assert.equal(await f.press('a'), 'all'); await f.rounds(40);
+  assert.deepEqual([f.all.a.version, f.all.b.version, f.all.c.version], [OLD, V, OLD], 'c holds the press up');
+  const soon = []; f.start('a'); assert.equal(await f.press('a', 'Only this one', soon), 'later'); assert.deepEqual(soon, [], 'its turn may still come');
+  f.time.now += 24 * 3600_000; await f.rounds(3); f.start('a');
+  const shown = []; assert.equal(await f.press('a', 'Only this one', shown), 'now');
+  assert.deepEqual(shown, [['Update all machines', 'Only this one', 'Later']]);
 });

@@ -172,8 +172,8 @@ function OwnList() {
 export default function Updates({ openLink, close }: { openLink: (href: string) => void; close: () => void }) {
   const [news, setNews] = React.useState<News | null>(null)
   const [anchor] = React.useState(() => document.querySelector('[data-slot="sidebar-footer-updates"]'))
-  // The notes ship with the page, so they are this version's and need no internet.
-  const read = () => import("../whats-new.mjs").then(({ WHATS_NEW: { version, changes } }) => setNews({ version, changes, link: `${RELEASES}/tag/v${version}` }), () => setNews({ link: RELEASES, changes: [] }))
+  // The notes ship with the page, so they are this version's and need no internet. A copy run from source (-beta.0) has no release of its own.
+  const read = () => import("../whats-new.mjs").then(({ WHATS_NEW: { version, changes } }) => setNews({ version, changes, link: version.endsWith("-beta.0") ? RELEASES : `${RELEASES}/tag/v${version}` }), () => setNews({ link: RELEASES, changes: [] }))
   if (news) return <WhatsNew news={news} openLink={openLink} close={() => setNews(null)} />
   return (
     <Popover open onOpenChange={(o, d) => { if (!o && !(d?.event?.target instanceof Node && anchor?.contains(d.event.target))) close() }}>

@@ -144,12 +144,9 @@ test('a checkout with work of its own is told apart from a clean one', { skip },
   await writeFile(path.join(folder, 'a'), '2'); assert.equal(await checkoutHasWork(folder), true);
 });
 
-test('the desktop\'s update-ready window: Update all machines updates the other machine, then installs here with no second question', { skip, timeout: 240000 }, async (t) => {
+// The desktop app on this machine's daemon, its updater on: it finds NEXT at once and installs by writing the file `installed`.
+async function desktop(t, peer) {
   const { _electron } = await import('@playwright/test');
-  const { base } = await gitHub(t), { peer: a } = await machine(t, 'alpha', base, false);
-  let { peer: b } = await machine(t, 'beta', base);
-  assert.equal((await linkPeers(a, b)).status, 200);
-  // The app as it is, except that its updater is on, finds NEXT at once and installs by writing a file.
   const dir = await mkdtemp(path.join(os.tmpdir(), 'p9-fleet-app-')), at = (name) => path.join(dir, name), url = (name) => JSON.stringify(pathToFileURL(path.join(root, 'apps/desktop', name)).href);
   await writeFile(at('app-update.yml'), 'provider: github\n');
   await writeFile(at('updater.mjs'), `import { EventEmitter } from 'node:events'; import { appendFileSync } from 'node:fs'; import * as real from ${url('updater.mjs')};
@@ -161,20 +158,44 @@ test('the desktop\'s update-ready window: Update all machines updates the other 
     registerHooks({ resolve: (name, context, next) => (name === './updater.mjs' && context.parentURL === ${url('main.mjs')} ? { url: ${JSON.stringify(pathToFileURL(at('updater.mjs')).href)}, shortCircuit: true } : next(name, context)) });
     export const { createDesktop } = await import(${url('main.mjs')});`);
   const env = { ...process.env, P9_TEST_MAIN: at('main.mjs') }; delete env.ELECTRON_RUN_AS_NODE;
-  const app = await _electron.launch({ args: [path.join(root, 'apps/desktop/start.cjs'), '--state', a.state, '--user-data-dir=' + at('profile')], env, timeout: 20000 });
+  const app = await _electron.launch({ args: [path.join(root, 'apps/desktop/start.cjs'), '--state', peer.state, '--user-data-dir=' + at('profile')], env, timeout: 20000 });
   const proc = app.process();
   t.after(async () => { await Promise.race([app.close().catch(() => {}), new Promise((r) => setTimeout(r, 15000))]); if (proc.exitCode === null && proc.signalCode === null) proc.kill('SIGKILL'); });
+  return { app, installed: at('installed') };
+}
+
+test('the desktop\'s update-ready window: Update all machines updates the other machine, then installs here with no second question', { skip, timeout: 240000 }, async (t) => {
+  const { base } = await gitHub(t), { peer: a } = await machine(t, 'alpha', base, false);
+  let { peer: b } = await machine(t, 'beta', base);
+  assert.equal((await linkPeers(a, b)).status, 200);
+  const { app, installed } = await desktop(t, a);
   await app.evaluate(({ dialog }) => { globalThis.shown = []; dialog.showMessageBox = async (_window, { signal, ...options }) => { globalThis.shown.push(options); return { response: options.defaultId }; }; });
   const shown = () => app.evaluate(() => globalThis.shown);
   const [first, then] = await until(async () => { const all = await shown(); return all.length > 1 && all; }, 'the window, and what it says after the press');
   assert.deepEqual([first.message, first.buttons], [`P9 ${NEXT} is ready to install.`, ['Update all machines', 'Only this one', 'Later']]);
   assert.equal(then.title, 'P9 is updating your machines');
   await until(async () => p9(await updates(b)).state === 'restarting', 'the other machine goes first');
-  await assert.rejects(readFile(at('installed')), 'this one waits');
+  await assert.rejects(readFile(installed), 'this one waits');
   b = await become(t, b, NEXT);
-  await until(() => readFile(at('installed'), 'utf8').catch(() => null), 'then this one', 60000);
+  await until(() => readFile(installed, 'utf8').catch(() => null), 'then this one', 60000);
   await new Promise((r) => setTimeout(r, 6000)); // one more round of the window
-  assert.equal(await readFile(at('installed'), 'utf8'), 'installed\n');
+  assert.equal(await readFile(installed, 'utf8'), 'installed\n');
   assert.equal((await shown()).length, 2, 'asked once');
   assert.equal(await (await app.firstWindow()).locator('[data-slot="update-ask"]').count(), 0);
+});
+
+test('the desktop\'s update-ready window closes as Later when another machine\'s press asks here', { skip, timeout: 240000 }, async (t) => {
+  const { base } = await gitHub(t), { peer: a } = await machine(t, 'alpha', base, false), { peer: b } = await machine(t, 'beta', base);
+  assert.equal((await linkPeers(a, b)).status, 200);
+  const { app, installed } = await desktop(t, a);
+  // The real dialog, left open.
+  await app.evaluate(({ dialog }) => { globalThis.asked = []; const real = dialog.showMessageBox.bind(dialog);
+    dialog.showMessageBox = async (window, options) => { const one = { cancel: options.cancelId, title: options.title }; globalThis.asked.push(one); const said = await real(window, options); one.said = said.response; return said; }; });
+  const asked = () => app.evaluate(() => globalThis.asked), page = await app.firstWindow();
+  await until(async () => (await asked()).length, 'the window');
+  assert.equal((await b.desk('/machines/updates', 'POST', { product: 'p9' })).status, 202);
+  await page.locator('[data-slot="update-ask"]').waitFor({ timeout: 60000 });
+  await until(async () => 'said' in (await asked())[0], 'the first question closes');
+  assert.deepEqual(await asked(), [{ cancel: 2, title: 'P9 is ready to update', said: 2 }]);
+  await assert.rejects(readFile(installed), 'nothing is installed by it');
 });
