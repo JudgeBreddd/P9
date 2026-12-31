@@ -22,7 +22,7 @@ let kept: Notice[] = []
 // The failed scheduled jobs dismissed on this device, by the failure's time: the server names a job until it is fine again.
 const JOB = /(^|:)health:job:/, DISMISSED = "p9-jobs-dismissed"
 const dismissed = (): Record<string, number | undefined> => { try { return JSON.parse(localStorage.getItem(DISMISSED) || "{}") } catch { return {} } }
-stays.add(() => kept.some((a) => a.level !== "ok" && !JOB.test(a.key ?? ""))) // said once, so a load would end it for good; a job's comes back (again)
+stays.add(() => kept.some((a) => a.level !== "ok" && !JOB.test(a.key ?? ""))) // said once, so a load would end it for good; a job's comes back while it still fails (again)
 const up = new Map<string, string>() // the last toast of a key
 const listeners = new Set<() => void>()
 const changed = () => listeners.forEach((fn) => fn())
