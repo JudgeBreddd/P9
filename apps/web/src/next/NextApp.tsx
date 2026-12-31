@@ -460,6 +460,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
   }, []) // eslint-disable-line react-hooks/exhaustive-deps
 
   const [snap, setSnap] = React.useState(() => store.getState())
+  const boxMoving = React.useRef(false) // a box is going to the chat the store shows next (handOver)
   // What comes back when Reload loads a new build (new-build.ts); a split view's right pane keeps nothing.
   const at = (name: string) => (pane ? null : name)
   const [focusWas, setFocusWas] = useBack(at("focus"), snap.focus)
@@ -468,11 +469,13 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
   React.useEffect(() => {
     // A streaming reply sends many updates per frame; drawing each one laid the whole thread out several times a frame.
     // The first update draws at once (a click shows in its own frame); more in that frame wait and the newest draws on the
-    // next one. A hidden page gets no frames, so it takes each update as it comes.
+    // next one. A hidden page gets no frames, so it takes each update as it comes. So does one whose box is moving, or the
+    // box would be drawn empty until its chat is, and a key typed then would take the place of its words.
     let next: ReturnType<Store["getState"]> | null = null, frame = 0
     const unsub = store.subscribe((s: ReturnType<Store["getState"]>) => {
       if (typeof document !== "undefined" && document.hidden) { cancelAnimationFrame(frame); frame = 0; next = null; setSnap(s); return }
-      if (frame) { next = s; return }
+      if (frame && !boxMoving.current) { next = s; return }
+      cancelAnimationFrame(frame); next = null
       setSnap(s)
       frame = requestAnimationFrame(() => { frame = 0; const n = next; next = null; if (n) setSnap(n) })
     })
@@ -1451,6 +1454,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
     if (!old && addingRef.current.has(old) && movedRef.current.has(old)) return
     if (old) for (let p; (p = addingRef.current.get(old)); ) await p.catch(() => {})
     const to = boxAt(id)
+    boxMoving.current = true; setTimeout(() => { boxMoving.current = false }) // the store shows the chat in this same task
     draftsRef.current = moveBox(draftsRef.current, old, to)
     setDrafts((all) => moveBox(all, old, to))
     if (!pane) for (const k of [old, old + MINE]) if (!keptSeen.current?.some(([x]) => x === k)) goes(k, to)

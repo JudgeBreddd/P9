@@ -271,9 +271,18 @@ test('/next split view: the right pane\'s empty chat changing agent stays in the
     const seen = window.__seen = new Set(), look = () => seen.add(((t) => !t ? 'closed' : ['Deploy check', 'Release notes', 'Docs pass'].find((x) => t.includes(x)) ?? 'its own')(document.querySelector('[data-slot="split-pane"]')?.textContent));
     look(); new MutationObserver(look).observe(document.body, { childList: true, subtree: true, characterData: true });
   });
+  // No frame comes while the chat changes: its words are drawn with it all the same, and the box is never seen empty.
+  await page.evaluate(() => {
+    const real = window.requestAnimationFrame, held = [], words = window.__words = new Set(), look = () => words.add(document.querySelector('[data-slot="split-pane"] textarea[aria-label="Message composer"]')?.value);
+    window.requestAnimationFrame = (f) => held.push(f);
+    const looking = setInterval(look);
+    window.__frames = () => { look(); clearInterval(looking); window.requestAnimationFrame = real; for (const f of held) f(performance.now()); return [...words]; };
+  });
   await page.getByRole('button', { name: 'Codex', exact: true }).click();
+  await page.waitForFunction(() => window.__calls.some(([a]) => a === 'deleteChat'), null, { polling: 50 });
+  await page.waitForTimeout(300);
+  assert.deepEqual(await page.evaluate(() => window.__frames()), ['Words for the new agent'], 'the box keeps its words through the change');
   await page.getByRole('option', { name: /Model Y/ }).click(); // the menu stays open through the change
-  await page.waitForFunction(() => window.__calls.some(([a]) => a === 'deleteChat'));
   await page.locator('[data-slot="sidebar-thread"]', { hasText: 'Empty one' }).waitFor({ state: 'detached' });
   await page.waitForTimeout(500);
   await shot(page, 'split-swapped');
