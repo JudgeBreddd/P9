@@ -231,18 +231,28 @@ jobs:
           node scripts/nightly.mjs check-draft "$VERSION" "$assets" "$(cat "$RUNNER_TEMP/sha256")" "$(cat "$RUNNER_TEMP/sha512")" \
             "$(cat "$d/latest.yml")" "$(cat "$d/latest-linux.yml")" "$(cat "$d/SHA256SUMS-x64")" "$(cat "$d/SHA256SUMS-arm64")" "$(cat "$d/SHA256SUMS-linux-x64")" \
             "$(cat "$d/latest-mac.yml")" "$(cat "$d/SHA256SUMS-mac-x64")" "$(cat "$d/SHA256SUMS-mac-arm64")"
+      # What the tag holds: one commit on top of the one built that writes the version (and the update list) in, as the installers
+      # built it. A server updating itself downloads the tag's source and refuses one whose package.json names another
+      # version (apps/server/update.mjs). Main itself is not changed.
+      - name: The version commit
+        run: |
+          npm pkg set "version=$VERSION"
+          if [ -n "$NOTES" ]; then
+            node scripts/nightly.mjs whats-new "$VERSION" "$NOTES" > "$RUNNER_TEMP/whats-new.mjs"
+            mv "$RUNNER_TEMP/whats-new.mjs" apps/web/src/whats-new.mjs
+          fi
+          git -c user.name='github-actions[bot]' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' \
+            commit -qam "$STAMP $TAG"
+          test "$(git show HEAD:package.json | node -e 'process.stdout.write(JSON.parse(require("fs").readFileSync(0)).version)')" = "$VERSION"
       # A rerun of failed jobs keeps the gate's old answers, so whether this build may still go out is asked again, live.
       # Already public (a retry after the feed check failed): nothing is written, and the feed check below runs.
-      # The tag is one commit on top of the one built, and writes the version (and the update list) in, as the installers
-      # built it. A server updating itself downloads the tag's source and refuses one whose package.json names another
-      # version (apps/server/update.mjs). Main itself is not changed. A tag pushed with this run's token starts no other
-      # workflow. It goes up right before the release does, so the releases feed lists it without files for seconds only,
-      # and it comes off again when the release is still a draft after that.
+      # A tag pushed with this run's token starts no other workflow. It goes up right before the release does, so the
+      # releases feed lists it without files for seconds only, and it comes off again when the release is still a draft after that.
       - name: Publish, unless a newer release went out or main moved past this build
         run: |
           state=$(gh release view "$TAG" -R "$GITHUB_REPOSITORY" --json isDraft,url,targetCommitish -q '"\(.isDraft) \(.url) \(.targetCommitish)"')
           read -r draft url target <<< "$state"
-          if [ "$draft" = false ]; then echo "::notice::$TAG ($url) is already published; only its feeds are checked"; exit 0; fi
+          if [ "$draft" = false ]; then echo "::notice::$TAG ($url) is already published; only its tag and feeds are checked"; exit 0; fi
           test "$target" = "$HEAD_SHA" || { echo "::error::Draft $TAG ($url) is for $target, not for $HEAD_SHA: it is another run's"; exit 1; }
           releases=$(gh release list -R "$GITHUB_REPOSITORY" --limit 100 --json tagName,isDraft)
           newest=$(node scripts/nightly.mjs newest "$releases")
@@ -260,14 +270,6 @@ jobs:
           held=$(gh release view "$TAG" -R "$GITHUB_REPOSITORY" --json assets,body)
           node scripts/nightly.mjs mac-note "$held" > "$RUNNER_TEMP/body.md"
           if [ -s "$RUNNER_TEMP/body.md" ]; then gh release edit "$TAG" -R "$GITHUB_REPOSITORY" --notes-file "$RUNNER_TEMP/body.md"; fi
-          npm pkg set "version=$VERSION"
-          if [ -n "$NOTES" ]; then
-            node scripts/nightly.mjs whats-new "$VERSION" "$NOTES" > "$RUNNER_TEMP/whats-new.mjs"
-            mv "$RUNNER_TEMP/whats-new.mjs" apps/web/src/whats-new.mjs
-          fi
-          git -c user.name='github-actions[bot]' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' \
-            commit -qam "$STAMP $TAG"
-          test "$(git show HEAD:package.json | node -e 'process.stdout.write(JSON.parse(require("fs").readFileSync(0)).version)')" = "$VERSION"
           # An unreadable answer stops the step. A tag that is there was left by a try cut off below: it is used when it is
           # this commit's and holds the same files as the version commit just made.
           at=$(git ls-remote origin "refs/tags/$TAG")
@@ -298,6 +300,15 @@ jobs:
               echo "::error::Publishing $TAG ($url) failed and its state could not be read, so its tag stays. Rerun the failed jobs"; exit 1
             fi
           fi
+      # Also on a retry: the source a server takes from the public tag is this build's.
+      - name: The public tag holds the version commit's files
+        run: |
+          for i in 1 2 3; do
+            if [ "$i" -gt 1 ]; then sleep 10; fi
+            if git fetch -q --depth=1 origin "refs/tags/$TAG"; then read=true; break; fi
+          done
+          test "${read:-}" = true || { echo "::error::$TAG is public, but its tag could not be read. Rerun the failed jobs"; exit 1; }
+          test "$(git rev-parse 'FETCH_HEAD^{tree}')" = "$(git rev-parse 'HEAD^{tree}')" || { echo "::error::$TAG is public, but its tag is on $(git rev-parse FETCH_HEAD), whose files are not this build's. A rerun will not help: look at the tag"; exit 1; }
       # What an installed app reads: the releases feed's newest entry, then that release's feed files. GitHub's cache can
       # lag a minute or two, so each URL gets up to 20 tries, each request cut off at 30 s and 15 s apart (about 15 min
       # for one URL at worst). They all share the job's 25 min limit.
