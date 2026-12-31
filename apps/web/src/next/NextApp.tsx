@@ -902,7 +902,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
   // opens the file in the editor, a workspace folder in Files, and a pdf or other kind in main where the app is (files.tsx
   // openReplyPath; a toast where it cannot open here). The phone and a browser have no main: there a pdf or other
   // kind comes over and opens, shares or downloads there (files.tsx openHere).
-  const [replyFile, setReplyFile] = React.useState<{ name: string; line?: number; chat: string; home: { on: string; name?: string }; save?: boolean } | null>(null)
+  const [replyFile, setReplyFile] = React.useState<{ name: string; line?: number; chat: string; home: { on: string; name?: string }; save?: boolean; agent?: string } | null>(null)
   const [shareAsk, setShareAsk] = React.useState<import("./files").ShareQuestion | null>(null)
   const [filesAt, setFilesAt] = React.useState<{ dir: string; n: number; outside?: boolean } | null>(null)
   // Browse files: Files focuses its own search box (its code may still be loading when asked).
@@ -928,7 +928,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
       const chat = a.dataset.pathChat ?? "", row = (store.getState() as Now).chats.find((c) => c.id === chat)
       void loadFiles().then((m) => m.openReplyPath(chat, a.dataset.path ?? "", row?.projectId, isPhone, homeOf(chat), (q) => new Promise((done) => setShareAsk({ ...q, done: (yes) => { setShareAsk(null); done(yes) } })))).then((open) => {
         if (!open) return
-        if (!("dir" in open)) { if (!openSide(fileTab(open.name, open.line, open.home, open.share) as SideTab, false, chat)) setReplyFile({ ...open, chat }); return }
+        if (!("dir" in open)) { if (!openSide(fileTab(open.name, open.line, open.home, open.share) as SideTab, false, chat)) setReplyFile({ ...open, chat, agent: row?.agentId }); return }
         // The cards open too, as the paperclip's Files does: below 1400 px they start closed, and Files would not show.
         if (!isPhone) return showTree(open.dir)
         setFilesAt((was) => ({ dir: open.dir, n: (was?.n ?? 0) + 1, outside: open.outside })); setPage("files")
@@ -4294,7 +4294,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
         {isPhone && <React.Suspense fallback={null}><Alerts chats={snap.chats}
           open={(id) => { setSettingsOpen(false); setSettingsAt(null); setMobileDrawer(null); setRowGo({ id, at: Date.now() }); return openNoticed(id) }} /></React.Suspense>}
         {githubView}
-        {replyFile && <React.Suspense fallback={null}><ReplyFile name={replyFile.name} line={replyFile.line} host={daemon?.remote} phone={isPhone} chat={replyFile.chat} home={replyFile.home} save={replyFile.save} onClose={() => setReplyFile(null)} ask={askFromReply} /></React.Suspense>}
+        {replyFile && <React.Suspense fallback={null}><ReplyFile name={replyFile.name} line={replyFile.line} host={daemon?.remote} phone={isPhone} chat={replyFile.chat} home={replyFile.home} save={replyFile.save} agent={replyFile.agent} onClose={() => setReplyFile(null)} ask={askFromReply} /></React.Suspense>}
         {cmdsOpen && <React.Suspense fallback={null}><CommandListDialog open={cmdsOpen} setOpen={setCmdsOpen} from={{ cmds, snap, store, project: pickedProject(), chats, all: withPast, newChat: newAgentChat, openProject: openProjectPage, openChat: (id) => { store.setFocus("chat"); handleSelectThread(id) } }} /></React.Suspense>}
         {updatesOpen && <React.Suspense fallback={null}><Updates openLink={openLink} close={() => setUpdatesOpen(false)} /></React.Suspense>}
         {settingsUp && <React.Suspense fallback={null}><SettingsWindow lib={lib} closed={() => setSettingsUp(false)} skills={skillsApi} projects={snap.projects} machines={(snap as { machines?: import("./settings").SkillMachine[] }).machines} open={settingsOpen} close={() => { setSettingsOpen(false); setSettingsAt(null) }} at={settingsAt}

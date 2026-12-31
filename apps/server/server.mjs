@@ -621,11 +621,13 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
     const why = folders && phoneRefusal(real, folders);
     if (why) return { status: 403, error: why };
     const target = await devCheck(path.dirname(real));
+    // The folder was swapped since: the refusals above were asked of another one.
+    if (phone && !target.error && target.root !== path.dirname(real)) return { status: 403, error: 'locked-path' };
     return target.error ? target : { ...target, file: path.basename(real) };
   };
   // An enrolled device's own session, on this machine or by its pass from a linked one; never a linked machine's window (link:<id>).
   const isPhone = (c) => !!c.get('device') && !c.get('device').startsWith('link:');
-  const outsidePath = (c, file, source) => (!c.get('device') || isPhone(c)) && CHAT_ID.test(source ?? '')
+  const outsidePath = (c, file, source) => (!c.get('device') || isPhone(c)) && typeof source === 'string' && CHAT_ID.test(source)
     && typeof file === 'string' && path.isAbsolute(file) && chat.providerCeiling(source) === 4;
   // The desktop's reads stay in the workspace (its outside folder is read by Dev Focus's editor); a root here is the phone's.
   // A phone reads a linked file outside the workspace (chat, source, project) in any chat mode; no list takes one, and writeTarget saves one only in Unrestricted mode.
@@ -768,7 +770,11 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
       if (picked.problem) return c.json({ error: 'request-refused', detail: picked.problem }, 400);
       content = picked.text;
     }
-    const result = await guardedSave(target.root, input.path, input.hash, content, recovery, check, { privateRoot: target.privateRoot, opened: target.opened, workspace, wide: target.wide });
+    const result = await guardedSave(target.root, input.path, input.hash, content, recovery, check, { privateRoot: target.privateRoot, opened: target.opened, workspace, wide: target.wide }).catch((error) => {
+      if (error.message !== 'session-ended' || !narrowed?.()) throw error;
+      stillAuthorized(); // narrowed while it waited behind another save: the mode is why, not the sign-in
+      return { kind: 'failed', reason: 'save-failed' };
+    });
     if (result.kind === 'conflict') stillAuthorized(); // it carries the disk's text
     const why = result.reason === 'save-failed' && narrowed?.(); // the chat's mode was narrowed on the way: nothing was written
     if (why) return reply(c, why);

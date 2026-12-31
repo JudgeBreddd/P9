@@ -2611,7 +2611,8 @@ What a click opens, by kind (F10 b reopened, 2026-12-06):
   - *Saving.* Only a file outside the workspace, and only while the chat it is opened from is in Unrestricted mode (`writeTarget`,
     `outsidePath`, the desktop's own path): in any other mode, or with the agent lock on, the server refuses and the page says Read-only and
     why. The server asks the chat's mode when the save arrives and again just before the file is replaced, and so whether the
-    device is still signed in. A linked machine asks its own chat. The hash of the text that was opened must still match, and
+    device is still signed in. A linked machine asks its own chat. An archived chat still in Unrestricted counts, and a mode
+    widened during a turn counts only when that turn ends. The hash of the text that was opened must still match, and
     everything that is closed to reading is closed to saving. P9 checks the mode of the chat the phone names, not that the chat
     linked the file, so the mode guards against a slip, not against someone holding an unlocked enrolled phone, which has a terminal
     too. A saved file can be one that runs later, such as a shell's start file. A new file, a rename, a delete, a run and a folder

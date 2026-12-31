@@ -3,14 +3,18 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { link, mkdir, mkdtemp, readFile, realpath, rename, symlink, writeFile } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
+import { randomUUID } from 'node:crypto';
+import { DatabaseSync } from 'node:sqlite';
 import os from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { chromium } from '@playwright/test';
-import { enrollDevice, passkeyDevice, remoteDaemon } from './helpers.mjs';
+import { enrollDevice, ledgerPath, passkeyDevice, remoteDaemon } from './helpers.mjs';
 import { linkPeers, startPeer } from './link-peers.mjs';
 import { fillFile, fileReadOnly, fileTextIs } from './file-text.mjs';
 import { putAway } from './next-live-shared.mjs';
+import { readOnlyWords, saveWords } from '../apps/web/src/helpers-later.mjs';
+import { fillAgents } from '../apps/web/src/security.mjs';
 
 const skip = process.platform === 'win32' ? 'Windows CI has no Playwright Chromium' : false;
 const LOCKED = '_private'; // a folder name File protection locks
@@ -33,7 +37,7 @@ test('a phone saves a linked outside file only while its chat is in Unrestricted
   const browser = await chromium.launch(); t.after(() => browser.close());
   const session = await enrollDevice(server, await passkeyDevice(browser, server, 'phone'));
   const read = async (file, s = session) => (await server.remote('/files?' + new URLSearchParams({ path: file, source: chat }), { session: s })).body;
-  const save = (file, hash, content, more = { source: chat }, s = session) => server.remote('/files', { method: 'PUT', session: s, body: { path: file, hash, content, ...more } });
+  const save = (file, hash, content, more = { source: chat }, s = session, op = randomUUID()) => server.remote('/files', { method: 'PUT', session: s, headers: { 'x-p9-op': op }, body: { path: file, hash, content, ...more } });
   const found = async () => (await server.remote(`/chat/${chat}/paths`, { method: 'POST', session, body: { paths: [note] } })).body.found[0];
   const note = at('note.txt'), text = () => readFile(note, 'utf8'); await writeFile(note, 'first\n');
   const { hash } = await read(note);
@@ -45,6 +49,7 @@ test('a phone saves a linked outside file only while its chat is in Unrestricted
 
   await say(server, chat, 'go on', WIDE); assert.equal((await found()).save, true);
   assert.equal(await refused('another chat, in a narrower mode', { source: other }), 'outside-folder');
+  assert.equal(await refused('a chat sent as a list', { source: [chat] }), 'outside-folder');
   await refused('a chat that is not there', { source: '00000000-0000-4000-8000-0000000000c1' });
   await refused('a wrong token', { source: chat }, { ...session, csrf: 'wrong' });
   for (const more of [{}, { chat }]) { assert.ok((await save(note, hash, 'no', more)).status >= 400, 'no source'); assert.equal(await text(), 'first\n'); }
@@ -74,26 +79,50 @@ test('a phone saves a linked outside file only while its chat is in Unrestricted
   // Something changes while the save is on its way, after P9's first check and before it replaces the file: nothing is written.
   // Each time a file of its own: a removed phone's save is still ending when its answer is cut off.
   let held, n = 0;
-  const during = async (act, was, s) => {
+  const during = async (act, was, s, op) => {
     held = at('held.t' + ++n); await writeFile(held, 'as it was'); const h = createHash('sha256').update(was).digest('hex');
     for (const end of ['.waiting', '.go']) if (existsSync(hold + end)) await rename(hold + end, hold + end + Date.now());
-    await writeFile(hold + '.on', ''); const answer = save(held, h, 'no', undefined, s).catch((error) => ({ status: 499, text: 'cut off: ' + error.message, body: {} })); // a removed phone's line is cut
+    await writeFile(hold + '.on', ''); const answer = save(held, h, 'no', undefined, s, op).catch((error) => ({ status: 499, text: 'cut off: ' + error.message, body: {} })); // a removed phone's line is cut
     await until(() => existsSync(hold + '.waiting'), 'the save to start'); await act(); await writeFile(hold + '.go', ''); return answer;
   };
   const narrowed = await during(() => say(server, chat, 'go on', 'Manual'), 'as it was');
   assert.deepEqual([narrowed.status, narrowed.body.error, await readFile(held, 'utf8')], [403, 'outside-folder', 'as it was'], narrowed.text);
   await say(server, chat, 'go on', WIDE);
+  // One still waiting behind another save of the same file is told the same, not that the phone's sign-in ended.
+  let behind; const front = await during(async () => { behind = save(held, hash, 'no'); await new Promise((r) => setTimeout(r, 700)); await say(server, chat, 'go on', 'Manual'); }, 'as it was'), second = await behind;
+  assert.deepEqual([front.status, second.status, second.body.error, await readFile(held, 'utf8')], [403, 403, 'outside-folder', 'as it was'], second.text);
+  await say(server, chat, 'go on', WIDE);
+  // The line of a phone signed out meanwhile is cut, so what P9 answered is read where it keeps it.
+  const ledger = new DatabaseSync(ledgerPath(server), { readOnly: true }); t.after(() => ledger.close());
+  const answered = async (op) => { let row; await until(() => (row = ledger.prepare('SELECT state, status, body FROM operations WHERE id = ?').get(op))?.state === 'done', 'the answer of the cut-off save'); return row; };
   for (const act of ['revoke', 'lock']) for (const was of ['as it was', 'another text']) {
-    const s = await enrollDevice(server, await passkeyDevice(browser, server, act + was.length));
-    const got = await during(async () => assert.equal((await server.desk(`/devices/${s.device}/${act}`, 'POST')).status, 200), was, s);
+    const s = await enrollDevice(server, await passkeyDevice(browser, server, act + was.length)), op = randomUUID();
+    const got = await during(async () => assert.equal((await server.desk(`/devices/${s.device}/${act}`, 'POST')).status, 200), was, s, op);
     assert.ok(got.status >= 400 && got.body?.diskContent === undefined, act + ' during the save: ' + got.status + ' ' + got.text); assert.equal(await readFile(held, 'utf8'), 'as it was');
+    const kept = await answered(op); assert.ok(kept.status >= 400 && !kept.body.includes('as it was'), act + ': ' + kept.body); if (was !== 'as it was') assert.equal(kept.status, 401, kept.body);
   }
   const swapped = await during(async () => { await rename(held, at('aside.txt')); await symlink(at(`${LOCKED}/plan.txt`), held); }, 'as it was');
   assert.notEqual(swapped.status, 200, swapped.text); assert.equal(await readFile(at(`${LOCKED}/plan.txt`), 'utf8'), 'made-up');
 
+  // Its folder is swapped for a link to a closed one after the phone's refusals were asked of it.
+  await mkdir(at('held-folder')); await writeFile(at('held-folder/config'), 'made-up');
+  for (const end of ['.waiting', '.go']) await rename(hold + end, hold + end + 'folder');
+  const moved = save(at('held-folder/config'), createHash('sha256').update('made-up').digest('hex'), 'no'); await until(() => existsSync(hold + '.waiting'), 'the folder to be looked up');
+  await rename(at('held-folder'), at('folder-aside')); await symlink(at('b/.ssh'), at('held-folder')); await writeFile(hold + '.go', '');
+  assert.deepEqual([(await moved).status, await readFile(at('b/.ssh/config'), 'utf8')], [403, 'made-up'], (await moved).text);
+
   // The agent lock closes it whatever the mode.
   const now = await read(note); assert.equal((await server.desk('/agent-lock', 'POST', { on: true, rev: (await server.desk('/agent-lock')).body.rev })).status, 200);
   const off = await save(note, now.hash, 'no'); assert.deepEqual([off.status, await text()], [403, 'second\n'], off.text);
+});
+
+test('a file only read on the phone names the mode as that chat\'s menu does', () => {
+  fillAgents([{ id: 'claude', modes: [{ name: 'Manual', tier: 1 }, { name: WIDE, tier: 4 }] }, { id: 'codex', modes: [{ name: 'Full access', tier: 4 }] }, { id: 'agy', modes: [{ name: 'Auto', tier: 3 }] }]);
+  const save = (agent) => saveWords({ body: { error: 'outside-folder' } }, undefined, agent);
+  for (const [agent, mode] of [['claude', WIDE], ['codex', 'Full access'], [undefined, WIDE + ' or Full access']]) {
+    assert.equal(readOnlyWords(agent), `Read-only: to edit, this chat needs ${mode}, with the agent lock off.`); assert.ok(save(agent).includes(`it needs ${mode}, in its parent chat too`), save(agent));
+  }
+  assert.equal(readOnlyWords('agy'), 'Read-only from this chat.'); assert.equal(save('agy'), 'this file is read-only from this chat (outside-folder)');
 });
 
 test('a linked machine\'s window saves no outside file here, in Unrestricted mode either', { skip, timeout: 120000 }, async (t) => {
@@ -134,8 +163,9 @@ test('at 390 px a phone edits a linked file here and on a linked machine by each
   };
   const kept = () => page.evaluate(() => localStorage.getItem('p9-next-file-drafts'));
 
-  // The chat here is in Manual: read-only, and it says what to do.
-  await open('Chat on the desk', 'compose.yml'); await foot.getByText('Read-only: set this chat to Unrestricted to edit.', { exact: true }).waitFor(); await shot('read-only');
+  // The chat here is in Manual: read-only, and it says what to do, by the name its menu shows.
+  const NEEDS = 'Read-only: to edit, this chat needs Bypass permissions, with the agent lock off.';
+  await open('Chat on the desk', 'compose.yml'); await foot.getByText(NEEDS, { exact: true }).waitFor(); await shot('read-only');
   assert.equal(await fileReadOnly(page), true); assert.equal(await editor.getByRole('button', { name: /^(Save|Run|Discard)$/ }).count(), 0); await putAway(page);
   // The chat on the linked machine is in Unrestricted: saved there, by its own mode.
   await open('Chat on the shelf', 'shelf.yml'); await fillFile(box, 'services: { a: {} }\n'); await shot('far-draft'); await press('Save'); await foot.getByText('saved', { exact: true }).waitFor(); await shot('far-saved');
@@ -144,10 +174,16 @@ test('at 390 px a phone edits a linked file here and on a linked machine by each
   await foot.getByText('Read-only: P9 on Shelf needs an update before a phone can edit this file.', { exact: true }).waitFor(); await shot('far-old'); assert.equal(await fileReadOnly(page), true);
   await page.evaluate(() => { window.old = false; }); await putAway(page);
 
+  // In that mode with the agent lock on, it names the lock, and does not say the mode is wrong.
+  const agentLock = async (on) => assert.equal((await here.desk('/agent-lock', 'POST', { on, rev: (await here.desk('/agent-lock')).body.rev })).status, 200);
+  await say(here, desk, 'File: `' + at('compose.yml') + '`', WIDE); await agentLock(true); await open('Chat on the desk', 'compose.yml'); await foot.getByText(NEEDS, { exact: true }).waitFor();
+  await page.setViewportSize({ width: 320, height: 640 }); await shot('locked-320'); assert.ok(await foot.evaluate((el) => el.scrollWidth <= el.clientWidth), 'the line fits at 320 px');
+  await page.setViewportSize({ width: 390, height: 844 }); await agentLock(false); await putAway(page);
+
   // Here too once the chat is set to it. Narrowed while the file is open: the save says why, and the words stay.
   await say(here, desk, 'File: `' + at('compose.yml') + '`', WIDE); await open('Chat on the desk', 'compose.yml'); await fillFile(box, 'services: { b: {} }\n');
   await say(here, desk, 'go on', 'Manual'); await press('Save');
-  await page.locator('[data-slot="toast-title"]', { hasText: 'this chat is not in Unrestricted mode' }).first().waitFor(); await shot('narrowed'); await fileTextIs(page, 'services: { b: {} }\n');
+  await page.locator('[data-slot="toast-title"]', { hasText: 'it needs Bypass permissions, in its parent chat too, with the agent lock off' }).first().waitFor(); await shot('narrowed'); await fileTextIs(page, 'services: { b: {} }\n');
   assert.equal(await readFile(at('compose.yml'), 'utf8'), 'services: {}\n');
   // Put away and opened again, it is still a draft, not a read-only page of words that are on no disk.
   await putAway(page); await open(null, 'compose.yml'); await fileTextIs(page, 'services: { b: {} }\n'); await editor.getByRole('button', { name: 'Save', exact: true }).waitFor();
@@ -169,4 +205,21 @@ test('at 390 px a phone edits a linked file here and on a linked machine by each
   assert.match(await end(() => press('Save')), /typed/);
   await box.waitFor({ timeout: 30000 }); await fileTextIs(page, 'services: { typed: {} }\n'); await shot('came-back'); assert.equal(await kept(), null, 'taken back, the copy is gone');
   await press('Save'); await foot.getByText('saved', { exact: true }).waitFor(); assert.equal(await readFile(at('compose.yml'), 'utf8'), 'services: { typed: {} }\n');
+  await putAway(page);
+
+  // Three files with words not saved, the linked machine's open: it comes back open and is saved there, and the notice names the others.
+  await writeFile(at('two.yml'), 'services: {}\n'); await say(here, desk, 'File: `' + at('two.yml') + '`', WIDE);
+  await open('Chat on the desk', 'two.yml'); await fillFile(box, 'services: { two: {} }\n'); await putAway(page);
+  await open(null, 'compose.yml'); await fillFile(box, 'services: { again: {} }\n'); await putAway(page);
+  await open('Chat on the shelf', 'shelf.yml'); await fillFile(box, 'services: { far: {} }\n');
+  await end(() => page.evaluate(() => { dispatchEvent(new Event('offline')); dispatchEvent(new Event('online')); }));
+  await box.waitFor({ timeout: 30000 }); await fileTextIs(page, 'services: { far: {} }\n');
+  const notice = page.locator('[data-slot="toast-title"]', { hasText: 'is kept, not saved' }).first(); await notice.waitFor(); await shot('several');
+  for (const file of ['two.yml', 'compose.yml']) assert.ok((await notice.textContent()).includes(at(file)), file); assert.ok(!(await notice.textContent()).includes('shelf.yml'));
+  await press('Save'); await foot.getByText('saved', { exact: true }).waitFor(); assert.equal(await readFile(at('shelf.yml'), 'utf8'), 'services: { far: {} }\n'); await putAway(page);
+
+  // The same file opened from another chat, in a narrower mode: the words are there and stay, and that chat may not save them.
+  await make(here, 'Chat beside it', 'compose.yml', 'Manual'); await open('Chat beside it', 'compose.yml'); await fileTextIs(page, 'services: { again: {} }\n'); await press('Save');
+  await page.locator('[data-slot="toast-title"]', { hasText: 'this chat may not save it now' }).first().waitFor(); await fileTextIs(page, 'services: { again: {} }\n');
+  assert.equal(await readFile(at('compose.yml'), 'utf8'), 'services: { typed: {} }\n');
 });

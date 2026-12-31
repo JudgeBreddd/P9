@@ -15,7 +15,7 @@ import { Input } from "@/components/ui/input"
 import { Panel, PanelRow } from "@/components/ui/panel"
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group"
 import { md, mdParts } from "../helpers.mjs"
-import { FILE_IMAGE, fileImageError, fileImageSrc, openWords, saveWords } from "../helpers-later.mjs"
+import { FILE_IMAGE, fileImageError, fileImageSrc, openWords, readOnlyWords, saveWords } from "../helpers-later.mjs"
 import { codeLanguage } from "@/lib/code-languages"
 import { CodeView } from "@/components/ui/code-view"
 import { cn } from "@/lib/utils"
@@ -87,7 +87,7 @@ const linked = (name: string, chat?: string): Record<string, string> => {
   return m ? { project: m[1], path: m[2] || "" } : c ? { chat: c[1], path: c[2] } : chat && FULL.test(name) ? { source: chat, path: name } : { path: name }
 }
 // save: what the chat's machine said of it; one from before it could does not say.
-const viewed = (save?: boolean, on?: string) => (name: string) => FULL.test(name) && !save && (save === false ? "Read-only: set this chat to Unrestricted to edit." : "Read-only: P9 on " + (on || "this machine") + " needs an update before a phone can edit this file.")
+const viewed = (save?: boolean, on?: string, agent?: string) => (name: string) => FULL.test(name) && !save && (save === false ? readOnlyWords(agent) : "Read-only: P9 on " + (on || "this machine") + " needs an update before a phone can edit this file.")
 const why = (r: Answer) => r.body?.error || String(r.status)
 // Why a read failed. A P9 from before it said not-found answers a missing file 404 storage-unavailable; a disk fault is a 5xx.
 const unread = (r: Answer) => r.status === 404 && r.body?.error === "storage-unavailable" ? "not-found" : why(r)
@@ -121,7 +121,7 @@ const scratchFiles = (send: (body: { type?: string; folder?: string }) => Promis
 // A save that found another text. The same text is there: an earlier save whose answer was lost, so it is saved.
 const clash = (r: Answer, sent: string) => r.body?.diskContent === sent && typeof r.body.diskHash === "string" ? { hash: r.body.diskHash } : { conflict: { diskContent: r.body?.diskContent as string, diskHash: r.body?.diskHash as string | undefined } }
 // unsure: the text may be in the file all the same, so it is not called unsaved.
-const unsaved = (r: Answer, host?: string) => ({ error: saveWords(r, host), unsure: r.body?.reason === "durability-uncertain" || r.body?.error === "outcome-unknown" })
+const unsaved = (r: Answer, host?: string, agent?: string) => ({ error: saveWords(r, host, agent), unsure: r.body?.reason === "durability-uncertain" || r.body?.error === "outcome-unknown" })
 
 // The desktop's Files: the window's mission calls, which main lets through from this page (the daemon's checks decide).
 // host: the remote P9's name, for the save words. name: this machine's, for a file it does not have.
@@ -162,7 +162,7 @@ export function desktopFiles(mission: Mission, host?: string, name?: string, cha
 /** Where drafts of a file on machine on are kept: apart from this window's own of the same name. */
 export const placeOn = (on?: string) => on ? "far:" + on : ""
 export type Home = { on: string; name?: string; own?: string; asking?: boolean }
-function farFiles({ on, name }: Home, chat: string, save: boolean | undefined, call: (action: string, body: object) => Promise<Answer> | undefined): Files {
+function farFiles({ on, name }: Home, chat: string, save: boolean | undefined, call: (action: string, body: object) => Promise<Answer> | undefined, agent?: string): Files {
   const chatCall = async (action: string, body: object): Promise<Answer> => {
     const r = await Promise.resolve(call(action, body)).catch(() => undefined) ?? { status: 503, body: { error: "daemon-unavailable" } }
     return r.status === 401 ? { status: 401, body: { error: "not-linked" } } : r
@@ -172,11 +172,11 @@ function farFiles({ on, name }: Home, chat: string, save: boolean | undefined, c
     list: async () => ({ error: "request-refused" }),
     read: async (path) => textOf(await chatCall("fileRead", linked(path, chat))),
     image: async (path) => imageOf(await chatCall("fileImage", linked(path, chat)), unread),
-    readOnly: viewed(save, name),
+    readOnly: viewed(save, name, agent),
     save: async (path, hash, content) => {
       const r = await chatCall("fileSave", { ...linked(path, chat), hash, content })
       if (r.status === 200) return saved(r)
-      return r.status === 409 && r.body?.kind === "conflict" ? clash(r, content) : unsaved(r, name)
+      return r.status === 409 && r.body?.kind === "conflict" ? clash(r, content) : unsaved(r, name, agent)
     },
   }
 }
@@ -570,7 +570,7 @@ export function FileEditor({ files, name, line, n, onClose, readMd, ask }: { fil
   const shownName = project ? project[2] ?? "" : own ? own[2] : name ?? ""
   const isImage = !!name && FILE_IMAGE.test(name)
   // Words typed before the chat's mode was narrowed stay a draft: Save asks the daemon, which says why not.
-  const why = name && !drafted(files.place ?? "", name) && !docs.get((files.place ?? "") + "\0" + name)?.ok && files.readOnly?.(name), fixed = !!project || !!own || !!why
+  const no = name && files.readOnly?.(name), why = typeof no === "string" && (drafted(files.place ?? "", name!) || docs.get((files.place ?? "") + "\0" + name)?.ok) ? false : no, fixed = !!project || !!own || !!why
   const mdFile = !!name && /\.md$/i.test(name), isMd = !!readMd && mdFile
   const lang = name && !isImage ? codeLanguage(name.match(/\.([^./]+)$/)?.[1]) : "text"
   const canRead = mdFile || lang !== "text"
@@ -724,7 +724,7 @@ export function FileEditor({ files, name, line, n, onClose, readMd, ask }: { fil
             if (picked.current) { ask(askText(place + shownName, picked.current(), lang, project ? "a file of this project" : dirty ? "with changes not saved yet" : "")); onClose() }
           }}>Ask the agent</Button>}
           {canRead && d && (fixed || isImage) && <Button variant="outline" size="sm" onClick={() => setReading((r) => !r)}>{reading ? "Text" : "Preview"}</Button>}
-          {fixed || isImage ? <span data-slot="file-read-only">{(!isImage && why) || "Read-only"}</span> : d && (
+          {fixed || isImage ? <span data-slot="file-read-only">{typeof why === "string" && !isImage ? why : "Read-only"}</span> : d && (
             <>
               <span className="max-sm:hidden">{keyText("Ctrl S")}</span>
               {canRun && (!shownRun ? <Button variant="outline" size="sm" disabled={starting || busy || offline} title={offline ? "Offline: runs once online" : "Saves the file, then runs it in a terminal here"} onClick={() => void start()}><PlayIcon />Run</Button>
@@ -868,10 +868,10 @@ export async function openReplyPath(chat: string, text: string, project: string 
 
 // The editor for a path opened from a reply: the desktop's files or the phone's workspace, as their Files panels read them,
 // or the linked machine's the chat is on. home: that machine, as it was when the file was opened, whatever is shown since.
-export function ReplyFile({ name, line, n, host, phone, chat, home: { on, name: machine }, save, onClose, ask }: { name: string | null; line?: number; n?: number; host?: string; phone: boolean; chat: string; home: Home; save?: boolean; onClose: () => void; ask?: Ask }) {
+export function ReplyFile({ name, line, n, host, phone, chat, home: { on, name: machine }, save, agent, onClose, ask }: { name: string | null; line?: number; n?: number; host?: string; phone: boolean; chat: string; home: Home; save?: boolean; agent?: string; onClose: () => void; ask?: Ask }) {
   const mission = (window as unknown as { p9?: { mission?: Mission } }).p9?.mission
-  const files = React.useMemo(() => on ? farFiles({ on, name: machine }, chat, save, (action, body) => shownChat.file?.(chat, on, action, body))
-    : phone ? { ...phoneFiles(null, () => {}, undefined, undefined, chat), readOnly: viewed(save, machine), on: { name: machine, far: false, chat } } : mission ? desktopFiles(mission, host, machine, chat) : null, [phone, mission, host, chat, on, machine, save])
+  const files = React.useMemo(() => on ? farFiles({ on, name: machine }, chat, save, (action, body) => shownChat.file?.(chat, on, action, body), agent)
+    : phone ? { ...phoneFiles(null, () => {}, undefined, undefined, chat, agent), readOnly: viewed(save, machine, agent), on: { name: machine, far: false, chat } } : mission ? desktopFiles(mission, host, machine, chat) : null, [phone, mission, host, chat, on, machine, save, agent])
   return files && <FileEditor files={files} name={name} line={line} n={n} onClose={onClose} readMd={phone && !line} ask={ask} />
 }
 
@@ -963,7 +963,7 @@ type Net = Parameters<typeof phoneRequest>[3]
 const LOST = /^dev-root-(unset|changed)$/
 
 // wrote: called after each save, new file or folder, rename and delete that went through.
-export function phoneFiles(place: string | null, onLost: () => void, net?: Net, wrote: () => void = () => {}, chat?: string): Files {
+export function phoneFiles(place: string | null, onLost: () => void, net?: Net, wrote: () => void = () => {}, chat?: string, agent?: string): Files {
   const q = (p: string) => new URLSearchParams(place ? { path: p, root: place } : linked(p, chat))
   const get = async (route: string, p: string) => { const r = await phoneRequest("GET", route + "?" + q(p), undefined, net); if (place && LOST.test(r.body?.error ?? "")) onLost(); return r }
   const change = async (method: string, route: string, body: Record<string, unknown>) => {
@@ -992,7 +992,7 @@ export function phoneFiles(place: string | null, onLost: () => void, net?: Net, 
       if (r.status === 409 && r.body?.kind === "conflict") return clash(r, content)
       // Not onLost: the editor stays open with the text, and opening the folder again brings it back under the same place.
       if (place && LOST.test(r.body?.error ?? "")) return { error: "the outside folder closed (P9 restarted, or this phone was locked); open it again with Change folder, then save" }
-      if (r.status !== 200) return unsaved(r)
+      if (r.status !== 200) return unsaved(r, undefined, agent)
       wrote()
       return saved(r)
     },
