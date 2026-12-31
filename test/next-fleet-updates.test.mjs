@@ -70,6 +70,16 @@ test('nothing to do shows no machines; a machine that was off when Update was pr
   assert.equal(line({ ...beta, newest: { stable: NEW, nightly: '0.2.2-beta.1' } }).note, 'P9 0.2.2-beta.1 is out. 1 machine needs it.');
 });
 
+test('a machine that does not finish is named, and a newer release can be pressed during an update', () => {
+  const v = view([at('current'), at('waiting', { stuck: true }), at('current')], { press: { phase: 'done', first: 'm2' } });
+  assert.deepEqual(texts(v), ['Up to date', 'Does not finish. Restart P9 on that machine.', 'Up to date']);
+  assert.deepEqual([line(v).bad, line(v).busy, line(v).action, line(v).rows[1].tone], [false, false, 'Update', 'bad']);
+  assert.equal(texts(view([at('downloading', { stuck: true }), waits], { press: going }))[0], 'Does not finish. Restart P9.');
+  const old = view([at('waiting'), at('building')], { press: going }); assert.deepEqual([line(old).locked, line(old).action], [true, 'Updating…']);
+  const newer = view([at('waiting'), at('building')], { press: going, approved: { p9: { stable: '0.2.0-beta.9', nightly: null, at: 1 } } });
+  assert.deepEqual([line(newer).busy, line(newer).locked, line(newer).action], [true, false, 'Update']);
+});
+
 test('a page may ask how the machines are, or name a product, and nothing more', () => {
   const { fleetUpdates } = chatRoutes(['claude']);
   assert.deepEqual(fleetUpdates({}), ['GET', '/machines/updates']);
@@ -82,6 +92,8 @@ const PICTURES = [
   ['going', view([at('waiting'), at('waiting-turns', { turns: 2 }), at('building'), null, at('restarting')], { press: going })],
   ['asking', view([at('current'), at('asking'), at('later'), at('waiting-open')], { press: going })],
   ['failed', view([at('current'), at('failed', { error: 'build-failed' }), at('rolled-back', { error: 'swap-failed' }), at('skipped', { error: 'local-changes' })], { press: { phase: 'done', first: 'm1' } })],
+  ['stuck', view([at('waiting'), at('current'), at('waiting', { stuck: true }), at('current')], { press: going })],
+  ['newer', view([at('waiting'), at('current'), at('waiting', { stuck: true })], { press: going, approved: { p9: { stable: '0.2.0-beta.9', nightly: null, at: 1 } } })],
   ['stopped', view([waits, waits, waits, null], { press: { phase: 'stopped', first: 'm1', error: 'no-answer' } })],
   ['current', view([at('current'), at('current'), at('current')])],
   ['nofile', view([waits, at('current'), noFile('mac-x64', true), noFile()])],

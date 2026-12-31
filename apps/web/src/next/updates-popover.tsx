@@ -119,7 +119,7 @@ function FleetList({ first }: { first: Fleet }) {
     <div data-slot="updates-list" className="flex flex-col divide-y divide-border">
       <div className="flex items-center gap-3 pb-2">
         <span className="min-w-0 flex-1 text-xs text-muted-foreground">Update works on all your linked machines. Running chats finish their turn first.</span>
-        {lines.some((l) => l.need) && <Button size="sm" disabled={busy || !!sent} onClick={() => press("all")}>Update all</Button>}
+        {lines.some((l) => l.need) && <Button size="sm" disabled={!lines.some((l) => l.need && !l.locked) || !!sent} onClick={() => press("all")}>Update all</Button>}
       </div>
       {(said || lost) && <p role="alert" className="py-2 text-xs text-destructive">{said ?? "No answer from P9 right now. It may be restarting; this keeps checking."}</p>}
       {stays && <Updated self lost={stays} then="Reload to use the new version" />}
@@ -127,14 +127,14 @@ function FleetList({ first }: { first: Fleet }) {
       {lines.map((l) => (
         <div key={l.id} data-slot="fleet-product" data-product={l.id}>
           <Row title={l.name} note={l.note} bad={l.bad}>
-            {l.done ? <UpToDate /> : l.action && <Button variant="outline" size="sm" aria-label={`${l.action} ${l.name}`} disabled={l.busy || !!sent} onClick={() => press(l.id)}>{l.action}</Button>}
+            {l.done ? <UpToDate /> : l.action && <Button variant="outline" size="sm" aria-label={`${l.action} ${l.name}`} disabled={l.locked || !!sent} onClick={() => press(l.id)}>{l.action}</Button>}
           </Row>
           {l.rows.length > 0 && <ul className="mb-2 flex flex-col gap-1 rounded-md bg-muted/50 px-2 py-1.5 text-xs">
             {l.rows.map((r: { id: string; name: string; text: string; tone: string; retry?: boolean }) => (
               <li key={r.id} data-slot="fleet-machine" className="flex min-h-6 items-center gap-2">
                 <span className="w-2/5 shrink-0 truncate" title={r.name}>{r.name}</span>
                 <span className={"min-w-0 flex-1 " + TONE[r.tone]}>{r.text}</span>
-                {r.retry && <Button variant="outline" size="sm" className="h-6 px-2 text-xs" disabled={l.busy || !!sent} onClick={() => press(l.id)}>Try again</Button>}
+                {r.retry && <Button variant="outline" size="sm" className="h-6 px-2 text-xs" disabled={l.locked || !!sent} onClick={() => press(l.id)}>Try again</Button>}
               </li>
             ))}
           </ul>}

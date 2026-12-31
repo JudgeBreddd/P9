@@ -553,6 +553,9 @@ enrollment mutation; a missing or different Origin is 403.
     changes or commits of its own is skipped.
   - **A bad release.** One other machine updates first, and the rest start only when it answers on the new version. If it fails
     or goes back, no other machine is touched. The first machine only shows that P9 starts and answers there.
+    A first machine that makes no progress is passed over and another goes first. Before the one passed over installs, it asks
+    the machine where Update was pressed, over the same link, and installs nothing if the next first one failed. Machines tell
+    each other for this when the press was made, which machine is first and whether it was stopped. With no answer it goes on.
   - **A release without a file for some machines.** Machines also tell each other which release file they install (system and
     chip, such as `mac-arm64`; `none` for a source checkout). Where GitHub's own list of the release's files lacks it, that
     machine asks nothing, downloads nothing and is not counted as the first. When GitHub does not say, it goes on as before.
