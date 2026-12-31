@@ -931,7 +931,7 @@ export function phoneFiles(place: string | null, onLost: () => void, net?: Net, 
   }
   return {
     place: place ?? "",
-    list: async (dir) => { const r = await get("/files/list", dir); return r.status === 200 ? { entries: [...(r.body?.entries as Entry[])].sort((a, b) => Number(b.dir) - Number(a.dir)) } : { error: why(r) } },
+    list: async (dir) => { const r = await get("/files/list", dir); return r.status === 200 ? { entries: [...(r.body?.entries as Entry[])].sort((a, b) => Number(b.dir) - Number(a.dir)) } : { error: why(r) === "sign-in-file" ? explorerWords("sign-in-file") : why(r) } },
     read: async (name) => textOf(await get("/files", name)),
     image: async (name) => imageOf(await get("/files/image", name)),
     save: async (path, hash, content) => {
@@ -975,7 +975,7 @@ export function phoneFiles(place: string | null, onLost: () => void, net?: Net, 
 const unsureSaves = new Map<string, string>()
 
 // The old phone page's words for a refused folder.
-const FOLDER_REFUSED: Record<string, string> = { "root-not-found": "No folder there.", "root-refused": "P9 keeps that folder private. Choose a project folder.", "inside-workspace": "That folder is in the workspace: open it from the list.", "request-refused": "Type the full path, starting with /." }
+const FOLDER_REFUSED: Record<string, string> = { "root-not-found": "No folder there.", "root-refused": "P9 keeps that folder private. Choose a project folder.", "sign-in-file": "P9 keeps the usual sign-in and key files closed on the phone.", "system-file": "The phone does not open the system's own folders (/proc, /sys, /dev).", "inside-workspace": "That folder is in the workspace: open it from the list.", "request-refused": "Type the full path, starting with /." }
 
 // The phone's Files tab: the workspace (or the outside folder it was changed to), search, the tree, and the editor. The
 // daemon keeps the phone's folder until it restarts, so it is read first; then the drafts kept through a sign-in come back,

@@ -896,7 +896,9 @@ daemon, before it is read: nothing prunes `replaced/`, so each copy stays that s
 The `/next` Files panel's New file, New folder, Rename and Delete use the same three routes and nothing else: on the
 desktop through main, which lets each one through only in its own shape (a path, a new name, a 64-character hash); on
 a paired phone's Files view behind the phone's session and CSRF check. These routes used to be desktop-only. A phone's
-request acts in the workspace, or in the phone's own outside folder when one is open, never in Dev Focus's folder. A
+request acts in the workspace, or in the phone's own outside folder when one is open, never in Dev Focus's folder. In that
+outside folder the phone neither opens nor changes P9's own files, the usual sign-in and key files (the list in § File paths in chat, `phoneClosed`) or
+anything under `/proc`, `/sys` and `/dev`, and moves or deletes no whole folder that holds one of those places. A
 new file is made empty and create-only. The panel checks a typed name before sending it (one name, no `/`, `\`, `.` or
 `..`), and the route checks it again. Delete asks first and sends the hash of the bytes it reads at that moment. A
 project's own files offer none of these actions.

@@ -12,7 +12,7 @@ import { bodyLimit } from 'hono/body-limit';
 import { getRequestListener } from '@hono/node-server';
 import { WebSocketServer } from 'ws';
 import { ORIGIN, MAX_BYTES, PUBLIC_ROUTES, FRAME_CSP, parseSave, SIGN_IN_ORIGINS, DEVICE_CODE, signInUrl, LINK_PREVIEW_ROUTE } from '../../packages/protocol/index.mjs';
-import { inReach, phoneRefusal } from './path-links.mjs';
+import { inReach, phoneClosed, phoneRefusal } from './path-links.mjs';
 import { readFile as readWorkspaceFile, readImage as readWorkspaceImage, listDirectory, guardedSave, createFile, createDirectory, moveFile, removeFile, openTrash, intoTrash, setProtection, protection, guardFolders, isGuarded, holdsWorkspace, lockedName, HEAVY, WALK_SKIP } from '../../packages/files/index.mjs';
 import { createXfer } from './xfer.mjs';
 import { createUpdate, toolPath } from './update.mjs';
@@ -533,9 +533,20 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
     return body.root === devRoot.root ? rooted(devRoot) : rootChanged;
   };
   const phoneRoots = new Map();
-  const phoneTarget = (c, root) => {
+  // asked: the request's path and to, names in that folder; folder: they name whole folders. One closed to a phone (phoneClosed) is refused here, for every action.
+  const phoneTarget = async (c, root, asked) => {
     const own = phoneRoots.get(c.get('device'));
-    return root === undefined ? { root: workspace } : !own ? { status: 409, error: 'dev-root-unset' } : root === own.root ? rooted(own) : rootChanged;
+    if (root === undefined) return { root: workspace };
+    if (!own) return { status: 409, error: 'dev-root-unset' };
+    if (root !== own.root) return rootChanged;
+    for (const name of [asked?.path ?? '', asked?.to]) if (typeof name === 'string' && !name.includes('\0')) {
+      const full = path.resolve(own.root, name);
+      // The real spelling, on a disk that takes any case; a name not there yet goes by its folder's.
+      const real = await realpath(full).catch(() => realpath(path.dirname(full)).then((dir) => path.join(dir, path.basename(full)), () => full));
+      const why = phoneClosed(real, asked?.folder === true);
+      if (why) return { status: 403, error: why };
+    }
+    return rooted(own);
   };
   // A preview can be confirmed once, by the same owner surface, for the directory identity it showed.
   const rootPreviews = new Map();
@@ -631,7 +642,7 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
       if (c.get('device') && !got?.privateRoot) return { status: 404, error: 'not-found' };
       return got ?? { status: 404, error: 'unknown-project' };
     }
-    return c.get('device') ? phoneTarget(c, c.req.query('root')) : { root: workspace };
+    return c.get('device') ? phoneTarget(c, c.req.query('root'), c.req.query()) : { root: workspace };
   };
   api.get('/files', async (c) => { const target = await readTarget(c); if (target.error) return reply(c, target);
     try { const got = await readWorkspaceFile(target.root, target.file ?? c.req.query('path'), { privateRoot: target.privateRoot, opened: target.opened, workspace, wide: target.wide }); stillAuthorized(); return c.json(got); }
@@ -689,6 +700,7 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
       return c.json({ error: 'request-refused' }, 400);
     const target = await devCheck(input.path);
     if (target.error) return reply(c, target);
+    const why = phoneClosed(target.root); if (why) return c.json({ error: why }, 403);
     stillAuthorized();
     if (preview) return c.json(previewRoot(device, target));
     if (!confirmRoot(device, input, target) && !(fields === 'path' && rememberedRoot(device, target))) return c.json({ error: 'folder-confirmation-required' }, 409);
@@ -710,7 +722,7 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
         if (!valid()) throw new Error('session-ended');
       } };
     }
-    const target = await (c.get('device') ? phoneTarget(c, dev ? body.root : undefined) : devTarget(body));
+    const target = await (c.get('device') ? phoneTarget(c, dev ? body.root : undefined, body) : devTarget(body));
     return { target, dev, outside: false, input: withoutRoot(body) };
   };
   const fileRuns = fileRunRoutes({ api, json, reply, db: ledger.db, workspace, terminals, writeTarget, readOnly: (file) => readOnly(file), platform: terminalPlatform });
@@ -748,7 +760,7 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
   // New files and folders, rename and delete (threat model row 4, amended for the phone's Files view): Dev Focus's editor and
   // the /next Files panel on the desktop and a paired phone, behind the phone's session and CSRF token. A root names the
   // desktop's Dev Focus folder (devTarget) or the phone's own outside folder (phoneTarget), as for a save.
-  const fileTarget = (c, body) => (c.get('device') ? phoneTarget(c, body && typeof body === 'object' && Object.hasOwn(body, 'root') ? body.root : undefined) : devTarget(body));
+  const fileTarget = (c, body) => (c.get('device') ? phoneTarget(c, body && typeof body === 'object' && Object.hasOwn(body, 'root') ? body.root : undefined, body) : devTarget(body));
   // Create-only through packages/files, so it never replaces a file.
   api.post('/files', async (c) => {
     if (c.req.header('content-type') !== 'application/json') return c.json({ error: 'json-required' }, 415);

@@ -113,6 +113,7 @@ export const folderRefused = (r, to) => r?.body?.error === 'unrestricted-only' ?
 export function saveWords(r, host) {
   const code = r.body?.error || r.body?.code || String(r.status), on = host ? ' on ' + host : '';
   const words = { 'registry-read-only': 'P9 keeps this file read-only (it holds Mission Control button commands)',
+    'sign-in-file': 'P9 keeps the usual sign-in and key files closed on the phone',
     'request-refused': 'P9 refused it: a locked or protected name, or not a text file',
     'daemon-unavailable': 'P9' + on + ' did not answer; check the connection and try again',
     'daemon-outdated': 'P9' + on + ' is older than this app; update it, then try again',

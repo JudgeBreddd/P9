@@ -28,7 +28,8 @@ export function folderError(error, server) {
 
 // The words for a refusal from the guarded New folder, rename and delete routes (POST /files, PATCH /files, POST
 // /files/remove), by the reply's error or kind: Dev Focus's explorer and the /next Files panel show the same ones.
-const EXPLORER_WORDS = { 'request-refused': 'a locked name, a link, or a folder outside this one', 'unsafe-file': 'it is a link or has another name (a hard link)',
+const EXPLORER_WORDS = {
+  'sign-in-file': 'P9 keeps the usual sign-in and key files closed on the phone', 'request-refused': 'a locked name, a link, or a folder outside this one', 'unsafe-file': 'it is a link or has another name (a hard link)',
   gone: 'it is no longer there', 'not-found': 'it is no longer there', changed: 'it changed on disk since it was read', 'private-folder': "it is in P9's own folders",
   'file-exists': 'that name is taken', 'registry-read-only': 'File protection keeps it read-only', 'too-big': 'it is over 2 MB; use the terminal',
   'daemon-unavailable': 'P9 did not answer; try again', 'dev-root-changed': 'the folder changed; open it again', 'dev-root-unset': 'the outside folder closed; open it again',
