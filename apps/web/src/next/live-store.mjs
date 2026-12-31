@@ -767,7 +767,7 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
     const a = s?.agent, { own, options = [], pk = [], modelPick, pick = {}, mine, lost = [], modePick, planP, plan, modeNow } = s ? live(s) : {};
     const eff = pk.find(p => pickerKind(p) === 'effort'), fast = pk.find(p => pickerKind(p) === 'model'), runner = agentList?.find(x => x.id === a);
     const startEffort = eff && (starts ? defaultEffort(eff.options, starts, a, runner?.effortDefaultFrom) : listMark[a]?.pickers?.[eff.id]);
-    const val = p => pick[p.id] ?? (s.pickers ? p.current : p === eff && runner?.effortDefaultFrom && fresh(s) ? startEffort || '' : '');
+    const val = p => pick[p.id] ?? (s.pickers ? p.current ?? '' : p === eff && runner?.effortDefaultFrom && fresh(s) ? startEffort || '' : '');
     // "(Default)" marks what a new chat starts on (the old screen's isDefault): the saved New chats default while the agent
     // still offers it, else the agent's own start value. A save in this window's Settings (starts) counts at once; else the
     // daemon's list says it (listMark). Once this window has
@@ -929,7 +929,8 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
   const setMode = (s, m) => {
     const { planP, plan, planOn } = live(s), to = v => { s.pick = { ...s.pick }; if (s.pickers && v === planP.current) delete s.pick[planP.id]; else s.pick[planP.id] = v; };
     if (plan && m === 'Plan') return to(plan.value);
-    if (planOn) to(planP.options.find(o => o !== plan).value);
+    // Also while the chat is read again and does not say yet whether Plan is on.
+    if (planOn || plan && s.pickers && planP.current === undefined) to(planP.options.find(o => o !== plan).value);
     s.modePick = m === s.mode ? null : m; store('p9-mode:' + s.agent, m);
   };
   const TIERS = ['Reads only: changes nothing.', 'Asks before each action.', 'Edits files.', 'Acts with a reviewer.'];
@@ -1278,12 +1279,13 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
     if (head?.status !== 200 || l?.status !== 200) { userName ??= ''; failed(head?.status === 200 ? l : head); return false; }
     userName = l.body.name ?? '';
     era++; cursor = head.body.cursor; timed?.caughtUp(cursor); memory = head.body.memory?.txt ?? null;
-    // The picks made for the next message are the user's, not the daemon's: a rebuilt chat keeps them.
+    // The picks made for the next message are the user's, not the daemon's: a rebuilt chat keeps them, with its own lists, which say
+    // what it offers until it is read (the agent's last list can be another chat's, on another model). Which one it is on now only the read knows.
     const was = new Map(chats); chats.clear();
     for (const c of l.body.conversations ?? []) {
       const o = was.get(c.id), s = stubOf(c);
       seenHeld(o);
-      if (o && agentKey(o.agent, o.profile) === agentKey(s.agent, s.profile)) for (const k of ['modelPick', 'pick', 'modePick']) if (o[k] !== undefined) s[k] = o[k]; // not a chat switched meanwhile: they were the other agent's
+      if (o && agentKey(o.agent, o.profile) === agentKey(s.agent, s.profile)) { for (const k of ['modelPick', 'pick', 'modePick', 'models', 'modelsAt', 'pickers']) if (o[k] !== undefined) s[k] = o[k]; if (s.models) s.models = { ...s.models, current: undefined }; s.pickers = s.pickers?.map(p => ({ ...p, current: undefined })); } // not a chat switched meanwhile: they were the other agent's
       // Keep cached/loaded events on screen while the fresh tail loads in the background so reopening never flashes blank.
       if (o?.loaded && isRemotePhone()) Object.assign(s, { events: o.events, held: o.held ?? [], more: o.more, early: o.early, loaded: true, stale: true });
       chats.set(c.id, s);
