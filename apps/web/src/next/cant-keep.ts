@@ -1,7 +1,7 @@
 import * as React from "react"
 import { panelTabs } from "./panel-tabs.mjs"
 import { cantKeep } from "./phone-chat.mjs"
-import { useTabStore } from "./view-frame"
+import { useTabStore } from "./keep-state"
 
 // A side panel tab behind another draws nothing, so what its view typed is named from the tab's own store.
 cantKeep.add(() => panelTabs.unsaved())

@@ -130,7 +130,8 @@ async function main() {
   }
   // One run must carry the whole heavy result: both platforms ran and passed, and its `tests` job passed.
   const heavyRan = (r) => {
-    const jobs = blocking(r), heavy = jobs.filter((j) => /^(linux|windows) \(/.test(j.name));
+    // \w: a matrix job GitHub skipped whole keeps its unread name, `linux (${{ matrix.shard }})`; on a PR that is linux_main.
+    const jobs = blocking(r), heavy = jobs.filter((j) => /^(linux|windows) \(\w/.test(j.name));
     return ['linux', 'windows'].every((p) => heavy.some((j) => j.name.startsWith(p + ' ('))) && heavy.every((j) => j.conclusion === 'success')
       && jobs.some((j) => j.name === 'tests' && j.conclusion === 'success');
   };

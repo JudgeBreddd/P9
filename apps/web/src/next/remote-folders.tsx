@@ -6,7 +6,7 @@ import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogTitle } from "@/components/ui/dialog"
 import { wideFolderWarning } from "../../../desktop/dev-folder.mjs"
-import { FOLDER_WHY, folderRefused } from "../helpers.mjs"
+import { FOLDER_WHY, folderRefused } from "../helpers-later.mjs"
 
 type Entry = { path: string; name: string }
 export type FolderAnswer = { status?: number; body?: { error?: string; workspace?: string; path?: string; parent?: string | null; dirs?: Entry[]; entries?: { name: string; dir?: boolean }[] } } | null

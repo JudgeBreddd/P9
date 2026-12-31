@@ -2,15 +2,11 @@ import * as React from "react"
 
 import { cn } from "@/lib/utils"
 import { marksIn } from "./hold-place.mjs"
+import { Held, Tab } from "./keep-state"
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog"
 
 // A view that opens as a window or as a tab of the side panel: the same parts draw both. Inside a tab they are plain
-// elements that fill it, and what the reader did there (the inner tab, a half-written note) is kept while another tab is in front.
-const Tab = React.createContext<Map<string, unknown> | null>(null)
-
-const Held = React.createContext<Map<string, unknown> | null>(null)
-/** The same keeping for a card that is drawn in another place at another width: not a tab, so its look stays its own. */
-export const KeepState = Held.Provider
+// elements that fill it, and what the reader did there (the inner tab, a half-written note) is kept while another tab is in front (keep-state.ts).
 
 /** Draws its views as a tab's content. keep: the tab's own store, held by the panel for as long as the tab is open. */
 export const InTab = Tab.Provider
@@ -23,7 +19,6 @@ export const UNDER = "in-data-flow:top-7 in-data-flow:z-5 max-sm:in-data-flow:to
 /** The same for a strip about what is being read, with nothing behind it showing through. */
 export const STAY = "in-data-flow:sticky in-data-flow:top-7 in-data-flow:z-5 in-data-flow:-mx-4 in-data-flow:bg-background in-data-flow:px-4 in-data-flow:py-1 max-sm:in-data-flow:top-9 max-sm:in-data-flow:bg-popover"
 export const useInTab = () => React.useContext(Tab) !== null
-export const useTabStore = () => React.useContext(Tab)
 
 const PHONE = "(width < 40rem)" // Tailwind's max-sm, where a window fills the screen
 const watchPhone = (tell: () => void) => { const m = window.matchMedia(PHONE); m.addEventListener("change", tell); return () => m.removeEventListener("change", tell) }

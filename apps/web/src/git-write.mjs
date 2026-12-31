@@ -1,5 +1,6 @@
 // Write it, in a chat's git card, and its Settings > Git group: loaded on first use, so none of it counts against startup.
-import { esc, info, runnerPicks, profileModel } from './helpers.mjs';
+import { esc, info } from './helpers.mjs';
+import { runnerPicks, profileModel } from './helpers-later.mjs';
 import { WRITE_WHY } from './write-why.mjs';
 
 // Write it (Settings > Git): the daemon has the agent picked there write the text; it only fills the fields, and only

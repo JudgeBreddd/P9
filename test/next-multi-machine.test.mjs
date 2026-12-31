@@ -6,7 +6,6 @@ import { randomUUID } from 'node:crypto';
 import { mkdir, mkdtemp, readFile, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { archivedWords } from '../apps/web/src/helpers.mjs';
 import { http, authenticated } from './helpers.mjs';
 import { A, B, LIST, T0, bridge, chunk, ev, openDist } from './next-live-shared.mjs';
 import { chatRoutes } from '../apps/desktop/chat-routes.mjs';
@@ -1928,7 +1927,8 @@ test('/next: unlinking a machine clears its notices only, also one with no machi
   for (const name of ['Maple Server', 'Birch Server']) await waitFor(async () => (await desk.said()).includes(`Copy to ${name} finished`), 'the macro end of ' + name);
   const { page } = desk;
   await desk.openCenter();
-  for (const hours of [24, 48]) await desk.has(archivedWords(1, hours));
+  const archived = (hours) => `Archived 1 chat unused for ${hours} hours. Nothing was deleted: the Archived page brings them back.`;
+  for (const hours of [24, 48]) await desk.has(archived(hours));
   await page.keyboard.press('Escape');
   await desk.center.waitFor({ state: 'detached' });
   page.on('dialog', (d) => d.accept());
@@ -1940,8 +1940,8 @@ test('/next: unlinking a machine clears its notices only, also one with no machi
   await desk.openCenter();
   await desk.gone(`Maple Server: ${SLOW}`);
   await desk.gone('Copy to Maple Server finished');
-  await desk.has(archivedWords(1, 48));
-  await desk.gone(archivedWords(1, 24));
+  await desk.has(archived(48));
+  await desk.gone(archived(24));
   await desk.has('Copy to Birch Server finished');
   for (const name of ['Cedar Desk', 'Birch Server']) await desk.has(`${name}: ${SLOW}`);
   await desk.shot('after-unlink');
