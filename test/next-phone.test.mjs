@@ -1018,7 +1018,7 @@ test('a phone\'s /next has Chat, Usage and Files at the bottom, and Files edits,
   await where.fill(outside);
   await ask.getByRole('button', { name: 'Open this folder', exact: true }).click();
   await view.locator('[data-file="away.txt"]').waitFor();
-  assert.equal(await view.locator('[data-slot="files-where"]').innerText(), 'outside');
+  assert.equal(await view.locator('[data-slot="files-where"]').innerText(), outside);
   await view.locator('[data-file="away.txt"]').click();
   await fillFile(text, 'edited away\n');
   await editor.getByRole('button', { name: 'Save', exact: true }).click();
@@ -1292,7 +1292,7 @@ test('a phone\'s /next Files makes, renames and deletes files and folders throug
   await view.getByRole('button', { name: 'Change folder' }).click();
   await page.getByRole('textbox', { name: 'Folder path' }).fill(outside);
   await page.locator('[data-slot="remote-folders"]').getByRole('button', { name: 'Open this folder', exact: true }).click();
-  await view.locator('[data-slot="files-where"]').getByText('outside', { exact: true }).waitFor();
+  await view.locator('[data-slot="files-where"]').getByText(outside, { exact: true }).waitFor();
   await view.getByRole('button', { name: 'New file' }).click();
   await name.fill('away.txt');
   await ask.getByRole('button', { name: 'Create' }).click();

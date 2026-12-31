@@ -898,10 +898,12 @@ desktop through main, which lets each one through only in its own shape (a path,
 a paired phone's Files view behind the phone's session and CSRF check. These routes used to be desktop-only. A phone's
 request acts in the workspace, or in the phone's own outside folder when one is open, never in Dev Focus's folder. In that
 outside folder the phone neither opens nor changes P9's own files, the usual sign-in and key files (the list in § File paths in chat, `phoneClosed`) or
-anything under `/proc`, `/sys` and `/dev`, and moves or deletes no whole folder that holds one of those places.
-The picker's yes is its button beside the folder's full path; a whole drive, the home folder and the like ask again in red each time.
+anything under `/proc`, `/sys` and `/dev`. It moves or deletes no whole folder that is one of those places or holds one of `credentialPaths`, and none named
+`.docker`, `.config` or `.config/git`, whatever is in it: these go by name, and the terminal can move them. Another folder with such a file deeper down, a
+project with its own `.pem` or `.ssh`, is moved or deleted as a whole; the file stays closed where it goes.
+The picker's yes is its button beside the folder's full path, and a typed path that goes through a link first shows the real one; a whole drive, the home folder and the like ask again in red each time.
 The daemon forgets the open folder when it restarts or the phone is locked. The phone keeps the last few folders' paths in its own storage, and
-opens the last one again after the sign-in only if its owner said yes to that same folder before (`folder-consent`). A
+opens the last one again after the sign-in only if its owner said yes to that same folder before (`folder-consent`, which the daemon checks). A
 new file is made empty and create-only. The panel checks a typed name before sending it (one name, no `/`, `\`, `.` or
 `..`), and the route checks it again. Delete asks first and sends the hash of the bytes it reads at that moment. A
 project's own files offer none of these actions.

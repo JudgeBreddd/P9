@@ -25,6 +25,7 @@ import { useBack } from "./new-build"
 import { subscribeCatalog, type MachineCatalog } from "./machines.mjs"
 import { draftAt, panelTabs } from "./panel-tabs.mjs"
 import { beforeLogin, phoneRequest, shownChat } from "./phone-chat.mjs"
+import { ORDER } from "./macro-form"
 import { say } from "./say"
 import { useInTab, useKept, View, ViewContent, ViewDescription, ViewTitle } from "./view-frame"
 import { toast } from "@/components/ui/toast"
@@ -1007,13 +1008,18 @@ export function PhoneFiles({ net, openAt, find, found, ask, changes }: { net?: N
   const [pick, setPick] = React.useState<FolderPick | null>(null)
   const root = (body: Record<string, unknown>) => phoneRequest("POST", "/files/root", body, net)
   const allow = async (path: string, grant?: string) => { const r = await root({ path, ...(grant ? { grant } : { check: true }) }), b = r.body ?? {}
-    return { status: r.status, remembered: b.remembered === true, body: r.status === 200 ? { folder: b.root as string, token: b.grant as string, machine: b.machine as string, wide: b.wide as boolean, wideKind: b.wideKind as string | null } : { why: folderWhy(b.error) } } }
-  // A folder said yes to before opens with no question; null when it was not, or it is not to be opened.
-  const again = async (path: string) => { const seen = await allow(path); return seen.remembered && (await allow(seen.body.folder!, seen.body.token)).status === 200 ? seen.body.folder! : null }
+    return { status: r.status, body: r.status === 200 ? { folder: b.root as string, token: b.grant as string, machine: b.machine as string, wide: b.wide as boolean, wideKind: b.wideKind as string | null } : { why: folderWhy(b.error) } } }
+  // The daemon opens a folder said yes to before with no question; null when it was not, or it is not to be opened.
+  const again = async (path: string) => { const r = await root({ path }); return r.status === 200 ? r.body.root as string : null }
+  // The last one, as Files opens. Its drive may hang: after 5 seconds the page goes on and forgets it, as each try holds one of the daemon's few file workers.
+  const reopen = (last: string) => new Promise<string | null>((ok) => {
+    const late = setTimeout(() => { keepPlaces({ ...places(), last: null }); ok(null) }, 5000)
+    void again(last).then((at) => { clearTimeout(late); ok(at) })
+  })
   React.useEffect(() => {
     void phoneRequest("GET", "/files/root", undefined, net).then(async (r) => {
       if (r.status === 401) return // on the way to /login: leave the kept drafts for after it
-      const at = r.status !== 200 || (openAt && !openAt.outside) ? null : typeof r.body?.root === "string" ? r.body.root : places().last ? await again(places().last!) : null, had = new Set(docs.keys()), open = takeKept()
+      const at = r.status !== 200 || (openAt && !openAt.outside) ? null : typeof r.body?.root === "string" ? r.body.root : places().last ? await reopen(places().last!) : null, had = new Set(docs.keys()), open = takeKept()
       setPlace(at)
       if (open?.startsWith((at ?? "") + "\0")) setOpenName(open.slice((at ?? "").length + 1))
       const left = []
@@ -1039,25 +1045,23 @@ export function PhoneFiles({ net, openAt, find, found, ask, changes }: { net?: N
   React.useEffect(() => {
     if (!openAt?.outside || place === undefined || linkSeen === openAt) return
     linkSeen = openAt
-    void allow(openAt.dir).then(async (seen) => {
+    void again(openAt.dir).then(async (at) => {
+      if (at) return opened(at)
+      const seen = await allow(openAt.dir)
       if (seen.status !== 200) return say({ kind: "files", txt: openAt.dir + " did not open: " + seen.body.why, level: "warn" }, true)
-      if (seen.remembered && (await allow(seen.body.folder!, seen.body.token)).status === 200) opened(seen.body.folder!)
-      else choose(seen.body.folder, seen.body.machine)
+      choose(seen.body.folder, seen.body.machine)
     })
   }, [openAt, place === undefined]) // eslint-disable-line react-hooks/exhaustive-deps
-  const label = place ? place.split("/").filter(Boolean).pop() || place : "Workspace"
   return (
     <div data-slot="footer-page" data-page="files" className="mt-6 flex flex-col gap-2 rounded-2xl border border-border bg-panel p-4">
-      <div className="flex items-center justify-between gap-2">
-        <div className="min-w-0">
-          <div className="text-sm font-medium text-foreground">Files</div>
-          <p data-slot="files-where" className="truncate font-mono text-xs text-muted-foreground" title={place ?? ""}>{label}</p>
-        </div>
+      <div className="flex flex-wrap items-center justify-between gap-x-2">
+        <div className="text-sm font-medium text-foreground">Files</div>
         <div className="flex shrink-0 gap-1">
           {place && <Button type="button" variant="ghost" size="xs" onClick={() => void back()}>Back to workspace</Button>}
           <Button type="button" variant="ghost" size="xs" disabled={place === undefined} onClick={() => choose()}><FolderOpenIcon />Change folder</Button>
         </div>
       </div>
+      <p data-slot="files-where" className={"font-mono text-xs wrap-anywhere text-muted-foreground " + ORDER}>{place || "Workspace"}</p>
       {changes && changed > 0 && (
         <Button type="button" variant="outline" size="sm" data-slot="files-changes" className="justify-start" onClick={() => { changes.refresh(); setReviewing(changes.chatId) }}>
           <FileDiffIcon /><span className="min-w-0 truncate">{changed} changed {changed === 1 ? "file" : "files"} in {changes.title}</span>

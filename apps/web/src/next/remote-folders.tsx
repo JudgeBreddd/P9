@@ -8,6 +8,7 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogTitle } f
 import { wideFolderWarning } from "../../../desktop/dev-folder.mjs"
 import { cn } from "@/lib/utils"
 import { FOLDER_WHY, folderRefused } from "../helpers-later.mjs"
+import { ORDER } from "./macro-form"
 
 type Entry = { path: string; name: string; closed?: string }
 export type FolderAnswer = { status?: number; body?: { error?: string; workspace?: string; path?: string; parent?: string | null; dirs?: Entry[]; entries?: { name: string; dir?: boolean }[]; home?: string; drives?: string[]; nearest?: string | null } } | null
@@ -19,10 +20,14 @@ export type FolderAuthorize = (path: string, token?: string) => Promise<{ status
 // last folders opened (recent); why names a refusal.
 export type FolderPick = { tap?: boolean; browse?: { start: string; recent: string[]; why: (code: string) => string }; ask: FolderAsk; authorize?: FolderAuthorize; exact?: string; workspaceRelative?: boolean; title?: string; note?: string; verb?: string; done: (folder: string | undefined) => void }
 
-type View = { at: string; up: string | null; dirs: [string, string, string?][] | null; hint?: boolean; near?: string | null; home?: string; drives?: string[]; picked: string | null; bar: string; why: string; drawn: boolean }
+// of: the path the list was asked for, before links on it were followed. no: a path P9 refused, which the button does not send again.
+type View = { at: string; of?: string; no?: string; up: string | null; dirs: [string, string, string?][] | null; hint?: boolean; near?: string | null; home?: string; drives?: string[]; picked: string | null; bar: string; why: string; drawn: boolean }
 const EMPTY: View = { at: "", up: null, dirs: null, picked: null, bar: "", why: "", drawn: false }
 const windowsPath = /^(?:[a-z]:[/\\]|\\\\)/i
 const lastPart = (path: string) => path.split(/[/\\]/).pop() ?? ""
+const bare = (path: string) => path.replace(/(.)[/\\]+$/, "$1")
+// The folder a typed full path is in so far ("" for a name alone), and the start of the next name.
+const split = (bar: string): [string, string] => bar === "~" ? ["~/", ""] : [/^(?:\/|~[/\\]|[a-z]:[/\\])/i.test(bar) ? bar.slice(0, bar.length - lastPart(bar).length) : "", lastPart(bar)]
 const CLOSED: Record<string, string> = { "private-folder": "P9's own", "sign-in-file": "sign-ins and keys", "system-file": "system" }
 
 
@@ -57,13 +62,13 @@ export default function RemoteFolders({ pick }: { pick: FolderPick | null }) {
     window.clearTimeout(wait.current)
     if (!pick) return
     const W = w.current, mine = ++W.shown, edits = W.edits
-    const say = (why: string, near?: string | null) => { if (!quiet) setV((o) => ({ ...o, why, near, hint: false })) }
-    const draw = (at: string, up: string | null, dirs: View["dirs"], more?: Partial<View>) => setV((o) => { const kept = quiet || W.edits !== edits; return { at, up, dirs, picked: null, bar: kept ? o.bar : at, hint: kept && !!pick.browse, why: note || (W.whole ? "" : W.limit), drawn: true, ...more } })
+    const say = (why: string, near?: string | null, no?: string) => { if (!quiet) setV((o) => ({ ...o, why, near, no, hint: false })) }
+    const draw = (at: string, up: string | null, dirs: View["dirs"], more?: Partial<View>) => setV((o) => { const kept = quiet || W.edits !== edits; return { at, of: bare(to), up, dirs, picked: null, bar: kept ? o.bar : at, hint: kept && !!pick.browse, why: note || (W.whole ? "" : W.limit), drawn: true, ...more } })
     if (W.whole !== false) {
       const r = await pick.ask("folders", to).catch(() => null)
       if (mine !== W.shown) return
       if (r?.status === 200 && r.body) { W.whole = true; W.ws = r.body.workspace ?? ""; draw(r.body.path ?? to, r.body.parent ?? null, (r.body.dirs ?? []).map((e) => [e.path, e.name, e.closed]), { home: r.body.home, drives: r.body.drives }); return r.body.path ?? to }
-      if (W.whole || pick.browse) return void say(pick.browse ? pick.browse.why(r?.body?.error ?? "") : folderRefused(r, to), r?.body?.nearest) // stays where it was, and says why
+      if (W.whole || pick.browse) return void say(pick.browse ? pick.browse.why(r?.body?.error ?? "") : folderRefused(r, to), r?.body?.nearest ?? (W.whole ? undefined : to), pick.browse && (r?.status ?? 500) < 500 ? to : undefined) // stays where it was, and says why
       // The first ask is the workspace itself: 403 means a switch is on; any other refusal, a server P9 without the route.
       W.whole = false; W.limit = r?.body?.error === "unrestricted-only" ? FOLDER_WHY.locked : FOLDER_WHY.old; to = ""
     }
@@ -90,12 +95,14 @@ export default function RemoteFolders({ pick }: { pick: FolderPick | null }) {
   // ponytail: breadcrumbs split on "/", so a Windows server gets one crumb; the bar and Up still work there.
   const parts = v.at.split("/").filter(Boolean)
   const crumbs: [string, string][] = windowsPath.test(v.at) ? [[v.at, v.at]] : [whole ? ["/", "/"] : ["", "Workspace"], ...parts.map((p, i) => [(whole ? "/" : "") + parts.slice(0, i + 1).join("/"), p] as [string, string])]
-  const f = chosen()
+  const f = chosen(), off = !!pick?.browse && (v.drawn ? !!f && v.no === f : !v.bar.trim()) // nothing chosen yet, or refused as it stands
   const select = async () => {
     if (!pick || busy) return
     // A typed path is looked at first: ~ is the server's to read, and one that is not there says so.
     const path = pick.exact ?? (pick.browse && f && f !== v.at ? await go(f) : f)
     if (path === undefined) return
+    // A link on the typed path leads elsewhere: the real folder is shown first, and the next tap is its yes.
+    if (pick.browse && f && path !== bare(f.replace(/^~(?=[/\\]|$)/, v.home ?? "~"))) return setV((o) => ({ ...o, why: "That path leads to the folder below." }))
     const name = pick.exact ?? asWorkspace(path)
     if (!pick.authorize || (!pick.exact && (path === "" || !w.current.whole || name !== path))) return pick.done(name)
     setBusy(true)
@@ -117,15 +124,20 @@ export default function RemoteFolders({ pick }: { pick: FolderPick | null }) {
   }
 
   // While a path is typed, the folders that go on from it.
-  const part = v.hint ? lastPart(v.bar).toLowerCase() : "", dirs = v.dirs?.filter(([, name]) => name.toLowerCase().startsWith(part))
+  const [over, next] = split(v.bar), part = v.hint ? next.toLowerCase() : "", dirs = v.dirs?.filter(([, name]) => name.toLowerCase().startsWith(part))
+  // Its folder is not the one listed: not there, or its list is still on the way.
+  const elsewhere = !!pick?.browse && v.bar !== v.at && !!over && ![bare(v.at), v.of].includes(bare(over))
   const type = (bar: string) => {
     w.current.edits++ // a list still on its way does not write over it
     setV((o) => ({ ...o, bar, picked: null, hint: !!pick?.browse && bar !== o.at }))
     window.clearTimeout(wait.current)
-    const over = /^(?:\/|~[/\\]|[a-z]:[/\\])/i.test(bar) && bar.slice(0, bar.length - lastPart(bar).length)
-    if (pick?.browse && over && over.replace(/(.)[/\\]$/, "$1") !== v.at) wait.current = window.setTimeout(() => void go(over, true), 200)
+    const over = split(bar)[0]
+    if (pick?.browse && over && bare(over) !== v.at) wait.current = window.setTimeout(() => void go(over, true), 200)
   }
-  const shortcuts = !pick?.browse || !v.drawn ? [] : ([[v.home, "Home"], [w.current.ws, "Workspace"], ...[...(v.drives ?? []), ...pick.browse.recent].map((at) => [at, lastPart(at) || at])] as [string | undefined, string][])
+  // A folder's name, with the folders above it where another shortcut ends the same.
+  const quick = pick?.browse ? [...new Set([...(v.drives ?? []), ...pick.browse.recent])] : []
+  const short = (at: string) => { const cut = (p: string, n: number) => p.split(/[/\\]/).filter(Boolean).slice(-n).join("/"); let n = 1; while (n < 20 && quick.some((o) => o !== at && cut(o, n) === cut(at, n))) n++; return cut(at, n) || at }
+  const shortcuts = !pick?.browse || !v.drawn ? [] : ([[v.home, "Home"], [w.current.ws, "Workspace"], ...quick.map((at) => [at, short(at)])] as [string | undefined, string][])
     .filter(([at], i, all) => at && all.findIndex(([other]) => other === at) === i) as [string, string][]
   const warning = review && wideFolderWarning(review.path, review.machine, review.wideKind, !pick?.browse)
   return (
@@ -142,7 +154,7 @@ export default function RemoteFolders({ pick }: { pick: FolderPick | null }) {
           </DialogFooter>
         </> : pick?.exact ? <>
           <DialogTitle>{pick.title}</DialogTitle>
-          <DialogDescription className="wrap-anywhere">{pick.exact}</DialogDescription>
+          <DialogDescription className={"wrap-anywhere " + ORDER}>{pick.exact}</DialogDescription>
           {v.why && <p role="status" className="text-sm text-muted-foreground">{v.why}</p>}
           <DialogFooter>
             <Button type="button" variant="outline" autoFocus onClick={() => pick.done(undefined)}>Cancel</Button>
@@ -150,9 +162,9 @@ export default function RemoteFolders({ pick }: { pick: FolderPick | null }) {
           </DialogFooter>
         </> : <>
         <DialogTitle>{pick?.title ?? "Choose a folder on the server"}</DialogTitle>
-        <DialogDescription role="status" hidden={!v.why}>{v.why}{v.near && <> <Button type="button" variant="link" className="h-auto p-0 wrap-anywhere" onClick={() => void go(v.near!)}>Go to {v.near}</Button></>}</DialogDescription>
+        <DialogDescription role="status" hidden={!v.why}>{v.why}{v.near && <> <Button type="button" variant="link" className="h-auto p-0 wrap-anywhere" onClick={() => void go(v.near!)}>Go to <span className={ORDER}>{v.near}</span></Button></>}</DialogDescription>
         {shortcuts.length > 0 && <div role="group" aria-label="Shortcuts" className="flex gap-1 overflow-x-auto">
-          {shortcuts.map(([at, name]) => <Button key={at} type="button" variant="outline" size="xs" title={at} className="max-w-40 shrink-0 pointer-coarse:h-9" onClick={() => void go(at)}><span className="truncate">{name}</span></Button>)}
+          {shortcuts.map(([at, name]) => <Button key={at} type="button" variant="outline" size="xs" title={at} className="max-w-40 shrink-0 pointer-coarse:h-9" onClick={() => void go(at)}><span className={"truncate " + ORDER}>{name}</span></Button>)}
         </div>}
         <div className="flex items-center gap-1">
           <Button type="button" variant="ghost" size="icon-sm" title="Up" aria-label="Up" disabled={v.up === null} onClick={() => { if (v.up !== null) void go(v.up) }}><ArrowUpIcon /></Button>
@@ -164,12 +176,13 @@ export default function RemoteFolders({ pick }: { pick: FolderPick | null }) {
           {crumbs.map(([key, name], i) => (
             <React.Fragment key={key || "top"}>
               {(i > 1 || (i > 0 && !whole)) && <span aria-hidden="true">›</span>}
-              <Button type="button" variant="ghost" size="xs" data-fcrumb={key} aria-current={i === crumbs.length - 1 ? "location" : undefined} className="max-w-full" onClick={() => void go(key)}><span className="truncate">{name}</span></Button>
+              <Button type="button" variant="ghost" size="xs" data-fcrumb={key} aria-current={i === crumbs.length - 1 ? "location" : undefined} className="max-w-full" onClick={() => void go(key)}><span className={"truncate " + ORDER}>{name}</span></Button>
             </React.Fragment>
           ))}
         </nav>
         <div ref={list} tabIndex={-1} role="group" aria-label="Folders" className="grid max-h-[min(18rem,calc(var(--vvh,100dvh)-22rem))] min-h-24 grid-cols-1 outline-none content-start gap-0.5 overflow-y-auto rounded-md border border-border p-1">
-          {!v.drawn ? <p className="p-2 text-sm text-muted-foreground">Loading…</p>
+          {!v.drawn ? <p className="p-2 text-sm text-muted-foreground">{v.near ? "" : "Loading…"}</p>
+            : elsewhere ? <p className="p-2 text-sm text-muted-foreground">No folders to show for this path.</p>
             : dirs && !dirs.length ? <p className="p-2 text-sm text-muted-foreground">{part ? "No folder here starts with that." : "No folders here."}</p>
             : dirs?.map(([key, name, closed]) => (
               <Button key={key} type="button" variant="ghost" size="sm" aria-pressed={v.picked === key} disabled={!!closed} data-fdir={asWorkspace(key)}
@@ -177,15 +190,15 @@ export default function RemoteFolders({ pick }: { pick: FolderPick | null }) {
                 onClick={() => { if (!pick?.tap) return setV((o) => ({ ...o, picked: key })); setV((o) => ({ ...o, bar: key, picked: null, hint: false })); void go(key) }}
                 onDoubleClick={() => void go(key)}
                 onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); void go(key) } }}>
-                <FolderIcon /><span className="truncate">{name}</span>{closed && <span className="ml-auto text-xs">Closed: {CLOSED[closed] ?? "private"}</span>}
+                <FolderIcon /><span className={"truncate " + ORDER}>{name}</span>{closed && <span className="ml-auto text-xs">Closed: {CLOSED[closed] ?? "private"}</span>}
               </Button>
             ))}
         </div>
         <DialogFooter className="items-center sm:justify-between">
-          <span data-slot="folder-at" className="min-w-0 wrap-anywhere text-sm text-muted-foreground">{v.drawn ? (pick?.verb ?? "Start in") + ": " + (asWorkspace(f) || "Workspace") : ""}</span>
+          <span data-slot="folder-at" className="w-full min-w-0 wrap-anywhere text-sm text-muted-foreground sm:w-auto">{v.drawn && !off ? <>{pick?.verb ?? "Start in"}: <span className={ORDER}>{asWorkspace(f) || "Workspace"}</span></> : ""}</span>
           <div className="flex shrink-0 gap-2">
             <Button type="button" variant="outline" onClick={() => pick?.done(undefined)}>Cancel</Button>
-            <Button type="button" disabled={busy} onClick={() => void select()}>{pick?.browse ? "Open this folder" : "Select"}</Button>
+            <Button type="button" disabled={busy || off} onClick={() => void select()}>{pick?.browse ? "Open this folder" : "Select"}</Button>
           </div>
         </DialogFooter>
         </>}
