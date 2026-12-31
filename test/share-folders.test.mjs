@@ -43,7 +43,7 @@ function world({ yes = [], real = {}, folder = 'app', tier = 3, workspace = 'C:\
   const given = { chat, path: win, randomUUID, quote: (x) => JSON.stringify(x), string: (v, max = 4000) => typeof v === 'string' && v.length <= max, tier: () => tier, stillAuthorized: () => {},
     allowed: async (_id, request, _signal, minimum = 4) => tier > 0 && (tier >= minimum || ask(request)), realpath: async (p) => look(p), stat: async (p) => { look(p); return { isDirectory: () => true, dev: 1n, ino: 2n }; },
     workspace, recovery: 'C:\\r', state: 'C:\\s', isGuarded: () => false, lockedName: () => false, rootRefused: async () => false, wideFolder: async () => false, inReach };
-  given.askFirst = run(cut('mcp.mjs', 'const askFirst = async (', ';\n') + 'return askFirst;', given);
+  given.askFirst = run(cut('mcp.mjs', 'const looked = new Map();', '\n  };\n') + 'return askFirst;', given);
   return { steps, added, given, chat, kinds: () => steps.map((s) => (s.startsWith('ask P9: look at') ? 'may I' : s.split(' ')[0])).filter((s, i, all) => s !== all[i - 1]) };
 }
 const TOOLS = {
@@ -92,6 +92,47 @@ for (const [name, call] of Object.entries(TOOLS)) {
   });
 }
 
+const UP = ['\\\\?\\UNC\\nas\\team\\..\\..\\evil\\share\\x', '//./UNC/nas/team/../../evil/share/x', '\\\\nas\\team\\a\\..\\x', '\\\\?\\UNC\\nas\\team\\.. \\..\\evil\\share', '//?/UNC/nas/team/.../evil/share', '\\\\?\\UNC\\nas\\team\\.. . \\evil'];
+test('a path on another computer with a .. part is refused in every mode, with no question and no look', async () => {
+  for (const at of UP) for (const [name, call] of Object.entries(TOOLS)) for (const tier of [2, 3, 4]) {
+    const w = world({ yes: [true, true], tier });
+    await assert.rejects(call(w, at), { code: 'request-refused' }, name + ' ' + at);
+    assert.deepEqual(w.steps, [], name + ' ' + at);
+  }
+  for (const at of UP) {
+    const m = machines({ yes: [true] });
+    await assert.rejects(m.open(at), { code: 'request-refused' }, at);
+    assert.deepEqual([m.parent.steps, m.w.steps, m.made], [[], [], []], at);
+  }
+  const dots = world();
+  await TOOLS.allow_folder(dots, '\\\\nas\\team\\..a\\b..');
+  assert.deepEqual(dots.kinds(), ['may I'], 'dots inside a name are a name');
+});
+
+test('a yes to the look is kept 10 minutes for the same chat, use and path; a no is not, and a restart forgets it', async (t) => {
+  for (const tier of [2, 3]) for (const [name, call] of Object.entries(TOOLS)) {
+    const w = world({ yes: [true], tier }), next = async (f) => { w.steps.length = 0; await f(); return w.kinds(); };
+    // The usual question is not answered: the agent's call has ended by then.
+    assert.deepEqual(await next(() => call(w, SHARE)), ['may I', 'look', 'ask'], name);
+    assert.deepEqual(await next(() => call(w, SHARE)), ['look', 'ask'], name + ': only the usual question');
+    assert.deepEqual(await next(() => call(w, SHARE + '2')), ['may I'], 'another path');
+    assert.deepEqual(await next(() => call(w, SHARE + '2')), ['may I'], 'a no is asked again');
+    for (const [other, o] of Object.entries(TOOLS)) if (other !== name) assert.deepEqual(await next(() => o(w, SHARE)), ['may I'], name + ', then ' + other);
+    assert.equal(await w.given.askFirst('c2', SHARE, 'worker'), false, 'another chat');
+    const again = world({ tier });
+    await call(again, SHARE);
+    assert.deepEqual(again.kinds(), ['may I'], 'after a restart');
+    const now = Date.now(), clock = t.mock.method(Date, 'now', () => now + 601_000);
+    assert.deepEqual(await next(() => call(w, SHARE)), ['may I'], '10 minutes later');
+    clock.mock.restore();
+  }
+  const w = world({ yes: [true] });
+  await TOOLS.allow_folder(w, SHARE, 'one');
+  w.steps.length = 0;
+  await TOOLS.allow_folder(w, SHARE, 'two');
+  assert.deepEqual(w.kinds(), ['may I'], 'another name is another use');
+});
+
 test('a worker that takes its parent\'s own folder on a share is not asked about twice', async () => {
   const w = world({ folder: '\\\\nas\\team\\app' });
   await TOOLS['a worker\'s folder'](w);
@@ -137,18 +178,18 @@ test('Auto asks nothing again for a saved yes: the same path, use, chat and proj
 });
 
 // Two machines: this one has the folder, the other one's agent wants a worker in it.
-// swap: what the message that starts the worker is changed to on its way.
-function machines({ yes = [], folder, swap } = {}) {
+// swap: the folder the message that starts the worker is changed to on its way. lapse: the approval is gone by then.
+function machines({ yes = [], folder, swap, lapse } = {}) {
   const w = world(), parent = world({ yes, folder }), peer = { machine_id: randomUUID(), name: 'Alpha' }, calls = [], made = [];
   const base = { quoted: (x) => x, settled: () => {}, asked: () => {}, delegation: () => ({ start: 'allow' }), actionParent: async () => null, providerCeiling: () => 4, actionTier: () => 4, actionAuthority: () => () => true, family: () => [],
     startNote: () => {}, startFolder: () => SHARE, prompt: async () => ({ status: 202 }), create: async (body) => { made.push(body.folder); return { status: 201, conversation: randomUUID() }; } };
   const d = { TIER: { claude: {} }, MAX_DEPTH: 3, MAX_CHILDREN: 20, runsIn: () => 3, under: () => 'Auto', pick: (me) => me, noRoomFor: async () => null, stateOf: () => 'idle', farRefusal: () => null, stillFar: () => ({ ceiling: 3 }), up: () => true };
   const side = (chat, chats, more = {}) => createLinkChats({ db: new DatabaseSync(':memory:'), chat: { ...base, ...chat }, d: { ...d, ...more },
     links: { list: () => ({ links: [{ machineId: peer.machine_id, name: 'Bravo' }] }), self: () => ({ id: randomUUID(), name: 'Me' }), onEnded: () => {}, levelOf: () => 'tasks', isLinkActive: () => true, chats } });
-  const there = side(w.chat, async (_machine, body) => from.serve(peer, body));
+  const there = side(w.chat, async (_machine, body) => { const r = await from.serve(peer, body); if (lapse) delete r.folder; return r; });
   const from = side({ ...parent.chat, info: () => ({ id: CALLER, title: 'Lead', provider: 'claude', state: 'running', folder: 'app' }) }, async (_machine, body) => { calls.push(body); return there.serve(peer, body.op === 'open' && swap ? { ...body, args: { ...body.args, folder: swap } } : body); },
     { askFirst: parent.given.askFirst, startFar: async (_caller, args, _signal, go) => { if (go.target?.error) return go.target; parent.steps.push('start'); return go.start({ me: { provider: 'claude' }, provider: 'claude', mode: 'Auto', ceiling: 3, depth: 0, title: 'W', text: args.text, approvalTier: 3 }); } });
-  return { w, parent, calls, made, look: (folder, number, who = peer) => there.serve(who, { op: 'worker-folder', folder, number }), serve: (body) => there.serve(peer, body),
+  return { w, parent, calls, made, look: (folder, asked) => there.serve(peer, { op: 'worker-folder', folder, asked }),
     open: (folder, more = {}) => from.route('open_chat', CALLER, { machine: 'Bravo', text: 'x', folder, ...more }) };
 }
 const CALLER = randomUUID();
@@ -157,10 +198,15 @@ test('linked machine: its user is asked with the path and the machine\'s name be
   const no = machines();
   assert.equal((await no.open(SHARE)).error, NO);
   assert.deepEqual([no.w.steps, no.made], [[], []]);
-  assert.ok(no.parent.steps[0].includes(JSON.stringify(SHARE)) && no.parent.steps[0].includes('The linked machine "Bravo" connects to it'), no.parent.steps[0]);
+  assert.ok(no.parent.steps[0].includes(JSON.stringify(SHARE)) && no.parent.steps[0].includes('The linked machine "Bravo" connects to it with the Windows account P9 uses there.'), no.parent.steps[0]);
   const yes = machines({ yes: [true] });
   assert.ok((await yes.open(SHARE)).chat);
   assert.deepEqual([yes.parent.kinds(), yes.made], [['may I', 'start'], [SHARE]]);
+  const twice = machines({ yes: [true] });
+  await twice.open(SHARE); await twice.open(SHARE);
+  assert.deepEqual(twice.parent.kinds(), ['may I', 'start'], 'the yes is kept for the same machine');
+  assert.equal(await twice.parent.given.askFirst(CALLER, SHARE, 'worker:other', undefined, 'Other'), false);
+  assert.equal(await twice.parent.given.askFirst(CALLER, SHARE, 'worker'), false);
   const local = machines();
   assert.ok((await local.open(LOCAL)).chat);
   assert.deepEqual(local.parent.kinds(), ['start'], 'a folder on that computer brings no new question');
@@ -170,33 +216,24 @@ test('linked machine: its user is asked with the path and the machine\'s name be
 
 test('linked machine: an agent\'s own arguments cannot stand in for the yes', async () => {
   const m = machines();
-  assert.equal((await m.open(SHARE, { number: randomUUID(), asked: true })).error, NO);
-  assert.deepEqual(m.calls.filter((c) => c.op === 'worker-folder').map((c) => [c.number, c.asked]), [[undefined, undefined]]);
+  assert.equal((await m.open(SHARE, { asked: true, known: SHARE })).error, NO);
+  assert.deepEqual(m.calls.filter((c) => c.op === 'worker-folder').map((c) => [c.asked, c.known]), [[false, undefined]]);
   assert.deepEqual(m.w.steps, []);
 });
 
-test('linked machine: the number is good for one look, at the path it was given for, by the machine it was given to', async (t) => {
-  const m = machines(), first = async (...args) => { const r = await m.look(...args); assert.equal(r.error, 'folder-ask-first'); return r.number; };
-  for (const made of [randomUUID(), true, 'x', null]) await first(SHARE, made); // no question before it
-  const number = await first(SHARE);
-  for (const at of ['\\\\other\\share\\x', SHARE + '\\sub', '//server/share/x']) await first(at, number);
-  await first(SHARE, number, { machine_id: randomUUID() });
+test('linked machine: a folder on another computer is not looked at unless the parent\'s daemon says its user was asked', async () => {
+  const m = machines();
+  for (const asked of [undefined, false, 'true', 1, {}]) assert.equal((await m.look(SHARE, asked)).error, 'folder-ask-first');
   assert.deepEqual(m.w.steps, []);
-  assert.equal((await m.look(SHARE, number)).folder, SHARE);
-  m.w.steps.length = 0;
-  await first(SHARE, number); // used once already
-  const late = await first(SHARE), now = Date.now();
-  t.mock.method(Date, 'now', () => now + 601_000);
-  await first(SHARE, late); // 10 minutes later
-  for (let i = 0, old = await first(SHARE); i < 101; i += 1) { await first(SHARE + i); if (i === 100) await first(SHARE, old); } // 100 are kept
-  assert.deepEqual(m.w.steps, []);
+  assert.equal((await m.look(SHARE, true)).folder, SHARE);
 });
 
 test('linked machine: a start looks only at the folder its parent\'s user agreed to', async () => {
-  const m = machines(), r = await m.serve({ op: 'open', chatSafety: 1, req: randomUUID(), parent: CALLER, ceiling: 3, tier: 3, depth: 1, me: { provider: 'claude' }, args: { text: 'x', mode: 'Auto', folder: SHARE } });
-  assert.ok(r.error, 'nothing starts');
-  assert.deepEqual([m.w.steps, m.made], [[], []]);
+  const lapsed = machines({ yes: [true], lapse: true }), late = await lapsed.open(SHARE);
+  assert.equal(late.error, 'folder-refused'); assert.match(late.detail, /Choose the folder again/);
+  assert.deepEqual([lapsed.w.steps, lapsed.made], [['look ' + SHARE], []], 'the look its user agreed to, and no other');
   const other = '\\\\other\\share\\x', swapped = machines({ yes: [true], swap: other });
-  assert.ok((await swapped.open(SHARE)).error);
+  const no = await swapped.open(SHARE);
+  assert.equal(no.error, 'folder-refused'); assert.match(no.detail, /Choose the folder again/);
   assert.deepEqual([swapped.w.steps.filter((x) => x.includes('other')), swapped.made], [[], []]);
 });

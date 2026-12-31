@@ -766,10 +766,18 @@ export function createMcp({ workspace, recovery, state, settingsFile, settings: 
   };
   // A folder an agent names on another computer: the user is asked with the path as written before P9 looks at it. Not for one
   // inside the workspace or the chat's own folder, nor in Auto for one saved for the same use (scope). there: the linked machine it is seen from.
-  const askFirst = async (conversation, folder, scope, signal, there) =>
-    (!there && inReach(folder, [workspace, chat.info(conversation)?.folder])) || (scope && tier() === 3 && chat.folderNamed(conversation, scope, folder))
-    || allowed(conversation, { toolCallId: 'p9-mcp-' + randomUUID(), kind: 'read', title: 'P9: look at the folder ' + quote(folder) + ' on another computer? '
-      + (there ? 'The linked machine ' + quote(there) : 'This computer') + ' connects to it with your Windows account. Nothing is added or started yet.' }, signal);
+  const looked = new Map(); // a yes to a look, kept 10 minutes: a call its agent gave up on is not asked about the look again
+  const askFirst = async (conversation, folder, scope, signal, there) => {
+    if ((!there && inReach(folder, [workspace, chat.info(conversation)?.folder])) || (scope && tier() === 3 && chat.folderNamed(conversation, scope, folder))) return true;
+    if (folder.split(/[\\/]/).some((part) => /^\.\.[. ]*$/.test(part))) throw Object.assign(new Error('request-refused'), { code: 'request-refused', detail: 'folder: write it without .., so the user sees where it leads.' });
+    const key = JSON.stringify([conversation, scope, there, folder]), now = Date.now();
+    for (const [k, until] of looked) if (until < now) looked.delete(k);
+    if (looked.has(key)) return true;
+    const yes = await allowed(conversation, { toolCallId: 'p9-mcp-' + randomUUID(), kind: 'read', title: 'P9: look at the folder ' + quote(folder) + ' on another computer? '
+      + (there ? 'The linked machine ' + quote(there) + ' connects to it with the Windows account P9 uses there.' : 'This computer connects to it with your Windows account.') + ' Nothing is added or started yet.' }, signal);
+    if (yes && tier() < 4) looked.set(key, Date.now() + 600_000);
+    return yes;
+  };
   async function runScript(conversation, { id, args }, signal) {
     const calledAt = Date.now(); // the ask and the run share one wait, under the agent's 60 s call limit
     if (chat.lock().on) return { error: 'agent-lock-on' };
