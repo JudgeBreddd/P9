@@ -149,3 +149,40 @@ test('/next with no chat open: a file still being read holds up no other chat an
     assert.deepEqual(errors, []); await context.close();
   });
 });
+
+// What Send said while a file was still being read is not written over by the adding: not by "Adding…", its end or its refusals.
+const STILL = 'Still adding a file or folder. Send again in a moment.', UNSENT = 'Not sent yet: what you added is in the box now. Press Send.';
+test('/next: a message Send refused while a file was being read says so until it is sent or the box is empty, also after a refused file, typing, a second file, New chat and another chat', { timeout: 120000 }, async (t) => {
+  await both(t, ['sent', 'refused file', 'emptied', 'New chat', 'another chat'], async (browser, server, width, way, at) => {
+    const rows = way === 'another chat' ? [{ id: 'old-1', provider: 'claude', title: 'Beds', created: 1, used: 2, state: 'idle' }, { id: 'old-2', provider: 'claude', title: 'Tools', created: 1, used: 1, state: 'idle' }] : [];
+    const { page, context, box, send, put, has, made, sent, count, chips, says, errors, shot } = await noChat(browser, server, width, { rows });
+    const line = (words, what) => waitFor(async () => (await says.allTextContents()).join() === words, `${at}: ${what}`);
+    const go = async (name) => { if (width === 390) await page.getByRole('button', { name: 'Open threads sidebar' }).click(); await page.getByRole('button', { name }).first().click(); };
+    await box.fill('Read this');
+    // Send right after the file, so "Adding…" comes after its answer.
+    await put('paste', [['slow.txt', 'one'], ...(way === 'refused file' ? [['bad:name.txt', 'x']] : [])]); await send.click();
+    await line(STILL, 'refused'); await page.waitForTimeout(700); await line(STILL, 'still said once the read is slow'); assert.equal(await count('create'), 0, at);
+    if (way === 'sent') await shot('send-refused');
+    if (way === 'emptied') {
+      await box.fill(''); await line('', 'the box is empty'); await page.evaluate(() => window.read()); await has(['slow.txt'], at);
+      await page.waitForTimeout(300); await line('', 'nothing was held back'); assert.deepEqual(errors, []); return context.close();
+    }
+    if (way === 'New chat') { await go(/^New chat/); await made(); await page.locator('[data-thread-chat="new-1"]').waitFor(); await line(STILL, 'the box went to the new chat'); }
+    if (way === 'another chat') { await go(/Tools/); await page.locator('[data-thread-chat="old-2"]').waitFor(); await line('', 'nothing there'); }
+    await page.evaluate(() => window.read());
+    if (way === 'another chat') { await page.waitForTimeout(500); await line('', 'nothing there after the read'); await go(/Beds/); await page.locator('[data-thread-chat="old-1"]').waitFor(); }
+    await has(['slow.txt'], at + ': the file is in the box');
+    if (way === 'refused file') { await waitFor(async () => /^Not attached: .*bad:name\.txt.* Your message was not sent\.$/.test((await says.allTextContents()).join()), at + ': both are said'); await box.fill('Read this now'); }
+    await line(UNSENT, 'not sent, and the file is in'); assert.deepEqual(await sent(), [], at + ': nothing goes by itself');
+    if (way === 'sent') {
+      await shot('send-refused-added'); await box.fill('Read this now'); await line(UNSENT, 'typing leaves it');
+      await page.evaluate(() => { const was = Blob.prototype.arrayBuffer, url = FileReader.prototype.readAsDataURL, more = new Promise((r) => { window.more = r; }); Blob.prototype.arrayBuffer = async function () { await more; return was.call(this); }; FileReader.prototype.readAsDataURL = function (f) { void more.then(() => url.call(this, f)); }; });
+      await put('paste', [['two.txt', 'two']]); await line(STILL, 'a second file is read'); await page.waitForTimeout(500); await line(STILL, 'and is slow'); await page.evaluate(() => window.more()); await has(['slow.txt', 'two.txt'], at); await line(UNSENT, 'the second is in too');
+    }
+    if (way === 'refused file') { await page.getByRole('button', { name: 'Remove slow.txt' }).click(); await line('Not sent yet. Press Send.', 'the file was taken out'); }
+    await send.click(); await waitFor(async () => !(await says.allTextContents()).join().includes('Not sent yet'), at + ': gone at the next Send');
+    if (way === 'sent' || way === 'refused file') await made();
+    await waitFor(async () => (await sent()).length, at + ': it is sent'); assert.deepEqual((await sent()).map(([, words, got]) => [words, got.map(([n]) => n)]), [[way === 'sent' || way === 'refused file' ? 'Read this now' : 'Read this', { sent: ['slow.txt', 'two.txt'], 'refused file': [] }[way] ?? ['slow.txt']]], at);
+    await waitFor(async () => !(await chips()).length && !(await says.allTextContents()).join().includes('ot sent'), at + ': nothing left to say'); assert.deepEqual(errors, []); await context.close();
+  });
+});
