@@ -930,10 +930,12 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
     const { planP, plan, planOn } = live(s), to = v => { s.pick = { ...s.pick }; if (s.pickers && v === planP.current) delete s.pick[planP.id]; else s.pick[planP.id] = v; };
     if (plan && m === 'Plan') return to(plan.value);
     if (planOn) to(planP.options.find(o => o !== plan).value);
-    s.modePick = m === s.mode ? null : m; store('p9-mode:' + s.agent, m);
+    unsent(s, MODE); s.modePick = m === s.mode ? null : m; store('p9-mode:' + s.agent, m);
   };
   const TIERS = ['Reads only: changes nothing.', 'Asks before each action.', 'Edits files.', 'Acts with a reviewer.'];
   const MODE = Symbol('mode'); // the mode in s.taken, beside the picker ids
+  // Picked after the send, also the same value again: it is the next message's, so a report of the last one does not end it.
+  const unsent = (s, k) => { if (s.taken) s.taken = { ...s.taken, [k]: undefined }; };
   const picks = s => ({ modelPick: s.modelPick, pick: { ...s.pick } });
   // Plays a chat's read history into f. One that holds a switch is played from the agent the chat had before it, with
   // none of the lists it has now, so each agent's model list is filed as its own; it ends on the chat's agent as the list gave it.
@@ -1289,13 +1291,13 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
     userName = l.body.name ?? '';
     const heard = cursor; era++; cursor = head.body.cursor; timed?.caughtUp(cursor); memory = head.body.memory?.txt ?? null;
     // The picks made for the next message are the user's, not the daemon's: a rebuilt chat keeps them, with its own lists, which
-    // say what it offers until it is read (the agent's last list can be another chat's, on another model), and what its last
+    // say what it offers until it is read (the agent's last list can be another chat's, on another model; which one it is on now only the read knows), and what its last
     // send carried and up to where it was heard, which tell the read what was used meanwhile.
     const was = new Map(chats); chats.clear();
     for (const c of l.body.conversations ?? []) {
       const o = was.get(c.id), s = stubOf(c);
       seenHeld(o);
-      if (o && agentKey(o.agent, o.profile) === agentKey(s.agent, s.profile)) { for (const k of ['modelPick', 'pick', 'modePick', 'models', 'modelsAt', 'pickers', 'taken']) if (o[k] !== undefined) s[k] = o[k]; s.heard = o.heard ?? heard; } // not a chat switched meanwhile: they were the other agent's
+      if (o && agentKey(o.agent, o.profile) === agentKey(s.agent, s.profile)) { for (const k of ['modelPick', 'pick', 'modePick', 'models', 'modelsAt', 'pickers', 'taken']) if (o[k] !== undefined) s[k] = o[k]; if (s.models) s.models = { ...s.models, current: undefined }; s.pickers = s.pickers?.map(p => ({ ...p, current: undefined })); s.heard = o.heard ?? (heard || cursor); } // not a chat switched meanwhile: they were the other agent's
       // Keep cached/loaded events on screen while the fresh tail loads in the background so reopening never flashes blank.
       if (o?.loaded && isRemotePhone()) Object.assign(s, { events: o.events, held: o.held ?? [], more: o.more, early: o.early, loaded: true, stale: true });
       chats.set(c.id, s);
@@ -1451,7 +1453,8 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
     const { pick } = live(s), told = s.unoffered, { model, mode, config } = picksOf(s);
     // A new send is what the line under the box is about now: an old Show earlier failure goes (its button still retries).
     // What the latest send carried, once accepted, is what every later message runs after: only that record ends picks (s.taken).
-    const no = sendNo.set(id, (sendNo.get(id) ?? 0) + 1).get(id); s.taken = null;
+    // A report from before this send, still to be read, says nothing about it (s.heard).
+    const no = sendNo.set(id, (sendNo.get(id) ?? 0) + 1).get(id); s.taken = null; if (s.heard !== undefined) s.heard = cursor;
     const optimistic = !files.length && !macro && !when && !s.pending && !s.held?.length && text.trim();
     if (optimistic) s.events.push({ t: 'user', text, at: Date.now(), opt: no });
     s.guess = null; s.earlierError = null; s.swapNote = null; refused.delete(id); failedAnswer.delete(id); sending.set(id, (sending.get(id) ?? 0) + 1); emit();
@@ -2054,10 +2057,10 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
         return;
       }
       const { options, pk, mine } = live(s); s.unoffered = { ...s.unoffered };
-      if (patch.modelId !== undefined && options.some(o => o.value === patch.modelId)) { s.modelPick = patch.modelId === mine && !busy(s) ? null : patch.modelId; delete s.unoffered['']; }
+      if (patch.modelId !== undefined && options.some(o => o.value === patch.modelId)) { unsent(s, ''); s.modelPick = patch.modelId === mine && !busy(s) ? null : patch.modelId; delete s.unoffered['']; }
       for (const [k, kind] of [['effort', 'effort'], ['speed', 'model']]) {
         const p = patch[k] !== undefined && pk.find(x => pickerKind(x) === kind);
-        if (p && p.options.some(o => o.value === patch[k])) { s.pick = { ...s.pick }; delete s.unoffered[p.id]; if (s.pickers && patch[k] === p.current && !busy(s)) delete s.pick[p.id]; else s.pick[p.id] = patch[k]; }
+        if (p && p.options.some(o => o.value === patch[k])) { s.pick = { ...s.pick }; delete s.unoffered[p.id]; unsent(s, p.id); if (s.pickers && patch[k] === p.current && !busy(s)) delete s.pick[p.id]; else s.pick[p.id] = patch[k]; }
       }
       if (patch.permission === 'Plan' && live(s).plan) setMode(s, 'Plan');
       else if (patch.permission !== undefined && modes[s.agent]?.includes(patch.permission)) {
