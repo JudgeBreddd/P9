@@ -60,11 +60,12 @@ export function fleetAsk({ post, updater, show, now = Date.now }) {
 // native dialog, giving the button's number. agree: fleetAsk's. away: the window shows another computer's P9.
 const OVER = ['stopped', 'done'], ENDED = ['current', 'failed', 'rolled-back', 'skipped'];
 export async function readyAsk({ next, notes, version, call, show, agree, away = false }) {
-  const read = await call(), { machines = [], press } = read?.status === 200 ? read.body : {}, own = machines[0]?.products?.p9;
+  const read = await call(), { machines = [], press, approved } = read?.status === 200 ? read.body : {}, own = machines[0]?.products?.p9;
   // A daemon of another version than this app would not have this app updated, so there the window is for this machine only.
   const linked = machines.length > 1 && own?.version === version;
-  // Said yes to already, here before a restart or on another machine: this one's turn is coming.
-  if (linked && (press ? !OVER.includes(press.phase) : !ENDED.includes(own.state))) return 'later';
+  // This version was said yes to already, here before a restart or on another machine: this one's turn is coming. A newer one is
+  // asked about also while the older press still goes, and a press for it takes that one's place.
+  if (linked && [approved?.p9?.stable, approved?.p9?.nightly].includes(next) && (press ? !OVER.includes(press.phase) : !ENDED.includes(own.state))) return 'later';
   const title = 'P9 is ready to update', here = 'closes P9, installs the update and opens P9 again by itself.';
   const pick = await show({ type: 'info', title, message: `P9 ${next} is ready to install.`,
     detail: (notes.length ? 'What changes:\n' + notes.map((line) => '• ' + line).join('\n') + '\n\n' : '')

@@ -132,7 +132,7 @@ test('a machine says which release file it needs: none where it builds itself; a
 });
 
 // The update-ready window. picks: the buttons pressed, by their words. sent: the press's answer.
-const OLD = '99.0.0', fleetView = (own = {}, press = null, more = 1) => ({ status: 200, body: { press, machines: Array.from({ length: 1 + more }, () => ({ products: { p9: { version: OLD, state: 'current', ...own } } })) } });
+const OLD = '99.0.0', fleetView = (own = {}, press = null, more = 1, yes = V) => ({ status: 200, body: { press, approved: { p9: { stable: yes, nightly: null } }, machines: Array.from({ length: 1 + more }, () => ({ products: { p9: { version: OLD, state: 'current', ...own } } })) } });
 async function ready(read, picks = [], sent = { status: 202, body: { missed: [] } }, more = {}) {
   const r = { shown: [], pressed: [], agreed: [] };
   r.answer = await readyAsk({ next: V, notes: ['One fix'], version: OLD, agree: (v) => r.agreed.push(v), call: async (product) => { if (!product) return read; r.pressed.push(product); return sent; },
@@ -174,6 +174,8 @@ test('a machine whose update was said yes to is not asked again; one that failed
   for (const read of [fleetView({ state: 'waiting' }, { phase: 'first' }), fleetView({ state: 'waiting' }, { phase: 'rest' }), fleetView({ state: 'waiting' }), fleetView({ state: 'later' })])
     assert.deepEqual([(await ready(read)).answer, (await ready(read)).shown.length], ['later', 0]);
   for (const read of [fleetView({ state: 'waiting' }, { phase: 'stopped' }), fleetView({ state: 'failed' }), fleetView({}, { phase: 'done' })]) assert.equal((await ready(read)).shown.length, 1);
+  const newer = await ready(fleetView({ state: 'waiting' }, { phase: 'rest' }, 1, '99.0.5'), ['Update all machines', 'OK']);
+  assert.deepEqual([newer.answer, newer.pressed], ['all', ['p9']], 'an older press that hangs does not hide a newer version');
 });
 
 // Machines that link to each other, each with its daemon's update parts, an open window and a downloaded version.
