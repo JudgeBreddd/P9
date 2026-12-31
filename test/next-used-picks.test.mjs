@@ -177,6 +177,20 @@ both('awake: a pick is over as its message goes, and one made again after the se
   assert.deepEqual([x.menu()[0], (await x.send('third', 'h3'))[0]], ['Auto', 'Auto'], 'the third is the user\'s last pick');
 });
 
+both('awake: another message that takes the chat to the picked mode and back uses nothing while the pick\'s own waits', async (t, phone) => {
+  const w = await page(t, phone, [...FIRST, user('running')], 'turn');
+  w.pick({ permission: 'Auto' }); w.pick({ modelId: 'deep' }); await w.send('first', 'h1'); await pause(40);
+  w.add(end, mode('Auto'), config('deep', 'low'), user('other')); await pause(40); w.add(end, mode('Plan'), config('quick', 'low'), user('more')); await pause(40);
+  assert.deepEqual([w.menu().slice(0, 2), (await w.send('next', 'h2')).slice(0, 2)], [['Auto', 'deep'], ['Auto', 'deep']]);
+});
+
+both('awake: the mode the chat is in, picked while a message in another one waits, is for the next message', async (t, phone) => {
+  const w = await page(t, phone, [...FIRST, user('running')], 'turn');
+  w.pick({ permission: 'Auto' }); await w.send('first', 'h1'); w.pick({ permission: 'Manual' }); await pause(40);
+  w.add(end, mode('Auto'), user('first', 'h1')); await pause(40);
+  assert.deepEqual([w.menu()[0], (await w.send('next', 'h2'))[0]], ['Manual', 'Manual']);
+});
+
 both('a paused sprint\'s Resume gives the message a new ID: the pick stays while that one waits', async (t, phone) => {
   const w = await page(t, phone, FIRST, 'turn'); w.sleep(); w.pick({ permission: 'Auto' }); await w.send('first', 'h1');
   await w.wake(back('h1', 'resumed', 'first'), ['held', { id: 'h9', text: 'first', when: 'queue', again: true }], ...elsewhere(LONG[phone]));
