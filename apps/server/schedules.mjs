@@ -177,6 +177,8 @@ export function createSchedules({ db, fire, wait = () => false, now = () => Date
       arm();
       return { action: 'removed', id };
     },
+    // Several at once, in one write: all of them go, or none.
+    drop: (ids) => { db.prepare('DELETE FROM schedules WHERE id IN (SELECT value FROM json_each(?))').run(JSON.stringify(ids)); arm(); },
     // O141: a closed sprint's chats (owners): their schedules are paused, not removed, so a usage watch never wakes a closed lead.
     pause: (owners) => owners.reduce((n, owner) => n + db.prepare('UPDATE schedules SET paused = 1 WHERE owner = ? AND paused = 0').run(owner).changes, 0),
     stop: () => clearTimeout(timer),

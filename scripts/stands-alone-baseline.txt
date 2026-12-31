@@ -29,6 +29,6 @@ apps/web/src/next/live-store.mjs plan.md  1
 apps/web/src/next/NextApp.tsx plan.md  1
 apps/web/src/next/project-page.tsx needs you 1
 apps/web/src/next/waiting.tsx needs you 3
-apps/web/src/security.mjs _private  2
+apps/web/src/security-words.mjs _private  2
 packages/files/index.mjs _private  4
 packages/protocol/index.mjs _private  2

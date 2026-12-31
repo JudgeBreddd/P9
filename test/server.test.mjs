@@ -13,7 +13,7 @@ import { createListener, timed, SLOW_MS } from '../apps/server/server.mjs';
 import { agentDirs, planLimits } from '../apps/server/limits.mjs';
 import { openLedger } from '../apps/server/ledger.mjs';
 import * as ledgers from '../apps/server/ledger.mjs';
-import { limitLine } from '../apps/web/src/helpers.mjs';
+import { limitLine } from '../apps/web/src/helpers-later.mjs';
 import { ROUTES } from '../packages/protocol/index.mjs';
 import { daemon, http, authenticated, root } from './helpers.mjs';
 

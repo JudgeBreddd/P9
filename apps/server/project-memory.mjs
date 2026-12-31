@@ -42,6 +42,8 @@ const DATED = /^(.+?)\s*\((\d{4}-\d{2}-\d{2})[^()]*\)\s*:\s*(.*)$/s, PLAIN = /^(
 const day = (text) => { const at = Date.parse(text + 'T00:00:00Z'); return Number.isFinite(at) && new Date(at).toISOString().startsWith(text) ? text : null; };
 // One name for a topic, however it is written: no case, marks or doubled spaces.
 export const keyOf = (topic) => topic.normalize('NFKC').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+// A value as quoted JSON on one line, a control or direction character in it written as its code.
+export const coded = (v) => JSON.stringify(v).replace(/[\p{C}\p{Zl}\p{Zp}]/gu, (c) => `\\u{${c.codePointAt(0).toString(16)}}`);
 export const flat = (text) => text.replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\s]+/gu, ' ').trim();
 // Cut without leaving half a character.
 export const cut = (text, max) => (text.length <= max ? text : text.slice(0, max - 1).toWellFormed().replace(/\uFFFD$/, '') + '…');

@@ -106,6 +106,10 @@ jobs:
       group: ${{ github.workflow }}-${{ inputs.tag || github.ref }}-${{ matrix.arch }}
       cancel-in-progress: false
     timeout-minutes: 90
+    # Which files the feed job takes: a build's own upload, by its id. Each architecture fills in its own.
+    outputs:
+      x64: ${{ matrix.arch == 'x64' && steps.handed.outputs.artifact-id || '' }}
+      arm64: ${{ matrix.arch == 'arm64' && steps.handed.outputs.artifact-id || '' }}
     env:
       TAG: ${{ inputs.tag }}
       P9_ARCH: ${{ matrix.arch }}
@@ -117,7 +121,8 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 26.15.1
-          cache: pnpm
+          cache: ${{ env.TAG == '' && 'pnpm' || '' }} # a release installs every package anew
+          package-manager-cache: false
       # Retried: a GitHub/npm 50x during install (Electron's zip comes from github.com) failed whole runs (2026-11-08 outage).
       - run: for i in 1 2 3; do pnpm install --frozen-lockfile && exit 0; echo "install failed ($i of 3), retrying in 30 s"; sleep 30; done; exit 1
         shell: bash
@@ -143,6 +148,7 @@ jobs:
         shell: bash
       # For the feed job, which puts them on the release. This runner's latest.yml names only its own installer: that job merges both. Kept 30 days, as long as GitHub allows a rerun: a feed retry reuses it.
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        id: handed
         if: env.TAG != ''
         with:
           name: feed-windows-${{ matrix.arch }}
@@ -1138,6 +1144,8 @@ jobs:
       group: ${{ github.workflow }}-${{ inputs.tag || github.ref }}-appimage
       cancel-in-progress: false
     timeout-minutes: 45
+    outputs:
+      files: ${{ steps.handed.outputs.artifact-id }}
     env:
       TAG: ${{ inputs.tag }}
     steps:
@@ -1148,7 +1156,8 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 26.15.1
-          cache: pnpm
+          cache: ${{ env.TAG == '' && 'pnpm' || '' }} # a release installs every package anew
+          package-manager-cache: false
       # Retried: a GitHub/npm 50x during install (Electron's zip comes from github.com) failed whole runs (2026-11-08 outage).
       - run: for i in 1 2 3; do pnpm install --frozen-lockfile && exit 0; echo "install failed ($i of 3), retrying in 30 s"; sleep 30; done; exit 1
         shell: bash
@@ -1225,6 +1234,7 @@ jobs:
           echo "$sha  $home/.local/share/p9/bin/tmux" | sha256sum -c
           "$home/.local/share/p9/bin/tmux" -V
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        id: handed
         if: env.TAG != ''
         with:
           name: feed-linux-x64
@@ -1245,24 +1255,20 @@ jobs:
 
   # O600: the Mac's two files for each chip, each built and used on a Mac of its own (mac-app.yaml runs the same check on a
   # change). A release only: a check run has mac-app.yaml's.
-  mac:
+  mac-x64:
     needs: source
     if: inputs.tag != ''
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - { os: macos-15-intel, arch: x64 }
-          - { os: macos-15, arch: arm64 }
-    runs-on: ${{ matrix.os }}
+    runs-on: macos-15-intel
     concurrency:
-      group: ${{ github.workflow }}-${{ inputs.tag || github.ref }}-mac-${{ matrix.arch }}
+      group: ${{ github.workflow }}-${{ inputs.tag || github.ref }}-mac-x64
       cancel-in-progress: false
     timeout-minutes: 60
+    outputs:
+      files: ${{ steps.handed.outputs.artifact-id }}
     env:
       TAG: ${{ inputs.tag }}
-      P9_ARCH: ${{ matrix.arch }}
-    steps:
+      P9_ARCH: x64
+    steps: &mac
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ inputs.ref || github.sha }}
@@ -1270,7 +1276,7 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 26.15.1
-          cache: pnpm
+          package-manager-cache: false # a release installs every package anew
       - run: for i in 1 2 3; do pnpm install --frozen-lockfile && exit 0; echo "install failed ($i of 3), retrying in 30 s"; sleep 30; done; exit 1
       - name: Candidate version
         env:
@@ -1291,7 +1297,7 @@ jobs:
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
-          name: mac-check-${{ matrix.arch }}
+          name: mac-check-${{ env.P9_ARCH }}
           path: |
             ${{ runner.temp }}/mac-check
             !${{ runner.temp }}/mac-check/keys
@@ -1299,23 +1305,39 @@ jobs:
       - run: cat "dist/mac/SHA256SUMS-mac-$P9_ARCH" dist/mac/latest-mac.yml
       # Last, so it exists only for a chip whose build passed: the feed job puts only such a chip's files on the release.
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        id: handed
         with:
-          name: feed-mac-${{ matrix.arch }}
+          name: feed-mac-${{ env.P9_ARCH }}
           path: |
             dist/mac/*.dmg
             dist/mac/*.zip
             dist/mac/*.zip.blockmap
-            dist/mac/SHA256SUMS-mac-${{ matrix.arch }}
+            dist/mac/SHA256SUMS-mac-${{ env.P9_ARCH }}
             dist/mac/latest-mac.yml
           if-no-files-found: error
           retention-days: 30
+
+  mac-arm64:
+    needs: source
+    if: inputs.tag != ''
+    runs-on: macos-15
+    concurrency:
+      group: ${{ github.workflow }}-${{ inputs.tag || github.ref }}-mac-arm64
+      cancel-in-progress: false
+    timeout-minutes: 60
+    outputs:
+      files: ${{ steps.handed.outputs.artifact-id }}
+    env:
+      TAG: ${{ inputs.tag }}
+      P9_ARCH: arm64
+    steps: *mac
 
   # Puts every file on the release, and is the only job here that may write to it, so it installs nothing.
   # AU3: the update feeds go last, and nothing goes on unless every Windows and Linux build passed (a failed job
   # skips this one). A nightly goes on without a chip whose Mac build failed or got no machine from GitHub; a stable
   # release stops here until the Mac jobs are rerun.
   feed:
-    needs: [source, installer, appimage, mac]
+    needs: [source, installer, appimage, mac-x64, mac-arm64]
     if: ${{ !cancelled() && inputs.tag != '' && needs.installer.result == 'success' && needs.appimage.result == 'success' }}
     runs-on: ubuntu-26.04
     # One run at a time puts files on a release; a second waits. A nightly's own group is "nightly", so it never waits on itself.
@@ -1336,10 +1358,38 @@ jobs:
         with:
           node-version: 26.15.1
           package-manager-cache: false
+      # An empty id would download everything the run has.
+      - name: Every Windows and Linux build handed its files over
+        env:
+          WINDOWS_X64: ${{ needs.installer.outputs.x64 }}
+          WINDOWS_ARM64: ${{ needs.installer.outputs.arm64 }}
+          LINUX_X64: ${{ needs.appimage.outputs.files }}
+        run: |
+          for build in WINDOWS_X64 WINDOWS_ARM64 LINUX_X64; do
+            [[ ${!build} =~ ^[0-9]+$ ]] || { echo "::error::The $build build did not name the files it handed over: run all jobs again"; exit 1; }
+          done
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          pattern: feed-*
-          path: feed
+          artifact-ids: ${{ needs.installer.outputs.x64 }}
+          path: feed/feed-windows-x64
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ needs.installer.outputs.arm64 }}
+          path: feed/feed-windows-arm64
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ needs.appimage.outputs.files }}
+          path: feed/feed-linux-x64
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        if: needs.mac-x64.outputs.files != ''
+        with:
+          artifact-ids: ${{ needs.mac-x64.outputs.files }}
+          path: feed/feed-mac-x64
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        if: needs.mac-arm64.outputs.files != ''
+        with:
+          artifact-ids: ${{ needs.mac-arm64.outputs.files }}
+          path: feed/feed-mac-arm64
       # Before anything goes up: every file is there under its exact name, in its own build's folder, and each build's feed
       # names its own files of this version and nothing else. Only the files listed here go on the release.
       - name: Check the files and the update feeds

@@ -31,6 +31,26 @@ test('only patch and minor, never the engines or Node, merge themselves, and onl
     assert.equal(r.schedule, undefined, `${r.groupName} opens at any time`);
 });
 
+test('the packages below the direct ones come as one PR a week, at night, past the limits, for a person to review', () => {
+  const weekly = cfg.lockFileMaintenance;
+  assert.equal(weekly?.enabled, true);
+  assert.deepEqual(weekly.schedule, ['* 0-3 * * 1']);
+  assert.equal(weekly.updateNotScheduled, false, 'not rebuilt in the day');
+  assert.deepEqual([weekly.prConcurrentLimit, weekly.prHourlyLimit], [0, 0], 'other open bot PRs do not hold it back');
+  for (const from of [cfg, weekly, ...rules.filter((r) => !r.matchUpdateTypes || r.matchUpdateTypes.includes('lockFileMaintenance'))])
+    assert.ok(!from.automerge && !from.labels && !from.addLabels, 'it never merges itself, and has no label the bot review is posted for');
+  // A preset or an npm block could switch automerge on where the check above does not look.
+  assert.deepEqual(cfg.extends, ['config:recommended']);
+  assert.equal(cfg.npm, undefined);
+});
+
+test('the 3 days hold for every package in Renovate\'s runs, and never stop an install', async () => {
+  assert.equal(cfg.minimumReleaseAge, '3 days');
+  assert.equal(cfg.minimumReleaseAgePackageManagerSync, true, 'Renovate passes the 3 days to pnpm');
+  // docs/rules/ci.md says why.
+  assert.doesNotMatch(await readFile(path.join(root, 'pnpm-workspace.yaml'), 'utf8'), /^\s*["']?(minimumReleaseAge|minimumReleaseAgeStrict)["']?\s*:/m);
+});
+
 test('editor patch and minor updates come as one PR', () => {
   const editor = rules.find((r) => r.groupName === 'editor');
   assert.deepEqual(editor?.matchUpdateTypes, ['minor', 'patch']);

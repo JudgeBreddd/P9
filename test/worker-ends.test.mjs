@@ -32,6 +32,7 @@ const open = async (kind) => {
   await until(() => w.executeJavaScript("(async () => { await navigator.serviceWorker.register('/w.js'); (await navigator.serviceWorker.ready).active.postMessage(1); return true; })()"), kind + ' worker');
   return w;
 };
+const go = () => new Promise((r) => process.stdin.once('data', r)); // the test has heard the workers at work
 const end = (kind) => js(kind === 'web' ? 'window.p9.webPage({ end: true })' : 'window.p9.preview({ url: null })');
 // A crash is the process killed: forcefullyCrashRenderer can leave it running while its crash is written down, for good on some machines.
 const crash = (w) => { const gone = new Promise((r) => w.once('render-process-gone', r)); process.kill(w.getOSProcessId(), 'SIGKILL'); return gone; };
@@ -42,10 +43,10 @@ app.whenReady().then(async () => { try {
   await until(win, 'window'); await ready();
   if (webContents.getAllWebContents().some((w) => w.debugger.isAttached())) throw new Error('a debugger is attached');
   const last = process.env.T_LAST;
-  if (last) { await open('preview'); await open('web'); say({ open: true }); process.stdin.once('data', () => last === 'quit' ? app.quit() : win().close()); return; }
+  if (last) { await open('preview'); await open('web'); say({ open: true }); await go(); if (last === 'quit') app.quit(); else win().close(); return; }
   for (const kind of ['preview', 'web']) for (const how of Object.keys(ends)) {
     const w = await open(kind), s = w.session, port = +(await s.resolveProxy(URLS.web)).split(':')[1], running = () => Object.keys(s.serviceWorkers.getAllRunning()).length;
-    say({ kind, how, at: 'open' }); await sleep(1000); say({ kind, how, at: 'end', running: running() });
+    say({ kind, how, at: 'open' }); await go(); say({ kind, how, at: 'end', running: running() });
     const ending = ends[how](kind, w); if (how === 'window crash') await ending;
     const from = Date.now(); let t = null, early = null, ms = 0;
     for (const to = Date.now() + 10000; port && !t; ) { t = await taker(port).catch(() => null); if (t) { early = running(); ms = Date.now() - from; } else if (Date.now() > to) throw new Error('the port is never free'); else await sleep(1); }
@@ -73,10 +74,13 @@ test('a page\'s service worker ends with it: closed, window reloaded, a crash, t
     const cap = setTimeout(() => { error ??= 'stopped after ' + JSON.stringify(step); p.kill('SIGKILL'); }, 150000);
     p.on('exit', () => { clearTimeout(cap); done(); }); t.after(() => p.kill('SIGKILL'));
   });
-  await run('', (m) => {
+  // The workers ask every 100 ms once they run; how soon that is depends on the machine.
+  const atWork = async (p) => { const from = beats; for (const end = Date.now() + 30000; beats - from <= 2 && Date.now() < end;) await new Promise((r) => setTimeout(r, 50)); p.stdin.write('go\n'); };
+  await run('', (m, p) => {
     if (m.error) { error = m.error; return; }
     const g = got[`${m.kind}, ${m.how}`] ??= {};
     if (m.at === 'open' || m.at === 'ended') was = beats;
+    if (m.at === 'open') void atWork(p);
     if (m.at === 'end') g.before = m.running > 0 && beats - was > 2 ? 'at work' : `${m.running} running, ${beats - was} asked`;
     if (m.at === 'after') Object.assign(g, { running: m.running, asked: beats - was, oldPort: m.hits, early: m.early, slow: m.slow });
   });
@@ -86,7 +90,7 @@ test('a page\'s service worker ends with it: closed, window reloaded, a crash, t
   assert.deepEqual(got, Object.fromEntries([...all('preview', null), ...all('web', 0)]));
   for (const last of ['quit', 'close']) {
     let asked = 0; const opened = beats;
-    await run(last, (m, p) => { if (m.error) { error = m.error; p.kill(); } if (m.open) setTimeout(() => { asked = beats - opened; p.stdin.write('go\n'); }, 1000); });
+    await run(last, (m, p) => { if (m.error) { error = m.error; p.kill(); } if (m.open) void atWork(p).then(() => { asked = beats - opened; }); });
     assert.equal(error, undefined); assert.ok(asked > 2, 'the workers were at work');
     await new Promise((r) => setTimeout(r, 1000)); const at = beats; await new Promise((r) => setTimeout(r, 1000)); assert.equal(beats, at, `${last}: still asks`);
     // Not one process of that P9 is left to run a worker in.

@@ -10,7 +10,7 @@ import { _electron } from '@playwright/test';
 import { daemon, root } from './helpers.mjs';
 
 const skip = process.platform === 'win32' ? 'Unix sockets and sh; Windows OpenSSH is checked on a Windows desktop' : false;
-// As remote.test.mjs: server is this side's view of the server's runtime folder, local this machine's, ssh the stand-in.
+// As remote-fixture.mjs: server is this side's view of the server's runtime folder, local this machine's, ssh the stand-in.
 // A step with no wait of its own fails with its name instead of hanging until the test's 240 s are up.
 const within = (ms, what, p) => { let timer; return Promise.race([p, new Promise((_, no) => { timer = setTimeout(() => no(new Error(what + ' took over ' + ms / 1000 + ' s')), ms); })]).finally(() => clearTimeout(timer)); };
 async function stage(instance) {

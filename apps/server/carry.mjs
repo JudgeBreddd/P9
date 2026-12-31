@@ -23,12 +23,12 @@ export function decide(state, event) {
     for (const [item, r] of Object.entries(w.reviews ?? {})) {
       if (!['queued', 'fix', 'passed'].includes(r.state)) continue;
       if (r.onMain || r.open === false || (state.started && r.at < state.started)) { stale.push(`${w.title} ${item} (${r.state} at ${String(r.commit).slice(0, 7)})`); continue; }
-      const key = [w.id, item, r.state, r.commit].join(':');
+      const key = carryKey(w.id, item, r.state, r.commit);
       const actor = r.state === 'fix' ? w : r.state === 'queued' && state.reviewer ? state.reviewer : { ...state.lead, title: 'the lead' };
       if (!seen[key]) {
-        const note = w.note?.commit === r.commit ? ': ' + w.note.text : '';
+        const note = w.note?.commit === r.commit ? w.note.text : '';
         add(actor.id, r.state === 'passed' ? `[p9] ${item} by ${w.title} passed at ${r.commit}: merge it.`
-          : r.state === 'fix' ? `[p9] ${item}: the reviewer asked for a fix (fix ${r.fixes}) at ${r.commit}${note}`
+          : r.state === 'fix' ? fixLine(item, r.fixes, r.commit, note)
             : actor.id !== lead ? `[p9] Ready for review: ${item}, by ${w.title} (chat ${w.id}), commit ${r.commit}. Read its report, then call verdict with that chat and commit.`
               : `[p9] ${item} by ${w.title} is ready at ${r.commit}, and no reviewer can take it: start or bring back one with key review.`, key);
       } else if (actor.id !== lead && !actor.busy && (event.type === 'start' || (event.type === 'idle' && event.chat === actor.id && !event.background && event.ended > seen[key]))) {
@@ -43,3 +43,8 @@ export function decide(state, event) {
   if (state.first && stale.length) add(lead, `[p9] Not carried (older than this sprint, merged, or no longer an open PR head): ${stale.slice(0, 30).join('; ')}.`, 'stale');
   return wakes;
 }
+
+// A wake's key: one next actor for this item in this state at this commit.
+export const carryKey = (worker, item, state, commit) => [worker, item, state, commit].join(':');
+// The line on a fix, the same from verdict and from carry. note: the reviewer's own words, quoted by the caller, each line behind a "> ", so none reads as a line of P9's.
+export const fixLine = (item, fixes, commit, note) => `[p9] ${item}: the reviewer asked for a fix (fix ${fixes}) at ${commit}${note ? ". In the reviewer's words:\n" + note.replace(/^/gm, '> ') : ''}`;

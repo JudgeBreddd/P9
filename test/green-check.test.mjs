@@ -212,9 +212,11 @@ test('green check refuses a commit whose only run skipped heavy jobs that were d
   const shaped = (list) => ({ jobs: list.map(({ log, ...j }) => j), logs: Object.fromEntries(list.filter((j) => j.log).map((j) => [j.id, j.log])) });
   const draft = shaped([quick(11, true), { id: 12, name: 'linux (0)', conclusion: 'skipped' }, { id: 13, name: 'windows (x64)', conclusion: 'skipped' }]);
   refused(run({ runs: [{ ...base, id: 1 }], jobsOf: { 1: draft.jobs }, logs: draft.logs }), 'the heavy jobs were due on abcdef12 and no run passed them');
-  const full = shaped([quick(21, true), { id: 22, name: 'linux (0)', conclusion: 'success', log: LOG }, { id: 23, name: 'windows (x64)', conclusion: 'success', log: LOG }, { id: 24, name: 'tests', conclusion: 'success', log: 'tests ok' }]);
-  // #580 r2: one platform, or both without a passed `tests` job, is not the heavy result.
-  for (const drop of [23, 24]) {
+  const full = shaped([quick(21, true), { id: 22, name: 'linux (0)', conclusion: 'success', log: LOG }, { id: 23, name: 'windows (x64)', conclusion: 'success', log: LOG }, { id: 24, name: 'tests', conclusion: 'success', log: 'tests ok' },
+    { id: 25, name: 'linux (${{ matrix.shard }})', conclusion: 'skipped' }]); // main's own shards, as GitHub names them on a PR
+  // #580 r2: one platform, or both without a passed `tests` job, is not the heavy result. Without 22 only the skipped job is
+  // left for Linux: its name is no passed shard.
+  for (const drop of [22, 23, 24]) {
     const part = shaped([quick(21, true), ...full.jobs.filter((j) => j.id !== 21 && j.id !== drop).map((j) => ({ ...j, log: full.logs[j.id] }))]);
     refused(run({ runs: [{ ...base, id: 2 }], jobsOf: { 2: part.jobs }, logs: part.logs }), 'the heavy jobs were due on abcdef12 and no run passed them');
   }
@@ -316,6 +318,40 @@ test('retry once stays red for a runner that died, a file that failed outside it
   assert.equal(limitFirst.count['limit-first-runner'], '1', 'a limit line is never retried\n' + limitFirst.log);
   red(retried('same-title.test.mjs'), 'two tests of one title at two places, one skipped on the retry');
   red(retried('same-site.test.mjs'), 'two tests declared at one place, one skipped on the retry');
+});
+// A file whose process ends with code 0 in the middle of its tests passes for Node: no failure, no line for its other tests.
+test('retry once: a file that ends with code 0 in the middle of its tests runs once more, and is red when it does so again', () => {
+  for (const [name, runner] of [['the shards\' runner', [process.execPath, 'scripts/test-in-order.mjs']], ['node --test', [process.execPath]]]) {
+    const red = retried('ends-early.test.mjs', runner);
+    assert.equal(red.status, 1, name + '\n' + red.log);
+    assert.equal(red.count.early, '2', name + ': run once more\n' + red.log);
+    assert.equal(lines(red.log, 'P9_NO_SUMMARY test/fixtures/retry/ends-early.test.mjs').length, 2, red.log);
+    assert.equal(red.summary, null, name);
+    const once = retried('ends-early.test.mjs', runner, { EARLY_ONCE: '1' });
+    assert.equal(once.status, 0, name + ': the second run finished\n' + once.log);
+    assert.match(once.log, /P9_PASS test\/fixtures\/retry\/ends-early\.test\.mjs:\d+:1 :: never runs/, name);
+    assert.equal(once.summary, '### Passed on retry\n- test/fixtures/retry/ends-early.test.mjs ended without a summary (0 of its tests had passed), then finished (3 passed)\n', name);
+  }
+});
+test('retry once: a file that loses its summary only on its retry stays green, and the job summary says so', () => {
+  const r = retried('ends-early-on-retry.test.mjs');
+  assert.equal(r.status, 0, r.log);
+  assert.equal(r.summary, '### Passed on retry\n- P9_FLAKE test/fixtures/retry/ends-early-on-retry.test.mjs:9:1 :: fails first\n'
+    + '- test/fixtures/retry/ends-early-on-retry.test.mjs ended without a summary on its retry (1 of its tests had passed)\n');
+});
+// Both outputs into one pipe that is read late, as CI's 2>&1 into tee: a line over 64 KB does not fit in it at once.
+const piped = (reader) => spawnSync('bash', ['-c', `set -o pipefail; "$0" scripts/retry-once.mjs "$0" test/fixtures/retry/long-line-runner.mjs --test 2>&1 | ${reader}`, process.execPath],
+  { cwd: ROOT, encoding: 'utf8', timeout: 30000 });
+test('retry once: a line written while a test\'s long line is half out stands on a line of its own, also in a slow pipe', { skip: process.platform === 'win32' && 'a bash pipe' }, () => {
+  const r = piped('(sleep 1; cat)');
+  assert.equal(r.status, 0, r.stderr);
+  assert.deepEqual(r.stdout.split('\n').map((l) => l.replace(/(.)\1{99,}/g, (run, c) => `${c}*${run.length}`)), ['P9_PASS test/a.test.mjs:1:1 :: passes meanwhile',
+    'P9_SHOT picture a*1000b*150000', 'P9_PASS test/a.test.mjs:2:1 :: passes after', 'P9_RUN_DONE', 'last words, no line end', '']);
+});
+test('retry once: it ends, and not green, when the reader of its output goes away', { skip: process.platform === 'win32' && 'a bash pipe' }, () => {
+  const r = piped('head -c 10');
+  assert.equal(r.error, undefined, 'it hung');
+  assert.notEqual(r.status, 0);
 });
 // Only Linux kills a file at the per-file limit; elsewhere the fixture would hang until its own 30 s deadline.
 test('retry once stays red for a file the per-file limit killed', { skip: process.platform !== 'linux' && 'the per-file limit kills only on Linux' }, () => {
@@ -432,6 +468,18 @@ test('file limit: P9_FILE_DONE comes only from a file\'s own summary', async () 
   try { for await (const _ of fileLimit((async function* () { yield summary({ file }); yield summary({ file: undefined }); })())); } finally { process.stderr.write = write; }
   assert.deepEqual(out.join('').split('\n').filter((l) => l.startsWith('P9_FILE_DONE')), ['P9_FILE_DONE test/fixtures/retry/x.test.mjs']);
 });
+// Node sends a file's test:complete at once and holds the file's own events until the files before it reported.
+test('file limit: a file is named for its missing summary only when the run is over, whichever order its events came in', async () => {
+  const at = (name) => join(ROOT, 'test/fixtures/retry', name), out = [], write = process.stderr.write;
+  const own = (type, name, error) => ({ type, data: { file: at(name), name: at(name), nesting: 0, details: { duration_ms: 1, error } } });
+  const summary = (name) => ({ type: 'test:summary', data: { file: at(name) } });
+  process.stderr.write = (chunk) => { out.push(String(chunk)); return true; };
+  try { for await (const _ of fileLimit((async function* () {
+    yield own('test:complete', 'late.test.mjs'); yield own('test:complete', 'cut.test.mjs');
+    yield own('test:complete', 'failed.test.mjs', { failureType: 'subtestsFailed', exitCode: 1 }); yield summary('late.test.mjs');
+  })())); } finally { process.stderr.write = write; }
+  assert.deepEqual(out.join('').split('\n').filter((l) => l.startsWith('P9_NO_SUMMARY')), ['P9_NO_SUMMARY test/fixtures/retry/cut.test.mjs']);
+});
 // A retry's pass clears only its own failure: the same place and occurrence in the same job, once per P9_FLAKE line.
 test('green check: a P9_FLAKE clears only the failure it names, by place, not another test or a second failed call', () => {
   const plan = '# Plan\n\n## Items\n- [ ] O7: done means x; role hand; Tests: test/a.test.mjs::flaky one\n';
@@ -448,7 +496,7 @@ test('green check: a P9_FLAKE clears only the failure it names, by place, not an
 test('green check: a Windows path in a P9_PASS or P9_FLAKE line is the plan\'s slash-form file', () => {
   const plan = '# Plan\n\n## Items\n- [ ] O7: done means x; role hand; Tests: test/w.test.mjs::win case | test/v.test.mjs::win flake\n';
   const log = ['P9_PASS test\\w.test.mjs:3:1 :: win case', 'P9_FAIL test\\v.test.mjs:4:1 :: win flake', 'P9_PASS test\\v.test.mjs:4:1 :: win flake', 'P9_FLAKE test\\v.test.mjs:4:1 :: win flake'].join('\n');
-  const ok = run({ plan, logs: { 11: log } });
+  const ok = run({ plan, logs: { 11: log.replace(/^.*$/gm, '\x1b[31;1m$&\x1b[0m') } }); // PowerShell colours stderr's lines
   assert.equal(ok.status, 0, ok.out);
   assert.match(ok.out, /passed on retry \(P9_FLAKE\): test\/v\.test\.mjs::win flake$/);
 });

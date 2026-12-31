@@ -95,6 +95,14 @@ const keepJob = (k, at) => { try { localStorage.setItem(JOBS_SAID, JSON.stringif
 // view's kind plan strikes its label.
 export const planMd = s => (s.events?.find(e => e.t === 'plan')?.entries ?? []).map(([st, t]) => `- [${st === 'completed' ? 'x' : ' '}] ${t}${st === 'in_progress' ? ' *(in progress)*' : ''}`).join('\n');
 
+// What an approval's card shows beside its title (approval-card.tsx). A tool's input is left out where a plan or a change
+// already shows it, a command never. row: the change is its call's row's, cut there at 200 lines with no count of the rest.
+const approvalParts = (e, row) => {
+  const isCommand = typeof e.toolCall?.rawInput?.command === 'string', left = row ? row.length >= 200 : e.left, missing = !row && (e.missing || e.said?.missing);
+  return { ...Object.fromEntries(['why', 'reason', ...(isCommand || !(e.plan || e.diff?.length) ? ['input'] : []), 'more'].filter(k => e[k]).map(k => [k, e[k]])), ...(e.files?.length && { files: e.files }), ...(isCommand && { isCommand }), ...(left && { left }), ...(missing && { missing }) };
+};
+// The change in an approval's own call's row, for a request that brings none.
+const rowChange = (e, s) => !e.diff?.length && e.toolCall?.toolCallId && s.events.find(x => x.t === 'tool' && x.id === e.toolCall.toolCallId && x.diff)?.diff || null;
 // One chat's rebuilt events as /next's messages: a run of tool rows is one steps group; notices, warnings, errors and
 // reports are a divider line; an approval or a question is an ask (answered in PR 3). A thought is a Thinking row
 // on its own row, closed, its text inside (the old screen's Thinking block); the plan goes on the goal bar (planSteps).
@@ -219,7 +227,7 @@ export function toMessages(s, titleOf = () => null, skip = null, div = null) {
     // ponytail: as plain text, not a drawn diff; Claude's plan also opens as Markdown in the Plan view (ask.plan).
     // Only open asks are in s.events (answered drops them), drawn last: a subagent's ask leaves the parent working, and
     // later work would push it out of sight (the old screen pins it under the transcript).
-    else if (e.t === 'approval' || e.t === 'question') open.push({ id: `${s.id}:ask:${e.request}`, role: 'assistant', author, text: e.plan ?? ((e.diff ?? []).map(([k, l]) => k === 'file' || k === 'hunk' ? l : (k === 'add' ? '+ ' : k === 'del' ? '− ' : '  ') + l).join('\n') || [e.why, e.input].filter(Boolean).join('\n\n')), ask: { ...(e.said && { said: e.said }), ...(e.t === 'question' ? { question: e.title, fields: e.fields, unsupported: e.unsupported } : { question: e.title, options: labels(e.options ?? []), ...(e.plan && { plan: e.plan }) }), ...(e.at && { at: e.at }) } });
+    else if (e.t === 'approval' || e.t === 'question') { const row = rowChange(e, s); open.push({ id: `${s.id}:ask:${e.request}`, role: 'assistant', author, text: e.plan ?? ((row ?? e.diff ?? []).map(([k, l]) => k === 'file' || k === 'hunk' ? l : (k === 'add' ? '+ ' : k === 'del' ? '− ' : '  ') + l).join('\n')), ask: { ...(e.said && { said: e.said }), ...(e.t === 'question' ? { question: e.title, fields: e.fields, unsupported: e.unsupported } : { question: e.title, options: labels(e.options ?? []), ...(e.plan && { plan: e.plan }), ...approvalParts(e, row) }), ...(e.at && { at: e.at }) } }); }
   });
   // The lane's line sits directly above the newest front reply (none yet: at the end) and holds the back lane's newest 10
   // turns, and every entry from another chat or P9.
@@ -528,7 +536,12 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
   // emit may open a linked chat instead (want); then that one's history is read, not this one's.
   // An earlier chat the user opened: listed from now on, also after the next read of the list, once the daemon has it.
   const openedHere = async c => { if (!c?.past) return; c.past = false; for (let i = 0; i < 5 && !stopped; i++) { const r = await call('importChats', { opened: c.id }); if (r?.status === 200 || r?.status === 404) return; await pause(2000); } };
-  const show = id => { const was = active; active = id; newSay = null; const c = chats.get(id); if (c) { c.quiet = false; openedHere(c); } if (was !== id) { drop(was); saveCache(); } emit(); if (id && active === id) load(chats.get(id)); allDrawn(); };
+  // closed: no chat is open since the open one went, by P9's own word; the page opens none by itself then.
+  let closed = false;
+  const show = (id, say = null) => { const was = active; active = id; newSay = say; closed = !!say; if (was !== id && chats.get(was)?.away) chats.delete(was); const c = chats.get(id); if (c) { c.quiet = false; openedHere(c); } if (was !== id) { drop(was); saveCache(); } emit(); if (id && active === id) load(chats.get(id)); allDrawn(); };
+  // The open chat was deleted elsewhere. With something in its box it stays, as last read, until another chat is opened.
+  const GONE = 'This chat was deleted.';
+  const lose = s => { if (shownChat.id === s.id && shownChat.words) { s.away = GONE; chats.set(s.id, s); emit(); } else show(null, 'The chat you had open was deleted.'); };
   // A chat left on no pane, grown past one page (Show earlier, or a long run while open), keeps only what an unopened one
   // would: its newest TAIL boxes and its open asks; it is read again when opened. One page or less stays loaded, so
   // switching between two chats does not read each again.
@@ -585,7 +598,7 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
   const seenModes = {};
   // macroList: a run started (the card's Last run); usage: a turn reported new plan limits.
   const lastCommands = {};
-  const on = { deleted: s => { if (swaps.has(s.id)) return void (s.gone = true); chats.delete(s.id); card.forget(s.id); for (const e of edits.values()) if (e.chat === s.id) closeEdit(e); try { localStorage.removeItem(EK + s.id); } catch {} try { localStorage.removeItem('p9-note:' + s.id); } catch {} if (unseen[s.id]) mark(s.id); if (active === s.id) queueMicrotask(() => show(pick())); }, lists: newLists,
+  const on = { deleted: s => { if (swaps.has(s.id)) return void (s.gone = true); chats.delete(s.id); card.forget(s.id); for (const e of edits.values()) if (e.chat === s.id) closeEdit(e); try { localStorage.removeItem(EK + s.id); } catch {} try { localStorage.removeItem('p9-note:' + s.id); } catch {} if (unseen[s.id]) mark(s.id); if (active === s.id) queueMicrotask(() => { if (active === s.id) s.ownDelete ? show(pick()) : lose(s); }); }, lists: newLists,
     macroList: s => card.macroList(s), usage: () => card.usage(),
     modes: (s, m) => { if (seenModes[s.agent] !== (seenModes[s.agent] = JSON.stringify(m))) loadAgents(); },
     commands: (agent, list) => { lastCommands[agent] = list; } };
@@ -657,6 +670,7 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
     goal: (plan => s.front && plan.length ? statusOf(plan) : s.goal?.objective ? { title: s.goal.objective, steps: plan, ...(plan.length && { plan: planMd(s) }), agent: { status: s.goal.status ?? 'active', checks: s.goal.iterations ?? 0, lastCheck: s.goal.lastReason ?? null, fixed: !sendable(s) } } : plan.length ? { title: 'Plan', steps: plan, plan: planMd(s) } : null)(planSteps(s)),
     messages: s.id === active && s.loaded ? keep([...toMessages(s, id => chats.get(id)?.title, reportLine(s, reportOf(s)), sw?.divider), ...phoneQueue(s.id), ...workerAsks(s)].map(m => m.ask && answered.has(m.id.replace(':ask:', ':')) ? { ...m, ask: { ...m.ask, sending: true } } : m.userAsk ? { ...m, userAsk: askOf(m.userAsk) } : m)) : [], loading: s.id === active && !s.loaded,
     // The user's own prompts, oldest first, for Up and Down in the box: not another chat's, a note, an answer or one joined from several senders.
+    ...(s.away && { away: s.away }),
     prompts: s.id === active ? ownPrompts(s.events) : [],
     // The agent's guess at the next message, for the empty box; not one the user dismissed (dropGuess), nor behind a send on its way, nor where nothing can be sent.
     guess: s.id === active && (guesses[s.agent] ?? guesses.on) === true && s.guess && s.guess.cur !== s.noGuess && !sending.get(s.id) && !s.profile?.gone ? s.guess.text : null,
@@ -710,7 +724,7 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
   const taskRows = s => (s?.state === 'stopped' ? [] : s?.taskList ?? []).map(t => ({ id: t.id, title: t.title, kind: t.kind, status: 'running',
     elapsed: Number.isFinite(t.at) ? 'since ' + new Date(t.at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) : 'running' }));
   // openAsks: a front chat lists its workers' Asks too, each with the worker's title (from).
-  const getState = (cardToo = true) => ({ ...base.getState(), ...((cardToo ? card.view(chats.get(active)) : null) ?? noCard()), tasks: taskRows(chats.get(active)), chats: rows(), past: pastRows(), activeChatId: active, userName, noteStamp, openAsks: asksFor(chats.get(active)).map(a => ({ ...askOf(a), ...(a.chat !== active && { from: chats.get(a.chat)?.title ?? 'A worker' }) })), projects, archivedProjects: shelved, front: front && { on: front.on === true, name: String(front.name ?? ''), open: [...chats.values()].find(c => c.front && !c.archived)?.id ?? null }, fileRoot: fileRootOf(chats.get(active)), live: { error: line() ?? newSay, ready, saved: savedList && !ready, offline: unreached(), lost: lost(), slow: slow(), told: !!down, away: globalThis.navigator?.onLine === false, memory: memory && formatNotice({ key: 'health:working', txt: memory }, true).txt }, switchAsk: sw?.ask(active) ?? null, modeAsk: ask?.id === active ? { title: `Turn on ${ask.mode} for ${menu(chats.get(active)).agents.find(a => a.id === railOf(chats.get(active)))?.name}?`, text: LOOSE[ask.mode] } : null, ...menu(chats.get(active)) });
+  const getState = (cardToo = true) => ({ ...base.getState(), ...((cardToo ? card.view(chats.get(active)) : null) ?? noCard()), tasks: taskRows(chats.get(active)), chats: rows(), past: pastRows(), activeChatId: active, closed, userName, noteStamp, openAsks: asksFor(chats.get(active)).map(a => ({ ...askOf(a), ...(a.chat !== active && { from: chats.get(a.chat)?.title ?? 'A worker' }) })), projects, archivedProjects: shelved, front: front && { on: front.on === true, name: String(front.name ?? ''), open: [...chats.values()].find(c => c.front && !c.archived)?.id ?? null }, fileRoot: fileRootOf(chats.get(active)), live: { error: line() ?? newSay, ready, listed: projectsIn, saved: savedList && !ready, offline: unreached(), lost: lost(), slow: slow(), told: !!down, away: globalThis.navigator?.onLine === false, memory: memory && formatNotice({ key: 'health:working', txt: memory }, true).txt }, switchAsk: sw?.ask(active) ?? null, modeAsk: ask?.id === active ? { title: `Turn on ${ask.mode} for ${menu(chats.get(active)).agents.find(a => a.id === railOf(chats.get(active)))?.name}?`, text: LOOSE[ask.mode] } : null, ...menu(chats.get(active)) });
   // The model menu, for the open chat, as the old screen's Model and Effort pills read it: the chat's own lists (its 'config'
   // event), else its agent's last (model-lists.mjs); a pick waits on the chat (modelPick, pick) and goes with its next send.
   // ponytail: the first Fast-mode picker is the Speed toggle, and no row is marked Default yet.
@@ -897,6 +911,8 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
       }
     } finally { qBusy.delete(id); emit(); }
   };
+  // The machine is not linked any more: what waits on this phone for one of its chats goes back in the box.
+  const unqueue = id => { const all = localQ(id).filter(q => !qGoing.has(q.qid)); for (const q of all) { qDone.add(q.qid); back(id, q.text, [], q.names && { names: q.names }); } if (all.length) { keepQ(id, localQ(id)); emit(); } };
   const drainAll = () => { if (offline() || stopped) return; try { for (let i = 0; i < localStorage.length; i++) { const k = localStorage.key(i); if (k?.startsWith(QK)) void drainQ(k.slice(QK.length)); } } catch {} };
   const onOffline = () => emit();
   globalThis.addEventListener?.('online', () => { emit(); drainAll(); });
@@ -1121,7 +1137,7 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
   // The daemon's projects, read again when they may have changed; a failed read keeps the last list and tries again.
   // Asked again while a read is out, it reads once more after it: that read may have left before the change.
   // shelved: the archived projects, for the sidebar's Archived projects (Unarchive puts one back).
-  let shelved = [];
+  let shelved = [], projectsIn = false;
   const loadProjects = () => { if (projectsRead) { projectsAgain = true; return projectsRead; } return projectsRead = (async () => {
     do {
       projectsAgain = false;
@@ -1134,7 +1150,7 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
             const before = bindings.get(p.id), after = p.github;
             return before?.folder !== after?.folder || before?.repo !== after?.repo;
           }).map(p => p.id));
-          projects = r.body.projects.filter(p => !p.archived).map(p => ({ id: p.id, name: p.name, folder: p.folder, work: p.work, ...(p.github && { github: p.github }), ...(p.needsLabel && { needsLabel: p.needsLabel }), ...(p.icon && { icon: p.icon }), ...(p.color && { color: p.color }) }));
+          projectsIn = true; projects = r.body.projects.filter(p => !p.archived).map(p => ({ id: p.id, name: p.name, folder: p.folder, work: p.work, ...(p.github && { github: p.github }), ...(p.needsLabel && { needsLabel: p.needsLabel }), ...(p.icon && { icon: p.icon }), ...(p.color && { color: p.color }) }));
           shelved = r.body.projects.filter(p => p.archived).map(p => ({ id: p.id, name: p.name, ...(p.icon && { icon: p.icon }), ...(p.color && { color: p.color }) }));
           savedProjects.clear(); saveCache(); // a renamed project, or a chat moved to another
           for (const chat of chats.values()) if (changed.has(chat.project)) card.gitMoved(chat);
@@ -1246,7 +1262,7 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
   // The head cursor first, then the list: any event after the head applies on top of the list's chats (the old jump's order).
   // Every chat goes back to a stub; the shown one reads its newest events again (show). False (and why) when a read failed.
   const readNow = async () => {
-    waiting();
+    waiting(); const before = new Set(chats.keys());
     let got; while (!(got = await headAndList()) && !stopped);
     if (stopped) return true;
     const [head, l] = got;
@@ -1262,6 +1278,7 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
       if (o?.loaded && isRemotePhone()) Object.assign(s, { events: o.events, held: o.held ?? [], more: o.more, early: o.early, loaded: true, stale: true });
       chats.set(c.id, s);
     }
+    for (const [id, s] of was) if (!before.has(id) && !chats.has(id)) chats.set(id, s); // made while the list was read
     openedHere(chats.get(active)); // opened while the daemon could not be told
     cachedConvs = l.body.conversations ?? [];
     saveCache();
@@ -1288,7 +1305,8 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
   // ponytail: a turn that ended in the gap leaves no unseen mark, and a message handed back in it does not go back in the box.
   let catching = null;
   const catchUp = () => catching ||= (async () => {
-    if (await readNow() && !stopped) { reached(); waiting(8); card.refresh(); loadProjects(); readArchived(); show(chats.has(active) ? active : shownChat.typed ? null : pick()); }
+    const open = chats.get(active);
+    if (await readNow() && !stopped) { reached(); waiting(8); card.refresh(); loadProjects(); readArchived(); if (chats.has(active)) show(active); else if (open && open.id === active) lose(open); else if (!closed) show(shownChat.typed ? null : pick()); }
   })().finally(() => { catching = null; });
   const run = async () => {
     // Hydrate phone cache immediately so reopening on a slow cellular link paints in milliseconds while fresh data syncs.
@@ -1311,13 +1329,15 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
       }
       loadProjects(); loadAgents(); loadProfiles();
     }
-    while (!(await readNow())) await retry();
+    const picked = () => userPicked && chats.get(active);
+    let open = picked();
+    while (!(await readNow())) { await retry(); open = picked(); }
     if (stopped) return;
     reached(); if (!ready) setTimeout(drainAll); ready = true;
     if (!isRemotePhone()) { loadProjects(); loadAgents(); loadProfiles(); }
     readArchived();
     // A New chat already asked for, with words typed: no other chat is shown first, the words stay in view until it opens.
-    show(userPicked && chats.has(active) ? active : newWait && shownChat.typed ? null : stillOpen() ?? pick()); flushNew();
+    if (open && open.id === active && !chats.has(active)) lose(open); else show(userPicked && chats.has(active) ? active : newWait && shownChat.typed ? null : stillOpen() ?? pick()); flushNew();
     setTimeout(() => { if (!stopped) clicks().catch(() => {}); }, 2000); // after the first paint and the first reads
     let first = true, woke = false;
     // The live poll: failed for GRACE, it says so above the chat (what is drawn stays) until one goes through.
@@ -1331,7 +1351,7 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
       if (stopped) return;
       if (r === WOKE || was0 !== era || catching) { woke = r === WOKE; await catching; continue; }
       woke = false;
-      if (r?.status !== 200 || !Array.isArray(r.body?.events)) { failed(r); await retry(); continue; }
+      if (r?.status !== 200 || !Array.isArray(r.body?.events)) { failed(r); first ||= lost(); await retry(); continue; } // first: back after it was called lost, its old notices are looked at anew
       // P9 near its memory cap (server memory-guard.mjs): its notice rides each answer while it lasts; the phone keeps a banner.
       if ((r.body.memory?.txt ?? null) !== memory) { memory = r.body.memory?.txt ?? null; emit(); }
       // The daemon says it is going down (server chat.mjs closing), or answers again: under a new boot, it restarted.
@@ -1537,6 +1557,8 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
     // The chat's quick note: args {} reads it, { text, rev } saves it (quick-note-state.mjs holds the box's state).
     quickNote: (id, args) => call('quickNote', { id, ...args }),
     selectChat(chatId) { if (!chats.has(chatId)) return false; openChat(chatId); return true; },
+    // A chat of another machine was opened: a deleted one kept open here for its words goes.
+    leave() { if (chats.get(active)?.away) { show(null); closed = true; } },
     // A chat with something unsent in its box is listed, one stopped before anything was sent (quiet) too. False: no such chat.
     keepListed(chatId) { const c = chats.get(chatId); if (!c || hidden.has(chatId)) return false; if (c.quiet) { c.quiet = false; emit(); } return true; },
     // The bell's x and Dismiss all: one chat a call (multi-store.mjs routes it by the id), drawn once for them all.
@@ -1777,6 +1799,7 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
     jobs: (job) => sure(call('jobs', { job })),
     // The Library page's reads and its Run now (next/library-rows.tsx).
     allSchedules: () => sure(call('allSchedules', {})),
+    clearSchedules: (ids) => sure(call('clearSchedules', { ids })),
     runSchedule: (schedule) => sure(call('runSchedule', { schedule })),
     // What P9 remembers (next/memory.tsx): the rules, the ideas, and one project's decisions and ideas.
     memory: (body = {}) => sure(call('memory', body)),
@@ -1974,7 +1997,7 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
       const n = settled && await call('quickNote', { id });
       if (n?.status !== 404 && !(n?.status === 200 && !n.body?.text)) return;
       const d = await call('deleteChat', { id, empty: true });
-      if ((d?.status === 200 || d?.status === 404) && chats.get(id) === s) { on.deleted(s); if (!stopped) emit(); }
+      if ((d?.status === 200 || d?.status === 404) && chats.get(id) === s) { s.ownDelete = true; on.deleted(s); if (!stopped) emit(); }
     },
     // L167: the Project line on an empty chat. The chat is made again in the picked project (or none) with no folder, so it
     // starts where New chat in that project starts; false: not an empty chat, the page moves it instead.
@@ -2037,6 +2060,7 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
       emit();
     },
     // The saved New chats defaults, read once so the menus can mark what a new chat starts on ("(Default)").
+    unqueue,
     start() { run(); call('newChatDefaults', {}).then(d => { if (!stopped && !starts && d?.status === 200 && d.body && typeof d.body === 'object') { starts = d.body; emit(); } }, () => {}); return this; },
     stop() { stopped = true; newWait?.res(null); newWait = null; card.stop(); globalThis.removeEventListener?.('hashchange', onHash); globalThis.removeEventListener?.('storage', onMarks); globalThis.removeEventListener?.('focus', onFocus); globalThis.removeEventListener?.('p9:front', readFront); globalThis.removeEventListener?.('p9:next-message', readGuesses); globalThis.removeEventListener?.('online', onWake); globalThis.removeEventListener?.('p9-new-chat-defaults', onStarts); globalThis.removeEventListener?.('p9:shared', onShared); globalThis.removeEventListener?.('online', drainAll); globalThis.removeEventListener?.('offline', onOffline); globalThis.document?.removeEventListener?.('visibilitychange', onShown); for (const c of clocks) c.end(); wake(); },
   };

@@ -2,7 +2,7 @@
 // /agents, with each agent's own signed-out mark; an older daemon's { claude, codex } draws the two it always did.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import * as helpers from '../apps/web/src/helpers.mjs';
+import * as helpers from '../apps/web/src/helpers-later.mjs';
 
 const now = Date.now(), reading = (five) => ({ asOf: now, fiveHour: { usedPercent: five, resetsAt: null }, sevenDay: null });
 const names = { claude: 'Claude', codex: 'Codex', kestrel: 'Kestrel' };

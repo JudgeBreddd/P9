@@ -48,6 +48,31 @@ test('O230: a merge to main starts Tests, and quick merges each finish with thei
   assert.notEqual(x.group, run('refs/heads/o-fix', 203, { bare: true }).group, 'a bare run keeps its own group');
 });
 
+// Which jobs one run starts: each job's own `if`, for an event, a draft, quick's result and its heavy.
+const starts = (event, { draft = null, quick = 'success', heavy = 'true', inputs = {} } = {}) => ['linux', 'linux_main', 'quarantine', 'windows'].filter((job) => {
+  const body = block(job, 2), cond = /^\s*if: \$\{\{ (.*) \}\}$/.exec(body.find((line) => line.trim().startsWith('if:')))[1];
+  const given = { files: event === 'workflow_dispatch' ? '' : null, ...inputs };
+  return new Function('github', 'inputs', 'needs', 'cancelled', `return Boolean(${cond.replace('pull_request.draft', 'pull_request?.draft')});`)(
+    { event_name: event, event: { pull_request: event === 'pull_request' ? { draft } : null } }, given, { quick: { result: quick, outputs: { heavy } } }, () => false);
+});
+test('a merge to main starts the Linux shards beside quick; everything else waits for quick, as every job of a PR does', () => {
+  assert.ok(!block('linux_main', 2).some((line) => /^ {4}needs:/.test(line)), 'linux_main waits for no job');
+  assert.deepEqual(starts('push'), ['linux_main', 'quarantine', 'windows'], 'the shards run once');
+  assert.deepEqual(starts('push', { quick: 'failure', heavy: '' }), ['linux_main'], 'a red quick: the shards ran beside it, nothing else starts');
+  for (const event of ['pull_request', 'schedule', 'workflow_dispatch']) {
+    assert.deepEqual(starts(event), ['linux', 'quarantine', 'windows'], event);
+    assert.deepEqual(starts(event, { quick: 'failure' }), [], `${event}, quick failed`);
+  }
+  assert.deepEqual(starts('pull_request', { draft: true }), [], 'a draft');
+  assert.deepEqual(starts('pull_request', { heavy: 'false' }), [], 'a PR of only Markdown');
+  assert.deepEqual(starts('workflow_dispatch', { quick: 'skipped', heavy: '', inputs: { files: 'test/a.test.mjs' } }), ['linux'], 'named files');
+  // The same shards, machine, limit, environment and steps, under the same names.
+  const linux = block('linux', 2), main = block('linux_main', 2), of = (body, key) => body.find((line) => line.startsWith(`    ${key}:`))?.trim();
+  for (const key of ['runs-on', 'timeout-minutes']) assert.equal(of(main, key), of(linux, key));
+  for (const key of ['strategy', 'env', 'steps']) { assert.equal(of(linux, key), `${key}: &linux-${key}`); assert.equal(of(main, key), `${key}: *linux-${key}`); }
+  assert.equal(of(main, 'name'), 'name: linux (${{ matrix.shard }})');
+});
+
 test('C3: every PR runs Tests (no paths filter), a draft runs only quick, and marking it ready starts the rest', () => {
   const pr = block('pull_request', 2);
   assert.ok(pr.some((line) => line.trim() === 'types: [opened, synchronize, reopened, ready_for_review]'), pr.join('\n'));

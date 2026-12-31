@@ -18,3 +18,15 @@
                  options: permissionOptions,
                  sessionId: permissionSessionId,
              }, toolName, signal, parentToolUseId, sessionId, agentID, toolInput, previewContent);
+--- a/dist/result-end.js	2026-12-30 00:37:48.726192755 -0600
++++ b/dist/result-end.js	2026-12-30 00:37:48.737214705 -0600
+@@ -110,6 +110,9 @@
+     "coordinator",
+     "observer",
+     "observer-activity",
++    // P9: a run a plugin started between turns (one that compacts the chat, then has it go on). Answered with that run's
++    // result, a prompt that waits for its end is over in P9 while Claude Code still works on it.
++    "plugin",
+ ]);
+ /** Whether Claude Code ended the work of `result` because an interrupt
+  *  stopped it, while the model streamed or while a tool ran. */

@@ -7,10 +7,11 @@ import { createHash } from 'node:crypto';
 import path from 'node:path';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
-import { nextNightly, fullRun, FULL_TITLE, parseTags, nightlyNotes, notesOr, whatsNewSource, releaseBody, macNote, docsOnly, testsPoll, checkDraft, draftFiles, publishCheck, newestRelease, newestBelow } from '../scripts/nightly.mjs';
+import { nextNightly, fullRun, FULL_TITLE, parseTags, nightlyNotes, notesOr, whatsNewSource, releaseBody, macNote, docsOnly, parseLog, pickCommit, checkDraft, draftFiles, publishCheck, newestRelease, newestBelow } from '../scripts/nightly.mjs';
 import { updateFiles } from '../scripts/merge-latest.mjs';
 import { candidateVersion, buildVersion } from '../scripts/candidate-version.mjs';
 import { pathToFileURL } from 'node:url';
+import { noteLines } from '../apps/desktop/updater.mjs';
 import { root } from './helpers.mjs';
 
 const head = 'a'.repeat(40), old = 'b'.repeat(40), green = { headSha: head, conclusion: 'success' };
@@ -73,14 +74,16 @@ test('the gate step fails when main\'s Tests or its version keep new code back, 
   // The workflow's own lines, from the decision to the end of the step, with the facts the lines above them read.
   const yaml = await readFile(path.join(root, '.github/workflows/nightly.yaml'), 'utf8');
   const [block] = runBlocks(yaml, 'nightly.mjs next ');
-  const end = block.slice(block.indexOf('node scripts/nightly.mjs next ')).replaceAll('out.txt', '"$DIR/out.txt"');
+  const end = 'picked() { sed -n "s/^$1=//p" "$RUNNER_TEMP/pick"; }\n' + block.slice(block.indexOf('node scripts/nightly.mjs next ')).replaceAll('out.txt', '"$DIR/out.txt"');
   const core = JSON.parse(await readFile(path.join(root, 'package.json'), 'utf8')).version.replace(/-.*$/, '');
   const ran = conclusion => JSON.stringify([{ headSha: old, conclusion, event: 'schedule' }]);
   const go = async (tests, { docs = 'false', compare = 'ahead', full = ran('success'), tags = '', stable = false } = {}) => {
     const dir = await mkdtemp(path.join(os.tmpdir(), 'nightly-gate-'));
     try {
+      await writeFile(path.join(dir, 'under'), `${head}\n${old}\n`);
+      await writeFile(path.join(dir, 'pick'), `code=${head}\ntests=${JSON.stringify(tests[0] ?? null)}\ndocs=${docs}\n`);
       const { code = 0, stdout } = await run('bash', ['-ec', end], { cwd: root, env: { ...process.env, DIR: dir, GITHUB_OUTPUT: path.join(dir, 'output'), GITHUB_ENV: path.join(dir, 'env'),
-        HEAD_SHA: head, code: head, tests: JSON.stringify(tests), docs, tags, releases: JSON.stringify([`v${core}-beta.21`, ...(stable ? [`v${core}`] : [])].map(tagName => ({ tagName, isDraft: false }))), compare, full, last: `v${core}-beta.21` } }).catch(error => error);
+        RUNNER_TEMP: dir, head, left: '[]', base: old, tags, releases: JSON.stringify([`v${core}-beta.21`, ...(stable ? [`v${core}`] : [])].map(tagName => ({ tagName, isDraft: false }))), compare, full, last: `v${core}-beta.21` } }).catch(error => error);
       return [code, /^::(\w+)::No nightly: /m.exec(stdout)?.[1] ?? null, /^go=(\w+)$/m.exec(await readFile(path.join(dir, 'output'), 'utf8'))?.[1]];
     } finally { await rm(dir, { recursive: true, force: true }); }
   };
@@ -123,20 +126,26 @@ test('the notes are the lines added since the last nightly; the build carries th
     const { stdout } = await run(process.execPath, ['scripts/nightly.mjs', 'notes', before, path.join(root, 'apps/web/src/whats-new.mjs')], { cwd: root });
     const { WHATS_NEW: coming } = await import(pathToFileURL(path.join(root, 'apps/web/src/whats-new.mjs')).href);
     assert.deepEqual(JSON.parse(stdout), coming.changes);
-    const next = await run(process.execPath, ['scripts/nightly.mjs', 'next', head, head, JSON.stringify([green]), 'false', remote, `[{"tagName":"v${core}-beta.22","isDraft":false},{"tagName":"v${core}-beta.40","isDraft":true}]`, 'identical', '[{"headSha":"' + old + '","conclusion":"success","event":"schedule"}]'], { cwd: root });
+    const under = `${head}\n${old}\n`, fed = (text, args) => { const child = run(process.execPath, ['scripts/nightly.mjs', ...args], { cwd: root }); child.child.stdin.end(text); return child; };
+    const next = await fed(under, ['next', head, head, JSON.stringify(green), 'false', remote, `[{"tagName":"v${core}-beta.22","isDraft":false},{"tagName":"v${core}-beta.40","isDraft":true}]`, 'identical', '[{"headSha":"' + old + '","conclusion":"success","event":"schedule"}]', '[]']);
     assert.match(next.stdout, /^go=false\nstop=main is unchanged/);
     const releases = `[{"tagName":"v${core}-beta.21","isDraft":false},{"tagName":"v${core}-beta.40","isDraft":true}]`;
-    const fresh = await run(process.execPath, ['scripts/nightly.mjs', 'next', head, head, JSON.stringify([green]), 'false', remote, releases, 'ahead', '[{"headSha":"' + old + '","conclusion":"success","event":"schedule"}]'], { cwd: root });
-    const red = await run(process.execPath, ['scripts/nightly.mjs', 'next', head, head, JSON.stringify([green]), 'false', remote, releases, 'ahead', '[{"headSha":"' + old + '","conclusion":"failure","event":"schedule"}]'], { cwd: root });
+    const fresh = await fed(under, ['next', head, head, JSON.stringify(green), 'false', remote, releases, 'ahead', '[{"headSha":"' + old + '","conclusion":"success","event":"schedule"}]', '[]']);
+    const red = await fed(under, ['next', head, head, JSON.stringify(green), 'false', remote, releases, 'ahead', '[{"headSha":"' + old + '","conclusion":"failure","event":"schedule"}]', '[]']);
     assert.match(red.stdout, /^go=false\nstop=main's last full Tests run is not green/);
-    const none = await run(process.execPath, ['scripts/nightly.mjs', 'next', head, head, JSON.stringify([green]), 'false', remote, releases, 'ahead', '[]'], { cwd: root });
+    const none = await fed(under, ['next', head, head, JSON.stringify(green), 'false', remote, releases, 'ahead', '[]', '[]']);
     assert.match(none.stdout, /^go=false\nstop=main has no finished full Tests run/);
     assert.equal(fresh.stdout, `go=true\nversion=${core}-beta.41\ntag=v${core}-beta.41\nlast=v${core}-beta.21\n`);
     assert.equal((await run(process.execPath, ['scripts/nightly.mjs', 'last', releases], { cwd: root })).stdout, `v${core}-beta.21\n`);
-    assert.equal((await run(process.execPath, ['scripts/nightly.mjs', 'poll', '[]', 'false'], { cwd: root })).stdout, 'wait\n');
+    assert.equal((await fed(`>${head} one\n\nx.mjs\n`, ['pick', head, '[]'])).stdout, `wait=true\nhead=${head}\ncode=${head}\ntests=null\ndocs=false\nleft=[]\nnames=\n`);
   } finally { await rm(dir, { recursive: true, force: true }); }
   // The popup reads the release body's list items.
   assert.equal(releaseBody(['one', 'two'], head), `- one\n- two\n\nBuilt from ${head} by the nightly.\n`);
+  // What a build of an older commit leaves out is named in the release, and never listed as new in the popup.
+  const left = Array.from({ length: 22 }, (_, i) => ({ sha: old, subject: `Bump \`@x/y\` (#${i})` })), body = releaseBody(['one', 'two'], head, left);
+  assert.match(body, new RegExp(`Built from ${head} by the nightly\\.\\n\\n## Left out\\n\\n.*\\n\\n- \`Bump '@x/y' \\(#0\\)\` \\(bbbbbbbbb\\)\\n`));
+  assert.match(body, /\n- and 2 more\n$/);
+  assert.deepEqual(noteLines(body), ['one', 'two']);
 });
 
 test('with no new whats-new lines the notes are the dispatch\'s lines, else main\'s commit subjects; never empty while main moved', async () => {
@@ -152,7 +161,7 @@ test('with no new whats-new lines the notes are the dispatch\'s lines, else main
   assert.deepEqual(await notes('', 'A (#1)\nB (#2)'), ['A (#1)', 'B (#2)']);
   assert.deepEqual(await notes('- given', 'A (#1)'), ['given']);
   const yaml = await readFile(path.join(root, '.github/workflows/nightly.yaml'), 'utf8');
-  assert.match(yaml, /GIVEN: \$\{\{ inputs\.notes \}\}/, 'the input reaches the step through env, never pasted into the script');
+  assert.match(yaml, /GIVEN: \$\{\{ steps\.next\.outputs\.left == '\[\]' && inputs\.notes \|\| '' \}\}/, 'the input reaches the step through env, never pasted into the script, and only when nothing is left out');
   assert.match(yaml, /nightly\.mjs notes "\$before" apps\/web\/src\/whats-new\.mjs "\$GIVEN" "\$subjects"/);
 });
 
@@ -204,10 +213,40 @@ test('never ships a commit that is not ahead of the last nightly', () => {
 test('waits for the newest code\'s Tests run until it finishes or, with no new code, at once', () => {
   assert.equal(docsOnly(['OPEN-ITEMS.md', 'docs/a.md', 'README.md']), true);
   for (const files of [['docs/guide.md'], ['contracts.md'], ['LICENSES.md'], ['third-party/x.md'], ['a.md', 'scripts/x.mjs'], []]) assert.equal(docsOnly(files), false, files.join());
+  const commits = parseLog(`>${head} code\n\nscripts/x.mjs\n`), waits = (...runs) => pickCommit(commits, runs, head).wait;
   // A code merge: not listed yet, then running, then finished.
-  assert.deepEqual([[], [{ ...green, status: 'in_progress' }], [{ ...green, status: 'completed' }]].map(list => testsPoll(list[0] ?? null, false)), ['wait', 'wait', 'done']);
-  assert.equal(testsPoll(null, true), 'done');
-  assert.equal(testsPoll({ ...green, status: 'queued' }, true), 'done');
+  assert.deepEqual([waits(), waits({ ...green, status: 'in_progress', conclusion: '' }), waits({ ...green, status: 'completed' })], [true, true, false]);
+  assert.equal(pickCommit(parseLog(`>${head} words\n\nREADME.md\n`), [], head).wait, false);
+  assert.deepEqual(pickCommit([], [], head), { wait: false, head, code: head, tests: null, docs: true, left: [] });
+});
+
+test('builds the newest commit whose Tests passed, and waits only for one that could still be newer', () => {
+  const [d, c, b, a] = ['d', 'c', 'b', 'a'].map(x => x.repeat(40));
+  const commits = parseLog([[d, 'four (#4)', 'd.mjs'], [c, 'words: a > b', 'c.md'], [b, 'two', 'b.mjs'], [a, 'one', 'a.mjs']].map(([sha, subject, file]) => `>${sha} ${subject}\n\n${file}\n`).join(''));
+  assert.deepEqual(commits.map(x => [x.sha, x.subject, x.files]), [[d, 'four (#4)', ['d.mjs']], [c, 'words: a > b', ['c.md']], [b, 'two', ['b.mjs']], [a, 'one', ['a.mjs']]]);
+  const at = (...runs) => { const { wait, head: sha, code, left } = pickCommit(commits, runs.map(([headSha, conclusion]) => ({ headSha, conclusion, status: conclusion ? 'completed' : 'in_progress' })), d); return [wait, sha, code, left.length]; };
+  const ok = 'success', red = 'failure';
+  assert.deepEqual(at([d, ok], [b, ok]), [false, d, d, 0], 'the head is green');
+  assert.deepEqual(at([d, red], [b, ok], [a, ok]), [false, c, b, 1], 'the head is red: the Markdown under it goes out on its own code');
+  assert.deepEqual(at([d, red], [b, red], [a, ok]), [false, a, a, 3], 'two red');
+  assert.deepEqual(at([d, red], [b, 'cancelled'], [a, red]), [false, d, d, 0], 'none green: the head, whose Tests say why');
+  assert.deepEqual(at([d, ''], [b, ok]), [true, c, b, 1], 'the head is still testing; at the deadline the older one goes out');
+  assert.deepEqual(at([b, ok]), [true, c, b, 1], 'the head\'s run is not listed yet');
+  assert.deepEqual(at([d, red], [b, ''], [a, ok]), [true, a, a, 3], 'an older one that could still pass is waited for');
+  assert.deepEqual(at([d, red], [a, ok]), [false, a, a, 3], 'an older one with no run (pushed under another) is not');
+  assert.deepEqual(at([d, red], [b, ok], [a, '']), [false, c, b, 1], 'one older than the green one never is');
+});
+
+test('a full Tests run on newer code says nothing about an older commit: the last one up to it must be green too', () => {
+  const at = (ran, here) => nextNightly({ version: '0.1.9-beta.22', head, tests: green, full: ran, fullHere: here, left: [{ sha: old, subject: 'x' }], tags, released: ['v0.1.9-beta.21'], compare: 'ahead' });
+  const red = { headSha: old, conclusion: 'failure' };
+  assert.equal(at(full, full).tag, 'v0.1.9-beta.23');
+  assert.match(at(red, full).stop, /^main's last full Tests run is not green/);
+  assert.deepEqual(at(full, red), { stop: `the last full Tests run up to ${head} is not green: failure on ${old}`, missed: true });
+  assert.match(at(full, null).stop, /^no finished full Tests run is on/);
+  // With commits left out, nothing to build is never "unchanged": main has code that no nightly has.
+  for (const compare of ['identical', 'behind', 'diverged'])
+    assert.equal(nextNightly({ version: '0.1.9-beta.22', head, tests: green, full, left: [{ sha: old, subject: 'x' }], tags, released: ['v0.1.9-beta.21'], compare }).missed, true, compare);
 });
 
 test('a nightly\'s tag is made only in the publish step, and every build takes main\'s commit', async () => {
@@ -218,14 +257,18 @@ test('a nightly\'s tag is made only in the publish step, and every build takes m
   assert.match(yaml, /\n  installers:\n(?: {4}.*\n)*? {6}ref: \$\{\{ needs\.gate\.outputs\.head \}\}\n/);
   const builds = await readFile(path.join(root, '.github/workflows/windows-installer.yaml'), 'utf8');
   const refs = [...builds.matchAll(/uses: actions\/checkout@.*\n {8}with:\n(?: {10}.*\n)*? {10}ref: (.*)/g)].map(m => m[1]);
-  assert.deepEqual(refs, Array(4).fill('${{ inputs.ref || github.sha }}'), 'Windows, AppImage, Mac and feed');
+  assert.deepEqual(refs, Array(4).fill('${{ inputs.ref || github.sha }}'), 'Windows, AppImage, Mac (both chips run one list of steps) and feed');
   assert.equal(builds.split('          REF: ${{ inputs.ref || github.sha }}\n').length, 3, 'both uploads check for the commit that was built');
-  for (const job of ['installer', 'appimage', 'mac']) assert.match(builds, new RegExp(`\\n  ${job}:\\n    needs: source\\n`), job);
-  assert.match(builds, /\n  feed:\n    needs: \[source, installer, appimage, mac\]\n/);
+  for (const job of ['installer', 'appimage', 'mac-x64', 'mac-arm64']) assert.match(builds, new RegExp(`\\n  ${job}:\\n    needs: source\\n`), job);
+  assert.match(builds, /\n  feed:\n    needs: \[source, installer, appimage, mac-x64, mac-arm64\]\n/);
   // One run at a time for a release: each build by its architecture, and the job that uploads, whoever started the run.
-  assert.equal([...builds.matchAll(/\n    concurrency:\n      group: \$\{\{ github\.workflow \}\}-\$\{\{ inputs\.tag \|\| github\.ref \}\}-.+\n      cancel-in-progress: false\n/g)].length, 3, 'Windows, AppImage and Mac');
+  assert.equal([...builds.matchAll(/\n    concurrency:\n      group: \$\{\{ github\.workflow \}\}-\$\{\{ inputs\.tag \|\| github\.ref \}\}-.+\n      cancel-in-progress: false\n/g)].length, 4, 'Windows, AppImage and each Mac');
   assert.match(builds, /\n  feed:\n(?: {4}.*\n)*?    concurrency:\n      group: release-feed-\$\{\{ inputs\.tag \|\| github\.run_id \}\}\n      cancel-in-progress: false\n/);
-  assert.match(yaml, /\n {10}fetch-depth: 100\n/, 'the gate can walk back over Markdown-only merges');
+  // Every later job takes the gate's commit, never main's head, also when a job is run again.
+  const later = yaml.slice(yaml.indexOf('\n  release:\n'));
+  assert.doesNotMatch(later, /github\.sha|GITHUB_SHA|heads\/main/);
+  assert.deepEqual([...later.matchAll(/^ +(?:ref|HEAD_SHA): (.*)$/gm)].map(m => m[1]), Array(5).fill('${{ needs.gate.outputs.head }}'), 'the draft, the installers and publish');
+  assert.match(yaml, /\n {6}head: \$\{\{ steps\.next\.outputs\.head \}\}\n/);
 });
 
 test('publishing a stable release starts no build: nothing runs the installers but a hand run and the nightly', async () => {
@@ -279,11 +322,11 @@ test('the whole gate step: code with a Markdown-only merge on top still goes out
     const code = await write('code.mjs', '1;\n'), top1 = await write('c.md', 'c\n'), top2 = await write('d.md', 'd\n');
     await git('mv', 'last-nightly.mjs', 'renamed.md'); const renamed = await commit('a code file becomes Markdown');
     let said = '';
-    const go = async (head, { tested = code, conclusion = 'success', BASE = base, COMPARE = head === BASE ? 'identical' : 'ahead', last = true, LATER = '' } = {}) => {
+    const go = async (head, { tested = code, conclusion = 'success', runs = [[tested, conclusion]], full = [[base, 'success']], ran = head, BASE = base, COMPARE = head === BASE ? 'identical' : 'ahead', last = true, LATER = '', GIVEN = '' } = {}) => {
       await git('checkout', '-q', head); await rm(path.join(dir, 'calls'), { force: true });
       const { code: exit = 0, stdout } = await run('bash', ['-ec', block], { cwd: work, env: { ...process.env, PATH: `${dir}:${process.env.PATH}`, GITHUB_REPOSITORY: 'o/r', GITHUB_OUTPUT: path.join(dir, 'output'), GITHUB_ENV: path.join(dir, 'env'),
-        HEAD_SHA: head, ON_MAIN: '', BASE, COMPARE, LATER, RELEASES: last ? `[{"tagName":"v${core}-beta.21","isDraft":false}]` : '[]', TESTED: tested, TESTS: JSON.stringify([{ headSha: tested, status: 'completed', conclusion }]),
-        FULL: JSON.stringify([{ headSha: old, conclusion: 'success', event: 'schedule', createdAt: '2026-01-01T00:00:00Z' }]) } }).catch(error => error);
+        RUNNER_TEMP: dir, GIVEN, GITHUB_SHA: ran, HEAD_SHA: head, ON_MAIN: '', BASE, COMPARE, LATER, RELEASES: last ? `[{"tagName":"v${core}-beta.21","isDraft":false}]` : '[]', TESTS: JSON.stringify(runs.map(([headSha, conclusion]) => ({ headSha, status: 'completed', conclusion }))),
+        FULL: JSON.stringify(full.map(([headSha, conclusion]) => ({ headSha, conclusion, event: 'schedule' }))) } }).catch(error => error);
       await rm(path.join(work, 'out.txt'), { force: true }); said = stdout;
       return [exit, /^go=(\w+)$/m.exec(stdout)?.[1], /^::\w+::No nightly: (.*)$/m.exec(stdout)?.[1] ?? null, (await calls(dir)).filter(call => call.startsWith('sleep')).length];
     };
@@ -303,6 +346,30 @@ test('the whole gate step: code with a Markdown-only merge on top still goes out
     assert.deepEqual(await go(top2, { BASE: top2 }), [0, 'false', `main is unchanged since v${core}-beta.21 (${top2})`, 0], 'nothing merged, on a Markdown head');
     assert.deepEqual(await go(base), [0, 'false', `main is unchanged since v${core}-beta.21 (${base})`, 0], 'nothing merged, on a code head');
     assert.deepEqual(await go(renamed, { tested: renamed }), [0, 'true', null, 0], 'a code file renamed to .md is code');
+
+    // The head is red, an older commit is green: that one is built, with its own version, and what is left out is named.
+    const at = () => git('rev-parse', 'HEAD'), output = async name => new RegExp(`^${name}=(.*)$`, 'm').exec(said.split('\n').concat((await readFile(path.join(dir, 'output'), 'utf8')).split('\n').reverse()).join('\n'))?.[1];
+    await git('checkout', '-q', renamed);
+    const pkg = JSON.parse(await readFile(path.join(work, 'package.json'), 'utf8'));
+    const red = await write('package.json', JSON.stringify({ ...pkg, version: '99.0.0' }));
+    const older = { runs: [[red, 'failure'], [renamed, 'failure'], [code, 'success']] };
+    assert.deepEqual(await go(red, older), [0, 'true', null, 0], 'red, an older one green');
+    assert.equal(await at(), top2, 'the checkout is the commit that is built');
+    assert.equal(await output('head'), top2);
+    assert.equal((await output('version')).replace(/-.*/, ''), core, 'the version is that commit\'s, not the red one\'s');
+    assert.deepEqual(JSON.parse(await output('left')).map(x => x.sha), [red, renamed]);
+    assert.match(said, new RegExp(`^::warning::.*built from ${top2}\\. Left out: ${red.slice(0, 9)} package\\.json; ${renamed.slice(0, 9)} a code file becomes Markdown\\.$`, 'm'));
+    await go(red, { ...older, GIVEN: 'my line' });
+    assert.match(said, /^::warning::.* becomes Markdown\. The notes given were not used$/m);
+    const [exit, , why] = await go(red, { ...older, full: [[red, 'success'], [renamed, 'success'], [base, 'failure']] });
+    assert.deepEqual([exit, why], [1, `the last full Tests run up to ${top2} is not green: failure on ${base}`], 'a green full run on left-out code does not count for older code');
+    assert.equal((await go(red, { ...older, full: [[red, 'failure'], [base, 'success']] }))[0], 1, 'main\'s last full run is red');
+    assert.deepEqual(await go(renamed, { runs: [[renamed, 'failure'], [code, 'failure'], [base, 'success']] }), [1, 'false', `main is not green: Tests failure on ${renamed}`, 0], 'none green since the last nightly');
+    assert.deepEqual(await go(renamed, { BASE: top2, runs: [[renamed, 'failure'], [code, 'success']] }), [1, 'false', `main is not green: Tests failure on ${renamed}`, 0], 'only the last nightly\'s commit is green');
+    await git('checkout', '-q', renamed); await mkdir(path.join(work, '.github/workflows'), { recursive: true });
+    const flow = await write('.github/workflows/nightly.yaml', 'name: x\n');
+    assert.deepEqual((await go(flow, { runs: [[flow, 'failure'], [code, 'success']] })).slice(0, 2), [1, undefined], 'the release workflows changed after the green commit');
+    assert.match(said, /the commit to build, [0-9a-f]{40}, has other release workflows than this run/);
   } finally { await rm(dir, { recursive: true, force: true }); }
 });
 
@@ -312,7 +379,7 @@ test('a rerun finds the draft it made: a draft with no tag is kept, a public rel
     const dir = await mkdtemp(path.join(os.tmpdir(), 'nightly-draft-'));
     try {
       await fakeGh(dir);
-      const { code } = await run('bash', ['-ec', block], { cwd: root, env: { ...process.env, PATH: `${dir}:${process.env.PATH}`, TAG: 'v0.1.9-beta.23', HEAD_SHA: head, NOTES: '["a"]', RUNNER_TEMP: dir, GITHUB_REPOSITORY: 'o/r', ...env } })
+      const { code } = await run('bash', ['-ec', block], { cwd: root, env: { ...process.env, PATH: `${dir}:${process.env.PATH}`, TAG: 'v0.1.9-beta.23', HEAD_SHA: head, NOTES: '["a"]', LEFT: '[]', RUNNER_TEMP: dir, GITHUB_REPOSITORY: 'o/r', ...env } })
         .then(() => ({ code: 0 }), error => error);
       return [code, (await calls(dir)).filter(call => call.startsWith('release create')).length];
     } finally { await rm(dir, { recursive: true, force: true }); }
@@ -334,12 +401,13 @@ test('the wait ends on a look at the deadline: a run that finishes during the la
     const done = JSON.stringify([{ ...green, status: 'completed' }]);
     await writeFile(path.join(dir, 'gh'), `#!/bin/sh\necho x >> "${dir}/looks"\n[ "$(wc -l < "${dir}/looks")" -ge 61 ] && echo '${done}' || echo '[]'\n`);
     await writeFile(path.join(dir, 'sleep'), `#!/bin/sh\necho x >> "${dir}/sleeps"\n`);
+    await writeFile(path.join(dir, 'commits'), `>${head} code\n\nx.mjs\n`);
     await chmod(path.join(dir, 'gh'), 0o755); await chmod(path.join(dir, 'sleep'), 0o755);
-    const { stdout } = await run('bash', ['-ec', `docs=false\n${loop}\necho "$tests"`], { cwd: root, env: { ...process.env, PATH: `${dir}:${process.env.PATH}`, HEAD_SHA: head, GITHUB_REPOSITORY: 'o/r' } });
-    assert.equal(stdout.trim(), done);
+    const { stdout } = await run('bash', ['-ec', `picked() { sed -n "s/^$1=//p" "$RUNNER_TEMP/pick"; }\n${loop}\npicked tests`], { cwd: root, env: { ...process.env, PATH: `${dir}:${process.env.PATH}`, HEAD_SHA: head, RUNNER_TEMP: dir, GITHUB_REPOSITORY: 'o/r' } });
+    assert.equal(`[${stdout.trim()}]`, done);
     const count = async name => (await readFile(path.join(dir, name), 'utf8')).split('\n').filter(Boolean).length;
     assert.deepEqual([await count('looks'), await count('sleeps')], [61, 60], 'an hour of waits, each followed by a look');
-    assert.equal(nextNightly({ version: '0.1.9-beta.20', head, tests: JSON.parse(stdout)[0], full, tags, released: ['v0.1.9-beta.21'], compare: 'ahead' }).version, '0.1.9-beta.23');
+    assert.equal(nextNightly({ version: '0.1.9-beta.20', head, tests: JSON.parse(stdout), full, tags, released: ['v0.1.9-beta.21'], compare: 'ahead' }).version, '0.1.9-beta.23');
   } finally { await rm(dir, { recursive: true, force: true }); }
 });
 
@@ -483,7 +551,7 @@ case "$*" in
     [ "$look" != unreadable ] || exit 1; echo "$look" ;;
   "release edit"*) [ -z "$MOVE_TAG" ] || git push -qf origin "$HEAD_SHA:refs/tags/$3"; [ -z "$EDIT_FAILS" ] || exit 1 ;;
   "release list"*) [ -n "$LATER" ] && [ "$(grep -c '^release list' "${dir}/calls")" -gt 1 ] && echo "$LATER" || echo "$RELEASES" ;;
-  "run list"*"-e push -c $TESTED "*) echo "$TESTS" ;;
+  "run list"*"-e push "*) echo "$TESTS" ;;
   "run list"*"-e schedule"*) echo "$FULL" ;;
   "run list"*) echo '[]' ;;
   api*releases?per_page*) [ -z "$API_DOWN" ] || exit 1; echo "$STATE" ;;
@@ -533,7 +601,7 @@ test('a retry never writes to a published release: each upload checks its releas
 test('a nightly goes out with the Mac files of each chip that was built; a stable release waits for both', async () => {
   const yaml = await readFile(path.join(root, '.github/workflows/windows-installer.yaml'), 'utf8');
   const [check] = runBlocks(yaml, 'merge-latest.mjs out/latest-mac.yml'), [installers] = runBlocks(yaml, 'done < out/installers'), [attach] = runBlocks(yaml, 'upload "$TAG" out/*.yml');
-  const block = check + '\n' + attach, install = check + '\n' + installers, job = runBlocks(yaml.slice(yaml.indexOf('\n  feed:')), '').slice(0, 3).join('\n'); // the check after the uploads: the next test
+  const block = check + '\n' + attach, install = check + '\n' + installers, job = runBlocks(yaml.slice(yaml.indexOf('\n  feed:')), '').slice(1, 4).join('\n'); // the check after the uploads: the next test
   const latest = build => {
     const own = updateFiles('1.0.0', build), sha = 'a'.repeat(86) + '==';
     return `version: 1.0.0\nfiles:\n${own.map(name => `  - url: ${name}\n    sha512: ${sha}\n    size: 1\n`).join('')}path: ${own[0]}\nsha512: ${sha}\nreleaseDate: '2026-12-26T00:00:00.000Z'\n`;
@@ -617,7 +685,7 @@ test('a stable release\'s run is green only when its draft holds every file', as
   const yaml = await readFile(path.join(root, '.github/workflows/windows-installer.yaml'), 'utf8'), feed = yaml.slice(yaml.indexOf('\n  feed:')), blocks = runBlocks(feed, '');
   // A nightly's own publish job checks its draft, and it may go out without a Mac chip.
   assert.match(feed, /\n      - name: The draft holds every file, and its feeds name them\n        if: inputs\.ref == ''\n/);
-  assert.equal(blocks.length, 4); assert.match(blocks[3], /check-draft/);
+  assert.equal(blocks.length, 5); assert.match(blocks[4], /check-draft/);
   const go = async (LOST = '', EXTRA = '') => {
     const dir = await mkdtemp(path.join(os.tmpdir(), 'release-feed-')), draft = path.join(dir, 'draft');
     try {
@@ -640,7 +708,7 @@ case "$*" in
   api*) cd "${draft}"; [ -z "$EXTRA" ] || touch "$EXTRA"; echo "[$(stat -c '{"name":"%n","size":%s}' * | paste -sd,)]" ;;
 esac
 `, { mode: 0o755 });
-      const { code = 0, stdout } = await run('bash', ['-ec', blocks.map(block => `(${block}\n)`).join('\n')], { cwd: dir, env: { ...process.env, PATH: `${dir}:${process.env.PATH}`, TAG: 'v1.0.0', NOTES: '', REF: head, GITHUB_REPOSITORY: 'o/r', LOST, EXTRA } }).catch(error => error);
+      const { code = 0, stdout } = await run('bash', ['-ec', blocks.map(block => `(${block}\n)`).join('\n')], { cwd: dir, env: { ...process.env, PATH: `${dir}:${process.env.PATH}`, TAG: 'v1.0.0', NOTES: '', WINDOWS_X64: '1', WINDOWS_ARM64: '2', LINUX_X64: '3', REF: head, GITHUB_REPOSITORY: 'o/r', LOST, EXTRA } }).catch(error => error);
       return [code, [...stdout.matchAll(/::error::(.*)/g)].map(m => m[1])];
     } finally { await rm(dir, { recursive: true, force: true }); }
   };
@@ -654,10 +722,10 @@ esac
 
 test('publish: an already public release is only checked; a draft goes out only when still the newest code', async () => {
   const yaml = await readFile(path.join(root, '.github/workflows/nightly.yaml'), 'utf8');
-  const [block] = runBlocks(yaml, 'publish-check');
+  const [commit] = runBlocks(yaml, 'npm pkg set "version=$VERSION"'), [publish] = runBlocks(yaml, 'publish-check'), [check] = runBlocks(yaml, 'FETCH_HEAD');
   const releases = list => JSON.stringify(list.map(([tagName, isDraft]) => ({ tagName, isDraft })));
   const held = (chips, body = releaseBody(['One change'], head)) => JSON.stringify({ assets: draftFiles('0.1.9-beta.23', chips).map(name => ({ name })), body });
-  const go = async ({ tagged, keepsTags, ...env }) => {
+  const go = async ({ tagged, keepsTags, movedAfter, goneAfter, ...env }) => {
     // The step commits and pushes, so it runs in a scratch repo with a bare origin.
     const dir = await mkdtemp(path.join(os.tmpdir(), 'nightly-publish-')), work = path.join(dir, 'work'), origin = path.join(dir, 'origin.git');
     const git = (...args) => run('git', args, { cwd: work }).then(r => r.stdout.trim());
@@ -685,7 +753,9 @@ test('publish: an already public release is only checked; a draft goes out only 
       }
       const at = (...args) => run('git', ['-C', origin, ...args]).then(r => r.stdout.trim());
       const before = await at('for-each-ref', '--format=%(objectname)', tag);
-      const result = await run('bash', ['-ec', block], { cwd: work, env: { ...process.env, PATH: `${dir}:${process.env.PATH}`, TAG: 'v0.1.9-beta.23', VERSION: '0.1.9-beta.23', NOTES: '["One change"]',
+      // Each step is a shell of its own, as on GitHub.
+      const shell = `bash -ec "$COMMIT"; bash -ec "$PUBLISH"; ${movedAfter ? 'git push -qf origin "$HEAD_SHA:refs/tags/$TAG"; ' : ''}${goneAfter ? 'git push -q origin ":refs/tags/$TAG"; ' : ''}bash -ec "$SHAKY_GIT$CHECK"`;
+      const result = await run('bash', ['-ec', shell], { cwd: work, env: { ...process.env, PATH: `${dir}:${process.env.PATH}`, TAG: 'v0.1.9-beta.23', VERSION: '0.1.9-beta.23', NOTES: '["One change"]', COMMIT: commit, PUBLISH: publish, CHECK: check, SHAKY_GIT: env.SHAKY ? 'git() { if [ "$1" = fetch ] && [ -z "$once" ]; then once=1; return 1; fi; command git "$@"; }\n' : '',
         HELD: held(['x64', 'arm64']), STAMP: 'nightly version commit for', RUNNER_TEMP: dir, HEAD_SHA: main, TARGET: main, BASE: main, GITHUB_REPOSITORY: 'o/r', ON_MAIN: 'ahead', COMPARE: 'ahead', ...env } })
         .then(r => ({ ...r, code: 0 }), error => error);
       const after = await at('for-each-ref', '--format=%(objectname)', tag);
@@ -695,8 +765,19 @@ test('publish: an already public release is only checked; a draft goes out only 
     } finally { await rm(dir, { recursive: true, force: true }); }
   };
   // A retry after the feed check failed: nothing is written, and the job goes on to the feed check.
-  const retry = await go({ DRAFT: 'false', RELEASES: releases([['v0.1.9-beta.23', false]]) });
-  assert.equal(retry.code, 0); assert.deepEqual(retry.edits, []); assert.match(retry.stdout, /already published; only its feeds are checked/);
+  const retry = await go({ DRAFT: 'false', tagged: 'version', RELEASES: releases([['v0.1.9-beta.23', false]]) });
+  assert.equal(retry.code, 0); assert.deepEqual(retry.edits, []); assert.match(retry.stdout, /already published; only its tag and feeds are checked/);
+  assert.equal(retry.after, retry.before);
+  // Its tag has to hold the version commit's files, on a retry and right after publishing.
+  for (const tagged of ['main', 'other files']) {
+    const wrong = await go({ DRAFT: 'false', tagged, RELEASES: releases([['v0.1.9-beta.23', false]]) });
+    assert.deepEqual([wrong.code, wrong.edits, wrong.after], [1, [], wrong.before], tagged); assert.match(wrong.stdout, /::error::v0\.1\.9-beta\.23 is public, but its tag is on .*A rerun will not help/, tagged);
+  }
+  const untagged = await go({ DRAFT: 'false', RELEASES: releases([['v0.1.9-beta.23', false]]) });
+  assert.equal(untagged.code, 1); assert.match(untagged.stdout, /its tag could not be read\. Rerun the failed jobs/); assert.deepEqual(untagged.waits, ['sleep 10', 'sleep 10']);
+  // One failed read is tried again.
+  const shaky = await go({ DRAFT: 'false', tagged: 'version', SHAKY: '1', RELEASES: releases([['v0.1.9-beta.23', false]]) });
+  assert.deepEqual([shaky.code, shaky.waits], [0, ['sleep 10']]);
   // A rerun after stable v0.1.9 went out: refused, the draft named, nothing written.
   const late = await go({ DRAFT: 'true', COMPARE: 'behind', RELEASES: releases([['v0.1.9-beta.22', false], ['v0.1.9', false], ['v0.1.9-beta.23', true]]) });
   assert.equal(late.code, 1); assert.deepEqual(late.edits, []);
@@ -705,9 +786,13 @@ test('publish: an already public release is only checked; a draft goes out only 
   // Its number was used again: the draft there is a newer run's.
   const other = await go({ ...draft, TARGET: old });
   assert.equal(other.code, 1); assert.deepEqual(other.edits, []); assert.match(other.stdout, /it is another run's/);
-  for (const stopped of [retry, late, other]) assert.equal(stopped.after, '', 'a build that does not go out gets no tag');
+  for (const stopped of [late, other]) assert.equal(stopped.after, '', 'a build that does not go out gets no tag');
   const fresh = await go(draft);
   assert.equal(fresh.code, 0); assert.deepEqual(fresh.edits, edit);
+  for (const [how, said] of [[{ movedAfter: true }, /its tag is on /], [{ goneAfter: true }, /its tag could not be read/]]) {
+    const changed = await go({ ...draft, ...how });
+    assert.equal(changed.code, 1); assert.deepEqual(changed.edits, edit); assert.match(changed.stdout, said);
+  }
   // Its tag: one commit on main's, with the version and the update list written in.
   assert.deepEqual([fresh.parent, fresh.version, fresh.subject], [fresh.main, '0.1.9-beta.23', 'nightly version commit for v0.1.9-beta.23']);
   assert.match(fresh.whatsNew, /One change/);
@@ -747,15 +832,37 @@ test('publish: an already public release is only checked; a draft goes out only 
   }
 });
 
-test('every file the feed job downloads outlives a rerun: kept as long as GitHub allows one (30 days)', async () => {
+test('the release takes each build\'s own upload by the id its job gives, kept as long as GitHub allows a rerun (30 days)', async () => {
   const yaml = await readFile(path.join(root, '.github/workflows/windows-installer.yaml'), 'utf8');
-  const steps = yaml.split(/\n\s*- (?=uses:|name:)/);
-  const patterns = steps.filter((s) => s.startsWith('uses: actions/download-artifact')).map((s) => s.match(/pattern: (\S+)/)[1]);
-  assert.deepEqual(patterns, ['feed-*']);
-  const wanted = new RegExp(`^(${patterns.map((p) => p.replace(/[.\\]/g, '\\$&').replace(/\*/g, '.*')).join('|')})$`);
-  const uploads = steps.filter((s) => s.startsWith('uses: actions/upload-artifact')).filter((s) => wanted.test(s.match(/name: (.+)/)[1].trim()));
-  assert.equal(uploads.length, 3, 'the Windows feed (per arch), the Linux feed and the Mac feed (per chip)');
-  for (const s of uploads) assert.ok(Number(s.match(/retention-days: (\d+)/)?.[1]) >= 30, s.match(/name: (.+)/)[1]);
+  const jobs = Object.fromEntries(yaml.split(/^jobs:\n/m)[1].split(/^(?=  [a-z0-9-]+:\n)/m).map(job => [/[a-z0-9-]+/.exec(job)?.[0], job]));
+  const steps = job => job.split(/\n\s*- (?=uses:|name:|run:|id:)/);
+  const downloads = steps(jobs.feed).filter(s => s.startsWith('uses: actions/download-artifact')).map(s => [/artifact-ids: \$\{\{ needs\.(.+) \}\}/.exec(s)?.[1], /path: (\S+)/.exec(s)[1], /if: (.+)/.exec(s)?.[1]]);
+  // A Mac that handed nothing over is skipped: an empty id would download everything the run has.
+  assert.deepEqual(downloads, [
+    ['installer.outputs.x64', 'feed/feed-windows-x64', undefined], ['installer.outputs.arm64', 'feed/feed-windows-arm64', undefined], ['appimage.outputs.files', 'feed/feed-linux-x64', undefined],
+    ['mac-x64.outputs.files', 'feed/feed-mac-x64', "needs.mac-x64.outputs.files != ''"], ['mac-arm64.outputs.files', 'feed/feed-mac-arm64', "needs.mac-arm64.outputs.files != ''"]]);
+  for (const name of ['appimage', 'mac-x64', 'mac-arm64']) assert.match(jobs[name], /\n    outputs:\n      files: \$\{\{ steps\.handed\.outputs\.artifact-id \}\}\n/, name);
+  for (const arch of ['x64', 'arm64']) assert.ok(jobs.installer.includes(`\n      ${arch}: \${{ matrix.arch == '${arch}' && steps.handed.outputs.artifact-id || '' }}\n`), arch);
+  assert.match(jobs['mac-x64'], /\n    steps: &mac\n/); assert.match(jobs['mac-arm64'], /\n    steps: \*mac\n/);
+  const uploads = ['installer', 'appimage', 'mac-x64'].map(name => steps(jobs[name]).filter(s => /^ +id: handed$/m.test(s)));
+  assert.deepEqual(uploads.map(found => found.map(s => /name: (\S+)/.exec(s)[1].replace(/\$.*/, ''))), [['feed-windows-'], ['feed-linux-x64'], ['feed-mac-']]);
+  for (const [s] of uploads) assert.ok(Number(/retention-days: (\d+)/.exec(s)?.[1]) >= 30, s);
+  const [named] = runBlocks(yaml, 'did not name the files it handed over');
+  for (const [ids, code] of [[['11', '22', '33'], 0], [['11 12', '', '33'], 1], [['11', '', '33'], 1], [['', '', ''], 1], [['11', '22', 'x'], 1]]) {
+    const [WINDOWS_X64, WINDOWS_ARM64, LINUX_X64] = ids;
+    assert.equal(await run('bash', ['-ec', named], { env: { ...process.env, WINDOWS_X64, WINDOWS_ARM64, LINUX_X64 } }).then(() => 0, error => error.code), code, ids.join());
+  }
+});
+
+test('a release build restores and saves no package cache', async () => {
+  const yaml = await readFile(path.join(root, '.github/workflows/windows-installer.yaml'), 'utf8');
+  const nodes = yaml.split(/\n\s*- (?=uses:|name:|run:)/).filter(s => s.startsWith('uses: actions/setup-node'));
+  assert.equal(nodes.length, 4, 'Windows, AppImage, Mac and feed');
+  for (const step of nodes) assert.match(step, /\n {10}package-manager-cache: false/);
+  const caches = nodes.map(step => /\n {10}cache: (.*?)(?: #.*)?(?:\n|$)/.exec(step)?.[1]);
+  assert.deepEqual(caches, [...Array(2).fill("${{ env.TAG == '' && 'pnpm' || '' }}"), undefined, undefined], 'only a check run, which has no tag, may use one');
+  assert.doesNotMatch(yaml, /uses: actions\/cache/);
+  assert.equal(yaml.split("\n    env:\n      TAG: ${{ inputs.tag }}\n").length - 1, 5, 'every build and the feed job know their tag');
 });
 
 test('a failed run reports each job\'s result and the release state it read, never a guess', async () => {
@@ -800,11 +907,11 @@ test('a job that installs packages can only read: write is named by the jobs tha
     const yaml = await readFile(path.join(root, '.github/workflows', file), 'utf8'), [top, rest] = yaml.split(/^jobs:\n/m);
     assert.match(top, /^permissions:\n  contents: read$/m, file);
     assert.doesNotMatch(top, /^  [a-z-]+: write/m, file);
-    return rest.split(/^(?=  [a-z]+:\n)/m).filter(job => /^  [a-z]+:\n/.test(job)).map(job => ({ name: /[a-z]+/.exec(job)[0], job, writes: /^    permissions:.*\n      contents: write/m.test(job) }));
+    return rest.split(/^(?=  [a-z0-9-]+:\n)/m).filter(job => /^  [a-z0-9-]+:\n/.test(job)).map(job => ({ name: /[a-z0-9-]+/.exec(job)[0], job, writes: /^    permissions:.*\n      contents: write/m.test(job) }));
   };
   const builds = await jobs('windows-installer.yaml'), nightly = await jobs('nightly.yaml');
-  assert.deepEqual(builds.map(({ name, writes }) => [name, writes]), [['source', true], ['installer', false], ['appimage', false], ['mac', false], ['feed', true]]);
-  for (const { name, job } of builds.slice(1, 4)) assert.doesNotMatch(job, /^    permissions:/m, `${name} takes the file's read`);
+  assert.deepEqual(builds.map(({ name, writes }) => [name, writes]), [['source', true], ['installer', false], ['appimage', false], ['mac-x64', false], ['mac-arm64', false], ['feed', true]]);
+  for (const { name, job } of builds.slice(1, 5)) assert.doesNotMatch(job, /^    permissions:/m, `${name} takes the file's read`);
   assert.deepEqual(nightly.filter(({ writes }) => writes).map(({ name }) => name), ['gate', 'release', 'installers', 'publish', 'failed']);
   // These only read through git, or not at all: no token is left in the checkout.
   for (const [list, name] of [[builds, 'feed'], [nightly, 'gate'], [nightly, 'release']]) assert.match(list.find(job => job.name === name).job, /persist-credentials: false/, name);

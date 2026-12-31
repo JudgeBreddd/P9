@@ -4,7 +4,8 @@ The one place for these rules. Workflow and script comments say only what their 
 
 - **What runs when.** Pushes to `main` run Tests; a push to any other branch runs nothing by itself, its PR does. A
   draft PR runs only `quick`. Marking it ready runs the full jobs: `quick` decides whether the change needs the Linux
-  shards and the Windows jobs (`heavy`), and a job it skips counts as passed. The `tests` job sums it all up.
+  shards and the Windows jobs (`heavy`), and a job it skips counts as passed. On a push to `main` the Linux shards start
+  at once, beside `quick` (`linux_main`); a red `quick` still makes the run red. The `tests` job sums it all up.
 - **Draft until the review passes.** Mark the PR ready once, after the review passes, as its own step
   after the push.
 - **What merges.** Squash only; the branch is deleted on merge. `main` requires two checks on the exact head: `review`
@@ -16,6 +17,8 @@ The one place for these rules. Workflow and script comments say only what their 
   finished; a timeout, a hook or file-level error, or a run that did not finish stays red at once. A pass on the retry
   is green and writes `P9_FLAKE <file>:<line>:<column> :: <title>` to the log and the job summary. A test that fails
   twice, or any test of a file that fails on the retry, fails the job.
+  A file whose process ended with code 0 but without its summary (`P9_NO_SUMMARY`: it may have stopped in the middle of
+  its tests) runs once more too: red if it ends that way again, green and named in the job summary if it finishes.
 - **No hand rerun as the fix.** A rerun of a whole run costs a full run and hides the cause. When a
   job is red after the retry:
   1. The failing test covers code the PR changed: fix it in the PR.
@@ -45,9 +48,22 @@ The one place for these rules. Workflow and script comments say only what their 
 - **Dependency bot PRs.** Patch and minor npm updates (not the agent engines, not Node) open in the bot's night window and
   merge themselves once `tests` and `review` are green. Majors, GitHub Actions, the agent engines and Node need a review like any PR.
   The details are `.github/renovate.json`.
+- **The weekly lockfile PR.** The packages below the direct ones, and `cmdk`, the only direct one with a version range, come as
+  one PR early on Monday, with nothing in it under 3 days old. It needs a review like any PR: look at the packages that are new
+  and the ones that jump a major version; pnpm checks the age, and an install fails on a new install script. If it conflicts
+  with main, tick the rebase box in it. No PR on a Monday: a direct package was under 3 days old, or the bot did not run in
+  time. Tick its box on the Dependency Dashboard once the version is old enough.
+- **An urgent fix that is too young.** pnpm refuses to install a lockfile that holds a version under 1 day old, in CI and on a
+  user's machine. Renovate's npm PRs, except security fixes, fail while it holds one under 3 days old, and stay red until you
+  tick their rebase box. To let one version through, name it in `pnpm-workspace.yaml` in the same PR, and take the line out once
+  the version is 3 days old: `minimumReleaseAgeExclude: ['name@1.2.3']`. Never set `minimumReleaseAge` there: pnpm checks the
+  whole lockfile against it on every install, so an update on a user's machine would fail while it holds a younger version.
 - **Nightly.** Twice a day, at 04:00 and 15:00 US Central. A maintainers' timer dispatches it on time (the workflow has no
-  `schedule`: GitHub's ran late and cut extra builds), and it can be run by hand from main. It cuts main's head only when the Tests push run
-  of the newest commit that changed more than Markdown is green (a Markdown-only merge gets no run, and never holds back the code under it), main's last full Tests run is green, and it is ahead of the last published nightly. A full run is the scheduled one
+  `schedule`: GitHub's ran late and cut extra builds), and it can be run by hand from main. It builds one commit: main's newest whose Tests push run
+  is green (a Markdown-only merge gets no run; the code under it answers for it), after waiting up to an hour for newer ones. When
+  main's head is red or not finished by then, that is an older commit, and the run and the release notes name what was left out.
+  It cuts nothing when no green commit is ahead of the last published nightly, when main's last full Tests run is red, when the last full
+  run on that commit or under it is red, or when the nightly's own workflow files changed after that commit. A full run is the scheduled one
   or one run by hand from main with evidence on and no files, bare or windows (both have the editor host); a red one pauses
   nightlies until a full run is green, so after a fix on main, run Tests by hand that way, then the nightly. Deploying stays by hand.
 - **A nightly's tag comes last.** GitHub's releases feed lists a tag that has no published release, and an installed nightly

@@ -436,18 +436,27 @@ body:has([data-slot="phone-nav"]) [data-slot="toast-viewport"] {
   [data-slot="toast-content"]:not([data-behind]:not([data-expanded])) { height: auto; min-height: 100%; }
 }
 body:not(.kbd):has([data-slot="phone-nav"]):not(:has([data-slot="chat-dock"], [data-slot="dev-terminal"])) [data-slot="toast-viewport"] { bottom: calc(env(safe-area-inset-bottom) + 3.75rem); }
-/* In a phone's chat they are at the top of what is visible, as the phone's own are, and stack downward: the message box
+/* In a phone's chat they are at the top of what is visible, below the bars there, and stack downward: the message box
    grows (a suggested reply, a file) and an Ask's answers are right above it, so no place down there stays clear. So too on Terminal,
    whose keys are its last row, and on every page while a keyboard is up: an iPhone's lies over the page's bottom. The strip
    under one that keeps a stack open for a mouse takes no tap. */
 body:has([data-slot="phone-nav"]):is(.kbd, :has([data-slot="chat-dock"], [data-slot="dev-terminal"])) [data-slot="toast-viewport"] {
-  top: calc(var(--vvtop, 0px) + env(safe-area-inset-top) + 0.5rem);
+  top: calc(var(--vvtop, 0px) + env(safe-area-inset-top) + clamp(0.5rem, (var(--vvh, 100dvh) - 26rem) * 999, 5.75rem));
   bottom: auto;
   [data-slot="toast"] { top: 0; bottom: auto; --peek: -0.75rem; --shrink: 0; --offset-y: calc(var(--toast-offset-y) + var(--toast-index) * var(--gap) + var(--toast-swipe-movement-y)); }
   [data-slot="toast"]::after { pointer-events: none; }
   /* Little is visible above a keyboard: a long text waits until it is down. */
   &:is(body.kbd *) [data-slot="toast"] { height: auto; }
   &:is(body.kbd *) [data-slot="toast-description"] { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+}
+
+/* Below the bars at the top, whose buttons stay clear: the app's own, the chat's title row, Terminal's, whichever is lowest
+   on this page (a banner between them counts). A browser that cannot measure from them takes their usual height. With under
+   26rem to see (above a keyboard, a phone sideways) they are at the very top: lower, they would cover an Ask's answers,
+   the message box or Terminal's keys. */
+:is(.next-topbar, [data-slot="breadcrumb-column"], [data-slot="dev-terminal"] > div:first-of-type) { anchor-name: --page-top; }
+@supports (top: anchor(bottom)) {
+  body:has([data-slot="phone-nav"]):is(.kbd, :has([data-slot="chat-dock"], [data-slot="dev-terminal"])) [data-slot="toast-viewport"] { top: max(var(--vvtop, 0px) + env(safe-area-inset-top) + 0.5rem, min(anchor(--page-top bottom, 5.25rem) + 0.5rem, (var(--vvh, 100dvh) - 26rem) * 999)); }
 }
 
 /* Over a phone's open file they are below its title row, so its close button stays clear, */

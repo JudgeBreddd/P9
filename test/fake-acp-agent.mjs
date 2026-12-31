@@ -278,6 +278,7 @@ const connection = acp.connectAgent(stream, {
     // uuid-sessions: IDs shaped like the real Claude adapter's (Hand off types one into a shell, so it takes only those).
     if (!params.sessionId.startsWith('fake-') && !existsSync('uuid-sessions')) throw new Error('unknown session');
     if (projects() && !transcript(params.sessionId)) throw new Error('No conversation found with session ID: ' + params.sessionId);
+    if (existsSync('dies-resumed')) setTimeout(() => process.exit(3), 300); // an agent that dies at each start, once its session is open
     provider('resume', params);
     systemText = systemOf(params);
     cwd = 'resume:' + params.cwd; folder = params.cwd;
@@ -432,8 +433,9 @@ const connection = acp.connectAgent(stream, {
     // A switched chat's handover, asked of the agent it leaves: answers with the session it was asked in and how, so a
     // test sees that agent's own session, its mode and no MCP server. A file in the chat's folder picks otherwise:
     // handover-silent says nothing, handover-slow never ends, handover-hold waits until the file is gone, handover-long
-    // writes more than P9 keeps.
+    // writes more than P9 keeps, handover-stubborn does not end at SIGTERM, only at the SIGKILL after it.
     if (text.startsWith('[P9: write the handover')) {
+      if (existsSync(path.join(folder, 'handover-stubborn'))) process.on('SIGTERM', () => {});
       if (existsSync(path.join(folder, 'handover-silent'))) return { stopReason: 'end_turn' };
       if (existsSync(path.join(folder, 'handover-slow'))) await new Promise(() => {});
       while (existsSync(path.join(folder, 'handover-hold'))) await new Promise((resolve) => setTimeout(resolve, 20));
@@ -984,6 +986,8 @@ const connection = acp.connectAgent(stream, {
     // Works until a file named go is in its folder, then ends on its own: messages queued meanwhile go when it ends.
     // Also with P9's line before it that the instructions sent earlier no longer hold: a go file taken away again ends them.
     if (text === 'gate' || text.endsWith(' no longer hold.]\n\ngate')) { await say('gating'); while (!existsSync('go')) await new Promise((resolve) => setTimeout(resolve, 20)); await say('gated'); return { stopReason: 'end_turn' }; }
+    // "gate tool": the same with a tool call open, whose end is never sent.
+    if (text === 'gate tool') { await connection.sessionUpdate({ sessionId, update: { sessionUpdate: 'tool_call', toolCallId: 'gate-1', title: 'Silent command', kind: 'execute', status: 'in_progress' } }); await say('gating'); while (!existsSync('go')) await new Promise((resolve) => setTimeout(resolve, 20)); return { stopReason: 'end_turn' }; }
     // Review round 8 (O249): a turn that fails after a while, with no end of its own (the daemon's prompt-error path).
     // "limit-error <message>" fails the turn with that message; "limit-reply <message>" ends it normally with the message as
     // its reply; "limit-later <message>" says it in a run nobody prompted; "limit-told <message>" reports the plan's

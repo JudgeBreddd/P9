@@ -33,8 +33,9 @@ async function attach(t, events, conversation) {
 const SCRIPT = (name) => `[P9: from sprint script ${name}, not from the user.]\n\n`;
 
 test('archive: a sprint script\'s message to a chat archived after it was sent never reaches the agent, on every path; the owner\'s still go', { timeout: 300000 }, async (t) => {
-  // P9_NOTE_MS: a start's project-note read takes 1.5 s; P9_SHELL_START_MS: so does its start snapshot, which a steer waits for.
-  const instance = await daemon(t, undefined, false, async () => ({ args: ['--acp-override', path.join(root, 'test/fake-acp-agent.mjs')], env: { P9_NOTE_MS: '1500', P9_SHELL_START_MS: '1500' } }));
+  // P9_NOTE_MS: a start's project-note read takes 1.5 s. P9_SHELL_START_MS: its start snapshot, which a steer waits for, takes
+  // 3 s, so the archive in part 5 comes before its end on a slow machine too.
+  const instance = await daemon(t, undefined, false, async () => ({ args: ['--acp-override', path.join(root, 'test/fake-acp-agent.mjs')], env: { P9_NOTE_MS: '1500', P9_SHELL_START_MS: '3000' } }));
   await call(instance, '/delegation', 'POST', { start: 'agent' });
   await call(instance, '/file-protection', 'POST', { on: false });
   const events = async (id) => (await call(instance, '/chat/events?after=0&only=' + id)).body.events;
@@ -132,6 +133,9 @@ test('archive: a sprint script\'s message to a chat archived after it was sent n
   // 5. A script note steered into a turn whose start snapshot still runs, archived in that wait: refused, not sent or parked.
   await archive(false);
   await settle();
+  // The archived chat's agent was stopped. A turn first, so it is up: a note that comes while it starts is parked, not steered.
+  await call(instance, `/chat/${worker}/prompt`, 'POST', { text: 'start the agent' });
+  await wait(async () => await echoed('start the agent') && ['idle', 'running'].includes(await state()), 'the agent up, its turn over');
   const turn = call(instance, `/chat/${worker}/prompt`, 'POST', { text: 'a turn to steer into' });
   await wait(() => userEvent('a turn to steer into'), 'its user event');
   await pause(300);
