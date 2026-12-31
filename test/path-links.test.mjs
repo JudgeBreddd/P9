@@ -11,7 +11,7 @@ import { guardFolders, readImage } from '../packages/files/index.mjs';
 import { copyName, kindOf, parsePath, resolvePath, MAX_PATHS } from '../apps/server/path-links.mjs';
 import { mdReply, pathAsk } from '../apps/web/src/helpers.mjs';
 import { pathLike, pathLinks, pathFound, pathGone } from '../apps/web/src/chat-paths.mjs';
-import { fileTextIs } from './file-text.mjs';
+import { fileTextIs, fillFile } from './file-text.mjs';
 import { putAway } from './next-live-shared.mjs';
 
 const fake = path.resolve('test/fake-acp-agent.mjs');
@@ -237,7 +237,7 @@ test('path links: on /next in the window a markdown link, an svg, a pdf, another
   await putAway(page);
   await link(farFile).click();
   await fileTextIs(page, 'far away\n', { timeout: 10000 }); // a file outside the workspace opens by its path
-  await text.fill('far edited\n'); await text.press('Control+s');
+  await fillFile(text, 'far edited\n'); await text.press('Control+s');
   for (let i = 0; i < 100 && await readFile(farFile, 'utf8') !== 'far edited\n'; i++) await new Promise((r) => setTimeout(r, 100));
   assert.equal(await readFile(farFile, 'utf8'), 'far edited\n', 'and saves there');
   if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT f10b-outside ' + (await page.screenshot({ type: 'png' })).toString('base64'));

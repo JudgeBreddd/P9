@@ -17,7 +17,7 @@ import { TAIL_MAX } from '../packages/protocol/index.mjs';
 import { MAX_TEXT, quoted } from '../apps/web/src/helpers.mjs';
 import { storeContract } from './next-store-contract.mjs';
 import { A, B, C, HISTORY, LIST, LONG, N0, N1, T0, bridge, chunk, ev, fadesWhole, jump, mine, openDist, opened, root, sends, sticksOut, swapBridge, until, updateAskInit, updateNames, waitFor } from './next-live-shared.mjs';
-import { fileReadOnly, fileText } from './file-text.mjs';
+import { fileReadOnly, fileText, fillFile } from './file-text.mjs';
 
 test('live store: the list comes in newest first, the newest open chat loads, its events become /next messages', async (t) => {
   const b = bridge(), store = createLiveStore(createSeededFakeStore(), b.bridge).start();
@@ -4431,7 +4431,7 @@ test('/next: Sprint Setup opens here for a sprint not started: a role set, its f
   await fileRow('plan.md').click();
   await box.waitFor();
   assert.equal(await fileText(page), '# Plan\n');
-  await box.fill('# Plan\nDocs first.\n');
+  await fillFile(box, '# Plan\nDocs first.\n');
   await box.press('Control+s');
   await ed.getByText('saved', { exact: true }).waitFor();
   assert.deepEqual((await sent('sprintFile')).at(-1), { id: 'p1', lead: 's-prep', name: 'plan.md', text: '# Plan\nDocs first.\n', hash: 'h0' });
@@ -4441,7 +4441,7 @@ test('/next: Sprint Setup opens here for a sprint not started: a role set, its f
   // editor's changed-in-P9 choice, and Save mine over it goes on the file as it is now.
   await fileRow('rules.md').click();
   await box.waitFor();
-  await box.fill('Small PRs.\n');
+  await fillFile(box, 'Small PRs.\n');
   await page.keyboard.press('Escape');
   await ed.waitFor({ state: 'hidden' });
   assert.match((await text(fileRow('rules.md')))[0], / · not saved$/);
@@ -4463,7 +4463,7 @@ test('/next: Sprint Setup opens here for a sprint not started: a role set, its f
   await fileRow('notes.md').waitFor({ timeout: 8000 });
   await fileRow('notes.md').click();
   await box.waitFor();
-  await box.fill('Mine, longer.\n');
+  await fillFile(box, 'Mine, longer.\n');
   await page.evaluate(() => window.agentDeletes('notes.md'));
   await box.press('Control+s');
   await ed.locator('[data-slot="file-conflict"]').waitFor();
@@ -4511,7 +4511,7 @@ test('/next: Sprint Setup opens here for a sprint not started: a role set, its f
   await box.waitFor();
   const rolesText = await fileText(page);
   assert.match(rolesText, /"qa"/);
-  await box.fill('{"roles": [');
+  await fillFile(box, '{"roles": [');
   await box.press('Control+s');
   await ed.getByText('saved', { exact: true }).waitFor();
   await page.keyboard.press('Escape');
@@ -4522,7 +4522,7 @@ test('/next: Sprint Setup opens here for a sprint not started: a role set, its f
   await fileRow('roles.json').click();
   await box.waitFor();
   assert.equal(await fileText(page), '{"roles": [');
-  await box.fill(rolesText);
+  await fillFile(box, rolesText);
   await box.press('Control+s');
   await ed.getByText('saved', { exact: true }).waitFor();
   await page.keyboard.press('Escape');
@@ -4544,7 +4544,7 @@ test('/next: Sprint Setup opens here for a sprint not started: a role set, its f
   await jump(page, 5000); // the page's next read
   await page.waitForFunction((n) => window.reads.length > n, m, { timeout: 8000 });
   await page.locator('[data-slot="file-text"][contenteditable="true"]').waitFor();
-  await box.fill(planBefore);
+  await fillFile(box, planBefore);
   await page.keyboard.press('Escape');
   await ed.waitFor({ state: 'hidden' });
   // Started elsewhere while plan.md has typed text open: the editor stays, with the text, and Save still saves it.

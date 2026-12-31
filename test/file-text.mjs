@@ -11,4 +11,8 @@ export async function fileText(page) {
 }
 export const fileTextIs = (page, want, options = { timeout: 15000 }) => page.waitForFunction(read, want, options)
   .catch(async (e) => { throw new Error('the file editor shows ' + JSON.stringify(await page.evaluate(read, null)) + ', not ' + JSON.stringify(want), { cause: e }); });
+// Puts words in place of the open file's text (its locator). fill selects the text behind the editor's back: an editor that draws
+// again before it hears of that, as when a file's colours arrive, puts its cursor back at the start, and the words land before
+// the old text. Ctrl A goes through the editor, as a user's does.
+export const fillFile = async (text, words) => { await text.press('ControlOrMeta+a'); await text.fill(words); await fileTextIs(text.page(), words); };
 export const fileReadOnly = (page) => page.locator('[data-slot="file-text"][contenteditable="false"][aria-readonly="true"]').count().then((n) => n === 1);
