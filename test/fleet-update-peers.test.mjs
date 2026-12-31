@@ -162,7 +162,8 @@ test('the desktop\'s update-ready window: Update all machines updates the other 
     export const { createDesktop } = await import(${url('main.mjs')});`);
   const env = { ...process.env, P9_TEST_MAIN: at('main.mjs') }; delete env.ELECTRON_RUN_AS_NODE;
   const app = await _electron.launch({ args: [path.join(root, 'apps/desktop/start.cjs'), '--state', a.state, '--user-data-dir=' + at('profile')], env, timeout: 20000 });
-  t.after(async () => { await Promise.race([app.close().catch(() => {}), new Promise((r) => setTimeout(r, 15000))]); app.process().kill('SIGKILL'); });
+  const proc = app.process();
+  t.after(async () => { await Promise.race([app.close().catch(() => {}), new Promise((r) => setTimeout(r, 15000))]); if (proc.exitCode === null && proc.signalCode === null) proc.kill('SIGKILL'); });
   await app.evaluate(({ dialog }) => { globalThis.shown = []; dialog.showMessageBox = async (_window, { signal, ...options }) => { globalThis.shown.push(options); return { response: options.defaultId }; }; });
   const shown = () => app.evaluate(() => globalThis.shown);
   const [first, then] = await until(async () => { const all = await shown(); return all.length > 1 && all; }, 'the window, and what it says after the press');
