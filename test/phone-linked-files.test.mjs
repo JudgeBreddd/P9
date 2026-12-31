@@ -77,7 +77,7 @@ test('a phone\'s link opens a file outside the workspace in any chat mode, to re
 
   // The lookup says a file is there and what kind, nothing of what is in it.
   const found = (await find(at('note.txt'), at('shot.png'), at(`${LOCKED}/plan.txt`), at('.env'), at('to-locked.txt'), at('pipe.txt'), '/proc/self/environ', path.join(base, 'p9.db'))).body.found;
-  assert.deepEqual(found, [{ text: at('note.txt'), real: at('note.txt'), type: 'text', view: true }, { text: at('shot.png'), real: at('shot.png'), type: 'image', view: true }]);
+  assert.deepEqual(found, [{ text: at('note.txt'), real: at('note.txt'), type: 'text', view: true, save: false }, { text: at('shot.png'), real: at('shot.png'), type: 'image', view: true, save: false }]);
   // The desktop keeps its rule: outside files only for a chat in Bypass.
   assert.equal((await server.desk('/files?' + new URLSearchParams({ path: at('note.txt'), source: chat }))).status, 403);
   assert.deepEqual((await server.desk('/chat/' + chat + '/paths', 'POST', { paths: [at('note.txt')] })).body.found, []);
@@ -107,7 +107,7 @@ test('a phone\'s link opens a file outside the workspace in any chat mode, to re
   assert.deepEqual([(await read(keys)).body.error, (await read(path.join(base, 'p9.db'))).status], ['sign-in-file', 403]);
   await server.desk('/file-protection', 'POST', { on: true });
 
-  // To read only: no write, new file, rename, delete, run or list takes such a file.
+  // To read only, as the chat is not in Unrestricted mode: no write, new file, rename, delete, run or list takes such a file.
   const hash = text.body.hash, write = (method, route, body) => server.remote(route, { method, session, body });
   for (const more of [{ source: chat }, { chat }, {}]) {
     for (const [method, route, body] of [['PUT', '/files', { path: at('note.txt'), hash, content: 'x' }], ['POST', '/files', { path: at('new.txt'), content: 'x' }], ['PATCH', '/files', { path: at('note.txt'), to: at('b.txt') }],
@@ -244,7 +244,7 @@ test('at 390 px a phone opens outside files of this machine and of a linked one,
   const shot = async (name) => { if (process.env.GITHUB_ACTIONS) return; await page.evaluate(() => document.documentElement.classList.add('dark')); await page.waitForTimeout(500); console.log(`P9_SHOT ${name} ` + (await page.screenshot()).toString('base64')); };
   const link = (p) => page.locator(`[data-reply] [data-path="${p}"][data-path-link]`).first(), editor = page.locator('[data-slot="file-editor"]');
   const open = async (title) => { await page.getByRole('button', { name: 'Open threads sidebar' }).click({ timeout: 30000 }); await page.locator('[data-slot="sidebar-thread"]', { hasText: title }).click({ timeout: 40000 }); };
-  const viewOnly = async () => { await editor.getByText('Read-only', { exact: true }).last().waitFor(); assert.equal(await editor.getByRole('button', { name: /^(Save|Run|Discard)$/ }).count(), 0); };
+  const viewOnly = async () => { await editor.locator('[data-slot="file-read-only"]').waitFor(); assert.equal(await editor.getByRole('button', { name: /^(Save|Run|Discard)$/ }).count(), 0); };
   for (const [title, machine, keys] of [['Chat on the desk', 'here', homes.here], ['Chat on the shelf', 'far', homes.far]]) {
     asked.length = 0; await open(title); await link(at('note.txt')).waitFor({ timeout: 30000 }); await page.waitForTimeout(1500);
     assert.deepEqual(asked, [], machine + ': nothing is read before a tap'); await shot(machine + '-links');

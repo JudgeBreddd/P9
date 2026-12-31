@@ -1426,8 +1426,8 @@ test('a phone\'s /next Files makes a scratch file, runs it, answers what it asks
 });
 
 // A path in a reply on a phone's /next: the daemon finds it over the phone's own route, a workspace file opens in the Files
-// editor on a tap, a folder in the Files tab, and a file outside the workspace opens there read-only; a pdf opens the Files tab at its folder.
-test('a phone\'s /next opens a workspace path in a reply in the Files editor, and one outside the workspace read-only', { timeout: 120000 }, async (t) => {
+// editor on a tap, a folder in the Files tab, and a file outside the workspace opens there, to edit in Unrestricted mode; a pdf opens the Files tab at its folder.
+test('a phone\'s /next opens a workspace path in a reply in the Files editor, and one outside the workspace too', { timeout: 120000 }, async (t) => {
   let outside;
   const server = await remoteDaemon(t, { setup: async (paths) => {
     await mkdir(path.join(paths.workspace, 'notes', 'sub'), { recursive: true });
@@ -1496,8 +1496,11 @@ test('a phone\'s /next opens a workspace path in a reply in the Files editor, an
   await editor.waitFor({ state: 'detached' });
   await link(away).click();
   await fileTextIs(page, 'away\n');
-  await editor.getByText('Read-only', { exact: true }).last().waitFor();
-  assert.equal(await editor.getByRole('button', { name: 'Save', exact: true }).count(), 0);
+  // The chat is in Unrestricted mode, so this one is saved too.
+  await fillFile(editor.locator('[data-slot="file-text"]'), 'away, edited\n');
+  await editor.getByRole('button', { name: 'Save', exact: true }).click();
+  await editor.getByText('saved', { exact: true }).waitFor();
+  assert.equal(await readFile(away, 'utf8'), 'away, edited\n');
   await shot(page, 'phone-next-reply-path-outside');
   await page.keyboard.press('Escape');
   await editor.waitFor({ state: 'detached' });

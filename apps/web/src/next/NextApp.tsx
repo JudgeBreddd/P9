@@ -902,7 +902,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
   // opens the file in the editor, a workspace folder in Files, and a pdf or other kind in main where the app is (files.tsx
   // openReplyPath; a toast where it cannot open here). The phone and a browser have no main: there a pdf or other
   // kind comes over and opens, shares or downloads there (files.tsx openHere).
-  const [replyFile, setReplyFile] = React.useState<{ name: string; line?: number; chat: string; home: { on: string; name?: string } } | null>(null)
+  const [replyFile, setReplyFile] = React.useState<{ name: string; line?: number; chat: string; home: { on: string; name?: string }; save?: boolean } | null>(null)
   const [shareAsk, setShareAsk] = React.useState<import("./files").ShareQuestion | null>(null)
   const [filesAt, setFilesAt] = React.useState<{ dir: string; n: number; outside?: boolean } | null>(null)
   // Browse files: Files focuses its own search box (its code may still be loading when asked).
@@ -4294,7 +4294,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
         {isPhone && <React.Suspense fallback={null}><Alerts chats={snap.chats}
           open={(id) => { setSettingsOpen(false); setSettingsAt(null); setMobileDrawer(null); setRowGo({ id, at: Date.now() }); return openNoticed(id) }} /></React.Suspense>}
         {githubView}
-        {replyFile && <React.Suspense fallback={null}><ReplyFile name={replyFile.name} line={replyFile.line} host={daemon?.remote} phone={isPhone} chat={replyFile.chat} home={replyFile.home} onClose={() => setReplyFile(null)} ask={askFromReply} /></React.Suspense>}
+        {replyFile && <React.Suspense fallback={null}><ReplyFile name={replyFile.name} line={replyFile.line} host={daemon?.remote} phone={isPhone} chat={replyFile.chat} home={replyFile.home} save={replyFile.save} onClose={() => setReplyFile(null)} ask={askFromReply} /></React.Suspense>}
         {cmdsOpen && <React.Suspense fallback={null}><CommandListDialog open={cmdsOpen} setOpen={setCmdsOpen} from={{ cmds, snap, store, project: pickedProject(), chats, all: withPast, newChat: newAgentChat, openProject: openProjectPage, openChat: (id) => { store.setFocus("chat"); handleSelectThread(id) } }} /></React.Suspense>}
         {updatesOpen && <React.Suspense fallback={null}><Updates openLink={openLink} close={() => setUpdatesOpen(false)} /></React.Suspense>}
         {settingsUp && <React.Suspense fallback={null}><SettingsWindow lib={lib} closed={() => setSettingsUp(false)} skills={skillsApi} projects={snap.projects} machines={(snap as { machines?: import("./settings").SkillMachine[] }).machines} open={settingsOpen} close={() => { setSettingsOpen(false); setSettingsAt(null) }} at={settingsAt}

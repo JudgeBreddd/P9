@@ -115,6 +115,7 @@ export function saveWords(r, host) {
   const words = { 'registry-read-only': 'P9 keeps this file read-only (it holds Mission Control button commands)',
     'sign-in-file': 'P9 keeps the usual sign-in and key files closed on the phone',
     'network-path': 'on the phone, a network file opens only in the workspace, your home folder or a mapped drive whose computer can be found',
+    'outside-folder': 'this chat is not in Unrestricted mode; set it, then save again',
     'request-refused': 'P9 refused it: a locked or protected name, or not a text file',
     'daemon-unavailable': 'P9' + on + ' did not answer; check the connection and try again',
     'daemon-outdated': 'P9' + on + ' is older than this app; update it, then try again',

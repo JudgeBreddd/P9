@@ -324,10 +324,13 @@ test('a file call to another machine carries a path in its workspace, never a fu
   }
   for (const more of [{ root: '/srv' }, { project: 'p' }, { chat: 'c' }]) { assert.equal(fileRead({ path: 'a.txt', ...more }), false); assert.equal(fileSave({ path: 'a.txt', hash, content: 'x', ...more }), false); }
   assert.equal(fileSave({ path: 'a.txt', hash: 'short', content: 'x' }), false);
-  // A read may name a file a chat links outside the workspace, by its chat or project; a save never can.
+  // A read may name a file a chat links outside the workspace, by its chat or project; a save only by the chat that linked it.
   const id = '00000000-0000-4000-8000-0000000000c1';
   assert.deepEqual(fileRead({ path: '/srv/a.txt', source: id }), ['GET', '/files?path=%2Fsrv%2Fa.txt&source=' + id]);
-  for (const more of [{ source: id }, { chat: id }]) { assert.ok(fileImage({ path: 'D:\\a.png', ...more })); assert.equal(fileRead({ path: 'a.txt', ...more }), false); assert.equal(fileSave({ path: '/srv/a.txt', hash, content: 'x', ...more }), false); }
+  for (const more of [{ source: id }, { chat: id }]) { assert.ok(fileImage({ path: 'D:\\a.png', ...more })); assert.equal(fileRead({ path: 'a.txt', ...more }), false); }
+  assert.deepEqual(fileSave({ path: '/srv/a.txt', source: id, hash, content: 'x' }), ['PUT', '/files', { path: '/srv/a.txt', source: id, hash, content: 'x' }]);
+  for (const more of [{ chat: id }, { source: 'c' }, { source: id, root: '/srv' }]) assert.equal(fileSave({ path: '/srv/a.txt', hash, content: 'x', ...more }), false);
+  assert.equal(fileSave({ path: 'a.txt', source: id, hash, content: 'x' }), false);
   assert.ok(fileRead({ path: 'a.txt', project: id })); assert.equal(fileRead({ path: '/srv/a.txt', project: id }), false);
 });
 

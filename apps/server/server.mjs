@@ -608,8 +608,8 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
     projectPicks.set(surface, { ...target, until: Date.now() + 120000 });
     return c.json({ folder: found.folder });
   });
-  // A file a chat's reply links outside the workspace is read and saved by its absolute path,
-  // the desktop's only, with authority from the chat that linked it. Its folder passes Dev Focus's root
+  // A file a chat's reply links outside the workspace is read and saved by its absolute path, on the desktop
+  // and an enrolled phone, with authority from the chat that linked it (a phone reads one in any chat mode). Its folder passes Dev Focus's root
   // checks (devCheck); P9's own folders and a locked name anywhere on it are refused, as the link check refuses them.
   // folders: for a signed-in phone's link, its chat's (linkFolders), which phoneRefusal narrows further.
   const absTarget = async (file, folders = null) => {
@@ -623,12 +623,12 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
     const target = await devCheck(path.dirname(real));
     return target.error ? target : { ...target, file: path.basename(real) };
   };
-  const outsidePath = (c, file, source) => !c.get('device') && CHAT_ID.test(source ?? '')
-    && typeof file === 'string' && path.isAbsolute(file) && chat.providerCeiling(source) === 4;
   // An enrolled device's own session, on this machine or by its pass from a linked one; never a linked machine's window (link:<id>).
   const isPhone = (c) => !!c.get('device') && !c.get('device').startsWith('link:');
+  const outsidePath = (c, file, source) => (!c.get('device') || isPhone(c)) && CHAT_ID.test(source ?? '')
+    && typeof file === 'string' && path.isAbsolute(file) && chat.providerCeiling(source) === 4;
   // The desktop's reads stay in the workspace (its outside folder is read by Dev Focus's editor); a root here is the phone's.
-  // A phone reads a linked file outside the workspace (chat, source, project) in any chat mode; no list takes one, and writeTarget refuses its save.
+  // A phone reads a linked file outside the workspace (chat, source, project) in any chat mode; no list takes one, and writeTarget saves one only in Unrestricted mode.
   const readTarget = async (c, list = false) => {
     const closed = c.get('device') && (list || !isPhone(c));
     // A file in a chat's own temp or attachments folder, linked in its reply, in any mode, read-only.
@@ -731,9 +731,10 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
     if (!dev && body?.source !== undefined && c.req.method === 'PUT') {
       const { source, path: file, ...values } = body;
       const valid = () => outsidePath(c, file, source);
-      const target = valid() ? await absTarget(file) : null;
-      if (!target || !valid()) return { target: { status: 403, error: 'outside-folder', detail: 'Open this folder in Dev Focus.' } };
-      return { target, dev, outside: true, input: { ...values, path: target.file }, check: () => {
+      const refusal = { status: 403, error: 'outside-folder', detail: 'Open this folder in Dev Focus.' };
+      const target = valid() ? await absTarget(file, isPhone(c)) : null;
+      if (!target || !valid()) return { target: refusal };
+      return { target, dev, outside: true, narrowed: () => (valid() ? null : refusal), input: { ...values, path: target.file }, check: () => {
         stillAuthorized();
         if (!valid()) throw new Error('session-ended');
       } };
@@ -744,7 +745,7 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
   const fileRuns = fileRunRoutes({ api, json, reply, db: ledger.db, workspace, terminals, writeTarget, readOnly: (file) => readOnly(file), platform: terminalPlatform });
   api.put('/files', async (c) => {
     if (c.req.header('content-type') !== 'application/json') return c.json({ error: 'json-required' }, 415);
-    const { target, input: given, check = stillAuthorized } = await writeTarget(c, await c.req.json());
+    const { target, input: given, narrowed, check = stillAuthorized } = await writeTarget(c, await c.req.json());
     if (target.error) return reply(c, target);
     const input = parseSave(given);
     await reloadSettings();
@@ -768,6 +769,9 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
       content = picked.text;
     }
     const result = await guardedSave(target.root, input.path, input.hash, content, recovery, check, { privateRoot: target.privateRoot, opened: target.opened, workspace, wide: target.wide });
+    if (result.kind === 'conflict') stillAuthorized(); // it carries the disk's text
+    const why = result.reason === 'save-failed' && narrowed?.(); // the chat's mode was narrowed on the way: nothing was written
+    if (why) return reply(c, why);
     if (result.draftRetained) console.error(JSON.stringify({ event: 'P9_DRAFT_RETAINED' }));
     if (result.kind === 'failed') console.error(JSON.stringify({ event: 'P9_REQUEST_FAILED', code: result.code, system: result.system }));
     // A text other than the one sent comes back, so the editor shows what the file holds.

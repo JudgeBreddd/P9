@@ -105,7 +105,8 @@ const namesUnder = (real, kept = new Map()) => {
   return kept.get(dir)?.map((at) => path.join(at, path.relative(dir, real))) ?? null;
 };
 // phone: a signed-in phone asks. It views a file anywhere, whatever the chat's mode (the page shows it, the agent gets nothing),
-// so each file outside the workspace comes with view; a sign-in file is found here and refused when it is opened.
+// so each file outside the workspace comes with view; a sign-in file is found here and refused when it is opened. save: whether the
+// chat's mode lets the phone save one named by its full path (asked again at the save).
 // o: workspace (its real path), named (the workspace as P9 was given it), home, loose() (Unrestricted mode), bases (the
 // chat's folder, then its project's, absolute), own (the chat's In P9 project files folder, or null), mine (the chat's own
 // temp and attachments folders, real paths: a file there is the chat's own, so it is found in every mode, as a real path
@@ -137,7 +138,7 @@ export async function resolvePath(text, o) {
     } else if (within(o.workspace, real)) {
       const rel = path.relative(o.workspace, real).split(path.sep).join('/');
       if (!rel || pathAllowed(rel)) return { ...found, rel };
-    } else if ((o.phone || o.loose()) && !lockedOn(real, names)) return { ...found, ...view }; // a locked name nowhere on it
+    } else if ((o.phone || o.loose()) && !lockedOn(real, names)) return { ...found, ...view, ...view && { save: o.loose() } }; // a locked name nowhere on it
   }
   return o.asks && !o.look ? shareAsk(text, o) : null;
 }

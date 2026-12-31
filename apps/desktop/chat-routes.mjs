@@ -311,12 +311,12 @@ export const chatRoutes = (AGENT_IDS) => {
     // An agent's picture by its place in the events (the daemon's shot: "cursor/n"), fetched when it scrolls into view.
     shot: ({ id: chat, shot, ...rest }) => uuid(chat) && !Object.keys(rest).length && typeof shot === 'string' && /^\d{1,15}\/\d{1,2}$/.test(shot) && ['GET', `/chat/${chat}/shots/${shot}`],
     // A file linked in a chat of a linked machine (multi-store.mjs chatFile): read, picture and save, the same guarded routes a
-    // signed-in phone uses there. Only a read names a file outside the workspace; nothing here makes, moves, deletes or runs.
+    // signed-in phone uses there. A read or a save may name a file outside the workspace; nothing here makes, moves, deletes or runs.
     fileRead: body => linkedFile(body) && ['GET', '/files?' + new URLSearchParams(body)],
     fileImage: body => linkedFile(body) && ['GET', '/files/image?' + new URLSearchParams(body)],
     filePiece: ({ id, text, offset, ...rest }) => uuid(id) && !Object.keys(rest).length && typeof text === 'string' && text.length > 0 && text.length <= 1024 && Number.isSafeInteger(offset) && offset >= 0 && ['POST', `/chat/${id}/found-piece`, { text, offset }],
-    fileSave: body => only(body, 'content,hash,path') && inWorkspace(body.path) && typeof body.hash === 'string' && /^[a-f0-9]{64}$/.test(body.hash)
-      && typeof body.content === 'string' && new TextEncoder().encode(body.content).length <= 2 * 1024 * 1024 && ['PUT', '/files', { path: body.path, hash: body.hash, content: body.content }],
+    fileSave: ({ hash, content, ...file }) => (only(file, 'path') || only(file, 'path,source')) && linkedFile(file) && typeof hash === 'string' && /^[a-f0-9]{64}$/.test(hash)
+      && typeof content === 'string' && new TextEncoder().encode(content).length <= 2 * 1024 * 1024 && ['PUT', '/files', { ...file, hash, content }],
     lock: () => ['GET', '/agent-lock'],
     agents: (body) => !Object.keys(body).length && ['GET', '/agents'], // CAT-1e: the catalog the setup wizard reads
     // The wizard's paths ride as plain text (the daemon parses them as settings.json would): GET /setup's plan for them;
