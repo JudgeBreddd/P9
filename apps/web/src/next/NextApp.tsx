@@ -274,6 +274,8 @@ function joinBox(old: Draft, now: Draft = { text: "", chips: [] }): Draft {
   const files = !now.files?.length ? old.files : !old.files?.length ? now.files : [...old.files, ...now.files.filter((f) => !old.files!.some((o) => o.name === f.name && o.data === f.data))]
   return { ...old, ...now, text, files, quotes: [...(old.quotes ?? []), ...(now.quotes ?? [])], names: [...(old.names ?? []), ...(now.names ?? [])] }
 }
+// One box moved into another, before what is there.
+const moveBox = (all: Record<string, Draft>, from: string, to: string): Record<string, Draft> => { const { [from]: was, ...rest } = all; return was ? { ...rest, [to]: rest[to] ? joinBox(was, rest[to]) : was } : all }
 // A hand-back put in a box: its words at the top, after the ones handed back before; files and quote chips likewise.
 // kept: the typed words and quotes of a refused send (handleSend gives them with it): the words come back as typed and
 // the quotes as chips, after chips handed back before and ahead of ones added since, as handed-back files go.
@@ -930,10 +932,12 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
   const farName = (id?: string) => (snap as { machines?: { id: string; name: string; local?: boolean }[] }).machines?.find((m) => m.id === id && !m.local)?.name
   const deleteProject = React.useCallback((id: string) => (store as unknown as { deleteProject: (id: string) => Promise<{ status?: number; body?: { moved?: string[] } }> }).deleteProject(id), [store])
   const runners = React.useCallback(() => (store as { runners?: () => Runners }).runners?.() ?? { agents: [], profiles: [] }, [store])
-  // Words typed with no chat open keep their box when another window's chat comes in: it is shown once it is picked. The chat
+  // Words typed or files added with no chat open keep their box when another window's chat comes in: it is shown once it is picked. The chat
   // New chat made has the words already (onReplaced), so it is shown at once.
   const movedRef = React.useRef(new Map<string, string>()), typedRef = React.useRef(false)
-  typedRef.current = !snap.activeChatId && (typedRef.current || !!drafts[""]?.text)
+  // The chat a box is in now, after the moves noted there ("" with no chat open).
+  const boxAt = (id: string) => { while (movedRef.current.has(id)) id = movedRef.current.get(id)!; return id }
+  typedRef.current = !snap.activeChatId && (typedRef.current || !!drafts[""]?.text || !!drafts[""]?.files?.length)
   // The open chat was deleted elsewhere (live-store.mjs lose): none is open until one is picked, and typing goes nowhere.
   const closed = !!(snap as { closed?: boolean }).closed
   React.useEffect(() => { if (closed) composerBox()?.blur() }, [closed]) // eslint-disable-line react-hooks/exhaustive-deps
@@ -1116,9 +1120,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
   const [kept, setKept] = React.useState<[string, Draft][] | null>(null), sentEarly = React.useRef(new Set<string>()), composing = React.useRef<{ el: EventTarget | null } | null>(null), endWord = React.useRef<() => void>(() => {})
   // The box a kept one joins: that of no chat goes to the chat the first list opened, or with that one gone to the one open then.
   const keptFor = (key: string) => {
-    let to = chatOf(key) || (listOpened === undefined ? "" : (chats.some((c) => c.id === listOpened) && listOpened) || (snap.activeChatId ?? ""))
-    while (movedRef.current.has(to)) to = movedRef.current.get(to)!
-    return to
+    return boxAt(chatOf(key) || (listOpened === undefined ? "" : (chats.some((c) => c.id === listOpened) && listOpened) || (snap.activeChatId ?? "")))
   }
   // The records whose words went into another box, in the draw that shows them there (kept-drafts.mjs goes), and how many are noted.
   const [came, setCame] = React.useState<[string, string][]>([]), noted = React.useRef(0)
@@ -1171,7 +1173,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
     const w = drafts[""], id = snap.activeChatId ?? null
     setListOpened(id)
     if (w && id) setCame((all) => [...all, [MINE, id]])
-    if (w && id) setDrafts(({ "": _, ...all }) => ({ ...all, [id]: all[id] ? joinBox(all[id], w) : w }))
+    if (w && id) setDrafts((all) => moveBox(all, "", id))
   } else if (kept?.length && listShown) {
     const busy = !!firstSend || (!!composing.current?.el && composing.current.el === composerBox())
     const wait = kept.filter(([k]) => (!chatOf(k) && listOpened === undefined) || (busy && keptFor(k) === activeId)), come = kept.filter((k) => !wait.includes(k))
@@ -1362,7 +1364,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
     setPhone({ id, html: mod ? mod.phoneDialogBody(r?.status === 200 ? r.body.remoteOrigin : "", id) : null })
   }
   const patchDraft = (fn: (d: Draft) => Draft, id = activeId) => {
-    while (movedRef.current.has(id)) id = movedRef.current.get(id)! // a key pressed after its box moved and before the page drew that
+    id = boxAt(id) // a key pressed after its box moved and before the page drew that
     setDrafts((all) => ({ ...all, [id]: fn(all[id] ?? { text: "", chips: [] }) }))
   }
   const setDraft = (text: string) => patchDraft((d) => ({ ...d, text }))
@@ -1429,15 +1431,23 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
     done: (f) => { setServerFolders(null); done(f) },
   }))), [store])
   const counted = React.useRef(new Map<string, { st: import("./library-rows").LibStore; line: string }[]>())
+  // The box of old goes to the chat id. That of no chat goes at once, its chat being on screen already: a file still being
+  // read for it goes where boxAt says once it is in. Every New chat asks for that box, so a file that has its chat keeps it.
+  // A replaced chat is on screen still: its box waits for its files.
+  const handOver = async (old: string, id: string) => {
+    if (!old && addingRef.current.has(old) && movedRef.current.has(old)) return
+    if (old) for (let p; (p = addingRef.current.get(old)); ) await p.catch(() => {})
+    const to = boxAt(id)
+    draftsRef.current = moveBox(draftsRef.current, old, to)
+    setDrafts((all) => moveBox(all, old, to))
+    if (!pane) for (const k of [old, old + MINE]) if (!keptSeen.current?.some(([x]) => x === k)) goes(k, to)
+    movedRef.current.set(old, id)
+  }
   React.useEffect(() => store.onReplaced?.(async (old: string, id: string) => {
     if (!pane) setSplit((s) => (s.id === old || s.next === old ? { ...s, id: old, next: id, key: s.key ?? s.id } : s)) // a replaced right-pane chat stays in the right pane
     chatsSeen.current = chatsSeen.current.map((x) => (x === old ? id : x))
-    for (let p; (p = addingRef.current.get(old)); ) await p.catch(() => {})
-    const move = (all: Record<string, Draft>) => { const { [old]: was, ...rest } = all; return was ? { ...rest, [id]: was } : all }
-    draftsRef.current = move(draftsRef.current)
-    setDrafts(move)
-    if (!pane) for (const k of [old, old + MINE]) if (!keptSeen.current?.some(([x]) => x === k)) goes(k, id)
-    movedRef.current.set(old, id); panelTabs.moveChat(old, id)
+    await handOver(old, id)
+    panelTabs.moveChat(old, id)
     const ideas = counted.current.get(old) ?? []
     if (counted.current.delete(old)) counted.current.set(id, ideas)
     for (const { st, line } of ideas) void st.memoryLines({ line, chat: id, title: "New chat", was: old }).catch(() => {})
@@ -1721,21 +1731,24 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
   const addFiles = (picked: File[]): Promise<boolean> => !picked.length ? Promise.resolve(false) : queueAdd((id) => attachNow(id, picked))
   // A dropped folder waits in the same line, so a send or a chat swap made while its path is looked up waits for it too.
   const queueAdd = (job: (id: string) => Promise<boolean>): Promise<boolean> => {
-    if (!isLive || !activeChat) return Promise.resolve(false)
-    let id = activeChat.id
-    while (movedRef.current.has(id)) id = movedRef.current.get(id)!
+    if (!isLive || (pane && !activeChat)) return Promise.resolve(false)
+    const id = boxAt(activeId)
+    if (!activeId) typedRef.current = true // the box of no chat, as for words typed there: it stays shown while the file is read
     const adding = addingRef.current
     const run = (adding.get(id) ?? Promise.resolve(true)).catch(() => true).then(() => job(id))
     adding.set(id, run)
     run.finally(() => adding.get(id) === run && adding.delete(id)).catch(() => {})
     return run
   }
+  // A file still being read when the first list opens a chat goes there too, as the words typed did.
+  React.useLayoutEffect(() => { if (listOpened && addingRef.current.has("")) void handOver("", listOpened) }, [listOpened])
   const attachNow = async (id: string, picked: File[]) => {
-    // Said only while the user is still on this chat: a read that ends after they went to another says nothing there.
-    const say = (words: string | null) => { if (activeIdRef.current === id) setAttachSay(words) }
+    // Said only while the user is still on this chat, or on the one its box went to: a read that ends after they went to
+    // another says nothing there.
+    const say = (words: string | null) => { if (activeIdRef.current === boxAt(id)) setAttachSay(words) }
     const m = await import("../attach.mjs").catch(() => null)
     if (!m) return say("Could not load attaching; nothing was attached. Try again."), false
-    const now = () => draftsRef.current[id]?.files ?? [], why: string[] = [], kept: string[] = []
+    const now = () => draftsRef.current[boxAt(id)]?.files ?? [], why: string[] = [], kept: string[] = []
     say(null) // an older message is not about this pick
     const slow = setTimeout(() => say("Adding…"), 300)
     let reads = false // this browser made a picture of a HEIC in this pick, so the ones over the limit are refused unread
@@ -1749,8 +1762,9 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
       try {
         const got = (await m.readAttachment(file, now())) as Att, late = m.attachFull(file, now()) || m.tooBig(got, now())
         if (late) throw new Error(late)
-        draftsRef.current = { ...draftsRef.current, [id]: { ...(draftsRef.current[id] ?? { text: "", chips: [] }), files: [...now(), got] } }
-        setDrafts((all) => ({ ...all, [id]: { ...(all[id] ?? { text: "", chips: [] }), files: [...(all[id]?.files ?? []), got] } }))
+        const to = boxAt(id)
+        draftsRef.current = { ...draftsRef.current, [to]: { ...(draftsRef.current[to] ?? { text: "", chips: [] }), files: [...now(), got] } }
+        setDrafts((all) => ({ ...all, [to]: { ...(all[to] ?? { text: "", chips: [] }), files: [...(all[to]?.files ?? []), got] } }))
         if (m.isHeic(file)) kept.push(`${file.name} is attached as a file, not a picture: it could not be read as a picture here.`)
       } catch (e) { why.push(`${file.name}: ${(e as Error)?.message || e}.`) }
     }
@@ -1784,17 +1798,14 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
   const onPasteFiles = (e: React.ClipboardEvent) => {
     const ta = e.target as HTMLTextAreaElement, plain = plainPaste.current
     plainPaste.current = false
-    if (!isLive || !activeChat || ta.tagName !== "TEXTAREA") return
+    if (!isLive || (pane && !activeChat) || ta.tagName !== "TEXTAREA") return
     const got = pastedFiles(e.clipboardData, plain || ta.selectionStart !== ta.selectionEnd) as File[]
     if (!got.length) return
     e.preventDefault()
-    const id = activeChat.id, text = e.clipboardData.files.length ? "" : e.clipboardData.getData("text/plain"), was = ta.value, at = ta.selectionStart
+    const id = activeId, text = e.clipboardData.files.length ? "" : e.clipboardData.getData("text/plain"), was = ta.value, at = ta.selectionStart
     void addFiles(got).then((ok) => {
       if (ok || !text) return
-      setDrafts((all) => {
-        const d = all[id] ?? { text: "", chips: [] }, now = d.text
-        return { ...all, [id]: { ...d, text: now === was ? was.slice(0, at) + text + was.slice(at) : now + (now ? "\n" : "") + text } }
-      })
+      patchDraft((d) => ({ ...d, text: d.text === was ? was.slice(0, at) + text + was.slice(at) : d.text + (d.text ? "\n" : "") + text }), id)
     })
   }
   // A dropped folder goes in the box as one line, "Folder: <path>", so the agent reads it where it is (no upload, no size
@@ -1803,9 +1814,10 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
   const addFolder = async (id: string, f: File) => {
     const bridge = (window as { p9?: { droppedFolder?: (f: File) => Promise<{ path?: string; error?: string }> } }).p9
     // Said only on this chat; a folder that goes in clears an older folder refusal, never a file's from the same drop.
-    const say = (words: React.SetStateAction<string | null>) => { if (activeIdRef.current === id) setAttachSay(words) }
+    const say = (words: React.SetStateAction<string | null>) => { if (activeIdRef.current === boxAt(id)) setAttachSay(words) }
     const r = await bridge!.droppedFolder!(f).catch(() => ({ error: "no-path" } as { path?: string; error?: string }))
     if (!r.path) return say(FOLDER_SAY[r.error ?? ""] ?? FOLDER_SAY["no-path"])
+    id = boxAt(id)
     const line = `Folder: ${r.path}`, d0 = draftsRef.current[id] ?? { text: "", chips: [] }
     if (overCap(d0.quotes ?? [], (d0.text + "\n" + line).trim()))
       return say(FOLDER_CAP)
@@ -1818,7 +1830,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
     say((w) => (w && (w === FOLDER_CAP || Object.values(FOLDER_SAY).includes(w)) ? null : w))
   }
   const onDropFiles = (e: React.DragEvent) => {
-    if (!isLive || !activeChat || !e.dataTransfer?.files?.length) return
+    if (!isLive || (pane && !activeChat) || !e.dataTransfer?.files?.length) return
     e.preventDefault()
     const got = [...e.dataTransfer.items].filter((i) => i.kind === "file").map((i) => ({ dir: !!i.webkitGetAsEntry?.()?.isDirectory, file: i.getAsFile() }))
     const files = got.filter((g) => !g.dir && g.file).map((g) => g.file!)
@@ -2447,6 +2459,9 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
   const handleSend = (text: string, how?: "steer" | "now") => {
     const trimmed = text.trim()
     if (!trimmed && !quotes.length && !(isLive && files.length)) return
+    // Also before a first chat is made for it. A file added with no chat open holds up only the chat its box went to.
+    if (isLive && overLimit(files)) return setAttachSay(`Not sent: one message holds up to ${MAX_IMAGES} pictures, ${MAX_FILES} files and ${Math.round(MAX_SENT / 1048576)} MB. Take some out and press Send again.`)
+    if (isLive && [activeId, ""].some((id) => addingRef.current.has(id) && boxAt(id) === activeId)) return setAttachSay("Still adding a file or folder. Send again in a moment.")
     if (!activeChat) {
       // While the list loads the words stay in the box, for the chat that opens.
       if (!isLive || pane || !liveReady) return
@@ -2466,9 +2481,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
     const going = bare ? [] : quotes
     if (going.length && overCap(going, trimmed))
       return setAttachSay(`Not sent: with its quotes it is over the ${MAX_TEXT.toLocaleString()} characters one message can hold.`)
-    if (isLive && overLimit(files)) return setAttachSay(`Not sent: one message holds up to ${MAX_IMAGES} pictures, ${MAX_FILES} files and ${Math.round(MAX_SENT / 1048576)} MB. Take some out and press Send again.`)
     const body = quoted(going, trimmed)
-    if (isLive && addingRef.current.has(activeChat.id)) return setAttachSay("Still adding a file or folder. Send again in a moment.")
     // A live chat's send answers with a promise (truthy: the box clears); its own daemon event draws it.
     const linking = namesIn(trimmed, names)
     const sent = store.sendMessage(activeChat.id, body, "user", { attached: chips.length ? [...chips] : undefined, ...(isLive && { files: [...files] }), ...(isLive && (going.length || linking.length) && { keep: { ...(going.length && { typed: trimmed, quotes: going }), ...(linking.length && { names: linking }) } }), ...(how && { when: how }), links: linking.map((n) => n.id), typed: typedOf(drafts[activeId]?.mine, text, body), ...(isPhone && { phone: true }) })
@@ -2493,12 +2506,13 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
 
   // Send with no chat open: the words wait in the box for the chat being made (one New chat already had out, too), which
   // takes the box (onReplaced), and go once it is open and read. They leave the box only when the send was taken. What was
-  // typed after them stays; words changed meanwhile are not sent, nor is anything once another chat was opened.
+  // typed after them stays, a file added after them goes along; words changed meanwhile are not sent, nor is anything once another chat was opened.
   React.useEffect(() => {
     if (!firstSend?.chat) return
     const drop = (why: string) => { setFirstSend(null); setAttachSay(`Not sent: ${why}. Your words are in the new chat's box.`) }
     if (store.getState().activeChatId !== firstSend.chat) return drop("another chat was opened first")
-    if (activeChat?.id !== firstSend.chat || drafts[""]?.text) return
+    if (activeChat?.id !== firstSend.chat || (drafts[""] && !empty(drafts[""]))) return
+    if (!firstSend.words && !files.length) return setFirstSend(null) // its files were taken out meanwhile
     const typed = draft.trimStart()
     if (!typed.startsWith(firstSend.words)) return drop("the words were changed before the chat was ready")
     if (handleSend(firstSend.words) !== true) return
