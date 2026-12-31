@@ -860,6 +860,10 @@ draws the chat neither asks the question nor sees how it was answered; it gets t
 - **What is refused before the question.** P9's own folders. Your home folder, a whole drive or share and a folder that holds the workspace
   are asked in red, as they open far more. The folder is checked again at every start: one replaced by a link since is refused.
 - **Who can give it.** P9's window on the computer, or a signed-in phone for its own chat; neither can use the other's confirmation.
+- **A folder an agent names on another computer (Windows).** `allow_folder`, `add_skill` and a worker's `folder` can name a network path
+  (`\\server\share\folder`). P9 asks with the path as written, looks at the folder only after your yes, then asks its usual question with what it found.
+  - Not asked about: a path in the workspace or the chat's own folder, or one that Auto saved your yes for (the same path and the same use). Bypass does not ask. Plan refuses it.
+  - A drive letter counts as this computer, also when it is a share, and so does a link in a local folder that leads to one.
 - **What it does not stop.** It decides where P9 starts a chat. P9's own file links still open workspace files only. An agent runs as you, so a command it runs can already
   reach any folder you can, and a program running as you can reach the daemon as the window does (the same limit as
   Open Folder, below).
@@ -1704,6 +1708,11 @@ An agent can start a worker on a linked machine by the machine's name, and read,
   - The worker runs under the settings of the machine it is on: that machine's agent lock and File protection, not its parent's.
   - Depth and the number of workers count across machines. One linked machine also has at most 20 running workers here over all its
     chats, whatever it says about them, and a message that would start a stopped one again counts.
+- **A folder on another computer (Windows).** The worker's machine looks at a folder named by a network path only after the parent's machine
+  asked its user, with the path as the agent wrote it. The worker's machine gives a number for that machine and that exact path, good for
+  one look within 10 minutes. The parent's daemon sends it back after the yes; an agent's arguments cannot carry it.
+  - That the user said yes is the other daemon's word, as the tier is. What bounds a linked machine that was taken over is the level: Read
+    only names no folder here at all.
 - **Approvals.** A worker's approval is answered by the user on the worker's machine. At Full the parent's agent may pass on an answer,
   after the user agreed in the parent's chat to the approval's own words; if those words have changed since, it is refused. One marked
   for the user alone is never passed on. The user is not asked for a yes the link could not use. The question is asked in every acting mode, including Bypass, and an agent whose front chat was stopped cannot ask it.

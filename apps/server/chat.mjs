@@ -4068,6 +4068,11 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
       }
       return db.prepare('SELECT value FROM prefs WHERE key = ?').get(key)?.value === subject;
     },
+    // The same saved yes by the folder's path alone, for one on another computer: read before the folder is looked at.
+    folderNamed(id, scope, folder) {
+      const saved = keptPref('folder-grant:' + id + ':' + scope + ':' + createHash('sha256').update(folder).digest('hex'));
+      return saved?.folder === folder && saved.project === (row(id)?.project ?? null);
+    },
     actionTier,
     providerCeiling,
     ownModeName(id) {
