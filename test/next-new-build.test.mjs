@@ -97,7 +97,7 @@ for (const [screen, size] of SCREENS) {
     await mine.waitFor({ timeout: 20000 });
     await openChat('Plain');
     await page.getByText('echo:hello plain', { exact: true }).waitFor({ timeout: 15000 });
-    await app.update();
+    await app.update(true);
     // The message's answer is held, as on a slow line.
     let answer; const held = new Promise((r) => { answer = r; });
     await context.route((url) => url.pathname === `/chat/${plain}/prompt`, async (r) => { await held; await r.continue(); });

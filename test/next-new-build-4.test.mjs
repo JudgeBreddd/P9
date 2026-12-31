@@ -70,6 +70,31 @@ for (const [screen, size] of SCREENS) {
     await page.locator('[data-page="usage"]').waitFor({ timeout: 20000 });
   });
 
+  for (const level of ['bad', 'ok']) test(`/next on a ${screen} over an update: a notice that waits in the bell ${level === 'ok' ? 'and only says all is well lets the page load' : 'keeps the page from loading by itself, and stays there'}`, { timeout: 120000 }, async (t) => {
+    const { app, server, page, context, plain, nav, loads, says } = await openPage(t, size, `self-load-notice-${level}-` + screen);
+    let said = { at: Date.now(), level: 'bad', kind: 'Scheduled job', txt: 'Nightly check failed.' };
+    await context.route((url) => url.pathname === '/chat/events', async (r) => {
+      const { status, body } = await server.desk('/chat/events' + new URL(r.request().url()).search.replace(/wait=\d+/, 'wait=300')).catch(() => ({})); // asked as the test ends: the daemon is gone
+      if (!body) return r.abort().catch(() => {});
+      await r.fulfill({ status, json: { ...body, health: { ...body.health, 'job:nightly': said } } }).catch(() => {});
+    });
+    await server.desk('/chat/' + plain + '/prompt', 'POST', { text: 'and again' }); // ends the wait for news that is already out
+    const bell = page.getByRole('button', { name: /\(1\)/ }).filter({ visible: true }).first();
+    await bell.waitFor({ timeout: 20000 });
+    const gone = () => page.waitForFunction((txt) => !document.body.innerText.includes(txt), said.txt, { timeout: 20000 }); // only the bell has it then
+    await gone();
+    if (level === 'ok') { said = { ...said, at: said.at + 1, level, txt: 'Nightly check is fine again.' }; await page.getByText(said.txt).first().waitFor({ timeout: 40000 }); await gone(); }
+    await app.update(true);
+    if (level === 'ok') await Promise.all([page.waitForEvent('load', { timeout: 20000 }), nav('Usage').click()]);
+    else {
+      await nav('Usage').click();
+      await says(OPEN);
+      await page.waitForTimeout(1500);
+      assert.equal(loads(), 0);
+      await bell.waitFor({ timeout: 5000 });
+    }
+  });
+
   test(`/next on a ${screen} over an update: a part nobody just opened, one that is not seen and a field in use load nothing`, { timeout: 120000 }, async (t) => {
     const { app, page, context, nav, loads, failed, says } = await openPage(t, size, 'self-load-quiet-' + screen);
     let free; const held = new Promise((r) => { free = r; });

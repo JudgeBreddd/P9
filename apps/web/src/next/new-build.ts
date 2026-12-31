@@ -12,7 +12,7 @@ async function otherBuild() {
   try {
     const r = await fetch(location.pathname, { cache: "no-store", signal: AbortSignal.timeout(3000) })
     const now = r.ok && !r.redirected && entry(new DOMParser().parseFromString(await r.text(), "text/html"))
-    server = now || ""
+    if (now) server = now
     return !!now && now !== entry(document)
   } catch { return false }
 }

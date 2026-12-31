@@ -5,6 +5,7 @@
 // at: when it happened (the daemon's reading, else when said), shown in the center. key: what it is about; a newer notice
 // with the same key replaces the kept one (a reading's return replaces its warning). restart: it asks for a restart of P9.
 import { toast } from "@/components/ui/toast"
+import { stays } from "./phone-chat.mjs"
 
 // steps/after: commands to run by hand, then what next; start: where to start; setup/host: a remote's missing setup items.
 export type SetupItem = { id: string; why?: string; command: string | null }
@@ -18,6 +19,7 @@ export type Notice = { kind: string; txt: string; level?: string; at?: number; k
 const TYPE: Record<string, string> = { ok: "success", warn: "warning", bad: "error" }
 
 let kept: Notice[] = []
+stays.add(() => kept.some((a) => a.level !== "ok")) // a failed job is said once on a device, so a load would end its notice for good
 const up = new Map<string, string>() // the last toast of a key
 const listeners = new Set<() => void>()
 const changed = () => listeners.forEach((fn) => fn())
