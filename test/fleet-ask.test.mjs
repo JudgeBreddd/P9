@@ -3,8 +3,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';
-import { fleetAsk, ASK_MS, AGAIN_MS } from '../apps/desktop/fleet-ask.mjs';
+import { fleetAsk, readyAsk, ASK_MS, AGAIN_MS } from '../apps/desktop/fleet-ask.mjs';
 import { createFleetEngine } from '../apps/server/fleet-engine.mjs';
+import { createFleetUpdate } from '../apps/server/fleet-update.mjs';
 
 const V = '99.1.0';
 function window(updaterState = 'idle') {
@@ -128,4 +129,86 @@ test('an approval that is over for this machine takes its question back, but not
 test('a machine says which release file it needs: none where it builds itself; and whether it can start with nobody there', () => {
   const e = engine(); assert.match(e.it.file(), /^(mac|windows|linux)-/); assert.equal(e.it.quiet(), false);
   e.checkout = true; assert.equal(e.it.file(), 'none'); assert.equal(e.it.quiet(), true, 'before any round');
+});
+
+// The update-ready window. picks: the buttons pressed, by their words. sent: the press's answer.
+const OLD = '99.0.0', fleetView = (own = {}, press = null, more = 1) => ({ status: 200, body: { press, machines: Array.from({ length: 1 + more }, () => ({ products: { p9: { version: OLD, state: 'current', ...own } } })) } });
+async function ready(read, picks = [], sent = { status: 202, body: { missed: [] } }, more = {}) {
+  const r = { shown: [], pressed: [], agreed: [] };
+  r.answer = await readyAsk({ next: V, notes: ['One fix'], version: OLD, agree: (v) => r.agreed.push(v), call: async (product) => { if (!product) return read; r.pressed.push(product); return sent; },
+    show: async (options) => { r.shown.push(options); const n = options.buttons.indexOf(picks.shift()); return n < 0 ? options.cancelId : n; }, ...more });
+  return r;
+}
+
+test('the update-ready window with no linked machine, or no answer from the daemon, is for this machine as before', async () => {
+  for (const read of [fleetView({}, null, 0), null, { status: 404, body: { error: 'not-found' } }, fleetView({ version: '98.0.0' })]) {
+    const r = await ready(read, ['Update now']);
+    assert.deepEqual(r.shown, [{ type: 'info', title: 'P9 is ready to update', message: `P9 ${V} is ready to install.`,
+      detail: 'What changes:\n• One fix\n\nUpdate now closes P9, installs the update and opens P9 again by itself. Later asks again the next time you open P9. Your workspace, chats and settings stay.',
+      buttons: ['Update now', 'Later'], defaultId: 0, cancelId: 1, noLink: true }]);
+    assert.deepEqual([r.answer, r.pressed], ['now', []]);
+    assert.equal((await ready(read)).answer, 'later');
+  }
+});
+
+test('with linked machines it updates P9 on all of them, only this one, or none', async () => {
+  const all = await ready(fleetView(), ['Update all machines', 'OK']);
+  assert.deepEqual([all.answer, all.pressed, all.agreed], ['all', ['p9'], [V]], 'P9 only, no agent program');
+  assert.deepEqual([all.shown[0].buttons, all.shown[0].defaultId, all.shown[0].cancelId], [['Update all machines', 'Only this one', 'Later'], 0, 2]);
+  assert.match(all.shown[0].detail, /one other machine first and on this one last; a machine that is off updates when it is back/);
+  assert.match(all.shown[1].detail, /P9 stays open here until then\. Updates, at the bottom of the sidebar/);
+  assert.doesNotMatch((await ready(fleetView(), ['Update all machines'], undefined, { away: true })).shown[1].detail, /sidebar/, 'that list is the other computer\'s');
+  const one = await ready(fleetView(), ['Only this one']); assert.deepEqual([one.answer, one.pressed, one.agreed], ['now', [], []]);
+  const none = await ready(fleetView()); assert.deepEqual([none.answer, none.pressed, none.shown.length], ['later', [], 1]);
+});
+
+test('a press that cannot start says why, and this machine can still be updated', async () => {
+  for (const [sent, why] of [[null, /did not answer/], [{ status: 502, body: { error: 'check-failed' } }, /could not check for the newest version/], [{ status: 403, body: { error: 'forbidden' } }, /refused it \(forbidden\)/]]) {
+    const r = await ready(fleetView(), ['Update all machines', 'Only this one'], sent);
+    assert.match(r.shown[1].detail, why); assert.deepEqual([r.answer, r.agreed], ['now', []]);
+    assert.equal((await ready(fleetView(), ['Update all machines'], sent)).answer, 'later');
+  }
+});
+
+test('a machine whose update was said yes to is not asked again; one that failed or was not reached is', async () => {
+  for (const read of [fleetView({ state: 'waiting' }, { phase: 'first' }), fleetView({ state: 'waiting' }, { phase: 'rest' }), fleetView({ state: 'waiting' }), fleetView({ state: 'later' })])
+    assert.deepEqual([(await ready(read)).answer, (await ready(read)).shown.length], ['later', 0]);
+  for (const read of [fleetView({ state: 'waiting' }, { phase: 'stopped' }), fleetView({ state: 'failed' }), fleetView({}, { phase: 'done' })]) assert.equal((await ready(read)).shown.length, 1);
+});
+
+// Machines that link to each other, each with its daemon's update parts, an open window and a downloaded version.
+function linked(...ids) {
+  const time = { now: 1_000_000 }, all = {};
+  const start = (id) => {
+    const m = all[id];
+    const engine = createFleetEngine({ db: m.db, root: '/none', now: () => time.now, update: { status: async () => ({ supported: false }), supported: () => false, letGo() {}, turnsEnd: async () => true } });
+    m.fleet = createFleetUpdate({ db: m.db, self: () => id, version: m.version, nightly: () => false, now: () => time.now, engine, links: () => ids.filter((k) => k !== id).map((k) => ({ machineId: k, name: k, origin: 'https://' + k })),
+      ask: async (to, body) => { const { status, ...rest } = all[to].fleet.answer(structuredClone(body)); return { status, body: rest }; },
+      spread: async () => { for (const k of ids) if (k !== id) { all[k].fleet.receive(structuredClone(m.fleet.send()), id); m.fleet.receive(structuredClone(all[k].fleet.send()), k); } },
+      newest: async () => ({ stable: V, nightly: null }), published: async () => true, files: () => null, programs: { ids: [] } });
+    const updater = { read: () => ({ state: 'ready', available: V }), check() {}, install: () => { m.installs++; m.version = V; start(id); } };
+    // The page: it keeps and says yes to a question with no time left, and otherwise a person would be asked.
+    m.window = fleetAsk({ now: () => time.now, updater: async () => updater, post: async (body) => (await engine.window(body)),
+      show: (q) => { if (!q) return; if (q.until > time.now) m.asked++; else m.window.answer(q.id, 'now'); } });
+  };
+  for (const id of ids) { all[id] = { version: OLD, installs: 0, asked: 0, db: new DatabaseSync(':memory:') }; start(id); }
+  const press = (id) => readyAsk({ next: V, notes: [], version: all[id].version, agree: (v) => all[id].window.agree(v), show: async () => 0,
+    call: async (product) => { if (product) return all[id].fleet.start(product); await all[id].fleet.refresh(); return { status: 200, body: all[id].fleet.view() }; } });
+  const rounds = async (n) => { while (n--) { time.now += 5000; for (const m of Object.values(all)) { await m.window.round(); await m.fleet.tick(); await tick(); } } };
+  return { all, press, rounds, time };
+}
+
+test('Update all machines pressed in two windows at once, or one after the other: each machine updates once, and nobody is asked again', async () => {
+  for (const between of [null, 0, 1, 2]) for (const last of [[], ['c']]) {
+    const f = linked('a', 'b', ...last);
+    if (between === null) assert.deepEqual(await Promise.all([f.press('a'), f.press('b')]), ['all', 'all']);
+    else { assert.equal(await f.press('a'), 'all'); await f.rounds(between); await f.press('b'); }
+    await f.rounds(40);
+    const { a, b, c } = f.all;
+    assert.deepEqual([a.version, b.version, a.installs, b.installs], [V, V, 1, 1], `pressed ${between} rounds apart`);
+    assert.equal(a.asked, 0, 'a said yes already');
+    if (between === null) assert.equal(b.asked, 0, 'b said yes already');
+    for (const m of Object.values(f.all)) assert.ok(!m.fleet.busy(), 'nothing is left waiting');
+    if (c) assert.equal(c.version, c.installs ? V : OLD);
+  }
 });

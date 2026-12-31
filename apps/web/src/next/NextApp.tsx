@@ -4284,7 +4284,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
         {githubView}
         {replyFile && <React.Suspense fallback={null}><ReplyFile name={replyFile.name} line={replyFile.line} host={daemon?.remote} phone={isPhone} chat={replyFile.chat} home={replyFile.home} onClose={() => setReplyFile(null)} ask={askFromReply} /></React.Suspense>}
         {cmdsOpen && <React.Suspense fallback={null}><CommandListDialog open={cmdsOpen} setOpen={setCmdsOpen} from={{ cmds, snap, store, project: pickedProject(), chats, all: withPast, newChat: newAgentChat, openProject: openProjectPage, openChat: (id) => { store.setFocus("chat"); handleSelectThread(id) } }} /></React.Suspense>}
-        {updatesOpen && <React.Suspense fallback={null}><Updates close={() => setUpdatesOpen(false)} /></React.Suspense>}
+        {updatesOpen && <React.Suspense fallback={null}><Updates openLink={openLink} close={() => setUpdatesOpen(false)} /></React.Suspense>}
         {settingsUp && <React.Suspense fallback={null}><SettingsWindow lib={lib} closed={() => setSettingsUp(false)} skills={skillsApi} projects={snap.projects} machines={(snap as { machines?: import("./settings").SkillMachine[] }).machines} open={settingsOpen} close={() => { setSettingsOpen(false); setSettingsAt(null) }} at={settingsAt}
           runners={runners}
           reloadProfiles={() => (store as { reloadProfiles?: () => unknown }).reloadProfiles?.()}

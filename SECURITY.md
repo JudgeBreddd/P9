@@ -3565,7 +3565,8 @@ The switch is kept in `update-channel.json` in the profile folder; anything but 
   P9 is published from. No sign-in, no token, no account: the release is public. GitHub learns your IP
   address, that P9 checked, and when.
 - **When.** Shortly after the app starts and every few hours while it is open. A found update downloads
-  in the background, then a box "P9 is ready to update" lists what it changes. Update now (or Settings >
+  in the background, then a box "P9 is ready to update" lists what it changes. With linked machines it also offers Update all machines, the same press as in the Updates
+  popover, for P9 only (Linked machines, Updates). Update now, or Only this one (or Settings >
   Maintenance > Updates) closes P9, installs it and opens P9 again. Later, or closing the box without an
   answer, installs nothing: a declined update is only offered again, never applied, and P9 asks at every
   open until Update now. The exception is an update you started on a linked machine, or for all machines here: that press

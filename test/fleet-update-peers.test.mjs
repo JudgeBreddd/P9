@@ -7,6 +7,7 @@ import { execFileSync } from 'node:child_process';
 import { chmod, mkdir, mkdtemp, readFile, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { root, stopChild } from './helpers.mjs';
 import { linkPeers, restartPeer, startPeer } from './link-peers.mjs';
 import { checkoutHasWork } from '../apps/server/fleet-engine.mjs';
@@ -141,4 +142,38 @@ test('a checkout with work of its own is told apart from a clean one', { skip },
   assert.equal(await checkoutHasWork(folder), true, 'a commit no remote has');
   git('update-ref', 'refs/remotes/origin/main', 'HEAD'); assert.equal(await checkoutHasWork(folder), false);
   await writeFile(path.join(folder, 'a'), '2'); assert.equal(await checkoutHasWork(folder), true);
+});
+
+test('the desktop\'s update-ready window: Update all machines updates the other machine, then installs here with no second question', { skip, timeout: 240000 }, async (t) => {
+  const { _electron } = await import('@playwright/test');
+  const { base } = await gitHub(t), { peer: a } = await machine(t, 'alpha', base, false);
+  let { peer: b } = await machine(t, 'beta', base);
+  assert.equal((await linkPeers(a, b)).status, 200);
+  // The app as it is, except that its updater is on, finds NEXT at once and installs by writing a file.
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'p9-fleet-app-')), at = (name) => path.join(dir, name), url = (name) => JSON.stringify(pathToFileURL(path.join(root, 'apps/desktop', name)).href);
+  await writeFile(at('app-update.yml'), 'provider: github\n');
+  await writeFile(at('updater.mjs'), `import { EventEmitter } from 'node:events'; import { appendFileSync } from 'node:fs'; import * as real from ${url('updater.mjs')};
+    export * from ${url('updater.mjs')};
+    const fake = Object.assign(new EventEmitter(), { checkForUpdates: async () => { fake.emit('update-available', { version: '${NEXT}' }); }, downloadUpdate: async () => { fake.emit('update-downloaded', { version: '${NEXT}', releaseNotes: '- One fix' }); },
+      quitAndInstall: () => appendFileSync(${JSON.stringify(at('installed'))}, 'installed\\n') });
+    export const startUpdater = (o) => real.startUpdater({ ...o, app: { isPackaged: true }, platform: 'win32', env: {}, resources: ${JSON.stringify(dir)}, load: async () => fake });`);
+  await writeFile(at('main.mjs'), `import { registerHooks } from 'node:module';
+    registerHooks({ resolve: (name, context, next) => (name === './updater.mjs' && context.parentURL === ${url('main.mjs')} ? { url: ${JSON.stringify(pathToFileURL(at('updater.mjs')).href)}, shortCircuit: true } : next(name, context)) });
+    export const { createDesktop } = await import(${url('main.mjs')});`);
+  const env = { ...process.env, P9_TEST_MAIN: at('main.mjs') }; delete env.ELECTRON_RUN_AS_NODE;
+  const app = await _electron.launch({ args: [path.join(root, 'apps/desktop/start.cjs'), '--state', a.state, '--user-data-dir=' + at('profile')], env, timeout: 20000 });
+  t.after(async () => { await Promise.race([app.close().catch(() => {}), new Promise((r) => setTimeout(r, 15000))]); app.process().kill('SIGKILL'); });
+  await app.evaluate(({ dialog }) => { globalThis.shown = []; dialog.showMessageBox = async (_window, { signal, ...options }) => { globalThis.shown.push(options); return { response: options.defaultId }; }; });
+  const shown = () => app.evaluate(() => globalThis.shown);
+  const [first, then] = await until(async () => { const all = await shown(); return all.length > 1 && all; }, 'the window, and what it says after the press');
+  assert.deepEqual([first.message, first.buttons], [`P9 ${NEXT} is ready to install.`, ['Update all machines', 'Only this one', 'Later']]);
+  assert.equal(then.title, 'P9 is updating your machines');
+  await until(async () => p9(await updates(b)).state === 'restarting', 'the other machine goes first');
+  await assert.rejects(readFile(at('installed')), 'this one waits');
+  b = await become(t, b, NEXT);
+  await until(() => readFile(at('installed'), 'utf8').catch(() => null), 'then this one', 60000);
+  await new Promise((r) => setTimeout(r, 6000)); // one more round of the window
+  assert.equal(await readFile(at('installed'), 'utf8'), 'installed\n');
+  assert.equal((await shown()).length, 2, 'asked once');
+  assert.equal(await (await app.firstWindow()).locator('[data-slot="update-ask"]').count(), 0);
 });
