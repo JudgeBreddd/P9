@@ -69,6 +69,7 @@ test('/next with no chat open: Send waits for a file still being read; New chat 
   await both(t, ['Send', 'New chat', 'refused', 'another window'], async (browser, server, width, way, at) => {
     const { page, context, box, send, put, has, made, sent, count, chips, says, errors } = await noChat(browser, server, width);
     await box.fill('Read this'); await put('paperclip', [['slow.txt', 'one']]);
+    await says.getByText('Adding…', { exact: true }).waitFor(); // said 300 ms into a read, over what Send said before it
     await send.click(); await says.getByText('Still adding a file or folder. Send again in a moment.').waitFor(); assert.equal(await count('create'), 0, at);
     if (way === 'another window') { await box.fill(''); await page.evaluate(() => window.say('other-1', 'created', { provider: 'claude', title: 'Of another window' })); await page.waitForTimeout(500); }
     if (way === 'New chat') {
