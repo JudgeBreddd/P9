@@ -117,6 +117,7 @@ test('a yes brings them in: on the project page and in search, in the sidebar on
 
   await page.getByRole('button', { name: 'Settings', exact: true }).click();
   await part(page).getByText('Left out: 1 chat with one message.').waitFor({ timeout: 15000 });
+  await part(page).getByText('It looks in their folders to sort them into projects.').waitFor();
   await part(page).getByText("3 chats are from 1 folder P9 can't open yet.").waitFor();
   await part(page).getByRole('button', { name: 'Check for new ones' }).click();
   await part(page).getByText('Nothing new.', { exact: true }).waitFor({ timeout: 15000 });
@@ -216,8 +217,12 @@ test('Use this folder makes the project and moves the waiting chats in; its page
   await until('all in', async () => { const s = await m.state(); return !s.running && s.imported === 6; });
   const garden = async () => (await m.peer.desk('/projects')).body.projects.find((p) => p.name === 'garden');
   await page.getByRole('button', { name: 'Settings', exact: true }).click();
+  // The folders' real names are being looked up: a name may still change, so nothing can be pressed until the answer, or its failure.
+  await page.evaluate(() => { const chat = window.p9.chat; window.p9.chat = (action, payload) => action === 'importChats' && payload?.do === 'folders' ? new Promise((answer) => { window.answer = () => { window.p9.chat = chat; answer({ status: 503, body: {} }); }; }) : chat(action, payload); });
   await part(page).getByRole('button', { name: 'Show folders' }).click();
   const press = part(page).getByRole('button', { name: 'Use this folder' });
+  await press.waitFor(); assert.equal(await press.isEnabled(), false, 'not before the answer');
+  await page.evaluate(() => window.answer()); await until('can be pressed', () => press.isEnabled());
   await press.scrollIntoViewIfNeeded(); await shot(page, 'use-folder-settings');
   await press.click();
   await dialog(page).getByText('Puts the 3 waiting chats in a project for this folder. Every chat in that project can work in it until you take it back on the project\'s page.').waitFor();

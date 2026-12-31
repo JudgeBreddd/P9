@@ -2079,7 +2079,7 @@ short goes on after the next start, on the yes already given.
   whole path or is over 4,096 characters. P9 cannot tell a mapped drive, a mounted share or a link to one from a folder of this computer, so
   listing names there does reach that machine; a link inside a work folder is followed the same way.
 - **Folders outside the workspace.** An earlier chat joins an existing project only when its saved folder identity still matches.
-  A chat from an unapproved folder comes in as text with no project. Its original folder stays recorded so Settings can list it; "Show folders" there looks up each one's real path, and nothing does before.
+  A chat from an unapproved folder comes in as text with no project. Its original folder stays recorded so Settings can list it; after the import, nothing looks there again until "Show folders" looks up each one's real path or you press "Use this folder".
   Bringing in chats gives P9 no additional access to folders. "Use this folder" beside a listed folder does, for that one folder, after its own
   question (§ A chat's folder outside the workspace, "One yes per project"). It makes the project, or takes the one already on that folder, and puts the waiting chats in it; nothing
   is read or brought in again. A chat you moved or deleted stays as you left it.

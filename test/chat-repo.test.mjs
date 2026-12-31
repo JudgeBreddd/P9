@@ -3,7 +3,7 @@
 import test, { describe } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdir, mkdtemp, readFile, readdir, rename, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, readdir, realpath, rename, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import { DatabaseSync } from 'node:sqlite';
 import path from 'node:path';
@@ -290,6 +290,22 @@ test('git repository folder: a check that never settled is made again after a wh
   await pause(3000);
   assert.equal(await told(chat), null);
   assert.equal(await checks(), 2, 'no third one');
+});
+
+test('git repository folder: outside the workspace too, a check that never settled is made again after a while', HOLDS, async (t) => {
+  const kit = await repoKit(t), { post, open, told } = kit, chat = await open(), folder = path.join(await realpath(kit.instance.directory), 'one');
+  await mkdir(folder);
+  const { slow, checks } = await holdChecks(t, kit, { P9_REPO_AGAIN_MS: '3000' }), chosen = { path: folder, chat, use: 'repo' };
+  const yes = await call(kit.instance, '/chat-folder', 'POST', { ...chosen, check: true });
+  assert.equal(yes.status, 200, JSON.stringify(yes.body));
+  assert.equal((await call(kit.instance, '/chat-folder', 'POST', { ...chosen, token: yes.body.token })).status, 200);
+  assert.equal((await post(chat, 'repo', { folder })).status, 200);
+  assert.equal(await told(chat), null);
+  await slow('never');
+  assert.notEqual(await told(chat), null);
+  await slow(null); await pause(3000);
+  assert.equal(await told(chat), folder, 'found again, with the first check still open');
+  assert.equal(await checks(), 1);
 });
 
 test('git repository folder: changed back after a turn that failed with the note read, the agent is told', { timeout: 120000 }, async (t) => {
