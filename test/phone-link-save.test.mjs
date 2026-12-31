@@ -120,7 +120,7 @@ test('a file only read on the phone names the mode as that chat\'s menu does', (
   fillAgents([{ id: 'claude', modes: [{ name: 'Manual', tier: 1 }, { name: WIDE, tier: 4 }] }, { id: 'codex', modes: [{ name: 'Full access', tier: 4 }] }, { id: 'agy', modes: [{ name: 'Auto', tier: 3 }] }]);
   const save = (agent) => saveWords({ body: { error: 'outside-folder' } }, undefined, agent);
   for (const [agent, mode] of [['claude', WIDE], ['codex', 'Full access'], [undefined, WIDE + ' or Full access']]) {
-    assert.equal(readOnlyWords(agent), `Read-only: to edit, this chat needs ${mode}, with the agent lock off.`); assert.ok(save(agent).includes(`it needs ${mode}, in its parent chat too`), save(agent));
+    assert.equal(readOnlyWords(agent), `Read-only: to edit, this chat needs ${mode}, in its parent chat too, with the agent lock off. A mode set during a turn counts once it ends.`); assert.ok(save(agent).includes(`it needs ${mode}, in its parent chat too`), save(agent));
   }
   assert.equal(readOnlyWords('agy'), 'Read-only from this chat.'); assert.equal(save('agy'), 'this file is read-only from this chat (outside-folder)');
 });
@@ -164,7 +164,7 @@ test('at 390 px a phone edits a linked file here and on a linked machine by each
   const kept = () => page.evaluate(() => localStorage.getItem('p9-next-file-drafts'));
 
   // The chat here is in Manual: read-only, and it says what to do, by the name its menu shows.
-  const NEEDS = 'Read-only: to edit, this chat needs Bypass permissions, with the agent lock off.';
+  const NEEDS = 'Read-only: to edit, this chat needs Bypass permissions, in its parent chat too, with the agent lock off. A mode set during a turn counts once it ends.';
   await open('Chat on the desk', 'compose.yml'); await foot.getByText(NEEDS, { exact: true }).waitFor(); await shot('read-only');
   assert.equal(await fileReadOnly(page), true); assert.equal(await editor.getByRole('button', { name: /^(Save|Run|Discard)$/ }).count(), 0); await putAway(page);
   // The chat on the linked machine is in Unrestricted: saved there, by its own mode.

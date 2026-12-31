@@ -113,7 +113,7 @@ export const folderRefused = (r, to) => r?.body?.error === 'unrestricted-only' ?
 // The mode a chat must be in to save a file outside the workspace, as its menu names it: every agent's where the chat's is not
 // known, '' for an agent that has none.
 const savesIn = agent => LOOSEST[agent] ?? (modes[agent] ? '' : [...new Set(Object.values(LOOSEST))].join(' or ') || 'Unrestricted mode');
-export const readOnlyWords = agent => savesIn(agent) ? `Read-only: to edit, this chat needs ${savesIn(agent)}, with the agent lock off.` : 'Read-only from this chat.';
+export const readOnlyWords = agent => savesIn(agent) ? `Read-only: to edit, this chat needs ${savesIn(agent)}, in its parent chat too, with the agent lock off. A mode set during a turn counts once it ends.` : 'Read-only from this chat.';
 // Why a save failed, in words, desktop and /next; the daemon's code word stays at the end for a bug report. host: the remote P9's, if any; agent: the chat's, where known.
 export function saveWords(r, host, agent) {
   const unsure = r.body?.reason === 'durability-uncertain' && r.body.reason, code = r.body?.error || unsure || r.body?.code || String(r.status), on = host ? ' on ' + host : '';
