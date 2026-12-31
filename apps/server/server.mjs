@@ -158,8 +158,10 @@ export function authorizeRemote(headers, method, route, auth, remote, linkedOrig
   const framed = headers['sec-fetch-dest'] === 'iframe' && headers['sec-fetch-site'] === 'cross-site';
   const session = framed ? { status: 401 } : auth.session(cookieValue(headers.cookie, 'p9s'), !/^\/(?:frame\/|[^/]*%)/i.test(route)); // nothing under /frame/ renews the sign-in, nor a path whose first part is still percent-encoded
   if (session.status) return session;
-  // A browser WebSocket cannot send x-p9-csrf, so upgrades stay pinned to this machine's exact origin.
-  if (upgrade) return sameOrigin ? session : { status: 403 };
+  // A browser WebSocket cannot send x-p9-csrf: the page names the token among the socket's subprotocols (p9.<token>), and
+  // upgrades stay pinned to this machine's exact origin.
+  const named = upgrade && String(headers['sec-websocket-protocol'] ?? '').split(',').map((name) => name.trim()).find((name) => name.startsWith('p9.'));
+  if (upgrade) return sameOrigin && equal(named?.slice(3), session.csrf) ? session : { status: 403 };
   const originOk = sameOrigin || linkedOrigin;
   // A browser sends Origin on every mutation, so a missing one is refused like a foreign one.
   if ((headers.origin !== undefined || mutating) && !originOk) return { status: 403 };
@@ -1262,6 +1264,8 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
   api.get('/chat/:id/quick-note', (c) => reply(c, chat.quickNote(c.req.param('id'))));
   api.post('/chat/:id/quick-note', async (c) => reply(c, chat.saveQuickNote(c.req.param('id'), await json(c))));
   api.get('/terminals', async (c) => {
+    // A phone's page sends its token here as with the socket. One from before that shows these words at its Refresh.
+    if (c.get('device') && !equal(c.req.header('x-p9-csrf'), c.get('csrf'))) return c.json({ error: 'terminal-unavailable', reason: 'P9 was updated: close and open it again' }, 403);
     try { return c.json({ terminals: fileRuns.named(await terminals.list()) }); } catch (error) {
       if (error.message === 'tmux-not-found') return c.json({ error: 'tmux-not-found' }, 503);
       if (error.message === 'terminal-unavailable') return c.json({ error: 'terminal-unavailable', reason: error.reason }, 503);
@@ -1578,11 +1582,12 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
   const ownDevice = (c, next) => (c.req.method !== 'GET' && c.get('device')?.startsWith('link:') ? c.json({ error: 'device-required' }, 403) : next());
   api.use('/devices/*', ownDevice, (c, next) => (auth ? next() : c.json({ error: 'remote-disabled' }, 404)));
   api.use('/machines/links/*', ownDevice);
-  // self: the caller's own device, so a phone knows which row is the one in your hand. A linked machine's window gets no
-  // audit and no enrollment ids: whoever has an approved id can finish that enrollment.
+  // self: the caller's own device, so a phone knows which row is the one in your hand. A linked machine's window, and a
+  // request without its session's token, get no audit and no enrollment ids: whoever has an approved id can finish that
+  // enrollment, and the audit names it too.
   api.get('/devices', (c) => {
     const { audit, ...list } = auth.list(), self = c.get('device');
-    if (self?.startsWith('link:')) return c.json({ ...list, enrollments: list.enrollments.map(({ id, ...asking }) => asking), self });
+    if (self && (self.startsWith('link:') || !equal(c.req.header('x-p9-csrf'), c.get('csrf')))) return c.json({ ...list, enrollments: list.enrollments.map(({ id, ...asking }) => asking), self });
     return c.json({ ...list, audit, ...(self && { self }) });
   });
   api.post('/devices/enrollments/:id/approve', (c) => reply(c, auth.approve(c.req.param('id'), actor(c))));
@@ -1642,7 +1647,8 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
   api.post('/machines/links/sync', async (c) => { await links.broadcastSync(); return c.json({ ok: true }); });
   app.route('/', api);
 
-  const wss = new WebSocketServer({ noServer: true, maxPayload: 64 * 1024 });
+  // A page that offers subprotocols must be answered with one of them: P9's name, never the one that holds its token.
+  const wss = new WebSocketServer({ noServer: true, maxPayload: 64 * 1024, handleProtocols: (offered) => offered.has('p9') && 'p9' });
   const attachTerminal = (request, socket, head, route) => {
     const match = TERMINAL_SOCKET.exec(route);
     if (!match) return refuse(socket, 404);
@@ -1871,6 +1877,7 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
       const device = result.device, token = cookieValue(headers.cookie, 'p9s');
       c.set('device', device);
       c.set('sessionCreated', result.created);
+      c.set('csrf', result.csrf);
       track(device, socket);
       running.set(device, (running.get(device) ?? 0) + 1);
       // Handlers call stillAuthorized() before a side effect that follows an await; this is the check they run.

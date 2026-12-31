@@ -171,10 +171,14 @@ test('a reopened phone app (no tab storage) still has its CSRF token for 7 days,
   localStorage.setItem('p9-csrf', JSON.stringify({ token: 'kept', at: Date.now() - 6 * 24 * 3600e3 }));
   assert.equal(csrfToken(), 'kept');
   assert.equal(sessionStorage.getItem('p9-csrf'), 'kept');
-  // The tab's own copy wins; a kept one past a session's 7 days, or one that is not JSON, is no token.
+  // The kept one wins over the tab's own, which is older after a sign-in in another tab.
   sessionStorage.setItem('p9-csrf', 'tab');
-  assert.equal(csrfToken(), 'tab');
+  assert.equal(csrfToken(), 'kept');
+  assert.equal(sessionStorage.getItem('p9-csrf'), 'kept');
+  localStorage.removeItem('p9-csrf');
+  assert.equal(csrfToken(), 'kept', 'with none kept, the tab\'s own');
   sessionStorage.removeItem('p9-csrf');
+  // A kept one past a session's 7 days, or one that is not JSON, is no token.
   localStorage.setItem('p9-csrf', JSON.stringify({ token: 'old', at: Date.now() - 8 * 24 * 3600e3 }));
   assert.equal(csrfToken(), null);
   localStorage.setItem('p9-csrf', '{not json');

@@ -331,12 +331,15 @@ enrollment mutation; a missing or different Origin is 403.
   finish (at most 20 minutes in all), including a registration still being checked. A
   refusal or reset that lands while a registration is being checked cancels it.
 - **Sessions.** A login or enrollment issues a 12 h session: an `HttpOnly; Secure;
-  SameSite=Strict` cookie `p9s` plus a CSRF token in the response body, which every
-  mutation must send as `x-p9-csrf`. A browser cannot set headers on a WebSocket, so the
-  terminal socket upgrade instead needs the cookie plus an Origin exactly equal to the
-  remote origin; any other or missing Origin is 403. The ledger stores only the cookie's
+  SameSite=Strict` cookie `p9s` plus a CSRF token in the response body, which the page
+  sends as `x-p9-csrf` with every mutation and with its requests about terminals and devices. A browser cannot set
+  headers on a WebSocket, so the terminal socket upgrade instead needs the cookie, an Origin
+  exactly equal to the remote origin, and the same token among the socket's subprotocols
+  (`p9.<token>`, offered after `p9`). A missing or other Origin or token is 403. The daemon
+  answers with `p9` only, and writes the token to no log. The ledger stores only the cookie's
   SHA-256. A new
-  login rotates: the device's earlier sessions are deleted and its sockets closed.
+  login adds a session for that browser and the device's other browsers stay signed in; past the most a device may have,
+  the oldest goes. A login that unlocks a locked device deletes its earlier sessions and closes its sockets.
 - **Lock, revoke, reset.** Lock (the desktop, a signed-in phone, or the device itself with `POST /lock`) gives
   423 on every route until that device's own passkey logs in again; unlocking one device
   never unlocks another. Revoke is final: the session and passkey stop working and the way
