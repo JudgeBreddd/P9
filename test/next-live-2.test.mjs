@@ -4305,9 +4305,9 @@ test('/next: words typed with no chat open go along to the new chat, however lat
 // answer comes, right behind other news: the chat is drawn with its words at once, and a key pressed then joins them.
 test('/next: a chat that takes the box is drawn with its words in one step, and a key or a word being composed at that moment is kept', { timeout: 120000 }, async (t) => {
   const { server, browser } = await openDist(t);
-  await atOnce([['desktop', 1440], ['phone', 390]].flatMap((size) => ['a key', 'a word being composed', 'a first send', 'another agent', 'another agent, composed'].map((x) => [...size, x])), async ([label, width, way]) => {
+  await atOnce([['desktop', 1440], ['phone', 390]].flatMap((size) => ['a key', 'a word being composed', 'a first send', 'another agent', 'another agent, composed', 'its event first', 'its event first, composed'].map((x) => [...size, x])), async ([label, width, way]) => {
     const phone = width === 390, context = await browser.newContext({ viewport: { width, height: phone ? 844 : 900 }, ...(phone && { hasTouch: true, isMobile: true }) });
-    const page = await context.newPage(), at = `${label}, ${way}`, composed = way.endsWith('composed'), swap = way.startsWith('another agent');
+    const page = await context.newPage(), at = `${label}, ${way}`, composed = way.endsWith('composed'), event = way.startsWith('its event'), swap = way.startsWith('another agent');
     await page.addInitScript(() => {
       window.calls = []; let cursor = 0, poll = null; const out = [];
       const flush = () => { if (poll && out.length) { poll({ status: 200, body: { events: out.splice(0), cursor } }); poll = null; } };
@@ -4321,7 +4321,7 @@ test('/next: a chat that takes the box is drawn with its words in one step, and 
         if (action === 'list') return { status: 200, body: { conversations: [], lists } };
         if (action === 'projects') return { status: 200, body: { projects: [] } };
         if (action === 'newChatDefaults' || action === 'deleteChat') return { status: 200, body: {} };
-        if (action === 'create') return new Promise((r) => { window.answer = (id) => { window.answer = null; r({ status: 201, body: { conversation: id } }); }; });
+        if (action === 'create') return new Promise((r) => { window.op = body.op; window.answer = (id) => { window.answer = null; r({ status: 201, body: { conversation: id } }); }; });
         if (action === 'quickNote') return { status: 404, body: {} };
         if (action === 'prompt') return { status: 202, body: {} };
         if (action === 'events' && body.only) return { status: 200, body: { events: [], cursor } };
@@ -4349,16 +4349,20 @@ test('/next: a chat that takes the box is drawn with its words in one step, and 
     await box.click(); await box.press('End');
     const cdp = await context.newCDPSession(page), compose = (text) => cdp.send('Input.imeSetComposition', { text, selectionStart: text.length, selectionEnd: text.length });
     if (composed) await compose(' ni');
-    await page.evaluate(async (id) => {
+    await page.evaluate(async ([id, event]) => {
       window.hold(); window.say('other-1', 'created', { provider: 'claude', title: 'Other chat' });
       await new Promise((r) => setTimeout(r, 50));
-      window.say('other-1', 'title', { title: 'Other name' }); window.answer(id);
+      window.say('other-1', 'title', { title: 'Other name' });
+      if (event) window.say(id, 'created', { provider: 'claude', op: window.op }); else window.answer(id);
       await new Promise((r) => setTimeout(r, 300));
-    }, id);
+    }, [id, event]);
+    // No frame comes, so it is looked for by the clock; never there: the check below says what is.
+    if (way !== 'a first send') await page.waitForFunction((id) => document.querySelector(`[data-thread-chat="${id}"]`), id, { polling: 50, timeout: 5000 }).catch(() => {});
     const now = () => page.evaluate(() => [document.querySelector('textarea[aria-label="Message composer"]').value, document.querySelector('[data-thread-chat]')?.dataset.threadChat ?? null]);
     if (way !== 'a first send') assert.deepEqual(await now(), [composed ? 'Before. ni' : 'Before.', id], `${at}: the chat and its words are drawn together`);
     if (composed) { await compose(' nihao'); await cdp.send('Input.insertText', { text: ' nihao' }); } else await page.keyboard.type('!');
     const want = way === 'a first send' ? '!' : composed ? 'Before. nihao' : 'Before.!';
+    if (event) await page.evaluate((id) => window.answer(id), id);
     await page.evaluate(() => window.release());
     await page.locator(`[data-thread-chat="${id}"]`).waitFor({ state: 'attached' }); await page.waitForTimeout(300);
     assert.deepEqual(await now(), [want, id], `${at}: what was typed is kept`);
