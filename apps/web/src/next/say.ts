@@ -19,16 +19,24 @@ export type Notice = { kind: string; txt: string; level?: string; at?: number; k
 const TYPE: Record<string, string> = { ok: "success", warn: "warning", bad: "error" }
 
 let kept: Notice[] = []
-stays.add(() => kept.some((a) => a.level !== "ok")) // a failed job is said once on a device, so a load would end its notice for good
+// The failed scheduled jobs dismissed on this device, by the failure's time: the server names a job until it is fine again.
+const JOB = /(^|:)health:job:/, DISMISSED = "p9-jobs-dismissed"
+const dismissed = (): Record<string, number | undefined> => { try { return JSON.parse(localStorage.getItem(DISMISSED) || "{}") } catch { return {} } }
+stays.add(() => kept.some((a) => a.level !== "ok" && !JOB.test(a.key ?? ""))) // said once, so a load would end it for good; a job's comes back (again)
 const up = new Map<string, string>() // the last toast of a key
 const listeners = new Set<() => void>()
 const changed = () => listeners.forEach((fn) => fn())
 export const notices = {
   get: () => kept,
   subscribe: (fn: () => void) => (listeners.add(fn), () => void listeners.delete(fn)),
-  dismiss: (a: Notice) => { kept = kept.filter((x) => x !== a); changed() },
+  dismiss: (a: Notice) => {
+    if (JOB.test(a.key ?? "")) try { localStorage.setItem(DISMISSED, JSON.stringify({ ...dismissed(), [a.key!]: a.at })) } catch { /* no storage: back after a reload */ }
+    kept = kept.filter((x) => x !== a); changed()
+  },
   // Kept with no toast (a notice drawn again from a record after a reload), and taken away by its key.
   keep: (a: Notice) => { kept = [...kept.filter((x) => !a.key || x.key !== a.key), { ...a, at: a.at ?? Date.now() }]; changed() },
+  // A failed job this device was told of before: back in the bell with no toast, unless dismissed or still there.
+  again: (a: Notice) => { if (dismissed()[a.key!] !== a.at && !kept.some((x) => x.key === a.key && x.at === a.at)) notices.keep(a) },
   // A linked machine's notices, or with none this page's own P9's: all, or those gone() picks.
   clear: (machine: string | undefined, gone: (a: Notice) => boolean = () => true) => { kept = kept.filter((x) => x.machine !== machine || !gone(x)); changed() },
   forget: (key: string) => { const id = up.get(key); if (id) { up.delete(key); toast.close(id) } kept = kept.filter((x) => x.key !== key); changed() },

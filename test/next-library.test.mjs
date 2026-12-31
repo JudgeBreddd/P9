@@ -901,7 +901,16 @@ for (const phone of [false, true]) test(`/next Library: a macro job shows its ru
   // The failure is said once on this device: not again after a reload.
   const said = page.getByText('"Count the beds": it ended with exit code 2.');
   await said.first().waitFor(); assert.deepEqual(await page.evaluate(() => JSON.parse(localStorage.getItem('p9-jobs-said'))), { ['job:' + NIGHTLY]: 5 });
-  await page.reload(); await opener.waitFor(); await page.waitForTimeout(1500); assert.equal(await said.count(), 0, 'said again after a reload');
+  const bell = (n) => page.getByRole('button', { name: 'Notification Center' + (n ? ` (${n})` : ''), exact: true }).filter({ visible: true }).first();
+  const afresh = async () => { await page.reload(); await opener.waitFor(); await page.waitForTimeout(1500); assert.equal(await said.count(), 0, 'said again after a reload'); };
+  await afresh();
+  // It waits in the bell again, until the job is fine or the notice is dismissed; the next failure is said.
+  const failed = w.health, notice = page.locator('[data-slot="center-notice"]').filter({ hasText: '"Count the beds"' });
+  await press(bell(1)); await notice.waitFor(); await o.shot('failure-back'); await page.keyboard.press('Escape'); await notice.waitFor({ state: 'detached' });
+  w.health = { memory: { at: 1, kind: 'memory', level: 'ok', txt: 'Fine.' } }; await afresh(); await bell(0).waitFor();
+  w.health = failed; await afresh(); await press(bell(1)); await press(notice.getByRole('button', { name: /^Dismiss/ })); await notice.waitFor({ state: 'detached' });
+  await afresh(); await bell(0).waitFor();
+  w.health = { ['job:' + NIGHTLY]: { ...failed['job:' + NIGHTLY], at: 6 } }; await page.reload(); await said.first().waitFor(); await bell(1).waitFor();
   await page.evaluate(() => document.documentElement.classList.add('dark'));
   await press(opener); await press(tab('schedules'));
   await row('Count the beds').getByText(/weekdays at 06:00/).waitFor(); await row('Tidy the shed').getByText(/set by the chat “Plant the beds”/).waitFor();
