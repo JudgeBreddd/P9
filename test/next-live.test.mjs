@@ -5414,6 +5414,73 @@ test('live store: a taken send ends only the notices it went without, not the sa
   assert.equal(note(), lost, 'the send ends the notice it went without, not the second drop');
 });
 
+// Two chats on one agent, and a page that hears nothing until reload(): history is what the daemon kept meanwhile.
+async function pickPage(t, extra = []) {
+  const o = (...v) => v.map(x => ({ value: x, name: x })), agent = 'gap-' + t.name.replace(/\W+/g, '').slice(-24), X = 'chat-gap-1', Y = 'chat-gap-2';
+  const list = [{ id: X, provider: agent, title: 'One', folder: '/w', created: T0, used: T0 + 9000, state: 'idle' }, { id: Y, provider: agent, title: 'Two', folder: '/w', created: T0, used: T0, state: 'idle' }];
+  const on = (n, id, model, effort, efforts = o('low', 'high')) => ev(n, id, 'config', { model: { current: model, options: o('quick', 'deep', 'plain') }, pickers: effort ? [{ id: 'effort', name: 'Effort', category: 'thought_level', current: effort, options: efforts }] : [] });
+  const history = [ev(1, X, 'user', { text: 'one' }), ev(2, X, 'mode', { name: 'Manual' }), on(3, X, 'quick', 'low'), ev(4, X, 'turn-end', { stopReason: 'end_turn' }), ...extra.map(f => f(Y, on))];
+  const b = bridge({ list, history, act: a => a === 'agents' ? { status: 200, body: { agents: [{ id: agent, name: 'Gap', modes: ['Manual', 'Plan', 'Auto'].map(value => ({ value, name: value })) }] } } : a === 'prompt' ? { status: 202, body: {} } : null });
+  const store = createLiveStore(createSeededFakeStore(), b.bridge, 5000).start(); t.after(() => { store.stop(); b.push(); });
+  const shown = async id => { store.selectChat(id); await until(store, s => s.activeChatId === id && s.chats.find(c => c.id === id)?.loading === false); };
+  await until(store, s => s.chats.length === 2 && s.agents.length); await shown(X); await until(store, s => s.modelConfig.permission === 'Manual' && s.modelConfig.effort === 'low');
+  const pick = (p) => { store.setModelConfig(p); if (store.getState().modeAsk) store.answerMode('yes'); };
+  const menu = () => { const { permission, modelId, effort } = store.getState().modelConfig; return [permission, modelId, effort]; };
+  // The page wakes: it reads its chats again, and what happened in the gap is in the history only.
+  const wake = async (...e) => { history.push(...e); await store.reload(); await until(store, s => s.chats.find(c => c.id === s.activeChatId)?.loading === false); };
+  const next = async () => { assert.equal(await store.sendMessage(X, 'next'), null); const { mode, model, config } = sends(b).at(-1); return [mode, model, config?.effort]; };
+  return { X, Y, on, o, b, store, shown, pick, menu, wake, next, note: () => store.getState().modelMenu.note };
+}
+const USED = (X, on) => [ev(20, X, 'user', { text: 'first' }), ev(21, X, 'mode', { name: 'Auto' }), on(22, X, 'deep', 'high'), ev(23, X, 'turn-end', { stopReason: 'end_turn' }),
+  ev(24, X, 'mode', { name: 'Plan' }), on(25, X, 'quick', 'low'), ev(26, X, 'user', { text: 'from the phone' }), ev(27, X, 'turn-end', { stopReason: 'end_turn' })];
+
+test('live store: a mode, model and effort that went out with a message and were changed elsewhere while the page heard nothing do not come back', async (t) => {
+  const { X, on, store, pick, menu, wake, next, note } = await pickPage(t);
+  pick({ permission: 'Auto' }); pick({ modelId: 'deep' }); pick({ effort: 'high' });
+  assert.equal(await store.sendMessage(X, 'first'), null);
+  await wake(...USED(X, on));
+  assert.deepEqual([menu(), note()], [['Plan', 'quick', 'low'], ''], 'the chat is as the phone left it');
+  assert.deepEqual(await next(), ['Plan', undefined, undefined], 'and the next message changes nothing');
+});
+
+test('live store: picks never sent, not reported yet, or made after the send stay over a gap the page heard nothing in', async (t) => {
+  const never = await pickPage(t);
+  never.pick({ permission: 'Auto' }); never.pick({ modelId: 'deep' }); never.pick({ effort: 'high' });
+  await never.wake(...USED(never.X, never.on));
+  assert.deepEqual([never.menu(), await never.next()], [['Auto', 'deep', 'high'], ['Auto', 'deep', 'high']], 'never sent');
+  const waits = await pickPage(t);
+  waits.pick({ permission: 'Auto' }); waits.pick({ modelId: 'deep' }); waits.pick({ effort: 'high' });
+  assert.equal(await waits.store.sendMessage(waits.X, 'first'), null);
+  await waits.wake(ev(20, waits.X, 'held', { id: 'h1', text: 'first', when: 'queue' }));
+  assert.deepEqual(waits.menu(), ['Auto', 'deep', 'high'], 'the message still waits');
+  const after = await pickPage(t);
+  after.pick({ permission: 'Auto' }); after.pick({ effort: 'high' });
+  assert.equal(await after.store.sendMessage(after.X, 'first'), null);
+  after.pick({ permission: 'Plan' }); after.pick({ modelId: 'deep' });
+  await after.wake(ev(20, after.X, 'user', { text: 'first' }), ev(21, after.X, 'mode', { name: 'Auto' }), after.on(22, after.X, 'quick', 'high'), after.on(23, after.X, 'quick', 'low'), ev(24, after.X, 'turn-end', { stopReason: 'end_turn' }));
+  assert.deepEqual([after.menu(), await after.next()], [['Plan', 'deep', 'low'], ['Plan', 'deep', undefined]], 'made after the send');
+});
+
+test('live store: an effort the chat\'s own model offers is not dropped by another chat\'s list when the chats are read again', async (t) => {
+  const { X, Y, on, store, shown, pick, menu, wake, next, note } = await pickPage(t, [(Y, on) => on(5, Y, 'plain')]);
+  pick({ effort: 'high' });
+  await shown(Y); await wake();
+  const said = () => store.getState().chats.find(c => c.id === X).pickNote;
+  assert.equal(said() ?? null, null, 'not said of a chat not read yet');
+  await shown(X);
+  assert.deepEqual([menu()[2], said() ?? null, note()], ['high', null, 'high pending: it applies with your next message.']);
+  assert.deepEqual(await next(), ['Manual', undefined, 'high']);
+});
+
+test('live store: an effort the chat\'s own model stopped offering while the page heard nothing is still said', async (t) => {
+  const { X, on, o, store, pick, menu, wake, next } = await pickPage(t);
+  pick({ effort: 'high' });
+  await wake(on(20, X, 'quick', 'low', o('low')));
+  assert.equal(menu()[2], 'low');
+  assert.equal(store.getState().chats.find(c => c.id === X).pickNote, 'No longer offered: high. Your next message goes without it; pick again.');
+  assert.deepEqual(await next(), ['Manual', undefined, undefined]);
+});
+
 // The Permission control is the chat's live mode (PR 4a2): the agent's modes from GET /agents, the chat's own from its
 // 'mode' event; a pick goes with the next send and ends when the chat reports it; a loosened mode asks first.
 test('live store: the Permission control offers the agent\'s modes, a pick goes with the next send, and a loosened one asks first', async (t) => {
