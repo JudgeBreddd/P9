@@ -1985,6 +1985,18 @@ test('/next: a failed job whose notice still waited for the machine\'s name when
   await bell.waitFor();
   await desk.page.waitForTimeout(1500);
   assert.equal(await desk.said(), '', 'said once on this device');
+  // Both machines' failures wait in the bell again, each until it is dismissed.
+  desk.maple.health = { 'job:1': standing('"Backup": it failed.', { kind: 'Scheduled job', level: 'bad' }) };
+  await desk.toast('Maple Server: "Backup": it failed.');
+  await desk.page.reload();
+  await desk.openCenter();
+  for (const name of ['Cedar Desk', 'Maple Server']) await desk.has(`${name}: "Backup": it failed.`);
+  await desk.center.locator('[data-slot="center-notice"]').filter({ hasText: 'Maple Server' }).getByRole('button', { name: /^Dismiss/ }).click();
+  await desk.page.reload();
+  await desk.openCenter();
+  await desk.has('Cedar Desk: "Backup": it failed.');
+  await desk.page.waitForTimeout(1500);
+  await desk.gone('Maple Server: "Backup": it failed.');
   await desk.page.close();
 });
 

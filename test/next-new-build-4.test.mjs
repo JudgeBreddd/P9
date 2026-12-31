@@ -70,13 +70,14 @@ for (const [screen, size] of SCREENS) {
     await page.locator('[data-page="usage"]').waitFor({ timeout: 20000 });
   });
 
-  for (const level of ['bad', 'ok']) test(`/next on a ${screen} over an update: a notice that waits in the bell ${level === 'ok' ? 'and only says all is well lets the page load' : 'keeps the page from loading by itself, and stays there'}`, { timeout: 120000 }, async (t) => {
-    const { app, server, page, context, plain, nav, loads, says } = await openPage(t, size, `self-load-notice-${level}-` + screen);
+  // A failed job's comes back after the load; one that says all is well may go; any other would be lost.
+  for (const [what, level, key, does] of [['a failed job', 'bad', 'job:nightly', 'lets the page load, and is there again'], ['all is well', 'ok', 'loop', 'lets the page load'], ['a warning', 'bad', 'loop', 'keeps the page from loading by itself, and stays there']]) test(`/next on a ${screen} over an update: a notice of ${what} that waits in the bell ${does}`, { timeout: 120000 }, async (t) => {
+    const { app, server, page, context, plain, nav, loads, says } = await openPage(t, size, `self-load-notice-${level}-${key.slice(0, 3)}-` + screen);
     let said = { at: Date.now(), level: 'bad', kind: 'Scheduled job', txt: 'Nightly check failed.' };
     await context.route((url) => url.pathname === '/chat/events', async (r) => {
       const { status, body } = await server.desk('/chat/events' + new URL(r.request().url()).search.replace(/wait=\d+/, 'wait=300')).catch(() => ({})); // asked as the test ends: the daemon is gone
       if (!body) return r.abort().catch(() => {});
-      await r.fulfill({ status, json: { ...body, health: { ...body.health, 'job:nightly': said } } }).catch(() => {});
+      await r.fulfill({ status, json: { ...body, health: { ...body.health, [key]: said } } }).catch(() => {});
     });
     await server.desk('/chat/' + plain + '/prompt', 'POST', { text: 'and again' }); // ends the wait for news that is already out
     const bell = page.getByRole('button', { name: /\(1\)/ }).filter({ visible: true }).first();
@@ -85,8 +86,10 @@ for (const [screen, size] of SCREENS) {
     await gone();
     if (level === 'ok') { said = { ...said, at: said.at + 1, level, txt: 'Nightly check is fine again.' }; await page.getByText(said.txt).first().waitFor({ timeout: 40000 }); await gone(); }
     await app.update(true);
-    if (level === 'ok') await Promise.all([page.waitForEvent('load', { timeout: 20000 }), nav('Usage').click()]);
-    else {
+    if (what !== 'a warning') {
+      await Promise.all([page.waitForEvent('load', { timeout: 20000 }), nav('Usage').click()]);
+      if (level === 'bad') await bell.waitFor({ timeout: 40000 });
+    } else {
       await nav('Usage').click();
       await says(OPEN);
       await page.waitForTimeout(1500);

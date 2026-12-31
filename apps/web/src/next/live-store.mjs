@@ -87,7 +87,7 @@ const planSteps = s => (s.events?.find(e => e.t === 'plan')?.entries ?? []).map(
 // A front chat's bar is its Status: one line per worker (chat.mjs planBar), titled by how many need the user.
 const statusOf = steps => { const needs = steps.filter(x => x.needs).length, working = steps.filter(x => !x.done && !x.needs).length;
   return { title: [needs && `${needs} need${needs === 1 ? 's' : ''} you`, working && `${working} working`].filter(Boolean).join(' · ') || 'All done', label: 'Status', steps }; };
-// The scheduled jobs whose failure this device was told of, by its time, so a page opened again does not say it again.
+// The scheduled jobs whose failure this device was told of, by its time: a page opened again puts it in the bell with no toast.
 const JOBS_SAID = 'p9-jobs-said';
 const heardJobs = () => { try { return JSON.parse(localStorage.getItem(JOBS_SAID)) || {}; } catch { return {}; } };
 const keepJob = (k, at) => { try { localStorage.setItem(JOBS_SAID, JSON.stringify({ ...heardJobs(), [k]: at })); } catch {} };
@@ -389,7 +389,8 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
   const stops = new Map(), ours = new Map(), later = new Map(), STOP_WAIT = 20000, halts = new Set();
   const behind = (id, force) => { const l = later.get(id); if (!l || !force && (ours.get(id)?.size || [...parked.values()].some(p => p.chat === id))) return; later.delete(id); clearTimeout(l.t); if (!stopped) for (const b of l.backs) b(); };
   const flush = (id, all) => { for (const [h, p] of parked) if (p.chat === id) { if (!all && !p.files) break; parked.delete(h); if (!stopped) back(id, p.text, p.files ?? [], p.keep); } behind(id); };
-  let projects = [], active = null, cursor = 0, error = null, denied = false, stopped = false, projectsRead = null, projectsAgain = false, projectsSeen, githubSeen = -1, notesSeen, noteStamp = 0, heard = heardJobs();
+  let projects = [], active = null, cursor = 0, error = null, denied = false, stopped = false, projectsRead = null, projectsAgain = false, projectsSeen, githubSeen = -1, notesSeen, noteStamp = 0, heard = {};
+  const toldJobs = heardJobs();
   // Split view's right pane (view): its calls and its state run as if its chat were the open one, and the open chat stays.
   // lent: the open chat while a pane's call runs, so what it emits still draws the open chat in the main pane.
   let lent = null;
@@ -413,7 +414,7 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
   // A failed job is said once on this device: noted when it is said, not while it waits.
   const noted = n => { if (n.key?.startsWith('health:job:')) keepJob(n.key.slice(7), n.at); };
   const release = () => {
-    held = held.filter(n => { const said = !stopped && formatNotice(n, late); if (said) bell(({ say }) => { say({ ...said, machine }); noted(n); }); return !stopped && !said; });
+    held = held.filter(n => { const said = !stopped && formatNotice(n, late); if (said) bell(({ say, notices }) => { (n.at && toldJobs[n.key?.slice(7)] === n.at ? notices.again : say)({ ...said, machine }); noted(n); }); return !stopped && !said; });
     if (!held.length) { clearInterval(holding); holding = null; }
   };
   const tell = n => {
