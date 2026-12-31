@@ -2,7 +2,8 @@
 // settings come from main (p9:settings); a save sends the whole object back, so the fields this window does not draw
 // (the focus modes, the send limits, the New Chat switch) are kept as they are. Pets: pets.tsx, a lazy chunk.
 import * as React from "react"
-import { lazy } from "./lazy"
+import { lazy, Updated } from "./lazy"
+import { look as lookOver, useBack } from "./new-build"
 import { ChevronDownIcon, CircleCheckIcon } from "lucide-react"
 import { Button, buttonVariants } from "@/components/ui/button"
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog"
@@ -295,9 +296,10 @@ export function PhoneUpdate() {
   const running = !!o?.job && o.job.phase !== "failed"
   // A page that saw the update under way loads the new build once the server answers with the new version.
   const from = React.useRef<string | null>(null)
+  const [stays, setStays] = React.useState<string[] | null>(null) // what stopped that load
   React.useEffect(() => {
     if (follow) from.current = follow.from
-    else if (o && from.current && o.version !== from.current) location.reload()
+    else if (o && from.current && o.version !== from.current) void lookOver().then(setStays)
   }, [o, follow])
   const start = async () => {
     if (!o?.latest || !confirm(`Update P9 on this server to ${o.latest}?\n\nThis server runs P9 ${o.version}. It waits for running turns to finish, then restarts. Cancel leaves it on ${o.version}.`)) return
@@ -320,13 +322,14 @@ export function PhoneUpdate() {
     : o.newer && !o.supported ? [notice({ phase: "unsupported", server: o.version }), true, null]
     : o.newer ? [`P9 ${o.latest} is out (this server runs ${o.version}). The update waits for running turns to finish, then restarts.`, false, "Update"]
     : ["This server runs P9 " + o.version + "; no newer release is out.", false, null]
-  return (
+  return (<>
     <Row title="P9" note={note} bad={bad}>
       {act && <Button variant={act === "Update" ? "default" : "outline"} size="sm" disabled={busy} onClick={() => (act === "Check again" ? void readUpdate() : start())}>{busy ? "Starting…" : act}</Button>}
       {!act && (running || follow) && <Button variant="outline" size="sm" disabled>Updating…</Button>}
       {o && !lost && !o.newer && !running && !follow && <UpToDate />}
     </Row>
-  )
+    {stays && <Updated self lost={stays} then="Reload to use the new version" />}
+  </>)
 }
 
 // The desktop's P9 row in the Updates popover: main's updater (p9:updates), as the old Settings row read it.
@@ -410,7 +413,7 @@ function SkillsPage({ api, projects, machines = [] }: { api?: SkillsApi; project
 }
 
 export function SettingsWindow({ open, close, closed, runners, at, reloadProfiles, stop, skills, projects, machines, lib }: { lib?: import("./library-rows").Lib; open: boolean; close: () => void; closed: () => void; runners: () => Runners; at?: SettingsAt | null; reloadProfiles: () => unknown; stop?: () => void; skills?: SkillsApi; projects: SkillProject[]; machines?: SkillMachine[] }) {
-  const [page, setPage] = React.useState<(typeof PAGES)[number]>("General")
+  const [page, setPage] = useBack<(typeof PAGES)[number]>("settings-page", "General")
   React.useEffect(() => { if (open && at) setPage(at.page) }, [open, at])
   // A phone has every page but Dev Focus, which holds only this computer's own switches; the window has its own notices, so
   // no Alerts; a page with no daemon has General alone.

@@ -11,6 +11,8 @@ import { Box } from "./settings-box"
 import { onPhone } from "./settings-core"
 import { PING_NOTE } from "../helpers-later.mjs"
 
+import { look as lookOver } from "./new-build"
+import { Updated } from "./lazy"
 import { behind, chat, type Program } from "./programs"
 import { fleetLines } from "./fleet-rows.mjs"
 
@@ -89,13 +91,14 @@ function FleetList({ first }: { first: Fleet }) {
   // This window's own app, when it shows another computer's P9: that app is on no row here.
   const [away, setAway] = React.useState(false)
   React.useEffect(() => { void (window as any).p9?.server?.().then((s: any) => setAway(!!s?.host), () => {}) }, [])
+  const [stays, setStays] = React.useState<string[] | null>(null)
   const lines = fleetLines(view), busy = lines.some((l) => l.busy)
   const look = React.useCallback(async () => {
     const r = await chat("fleetUpdates")
     setLost(r.status !== 200)
     if (r.status !== 200) return
-    // A phone loads the new version's page once the P9 it is signed in to runs it.
-    if (onPhone() && r.body.machines[0].products.p9.version !== first.machines[0].products.p9.version) return location.reload()
+    // A phone loads the new version's page once the P9 it is signed in to runs it; with something it would lose, it says so and tries again at the next look.
+    if (onPhone() && r.body.machines[0].products.p9.version !== first.machines[0].products.p9.version) void lookOver().then(setStays)
     setView(r.body)
   }, [first])
   React.useEffect(() => {
@@ -119,6 +122,7 @@ function FleetList({ first }: { first: Fleet }) {
         {lines.some((l) => l.need) && <Button size="sm" disabled={busy || !!sent} onClick={() => press("all")}>Update all</Button>}
       </div>
       {(said || lost) && <p role="alert" className="py-2 text-xs text-destructive">{said ?? "No answer from P9 right now. It may be restarting; this keeps checking."}</p>}
+      {stays && <Updated self lost={stays} then="Reload to use the new version" />}
       {away && <DesktopUpdate title="P9 on this computer" />}
       {lines.map((l) => (
         <div key={l.id} data-slot="fleet-product" data-product={l.id}>

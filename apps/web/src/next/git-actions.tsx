@@ -18,12 +18,13 @@ import { say } from "./say"
 import { useCantKeep } from "./cant-keep"
 import { cantKeep, openTab, shownChat } from "./phone-chat.mjs"
 import { cn } from "@/lib/utils"
+import { lazy } from "./lazy"
 
 // The repository's worktrees, each with the open chats last shown in it (git-actions.mjs worktrees); the list is its own chunk.
 export type Worktree = { folder: string; head: string | null; branch: string | null; bare: boolean; prunable: boolean; chats: string[] }
 export type TreeChat = { id: string; title: string; state: string }
-const WorktreeList = React.lazy(() => import("./worktree-list"))
-const BranchSwitch = React.lazy(() => import("./branch-switch"))
+const WorktreeList = lazy(() => import("./worktree-list"))
+const BranchSwitch = lazy(() => import("./branch-switch"))
 // A call about the chat body.id names, to the machine that chat is on; null when none was answered.
 export const gitCall = async (action: string, body: { id: string; [k: string]: unknown }): Promise<GitAnswer> => {
   const r = await shownChat.call?.(body.id, action, body)

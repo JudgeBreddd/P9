@@ -1,18 +1,20 @@
 import * as React from "react"
 import { Button } from "@/components/ui/button"
+import { type Load, load, newBuild } from "./new-build"
 
 // React.lazy keeps a failed import for good, and /next has no error boundary, so a part whose code did not load (a
 // dropped connection, a phone holding an older build) used to take the whole window down. With this lazy a failed load
 // shows a line with Try again in that part's place; Try again loads the code again, and once it loads every later use
-// of the part gets it.
+// of the part gets it. A page older than the server's build says so instead, with Reload (new-build.ts).
 // name: which of the file's exports is the part; left out, its default one.
-export function lazy<M, K extends keyof M = "default" & keyof M>(load: () => Promise<M>, name = "default" as K) {
+export function lazy<M, K extends keyof M = "default" & keyof M>(code: () => Promise<M>, name = "default" as K) {
   type T = M[K] extends React.ComponentType<any> ? M[K] : never
   let got: T | null = null
-  const get = () => load().then((m) => (got = m[name] as T))
-  return React.lazy<T>(() => get().then((part) => ({ default: part }), (e) => {
+  const get = () => code().then((m) => (got = m[name] as T))
+  return React.lazy<T>(() => get().then((part) => ({ default: part }), async (e) => {
     console.error("a part of P9 did not load", e)
-    return { default: ((props: React.ComponentProps<T>) => <Retry again={get} got={() => got} props={props} />) as unknown as T }
+    const lost = await newBuild()
+    return { default: ((props: React.ComponentProps<T>) => <Retry first={lost} again={get} got={() => got} props={props} />) as unknown as T }
   }))
 }
 
@@ -49,17 +51,39 @@ export function GithubSoon({ pane, open }: { pane: boolean; open: (n: number) =>
   return null
 }
 
-function Retry({ again, got, props }: { again: () => Promise<React.ComponentType<any>>; got: () => React.ComponentType<any> | null; props: object }) {
+const SAID = "flex flex-wrap items-center gap-2 p-2 text-left text-sm text-muted-foreground"
+/** A new build is there, and the press loads it. lost: what that loses, in words; then: what the user does, and why. The press
+ * looks again: what the line did not name yet is named first. quiet: it stands in an area that is read out already. self: after
+ * an update started here it loads without a press when nothing is lost, lost being each new look; not again once that did not
+ * get through. */
+export function Updated({ lost: first, then, quiet, self, children }: { lost: string[]; then: string; quiet?: boolean; self?: boolean; children?: React.ReactNode }) {
+  const [{ lost, going, late }, set] = React.useState<Load>({ lost: first })
+  const go = (lost: string[]) => { set({ lost, going: true }); void load(lost).then(set) }
+  React.useEffect(() => {
+    if (!self || going) return
+    if (first.length || late) set({ lost: first, late }); else go(first)
+  }, [first]) // eslint-disable-line react-hooks/exhaustive-deps
+  return <div role={quiet ? undefined : "alert"} data-slot="p9-updated" className={SAID}>
+    <span>P9 was updated. {then}.{lost.length > 0 && ` A reload loses ${lost.join(", and ")}.`}{late && " The server did not answer in time."}</span>
+    <Button type="button" variant="outline" size="xs" onClick={() => go(lost)}>{going ? "Reloading…" : "Reload"}</Button>
+    {children}
+  </div>
+}
+
+function Retry({ first, again, got, props }: { first: string[] | null; again: () => Promise<React.ComponentType<any>>; got: () => React.ComponentType<any> | null; props: object }) {
   const [Part, setPart] = React.useState(() => got())
   const [busy, setBusy] = React.useState(false)
+  const [lost, setLost] = React.useState(first) // a new build is there: what loading it would lose
   const unask = React.useContext(Unask)
   if (Part) return <Part {...props} />
+  const close = unask && <Button type="button" variant="outline" size="xs" onClick={unask}>Close</Button>
+  if (lost) return <Updated lost={lost} then="Reload to open this part">{close}</Updated>
   return (
-    <div role="alert" data-slot="part-failed" className="flex flex-wrap items-center gap-2 p-2 text-sm text-muted-foreground">
+    <div role="alert" data-slot="part-failed" className={SAID}>
       This part of P9 did not load.
       <Button type="button" variant="outline" size="xs" disabled={busy}
-        onClick={() => { setBusy(true); again().then((c) => setPart(() => c), () => setBusy(false)) }}>Try again</Button>
-      {unask && <Button type="button" variant="outline" size="xs" onClick={unask}>Close</Button>}
+        onClick={() => { setBusy(true); again().then((c) => setPart(() => c), async () => { setLost(await newBuild()); setBusy(false) }) }}>Try again</Button>
+      {close}
     </div>
   )
 }

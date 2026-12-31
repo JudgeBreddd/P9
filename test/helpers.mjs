@@ -191,7 +191,7 @@ export async function remoteDaemon(t, extra = {}) {
     host = 'app.p9.localhost:' + port;
     const tmux = 'p9t-' + randomUUID().slice(0, 8);
     try {
-      instance = await daemon(t, undefined, false, async (paths) => {
+      instance = await daemon(t, extra.entry, false, async (paths) => {
         const configured = extra.setup ? await extra.setup(paths) : {};
         // A phone's page asks for the newest release on open (the Updates arrow): a test daemon asks a dead local port, not GitHub.
         return { ...configured, args: ['--remote-port', String(port), '--remote-origin', origin, '--tmux-socket', tmux, '--update-releases', 'http://127.0.0.1:9/releases',

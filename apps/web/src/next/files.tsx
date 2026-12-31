@@ -20,6 +20,7 @@ import { codeLanguage } from "@/lib/code-languages"
 import { CodeView } from "@/components/ui/code-view"
 import { cn } from "@/lib/utils"
 import { lazy } from "./lazy"
+import { useBack } from "./new-build"
 import { subscribeCatalog, type MachineCatalog } from "./machines.mjs"
 import { draftAt, panelTabs } from "./panel-tabs.mjs"
 import { beforeLogin, phoneRequest, shownChat } from "./phone-chat.mjs"
@@ -982,7 +983,7 @@ export function PhoneFiles({ net, openAt, find, found, ask, changes }: { net?: N
   const [shown, show] = useShown(openAt)
   const [query, setQuery] = React.useState("")
   React.useEffect(() => { if (shown) setQuery("") }, [shown]) // a search would hide the folder's files
-  const [openName, setOpenName] = React.useState<string | null>(null)
+  const [openName, setOpenName] = useBack<string | null>("files-open", null)
   const [far, setFar] = React.useState<{ name: string; chat: string; home: Home } | null>(null) // a linked machine's file, open when the sign-in ended
   const [asking, setAsking] = React.useState(false)
   const [typed, setTyped] = React.useState("")

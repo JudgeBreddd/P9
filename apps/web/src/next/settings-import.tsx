@@ -7,10 +7,11 @@ import { plural } from "../plural.mjs"
 import { broughtText, leftText, outsideText, USE, usedText, useNote, WAITS } from "./import-words.mjs"
 import { ownCall, ownChat } from "./phone-chat.mjs"
 import type { FolderPick } from "./remote-folders"
+import { lazy } from "./lazy"
 import { notices } from "./say"
 import { Row } from "./settings"
 
-const RemoteFolders = React.lazy(() => import("./remote-folders"))
+const RemoteFolders = lazy(() => import("./remote-folders"))
 
 const RUNNING = { find: "Looking for chats…", bring: "Bringing them in…", remove: "Removing them…", use: "Moving the chats in…" }
 const NOTE = "Copies your chats with Claude Code and Codex from before P9 into P9. Whichever of the two you use next reads them to learn from them, even if that sends them to another company. That uses your plan or API key. They show on their project's page and in search. Your originals aren't changed."

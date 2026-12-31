@@ -49,6 +49,10 @@ export function toLogin() {
   });
 }
 
+// What a load of the page would cut off (new-build.ts). n: how many of its writes are on their way (a message, an answer, a
+// form). going, picked: the store's (NextApp sets them): whether words are between a box and the server, and whether a chat has a pick.
+export const writesOut = /** @type {{ n: number, going?: () => boolean, picked?: () => boolean }} */ ({ n: 0 });
+
 // One request from a phone's /next to this origin (or a peer machine's baseUrl): a write carries the CSRF token and an
 // operation ID (op, else a new one), a 401 signs in again on the primary origin. Cross-origin writes never fall back to
 // the primary origin's CSRF token and require a peer-scoped csrf getter. Answers { status, body, gateway? }; no answer at all is 503.
@@ -59,6 +63,9 @@ export async function phoneRequest(method, path, body, { fetch = globalThis.fetc
   if (write && !token) { if (!baseUrl) leave(); return { status: 401, body: { error: 'login-required' } }; }
   const request = baseUrl ? 0 : phoneAsked(), sent = Date.now();
   let response, answer;
+  // Reads the page makes by itself, though they go out as POST: a link's preview, which file paths exist.
+  const counts = write && !/\/(link-preview|paths)$/.test(path);
+  if (counts) writesOut.n++;
   try {
     response = await fetch(baseUrl + path, { method, signal, cache: 'no-store', ...(baseUrl && { credentials: 'include' }), body: body === undefined ? undefined : JSON.stringify(body),
       headers: { ...(write && { 'x-p9-csrf': token, 'x-p9-op': op ?? crypto.randomUUID() }), ...(body !== undefined && { 'content-type': 'application/json' }) } });
@@ -68,6 +75,9 @@ export async function phoneRequest(method, path, body, { fetch = globalThis.fetc
     if (!baseUrl && !signal?.aborted) askAgain(sent);
     // A write that may have gone out is unsure: liveCall asks again under its ID, and the daemon replays it.
     return { status: 503, body: { error: 'daemon-unavailable', ...(write && { unsure: true }) } };
+  } finally {
+    // No sure answer: liveCall asks again after a second, so it counts until then.
+    if (counts) setTimeout(() => { writesOut.n--; }, [409, 503].includes(response?.status ?? 503) ? 1500 : 0);
   }
   // Left on the next task: the caller gets the 401 first, so a refused send is back in its box before the boxes are kept.
   if (!baseUrl) response.status === 401 ? setTimeout(leave) : askAgain(sent);

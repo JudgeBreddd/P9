@@ -1321,7 +1321,7 @@ const READS = ['moveOf', 'imageOf', 'paths', 'linkPreview', 'showEarlier', 'dism
 function everyCall(t) {
   const real = createLiveStore(createFakeStore(), async () => ({ status: 503, body: {} })), d = threeMachines(t), reached = []; real.stop();
   const firstWord = (f) => /^(?:async\s+)?(?:([\w$]+)\s*=>|[\w$]*\s*\(\s*([\w$]*))/.exec(f.toString())?.slice(1).find(Boolean);
-  const own = ['view', 'selectChat', 'reveal', 'keepListed', 'answerAsk', 'searchChats', 'addChat', 'createProject', 'setSelectedProject', 'setFocus', 'skills', 'addSkill', 'skillText', 'setSkill', 'removeSkill', 'chatFile'];
+  const own = ['view', 'selectChat', 'reveal', 'keepListed', 'answerAsk', 'searchChats', 'addChat', 'createProject', 'setSelectedProject', 'setFocus', 'skills', 'addSkill', 'skillText', 'setSkill', 'removeSkill', 'chatFile', 'questionOpen'];
   const names = Object.keys(real).filter((k) => typeof real[k] === 'function' && (real[k].length || firstWord(real[k])) && !/^(on[A-Z]|subscribe$|getState$)/.test(k) && !SETS.includes(k) && !own.includes(k) && !(k in PROJECT_CALLS && k !== 'chatCall'));
   const dress = () => { for (const [name, st] of Object.entries(d.made)) for (const k of [...names.filter((k) => k !== 'moveOf'), ...NO_ID, 'answerAsk', 'view']) st[k] = (...a) => { reached.push([name, k, a[0]]); return k === 'view' ? { getState: () => ({ chats: [] }), subscribe: () => () => {}, sendMessage: () => reached.push([name, 'in the pane']), onReplaced: () => () => {}, heldEdit: () => null, canHandOff: () => false } : Promise.resolve({ status: 200 }); }; };
   // moveOf says whether a store holds the chat: it is read to find a chat's machine too, so it is looked at on its own.
