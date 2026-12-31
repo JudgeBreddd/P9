@@ -1985,8 +1985,8 @@ test('/next: a failed job whose notice still waited for the machine\'s name when
   await bell.waitFor();
   await desk.page.waitForTimeout(1500);
   assert.equal(await desk.said(), '', 'said once on this device');
-  // Both machines' failures wait in the bell again, each until it is dismissed.
-  desk.maple.health = { 'job:1': standing('"Backup": it failed.', { kind: 'Scheduled job', level: 'bad' }) };
+  // Both machines' failures wait in the bell again, each until it is dismissed. A job's ID is its own on every machine.
+  desk.maple.health = { 'job:2': standing('"Backup": it failed.', { kind: 'Scheduled job', level: 'bad' }) };
   await desk.toast('Maple Server: "Backup": it failed.');
   await desk.page.reload();
   await desk.openCenter();
