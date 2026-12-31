@@ -865,7 +865,7 @@ draws the chat neither asks the question nor sees how it was answered; it gets t
   - Not asked about: a path in the workspace or the chat's own folder, or one that Auto saved your yes for (the same path and the same use). Bypass does not ask. Plan refuses it.
   - A yes to the look is kept for 10 minutes, in memory, in Manual too: the same chat, use, machine and path is not asked about the look again, and the
     usual question still comes. A no is not kept, and a restart forgets it.
-  - A network path with a `..` part is refused, so the path shown is the path used.
+  - A network path with a `..` part is refused, unless it stays in the workspace or the chat's own folder, so the path asked about is the path used.
   - Drive letters and folders on this computer are not asked about first, wherever they lead.
 - **What it does not stop.** It decides where P9 starts a chat. P9's own file links still open workspace files only. An agent runs as you, so a command it runs can already
   reach any folder you can, and a program running as you can reach the daemon as the window does (the same limit as
@@ -1712,8 +1712,8 @@ An agent can start a worker on a linked machine by the machine's name, and read,
   - Depth and the number of workers count across machines. One linked machine also has at most 20 running workers here over all its
     chats, whatever it says about them, and a message that would start a stopped one again counts.
 - **A folder on another computer (Windows).** The worker's machine looks at a folder named by a network path only after the parent's machine
-  asked its user, with the path as the agent wrote it. Bypass there, or a yes Auto saved there, is not asked again. The parent's daemon says that
-  this was done, never the agent's arguments.
+  asked its user, with the path as the agent wrote it. Bypass there does not ask. A yes Auto saved there, or one given there in the last 10 minutes,
+  is not asked again. The parent's daemon says that this was done, never the agent's arguments.
   - That is the other daemon's word, as the tier is. What bounds a linked machine that was taken over is the level: Read only names no folder
     here at all.
 - **Approvals.** A worker's approval is answered by the user on the worker's machine. At Full the parent's agent may pass on an answer,
