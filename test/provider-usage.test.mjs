@@ -4,7 +4,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import httpNode from 'node:http';
 import { daemon, http, authenticated, root } from './helpers.mjs';
-import { limitLine, limitLines, limitItems, planWindows, paceRow } from '../apps/web/src/helpers.mjs';
+import { limitLine, limitLines, limitItems, planWindows, paceRow } from '../apps/web/src/helpers-later.mjs';
 import { usageHtml, usageLine } from '../apps/web/src/k9/widgets/usage.mjs';
 import { usageReport } from '../apps/server/limits.mjs';
 import { createProfiles } from '../apps/server/profiles.mjs';

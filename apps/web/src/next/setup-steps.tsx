@@ -9,7 +9,7 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogTitle } f
 import { Input } from "@/components/ui/input"
 import { WIZ_ERR, TOO_OLD, TOO_OLD_FIX } from "../wiz-err.mjs"
 import { Box, cleanName, save, settings } from "./settings"
-import { PING_NOTE } from "../helpers.mjs"
+import { PING_NOTE } from "../helpers-later.mjs"
 import { clearExpired, loadSetup, rowsOf, setupDone, setupStore, skipSetup, type Setup } from "./setup-open"
 import { Remote } from "./settings-remote"
 import { AgentSignIn, Row, Yes, type Login, type SignInAgent } from "./agent-sign-in"

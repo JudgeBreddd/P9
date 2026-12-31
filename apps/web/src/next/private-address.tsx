@@ -2,7 +2,7 @@
 // and under it the one step P9 cannot do itself, only when it is missing (apps/server/address.mjs names it).
 import * as React from "react"
 import { Button } from "@/components/ui/button"
-import { Box } from "./settings-core"
+import { Box } from "./settings-box"
 
 type Address = { on: boolean; origin: string | null; by: "flags" | "p9" | "hand" | null; error?: string; temporary?: boolean; command?: string; link?: string; left?: string }
 

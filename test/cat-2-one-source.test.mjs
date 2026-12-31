@@ -10,6 +10,7 @@ import path from 'node:path';
 import * as protocol from '../packages/protocol/index.mjs';
 import * as helpers from '../apps/web/src/helpers.mjs';
 import * as security from '../apps/web/src/security.mjs';
+import { SECURITY, modesNote } from '../apps/web/src/security-words.mjs';
 import * as mcp from '../apps/server/mcp.mjs';
 import * as limits from '../apps/server/limits.mjs';
 import { publicAgents } from '../apps/server/agents.mjs';
@@ -167,9 +168,9 @@ test('CAT-2: Settings distinguishes an unavailable catalog from one still loadin
   const agents = publicAgents().agents;
   // "Unavailable" once the daemon's catalog came back with no loosest mode; "waiting" before.
   security.fillAgents([{ id: 'claude', name: 'Claude', modes: [{ name: 'Default' }] }]);
-  assert.equal(security.modesNote(), security.SECURITY.noLoose, 'the catalog read, nothing loose: unavailable');
+  assert.equal(modesNote(), SECURITY.noLoose, 'the catalog read, nothing loose: unavailable');
   security.fillAgents(agents, false);
-  assert.equal(security.modesNote(), security.SECURITY.noModes, 'not the daemon\'s own yet: waiting');
+  assert.equal(modesNote(), SECURITY.noModes, 'not the daemon\'s own yet: waiting');
   security.fillAgents(agents);
   // Found by text: a chat's stored mode is filtered by the catalog before it is shown, so no test can pick one sentMode would drop.
   assert.match(await webSource(), /mode = sentMode\(s\.agent, modePick \|\| own0\)/, 'a chat sends its mode through sentMode');
@@ -191,7 +192,7 @@ test('CAT-2 review 15: a retired mode is left out only once the daemon in use li
 test('review: settings exports no legacy combined safety switch', () => {
   for (const legacy of ['changeFree', 'freeLocked', 'setStarts', 'unrestricted'])
     assert.equal(Object.hasOwn(security, legacy), false, legacy);
-  assert.equal(Object.hasOwn(security.SECURITY, 'unrestricted'), false);
+  assert.equal(Object.hasOwn(SECURITY, 'unrestricted'), false);
 });
 
 test('review: the three outside transfer warnings use the checked folder copy', async () => {
