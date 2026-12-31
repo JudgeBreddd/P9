@@ -863,29 +863,37 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
     for (const k of lostIds) { s.unoffered[k] = { v: s.pick[k] }; delete s.pick[k]; }
   };
   // s.taken holds a value by picker id ('' the model, MODE the mode); HELD: the ID its message waits under, null once it went,
-  // undefined when the daemon did not say; AT: when it was accepted, to compare with when the cursor was asked for (askedAt).
-  const MODE = Symbol('mode'), HELD = Symbol('held'), AT = Symbol('at'); let tick = 0, askedAt = 0;
+  // undefined when the daemon did not say; SENT: that ID once it went, until its settings are in; AT: when it was accepted,
+  // to compare with when the cursor was asked for (askedAt).
+  const MODE = Symbol('mode'), HELD = Symbol('held'), SENT = Symbol('sent'), AT = Symbol('at'); let tick = 0, askedAt = 0;
   const over = (s, k, v, now) => v == null || v === now && (s.taken?.[k] === v ? !s.taken[HELD] : !busy(s) && !localQ(s.id).length);
   const unsent = (s, k) => { if (s.taken) s.taken = { ...s.taken, [k]: undefined }; s.anew = { ...s.anew, [k]: undefined }; s.went = null; }; // anew: picked since the last send began
   // how: 1 handed back before this answer came, 0 gone already.
   const accepted = (c, b, carried, how = b?.held && taken.get(b.held)) => {
-    c.went = null; c.taken = how === 1 ? null : { ...carried, ...c.anew, [HELD]: b?.held && how !== 0 ? b.held : b?.held || b?.turn ? null : undefined, [AT]: ++tick };
-    if (how === 0) use(c);
+    c.went = null; c.taken = how === 1 ? null : { ...carried, ...c.anew, [HELD]: b?.held && how !== 0 ? b.held : b?.held || b?.turn ? null : undefined, [SENT]: how === 0 ? b.held : null, [AT]: ++tick };
   };
   // The message went: what it carried is no longer picked. say: it left the queue where the page could not see how, so what
   // the chat is not on is said (s.went) until the next pick or send.
   const use = (s, say = false) => {
-    const t = s.taken, went = [], end = (k, v, now, name = x => x) => { if (v == null || t[k] !== v) return false; if (say && now != null && v !== now) went.push([name(v), name(now)]); return true; };
-    const named = o => v => o?.find(x => x.value === v)?.name ?? v;
+    const t = s.taken, went = [], end = (k, v, now, o) => { if (v == null || t[k] !== v) return false; if (say && now != null && v !== now) went.push(o?.find(x => x.value === v)?.name ?? v); return true; };
     if (end(MODE, s.modePick, s.mode)) s.modePick = null;
-    if (end('', s.modelPick, s.models?.current, named(s.models?.options))) s.modelPick = null;
-    s.pick = { ...s.pick }; for (const k in s.pick) { const p = s.pickers?.find(x => x.id === k); if (end(k, s.pick[k], p?.current, named(p?.options))) delete s.pick[k]; }
-    s.taken = { ...t, [HELD]: null }; if (went.length) s.went = went;
+    if (end('', s.modelPick, s.models?.current, s.models?.options)) s.modelPick = null;
+    s.pick = { ...s.pick }; for (const k in s.pick) { const p = s.pickers?.find(x => x.id === k); if (end(k, s.pick[k], p?.current, p?.options)) delete s.pick[k]; }
+    s.taken = { ...t, [HELD]: null, [SENT]: null }; if (went.length) s.went = went;
   };
-  const wentSay = ({ went }) => went ? `${went.map(w => w[0]).join(', ')} ${went.length > 1 ? 'are' : 'is'} no longer picked: ${went.length > 1 ? 'their' : 'its'} message left the queue. This chat is on ${went.map(w => w[1]).join(', ')}.` : null;
-  // What events say of the message the last send became: sent (true), handed back (false), nothing (undefined).
-  const fate = (s, events) => { const h = s.taken?.[HELD], ev = h && events.findLast(e => e.type === 'user' && e.data?.held?.includes?.(h) || e.type === 'unheld' && e.data?.id === h); return ev ? ev.type === 'user' : undefined; };
-  const judge = (s, how) => { if (how) use(s); else if (how === false) s.taken = null; };
+  const wentSay = ({ went }) => went ? `${went.join(', ')} ${went.length > 1 ? 'are' : 'is'} no longer picked: ${went.length > 1 ? 'their' : 'its'} message left the queue.` : null;
+  // What events say of the message the last send became. Handed back: its picks wait again. Sent: the daemon writes that before
+  // it sets the model, mode and effort, any of which can fail, so a pick ends at its report (over), or all of them at the
+  // turn's first output or end. True: it went, and neither is in yet.
+  const judge = (s, events) => {
+    const h = s.taken?.[HELD] ?? s.taken?.[SENT]; let left = false; if (!h) return left;
+    for (const e of events) {
+      if (e.type === 'unheld' && e.data?.id === h) { s.taken = null; return false; }
+      if (e.type === 'user' && e.data?.held?.includes?.(h)) { left = true; s.taken = { ...s.taken, [HELD]: null, [SENT]: h }; }
+      else if (s.taken[SENT] && (e.type === 'turn-end' || ['agent_message_chunk', 'agent_thought_chunk', 'tool_call'].includes(e.data?.sessionUpdate))) { use(s); return false; }
+    }
+    return left;
+  };
   // A mode pick goes with the next send; the last pick is kept per agent for new
   // chats (the old Mode pill's p9-mode:).
   let ask = null;
@@ -1019,7 +1027,7 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
     if (end) tell({ kind: 'macro', txt: run.name + end[1], ...(end[0] && { level: end[0] }) });
     // A switch changed the agent: the picks from before it were the old agent's (the reducer keeps or drops them).
     if (ev.type === 'switched') { sw?.landed(s); s.went = null; settle(s); } else settle(s, was);
-    judge(s, fate(s, [ev]));
+    judge(s, [ev]);
     // The old screen's rule (toBox): a held message of the user's own, taken back or cancelled by a Stop, goes back in the box.
     // An open edit against the event, in stream order (the old screen's editSeen): its own save's held-text (its op) closes it,
     // another window's moves an untouched editor along and leaves typing alone; its message leaving closes it (editGone).
@@ -1128,10 +1136,10 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
     f.taskList = s.taskList;
     for (const o of opts) if (!f.events.some(e => e.t === 'user' && e.text === o.text)) f.events.push(o);
     settle(f, was);
-    judge(f, fate(f, [...r?.body.events ?? [], ...s.buf]));
+    const left = judge(f, [...r?.body.events ?? [], ...s.buf]);
     // Nothing in the read says how it left, and the read is newer than the send: it went, or was handed back, in the part left out.
     // While any message waits the pick stays: a paused sprint's Resume gives a message a new ID.
-    if (r && until !== null && f.taken?.[AT] < askedAt) if (f.taken[HELD] === null) use(f); else if (f.taken[HELD] && !f.held.length) use(f, true);
+    if (r && !left && until !== null && f.taken?.[AT] < askedAt) if (f.taken[HELD] === null) use(f); else if (f.taken[HELD] && !f.held.length) use(f, true);
     seenHeld(s); // a read names every message still waiting, however old
     if (r) for (const [h, c] of carry) if (c.chat === s.id && !heldOf(f).includes(h)) carry.delete(h);
     if (chats.get(s.id) === s) chats.set(s.id, f);
@@ -1946,7 +1954,7 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
     // Whether a queued message has files: this page alone holds them for a Take back.
     heldFiles: () => [...carry.values()].some(c => c.files?.length),
     // Whether a chat's next message is set to go with a mode, model, effort or speed picked here: only this page knows it.
-    picked: () => [...chats.values()].some(s => { if (s.archived || s.state === 'moved' || s.quiet && s.id !== active) return false; const { modelPick, modePick, pick, lost } = live(s); return !!(modelPick || modePick || lost.length || Object.keys(pick).length); }),
+    picked: () => [...chats.values()].some(s => { if (s.archived || s.state === 'moved' || s.quiet && s.id !== active) return false; const { modelPick, modePick, pick, lost } = live(s); return !!(modelPick || modePick || s.modePick && !over(s, MODE, s.modePick, s.mode) || lost.length || Object.keys(pick).length); }),
     // Whether the question of this card still waits for its answer.
     questionOpen: id => !!asked(askerOf(id), id, 'question') && !answered.has(id.replace(':ask:', ':')),
     editHeld(chatId, held, text) {
