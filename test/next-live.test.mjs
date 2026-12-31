@@ -5415,7 +5415,7 @@ test('live store: a taken send ends only the notices it went without, not the sa
 });
 
 // Two chats on one agent, both read once, whose first reports its mode, model and effort; the page's own controls, and what a Send carried.
-async function pickPage(t, extra = [], phone = false) {
+async function pickPage(t, extra = [], phone = false, modes = ['Manual', 'Plan', 'Auto']) {
   if (phone) {
     const kept = (o) => ({ getItem: k => o[k] ?? null, setItem: (k, v) => { o[k] = String(v); }, removeItem: k => { delete o[k]; }, key: i => Object.keys(o)[i] ?? null, get length() { return Object.keys(o).length; } });
     const as = { sessionStorage: kept({}), localStorage: kept({}), document: { hidden: false, visibilityState: 'visible', hasFocus: () => true, addEventListener() {}, removeEventListener() {}, querySelector: q => q.includes('p9-remote') ? {} : null } };
@@ -5423,11 +5423,11 @@ async function pickPage(t, extra = [], phone = false) {
     for (const [k, value] of Object.entries(as)) Object.defineProperty(globalThis, k, { configurable: true, writable: true, value });
     t.after(() => { for (const [k, d] of was) if (d) Object.defineProperty(globalThis, k, d); else delete globalThis[k]; });
   }
-  const o = (...v) => v.map(x => ({ value: x, name: x })), agent = 'gap-' + t.name.replace(/\W+/g, '').slice(-24), X = 'chat-gap-1', Y = 'chat-gap-2';
+  const o = (...v) => v.map(x => ({ value: x, name: x })), agent = 'gap-' + t.name.replace(/\W+/g, '').slice(-24).toLowerCase(), X = 'chat-gap-1', Y = 'chat-gap-2';
   const list = [{ id: X, provider: agent, title: 'One', folder: '/w', created: T0, used: T0 + 9000, state: 'idle' }, { id: Y, provider: agent, title: 'Two', folder: '/w', created: T0, used: T0, state: 'idle' }];
   const on = (n, id, model, effort, efforts = o('low', 'high')) => ev(n, id, 'config', { model: { current: model, options: o('quick', 'deep', 'plain') }, pickers: effort ? [{ id: 'effort', name: 'Effort', category: 'thought_level', current: effort, options: efforts }] : [] });
   const history = [ev(1, X, 'user', { text: 'one' }), ev(2, X, 'mode', { name: 'Manual' }), on(3, X, 'quick', 'low'), ev(4, X, 'turn-end', { stopReason: 'end_turn' }), ...extra.map(f => f(Y, on))];
-  const b = bridge({ list, history, act: a => a === 'agents' ? { status: 200, body: { agents: [{ id: agent, name: 'Gap', modes: ['Manual', 'Plan', 'Auto'].map(value => ({ value, name: value })) }] } } : a === 'prompt' ? { status: 202, body: {} } : null }), gate = {};
+  const b = bridge({ list, history, act: a => a === 'agents' ? { status: 200, body: { agents: [{ id: agent, name: 'Gap', modes: modes.map(value => ({ value, name: value })) }] } } : a === 'prompt' ? { status: 202, body: {} } : null }), gate = {};
   const hold = k => { let go; gate[k] = new Promise(res => { go = () => { gate[k] = null; res(); }; }); t.after(go); return go; };
   const call = async (a, body) => {
     if (a === 'events' && body.only?.length) await gate.read;
@@ -5456,6 +5456,20 @@ test('live store: a model and effort picked while a phone reads the chat stay, a
   assert.deepEqual(menu(), ['', '', ''], 'which one it is on is not known yet');
   pick({ modelId: 'quick' }); pick({ effort: 'low' }); go(); await back;
   assert.deepEqual([menu(), await next()], [['Manual', 'quick', 'low'], ['Manual', 'quick', 'low']]);
+});
+
+test('live store: a mode picked while a phone reads a chat whose Plan is a setting turns that Plan off, a plain message leaves it, and Plan is sent as Plan', async (t) => {
+  const { X, b, hold, pick, wake, next } = await pickPage(t, [], true, ['Manual', 'Auto']);
+  const plan = n => ev(n, X, 'config', { model: { current: 'quick', options: [{ value: 'quick', name: 'quick' }] }, pickers: [{ id: 'collab', name: 'Collaboration', category: 'collaboration_mode', current: 'plan', options: [{ value: 'default', name: 'Default' }, { value: 'plan', name: 'Plan' }] }] });
+  await wake(plan(20));
+  const sent = [];
+  for (const [i, permission] of [null, 'Plan', 'Auto'].entries()) {
+    const go = hold('read'), back = wake(plan(21 + i));
+    await new Promise(res => setTimeout(res, 50));
+    if (permission) pick({ permission });
+    const [mode] = await next(); sent.push([mode, sends(b).at(-1).config?.collab]); go(); await back;
+  }
+  assert.deepEqual(sent, [[undefined, undefined], [undefined, 'plan'], ['Auto', 'default']]);
 });
 
 test('live store: an effort the chat\'s own model offers is not dropped by another chat\'s list when the chats are read again', async (t) => {

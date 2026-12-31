@@ -929,7 +929,8 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
   const setMode = (s, m) => {
     const { planP, plan, planOn } = live(s), to = v => { s.pick = { ...s.pick }; if (s.pickers && v === planP.current) delete s.pick[planP.id]; else s.pick[planP.id] = v; };
     if (plan && m === 'Plan') return to(plan.value);
-    if (planOn) to(planP.options.find(o => o !== plan).value);
+    // Also while the chat is read again and does not say yet whether Plan is on.
+    if (planOn || plan && s.pickers && planP.current === undefined) to(planP.options.find(o => o !== plan).value);
     s.modePick = m === s.mode ? null : m; store('p9-mode:' + s.agent, m);
   };
   const TIERS = ['Reads only: changes nothing.', 'Asks before each action.', 'Edits files.', 'Acts with a reviewer.'];
