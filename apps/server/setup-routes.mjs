@@ -312,7 +312,7 @@ export function setupRoutes(outer) {
     try { archived = outer.autoArchive().length; } catch { /* saved all the same: the hourly check tries again */ }
     return c.json({ hours, choices: ARCHIVE_HOURS, days: outer.chat.deleteAfter(), dayChoices: DELETE_DAYS, archived });
   });
-  // The chats from before P9 (import-run.mjs): where it stands, and { do: 'find' | 'bring' | 'remove' | 'later' } or
+  // The chats from before P9 (import-run.mjs): where it stands, and { do: 'find' | 'bring' | 'remove' | 'later' | 'folders' } or
   // { opened: <chat> }. Finding, bringing and removing answer at once and run on; a window reads this again for the end.
   outer.api.get('/import-chats', async (c) => c.json(await outer.chat.importRun.state()));
   outer.api.post('/import-chats', async (c) => {

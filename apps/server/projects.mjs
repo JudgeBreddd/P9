@@ -176,10 +176,11 @@ export function createProjects({ home, workspace, folderCheck, outsideCheck, db,
   const preps = (project) => db.prepare("SELECT key, value FROM prefs WHERE key LIKE 'prep:%'").all()
     .map((r) => { try { return { id: r.key.slice(5), ...JSON.parse(r.value) }; } catch { return null; } }).filter((p) => p?.project === project);
   // A gone or refused work folder is reported, never thrown. AGENTS.md and CLAUDE.md are seen in the listing only.
+  // full: one project the user opened. The list of all of them is read by itself whenever a window opens, so it looks in no
+  // work folder: a Mac asks the user before a program may read some (Documents, a removable drive).
   async function view(value, full = true) {
-    let entries = null;
-    if (value.work.kind === 'p9') entries = [];
-    else try {
+    let entries = value.work.kind === 'p9' ? [] : null;
+    if (full && !entries) try {
       if (path.isAbsolute(value.work.folder)) {
         const target = await outsideNow(value);
         entries = await listDirectory(target.folder, '', { workspace, wide: target.wide });
@@ -202,10 +203,10 @@ export function createProjects({ home, workspace, folderCheck, outsideCheck, db,
     const github = githubOf(value.id);
     return { ...(github && { github }), id: value.id, name: value.name, about: value.about, archived: value.archived === true, created: value.created,
       ...(value.icon && { icon: value.icon }), ...(value.color && { color: value.color }), ...(typeof value.needsLabel === 'string' && { needsLabel: value.needsLabel }),
-      ...(pref('project-merge:' + value.id) && { prMerge: mergeOf(value.id) }), work: { kind: value.work.kind, folder: value.work.kind === 'p9' ? null : value.work.folder }, found: entries !== null,
+      ...(pref('project-merge:' + value.id) && { prMerge: mergeOf(value.id) }), work: { kind: value.work.kind, folder: value.work.kind === 'p9' ? null : value.work.folder },
       ...(outside(value) && { outside: value.work.taken ? 'taken' : value.work.identity ? 'allowed' : 'unconfirmed' }),
-      agentFiles: (entries ?? []).filter((entry) => !entry.dir && AGENT_FILES.includes(entry.name)).map((entry) => entry.name), chats,
-      ...(full && { instructions: await instructions(value.id), files: await files(value.id), skills: await listIn(skillsOf(value.id), onOf(value.skills)), sharedWith, sprints, sprint: sprintOf(value) }) };
+      chats,
+      ...(full && { found: entries !== null, agentFiles: (entries ?? []).filter((entry) => !entry.dir && AGENT_FILES.includes(entry.name)).map((entry) => entry.name), instructions: await instructions(value.id), files: await files(value.id), skills: await listIn(skillsOf(value.id), onOf(value.skills)), sharedWith, sprints, sprint: sprintOf(value) }) };
   }
 
   // Skills (SECURITY.md § Skills). A project's are in its own skills/; the all-chats ones in skills/ beside projects/

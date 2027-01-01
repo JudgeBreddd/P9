@@ -3,7 +3,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdir, mkdtemp, readFile, rename, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rename, writeFile } from 'node:fs/promises';
 import { DatabaseSync } from 'node:sqlite';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -434,7 +434,6 @@ console.log(JSON.stringify({ data: { viewer: { login: 'sam' }, repository: { pul
 
 test('the daemon wakes the chat on the branch, idle or stopped by a quit, never one the user stopped; no agent can turn it on', { timeout: 180000, skip: process.platform === 'win32' && 'the stand-in gh is a script' }, async (t) => {
   const bin = await mkdtemp(path.join(tmpdir(), 'p9-pr-wake-'));
-  t.after(() => rm(bin, { recursive: true, force: true }));
   // What GitHub says from now: one check, running or passed just now, on the commit of that letter.
   const says = async (head, passed) => {
     await writeFile(path.join(bin, 'next'), JSON.stringify({ number: 13, headRefOid: head.repeat(40), headRefName: 'fix-cards', isCrossRepository: false, mergeable: 'MERGEABLE',

@@ -54,8 +54,8 @@ const question = (page) => page.locator('[data-slot="import-ask"]'), part = (pag
 
 describe('bringing in earlier chats', { concurrency: 3 }, () => {
 test('the words', () => {
-  assert.equal(foundText({ chats: 84, from: ['Claude Code', 'Codex'], projects: 9 }), "P9 found 84 chats from Claude Code and Codex, and 9 projects. It copies them in. Claude Code or Codex, whichever you use next, reads them to learn from them, even if that sends them to another company. That uses your plan or API key. Your originals aren't changed.");
-  assert.equal(foundText({ chats: 1, from: ['Codex'], projects: 0 }), "P9 found 1 chat from Codex. It copies it in. Claude Code or Codex, whichever you use next, reads it to learn from it, even if that sends it to another company. That uses your plan or API key. Your originals aren't changed.");
+  assert.equal(foundText({ chats: 84, from: ['Claude Code', 'Codex'] }), "P9 found 84 chats from Claude Code and Codex. It copies them in, and looks in their folders to sort them into projects. Claude Code or Codex, whichever you use next, reads them to learn from them, even if that sends them to another company. That uses your plan or API key. Your originals aren't changed.");
+  assert.equal(foundText({ chats: 1, from: ['Codex'] }), "P9 found 1 chat from Codex. It copies it in, and looks in its folder to find its project. Claude Code or Codex, whichever you use next, reads it to learn from it, even if that sends it to another company. That uses your plan or API key. Your originals aren't changed.");
   assert.equal(broughtText({ chats: 84, failed: 0, projects: 9 }), "84 chats brought in. Find them in search or on their project's page.");
   assert.equal(broughtText({ chats: 1, failed: 2, projects: 0 }), '1 chat brought in. Find it in search. 2 chats could not be copied; try again in Settings > General.');
   assert.equal(broughtText({ chats: 0, failed: 0, projects: 0 }), 'Nothing new.');
@@ -97,7 +97,7 @@ test('earlier chats in the window: light rows, listed once opened in any window,
 test('a yes brings them in: on the project page and in search, in the sidebar once opened; Settings shows the rest and takes them out', { timeout: 180000 }, async (t) => {
   const [{ server, browser }, m] = await Promise.all([openDist(t), machine(t, 'home')]), { page, errors } = await desktop(browser, server, m.peer);
   await question(page).waitFor({ timeout: 30000 });
-  assert.equal(await question(page).locator('p').innerText(), "P9 found 6 chats from Claude Code and Codex, and 1 project. It copies them in. Claude Code or Codex, whichever you use next, reads them to learn from them, even if that sends them to another company. That uses your plan or API key. Your originals aren't changed.");
+  assert.equal(await question(page).locator('p').innerText(), "P9 found 6 chats from Claude Code and Codex. It copies them in, and looks in their folders to sort them into projects. Claude Code or Codex, whichever you use next, reads them to learn from them, even if that sends them to another company. That uses your plan or API key. Your originals aren't changed.");
   assert.equal(await question(page).evaluate((box) => box === document.activeElement), true, 'a key typed as it comes up presses nothing');
   await shot(page, 'import-ask');
   await question(page).getByRole('button', { name: 'Bring them in' }).click();
@@ -117,6 +117,7 @@ test('a yes brings them in: on the project page and in search, in the sidebar on
 
   await page.getByRole('button', { name: 'Settings', exact: true }).click();
   await part(page).getByText('Left out: 1 chat with one message.').waitFor({ timeout: 15000 });
+  await part(page).getByText('It looks in their folders to sort them into projects.').waitFor();
   await part(page).getByText("3 chats are from 1 folder P9 can't open yet.").waitFor();
   await part(page).getByRole('button', { name: 'Check for new ones' }).click();
   await part(page).getByText('Nothing new.', { exact: true }).waitFor({ timeout: 15000 });
@@ -216,8 +217,12 @@ test('Use this folder makes the project and moves the waiting chats in; its page
   await until('all in', async () => { const s = await m.state(); return !s.running && s.imported === 6; });
   const garden = async () => (await m.peer.desk('/projects')).body.projects.find((p) => p.name === 'garden');
   await page.getByRole('button', { name: 'Settings', exact: true }).click();
+  // The folders' real names are being looked up: a name may still change, so nothing can be pressed until the answer, or its failure.
+  await page.evaluate(() => { const chat = window.p9.chat; window.p9.chat = (action, payload) => action === 'importChats' && payload?.do === 'folders' ? new Promise((answer) => { window.answer = () => { window.p9.chat = chat; answer({ status: 503, body: {} }); }; }) : chat(action, payload); });
   await part(page).getByRole('button', { name: 'Show folders' }).click();
   const press = part(page).getByRole('button', { name: 'Use this folder' });
+  await press.waitFor(); assert.equal(await press.isEnabled(), false, 'not before the answer');
+  await page.evaluate(() => window.answer()); await until('can be pressed', () => press.isEnabled());
   await press.scrollIntoViewIfNeeded(); await shot(page, 'use-folder-settings');
   await press.click();
   await dialog(page).getByText('Puts the 3 waiting chats in a project for this folder. Every chat in that project can work in it until you take it back on the project\'s page.').waitFor();

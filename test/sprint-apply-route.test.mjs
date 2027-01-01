@@ -15,8 +15,9 @@ const call = (instance, route, method = 'GET', body) => http({ socketPath: insta
 test('Folder sprint routes: the copy list names the sprint, and an apply without the owner\'s yes is refused by the route before anything is written', { timeout: 120000 }, async (t) => {
   // --ownership: the sprints folder is <ownership>/sprints (chat.mjs); a throwaway one, removed after.
   const own = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'p9-own-')));
-  t.after(() => fs.rmSync(own, { recursive: true, force: true }));
   const instance = await daemon(t, undefined, false, async () => ({ args: ['--ownership', own] }));
+  // After daemon(): cleanups run in the order they are set up, and the daemon writes here until it is stopped.
+  t.after(() => fs.rmSync(own, { recursive: true, force: true }));
   const sprint = path.join(own, 'sprints', ID);
   fs.mkdirSync(sprint, { recursive: true });
   fs.writeFileSync(path.join(sprint, 'copy-record.json'), JSON.stringify({ source: 'x', baseline: { commit: 'x' } }));
