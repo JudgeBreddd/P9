@@ -749,7 +749,7 @@ export function ShareAsk({ path, server, done }: ShareQuestion) {
       <DialogContent data-slot="share-ask" showCloseButton={false} className="sm:max-w-md">
         <DialogTitle>Open this file from another computer?</DialogTitle>
         <DialogDescription className="break-all whitespace-pre-wrap font-mono text-[12.5px] text-foreground">{path}</DialogDescription>
-        <p className="text-xs text-muted-foreground">An agent wrote this path. Open it only if you know the computer “{server}”: Windows signs in there with your account. P9 does not ask again about it in this chat until the window reloads.</p>
+        <p className="text-xs text-muted-foreground">An agent wrote this path. Open it only if you know the computer “{server}”: Windows signs in there with your account. After Open, P9 does not ask again about it in this chat until the window reloads.</p>
         <DialogFooter>
           <Button variant="outline" autoFocus onClick={() => done(false)}>Cancel</Button>
           <Button onClick={() => done(true)}>Open</Button>

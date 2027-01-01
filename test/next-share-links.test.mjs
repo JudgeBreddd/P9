@@ -82,7 +82,7 @@ test('/next: a file on another computer is asked about once for each chat and co
   // The words of the question, and a no: nothing is looked at, and the link stays.
   await link(TXT).click(); await ask.waitFor();
   const said = await ask.innerText();
-  for (const part of [TXT, 'An agent wrote this path', 'know the computer “server”', 'signs in there with your account', 'not ask again about it in this chat']) assert.ok(said.includes(part), said);
+  for (const part of [TXT, 'An agent wrote this path', 'know the computer “server”', 'signs in there with your account', 'After Open, P9 does not ask again about it in this chat']) assert.ok(said.includes(part), said);
   await shot('share-question');
   await answer('Cancel'); await ask.waitFor({ state: 'detached' });
   await link(TXT).press('Enter'); await ask.waitFor(); await page.keyboard.press('Escape'); await ask.waitFor({ state: 'detached' });
@@ -183,20 +183,21 @@ test('main passes on the path the user said yes to, from P9\'s own page only and
   assert.deepEqual([w.sent.length, far.sent.length], [2, 0]);
 });
 
-test('the window\'s chat call takes the yes to the daemon whole, and never to a remote', async () => {
+test('the window\'s chat call takes the yes to the daemon whole, and a window on a remote still gets its live updates', async () => {
   const { chatPaths } = chatRoutes(['claude']);
   assert.deepEqual(chatPaths({ id: A, paths: [TXT], look: TXT }), ['POST', `/chat/${A}/paths`, { paths: [TXT], look: TXT }]);
   for (const look of [7, null, 'x'.repeat(1025)]) assert.ok(!chatPaths({ id: A, paths: [TXT], look }), String(look));
   const source = readFileSync(new URL('../apps/desktop/main.mjs', import.meta.url), 'utf8').replaceAll('\r\n', '\n'), from = source.indexOf("ipcMain.handle('p9:chat'");
   const handler = source.slice(from, source.indexOf('\n  });\n', from) + 6), frame = { url: 'p9://app/' }, sender = { mainFrame: frame };
-  const call = async (serverHost, body) => {
+  const call = async (serverHost, action, body) => {
     let fn; const sent = [];
-    const all = { ipcMain: { handle: (_name, f) => { fn = f; } }, window: { webContents: sender }, PAGE_URL: frame.url, chatRoutes: chatRoutes(['claude']), NEXT_ACTIONS: ['chatPaths'], isPeerRequestAllowed: () => true, uuid: () => true,
-      serverHost, state: {}, AGENT_START_MS: 1, SPRINT_START_MS: 1, peerChat: {}, startsId: 0, startsN: 0, sendChat: (_peers, _call, local) => local(), daemonRequest: async (_state, _method, _route, b) => { sent.push(JSON.parse(JSON.stringify(b))); return { status: 200, body: { found: [] } }; }, failedReply: (e) => { throw e; } };
+    const all = { ipcMain: { handle: (_name, f) => { fn = f; } }, window: { webContents: sender }, PAGE_URL: frame.url, chatRoutes: chatRoutes(['claude']), NEXT_ACTIONS: ['chatPaths', 'events'], isPeerRequestAllowed: () => true, uuid: () => true,
+      serverHost, state: {}, AGENT_START_MS: 1, SPRINT_START_MS: 1, peerChat: {}, startsId: 0, startsN: 0, sendChat: (_peers, _call, local) => local(), daemonRequest: async (_state, _method, route, b) => { sent.push(b ? JSON.parse(JSON.stringify(b)) : route); return { status: 200, body: { found: [] } }; }, failedReply: (e) => { throw e; } };
     new Function(...Object.keys(all), handler)(...Object.values(all));
-    return { status: (await fn({ sender, senderFrame: frame }, 'chatPaths', { id: A, ...body })).status, sent };
+    return { status: (await fn({ sender, senderFrame: frame }, action, body)).status, sent };
   };
-  assert.deepEqual(await call(null, { paths: [TXT], look: TXT }), { status: 200, sent: [{ paths: [TXT], look: TXT }] });
-  assert.deepEqual(await call('studio', { paths: [TXT], look: TXT }), { status: 400, sent: [] });
-  assert.deepEqual(await call('studio', { paths: ['a.txt'] }), { status: 200, sent: [{ paths: ['a.txt'] }] });
+  assert.deepEqual(await call(null, 'chatPaths', { id: A, paths: [TXT], look: TXT }), { status: 200, sent: [{ paths: [TXT], look: TXT }] });
+  // events has a look of its own: the chats on screen.
+  const live = await call('studio', 'events', { after: 5, wait: 1, look: [A] });
+  assert.deepEqual([live.status, live.sent.length], [200, 1]); assert.ok(live.sent[0].endsWith('&look=' + A), live.sent[0]);
 });

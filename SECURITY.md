@@ -2549,11 +2549,13 @@ in P9's own window on that Windows computer, it shows as a dotted grey link, kno
   rules below. The yes is kept in the window's memory for that chat and that computer, until the window loads again. A computer
   written in another way (a number, a port) is another computer.
 - No link for a path with a `..` part, a locked name, a hidden or odd character that could make it read as another path, the long
-  form (`\\?\UNC\...`) or a whole share. A computer's name with anything but plain letters, digits, `.`, `-` and `_` gets none either.
+  form (`\\?\UNC\...`) or a whole share. A computer's name with anything but plain letters, digits, `.`, `-` and `_`
+  gets none either, apart from `wsl$` and a port or `SSL` after an `@`.
 - What the path leads to is checked again after the look: P9's own folders, by their usual path, and locked names are refused. A
   share of this same computer can still lead to them.
 - The daemon takes a yes only from the window's own session, with the same path the question showed, and only while the chat is
-  Unrestricted. A phone, a linked machine and a window on a remote get no such link and cannot send a yes.
+  Unrestricted. A phone and a linked machine get no such link and cannot send a yes. A window on a remote gets no such link, and
+  P9's own page never sends a yes from one.
 - A file tab opened through this question waits for your press when the window loads again. Text you typed in it stays. One opened
   through a drive letter opens by itself, as any other file.
 - What it does not stop: after the yes the other computer decides what the path leads to, and an agent's own commands can reach any

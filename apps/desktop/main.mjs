@@ -801,7 +801,6 @@ export async function createDesktop({ state, open } = {}) {
         || args.length > 2 || !Object.hasOwn(chatRoutes, action) || !NEXT_ACTIONS.includes(action) || action === 'newChatDefaults' && Object.keys(payload).some(k => k !== 'op' && k !== 'set') || !payload || typeof payload !== 'object' || Array.isArray(payload)) throw new Error('ipc-sender-refused');
     const { op, peer, ...rest } = payload;
     if (!isPeerRequestAllowed(action, peer)) return { status: 400, body: { error: 'request-refused' } };
-    if (rest.look !== undefined && serverHost) return { status: 400, body: { error: 'request-refused' } }; // a yes to a path on another computer is this computer's own
     const route = (op === undefined || uuid(op)) && chatRoutes[action](rest);
     if (!route) return { status: 400, body: { error: 'request-refused' } };
     // A Default save given up on (no answer in time) frees the page's queue, but may still reach the daemon after the next
