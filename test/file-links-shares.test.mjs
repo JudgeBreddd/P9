@@ -392,6 +392,20 @@ test('phone files: a path on another computer is refused before the disk is aske
   assert.equal((await target('\\\\nas\\people\\me\\.ssh\\config', folders)).error, 'sign-in-file');
 });
 
+test('a save from a phone to a path on another computer follows the chat\'s folders, as its read does', async () => {
+  const seen = [], real = new Map([['M:\\e.txt', '\\\\nas\\media\\e.txt']]), server = text('server.mjs'); let wide = true, slow = () => {};
+  const write = run(cut('const absTarget = async', '\n  };\n', server) + cut('const writeTarget = async', '\n  };\n', server) + 'return writeTarget;', { inReach, phoneRefusal, path: win, isGuarded: () => false, lockedName: () => false,
+    realpath: async (p) => { seen.push(p); return real.get(p) ?? p; }, devCheck: async (root) => ({ root }), isPhone: () => true, outsidePath: () => wide, stillAuthorized: () => {},
+    chat: { linkFolders: async () => { slow(); return linkFolders({ ...LOCAL, home: '\\\\nas\\people\\me' }); } } });
+  const save = async (file) => (await write({ req: { method: 'PUT' }, get: () => 'phone' }, { path: file, source: 'c' })).target;
+  for (const file of ['\\\\server\\share\\x.txt', '//server/share/x.txt', '\\\\?\\UNC\\server\\share\\x.txt']) assert.equal((await save(file)).error, 'network-path', file);
+  assert.deepEqual(seen, [], 'no other computer is asked');
+  assert.equal((await save('M:\\e.txt')).error, 'network-path', 'a drive letter that is a share');
+  assert.deepEqual(await save('\\\\nas\\people\\me\\c.txt'), { root: '\\\\nas\\people\\me', file: 'c.txt' });
+  assert.equal((await save('\\\\nas\\people\\me\\.ssh\\config')).error, 'sign-in-file');
+  slow = () => { wide = false; }; assert.equal((await save('\\\\nas\\people\\me\\c.txt')).error, 'outside-folder', 'the mode narrowed meanwhile');
+});
+
 test('Change folder on a phone takes a network path only in a folder in use or on a mapped drive', async () => {
   const seen = [], real = new Map([['C:\\far', '\\\\server\\share'], ['M:\\', '\\\\nas\\media'], ['C:\\open\\out', '\\\\server\\share\\out']]), server = text('server.mjs'), routes = {};
   const own = { root: 'C:\\open' }, c = (path, body) => ({ get: () => 'phone', req: { query: (key) => ({ path, for: 'files' })[key] }, body, json: (answer, status = 200) => ({ status, ...answer }) });

@@ -622,7 +622,7 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
     if (why) return { status: 403, error: why };
     const target = await devCheck(path.dirname(real));
     // The folder was swapped since: the refusals above were asked of another one.
-    if (phone && !target.error && target.root !== path.dirname(real)) return { status: 403, error: 'locked-path' };
+    if (folders && !target.error && target.root !== path.dirname(real)) return { status: 403, error: 'locked-path' };
     return target.error ? target : { ...target, file: path.basename(real) };
   };
   // An enrolled device's own session, on this machine or by its pass from a linked one; never a linked machine's window (link:<id>).
@@ -734,7 +734,7 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
       const { source, path: file, ...values } = body;
       const valid = () => outsidePath(c, file, source);
       const refusal = { status: 403, error: 'outside-folder', detail: 'Open this folder in Dev Focus.' };
-      const target = valid() ? await absTarget(file, isPhone(c)) : null;
+      const target = valid() ? await absTarget(file, isPhone(c) ? await chat.linkFolders(source) : null) : null;
       if (!target || !valid()) return { target: refusal };
       return { target, dev, outside: true, narrowed: () => (valid() ? null : refusal), input: { ...values, path: target.file }, check: () => {
         stillAuthorized();

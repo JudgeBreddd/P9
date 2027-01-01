@@ -2628,7 +2628,7 @@ What a click opens, by kind (F10 b reopened, 2026-12-06):
     file's name and place, not by what is in it, so a password written in an ordinary file does open, and a public certificate
     stays closed. The chat's and the project's own files go by File protection's names. The phone also gets nothing under `/proc`, `/sys` and `/dev`, and on Windows no device
     path, and a network path (`\\server\share`) only inside a folder the chat already uses (`inReach`), with no question to open another: another one is refused
-    from its words before the disk is asked. A drive with a letter opens unless its real path is on a share outside those folders; a home folder on a mapped drive counts as outside.
+    from its words before the disk is asked, for a save as for a read. A drive with a letter opens unless its real path is on a share outside those folders; a home folder on a mapped drive counts as outside.
   - *How it is opened.* Outside the workspace each folder on the way is opened inside the one before, no link is followed, and only a
     regular file with one name on the disk opens, without waiting on a pipe. A file swapped for a link after the check is
     refused. A pdf or document in the chat's own folders or a project's own files is opened by its checked path, with no link

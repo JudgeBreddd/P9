@@ -210,10 +210,14 @@ test('at 320 px the folder picker survives a slow list, a lost one and a drive t
   await last(at('repos/site')); assert.equal(await back(), 'Workspace', 'never said yes to');
   await rename(at('docker/web'), at('docker/old')); await mkdir(at('docker/web')); await last(at('docker/web')); assert.equal(await back(), 'Workspace', 'another folder of that name');
 
+  // One said yes to before and refused now: Files says which and why, once.
+  await mkdir(at('later')); await open(at('later')); await rename(at('later'), at('later-gone')); assert.equal(await back(), 'Workspace');
+  const gone = page.getByText(at('later') + ' did not open: No folder there.'); await gone.first().waitFor(); await shot('last-refused'); await back(); await page.waitForTimeout(500); assert.equal(await gone.count(), 0, 'not said again');
+
   // Its drive hangs: Files goes on without it, and does not ask for it again by itself.
   let asked = 0; await last(at('other/web')); await forget();
   const root = (u) => u.pathname === '/files/root'; await page.route(root, async (r) => { if (r.request().method() === 'POST') { asked++; return; } await r.continue(); });
-  await page.reload(); await tab('Files'); await view.getByRole('button', { name: 'Change folder' }).and(page.locator(':enabled')).waitFor({ timeout: 15000 }); assert.deepEqual([await where.innerText(), asked], ['Workspace', 1]);
+  await page.reload(); await tab('Files'); await view.getByRole('button', { name: 'Change folder' }).and(page.locator(':enabled')).waitFor({ timeout: 15000 }); assert.deepEqual([await where.innerText(), asked], ['Workspace', 1]); await page.getByText(at('other/web') + ' did not open: it took too long.').first().waitFor();
   await page.reload(); await tab('Files'); await view.getByRole('button', { name: 'Change folder' }).and(page.locator(':enabled')).waitFor({ timeout: 4000 }); await page.waitForTimeout(500); assert.equal(asked, 1, 'not asked again');
   await page.unrouteAll({ behavior: 'ignoreErrors' }); await open(at('other/web'));
 

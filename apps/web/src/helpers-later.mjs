@@ -119,7 +119,7 @@ export function saveWords(r, host, agent) {
   const unsure = r.body?.reason === 'durability-uncertain' && r.body.reason, code = r.body?.error || unsure || r.body?.code || String(r.status), on = host ? ' on ' + host : '';
   const words = { 'registry-read-only': 'P9 keeps this file read-only (it holds Mission Control button commands)',
     'sign-in-file': 'P9 keeps the usual sign-in and key files closed on the phone',
-    'network-path': 'on the phone, a network file opens only in the workspace, your home folder or a mapped drive whose computer can be found',
+    'network-path': 'on the phone, a network file opens only in the workspace, your home folder, its chat\'s folders or, with Change folder, a mapped drive whose computer can be found',
     'outside-folder': savesIn(agent) ? `this chat may not save it now: it needs ${savesIn(agent)}, in its parent chat too, with the agent lock off and no older turn still running` : 'this file is read-only from this chat',
     'request-refused': 'P9 refused it: a locked or protected name, or not a text file',
     'daemon-unavailable': 'P9' + on + ' did not answer; check the connection and try again',

@@ -913,7 +913,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
     const paths = (store as { paths?: (id: string, list: string[], look?: string) => Promise<unknown[] | null> }).paths
     if (!paths || pane) return // the main pane's listener opens a pane's path links too
     const main = !!(window as { p9?: { openFound?: unknown } }).p9?.openFound
-    type Now = { chats: { id: string; projectId?: string }[]; machines?: unknown[] }
+    type Now = { chats: { id: string; projectId?: string; agentId?: string }[]; machines?: unknown[] }
     const homeOf = (chat: string) => () => { const s = store.getState() as Now; return fileHome(s.chats.find((c) => c.id === chat), s.machines) }
     Object.assign(pathAsk, { ask: paths, redraw: sawPaths,
       usable: (f: { type?: string; rel?: unknown; real?: unknown; project?: unknown; view?: unknown }, chat: string) => f.type === "dir" ? typeof f.rel === "string" ? !f.project : isPhone && typeof f.real === "string"

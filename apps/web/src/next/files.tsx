@@ -1053,10 +1053,18 @@ export function PhoneFiles({ net, openAt, find, found, ask, changes }: { net?: N
     return { status: r.status, body: r.status === 200 ? { folder: b.root as string, token: b.grant as string, machine: b.machine as string, wide: b.wide as boolean, wideKind: b.wideKind as string | null } : { why: folderWhy(b.error) } } }
   // The daemon opens a folder said yes to before with no question; null when it was not, or it is not to be opened.
   const again = async (path: string) => { const r = await root({ path }); return r.status === 200 ? r.body.root as string : null }
-  // The last one, as Files opens. Its drive may hang: after 5 seconds the page goes on and forgets it, as each try holds one of the daemon's few file workers.
+  // The last one, as Files opens. Its drive may hang: after 5 seconds the page goes on, as each try holds one of the daemon's few file workers. That one and a refused one are named once, then forgotten.
   const reopen = (last: string) => new Promise<string | null>((ok) => {
-    const late = setTimeout(() => { keepPlaces({ ...places(), last: null }); ok(null) }, 5000)
-    void again(last).then((at) => { clearTimeout(late); ok(at) })
+    let over = false
+    const end = (at: string | null, why?: string) => {
+      if (over) return
+      over = true
+      clearTimeout(late)
+      if (why) { keepPlaces({ ...places(), last: null }); say({ kind: "files", txt: seen(last) + " did not open: " + why, level: "warn" }, true) }
+      ok(at)
+    }
+    const late = setTimeout(() => end(null, "it took too long."), 5000)
+    void root({ path: last }).then((r) => end(r.status === 200 ? r.body.root as string : null, r.status === 200 ? undefined : FOLDER_REFUSED[r.body?.error]))
   })
   React.useEffect(() => {
     void phoneRequest("GET", "/files/root", undefined, net).then(async (r) => {
