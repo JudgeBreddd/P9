@@ -16,5 +16,11 @@
     "name": "Server mode macro preview in the window: the saved address through the proxy, a port-less address, a close, a reload and a switch while it opens",
     "row": "O614",
     "since": "2026-12-24"
+  },
+  {
+    "file": "test/next-library-away.test.mjs",
+    "name": "/next: with a linked machine's chat open, the Workspace card and New project open no picker of this computer's folders, and say where to choose one; with one of this computer they do",
+    "row": "O947",
+    "since": "2026-12-31"
   }
 ]
