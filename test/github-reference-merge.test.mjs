@@ -199,6 +199,7 @@ test('a press that opens a pull request while the view\'s code still loads opens
       gate.resolve();
     });
     assert.deepEqual(errors, [], what);
+    await page.unrouteAll({ behavior: 'ignoreErrors' }); // a script still being answered would fail on the closed page
     await context.close();
   };
   const reads = async (page) => [...new Set(await page.evaluate(() => window.reads))];
