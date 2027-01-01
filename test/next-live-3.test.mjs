@@ -539,6 +539,7 @@ test('/next: a 100001-character paste shows too long and Save stays off; a row\'
   await view.getByText('watching: 3 of 9 done').waitFor();
   assert.deepEqual(await page.evaluate(() => window.term), ['open t-watch'], 'the run\'s own terminal opens, no other is picked or made');
   await shot('macro-output-running');
+  for (const name of ['Choose terminal', 'New terminal', 'Stop terminal']) assert.equal(await view.getByRole('button', { name }).count(), 0, 'Output has no ' + name);
   // Escape goes to the terminal (a program may want it): the terminal's own Hide (the only X) shuts the view and its link.
   assert.equal(await view.locator('[data-slot="dialog-close"]').count(), 0, 'one X, not two');
   await view.getByRole('button', { name: 'Hide the terminal', exact: true }).click();
@@ -1560,7 +1561,7 @@ test('/next: Dev Focus lays the editor view over its area, steps aside under a d
   const before = (await last()).height;
   await pane.getByRole('button', { name: 'Terminal' }).click();
   await page.locator('[data-slot="dev-terminal-state"]', { hasText: 'Connected' }).waitFor();
-  assert.deepEqual(await page.evaluate(() => window.term), ['list', 'create', 'open tm1'], 'no running shell: a new one is made and opened');
+  assert.deepEqual(await page.evaluate(() => window.term), ['list', 'create', 'list', 'open tm1'], 'no running shell: a new one is made and opened, and the picker reads the list');
   await page.waitForFunction((h) => window.asks.at(-1)?.visible && window.asks.at(-1).height < h - 150, before);
   if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT dev-terminal ' + (await page.screenshot()).toString('base64'));
   // The chat off again: the cards float beside the editor once more, and the view keeps clear of them.
@@ -1581,7 +1582,7 @@ test('/next: Dev Focus lays the editor view over its area, steps aside under a d
   await page.locator('[data-sidebar="footer"], [data-slot="sidebar-footer"]').getByRole('button', { name: 'Terminal' }).click();
   await page.locator('[data-slot="dev-terminal-state"]', { hasText: 'Connected' }).waitFor();
   assert.equal(await dock.getAttribute('data-float'), 'true', 'Chat floats its terminal first');
-  const at = await dock.boundingBox(), bar = await dock.getByText('Shell', { exact: true }).boundingBox();
+  const at = await dock.boundingBox(), bar = await dock.locator('[data-slot="dev-terminal-state"]').boundingBox();
   await page.mouse.move(bar.x + 4, bar.y + 4); await page.mouse.down(); await page.mouse.move(bar.x - 196, bar.y - 96, { steps: 4 }); await page.mouse.up();
   const moved = await dock.boundingBox();
   assert.ok(Math.abs(moved.x - (at.x - 200)) < 3 && Math.abs(moved.y - (at.y - 100)) < 3, 'the bar drags it: ' + JSON.stringify([at, moved]));

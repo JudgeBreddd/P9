@@ -17,6 +17,7 @@ import { dragBar as drag } from "../helpers-later.mjs"
 import { SIDE_GAP, SIDE_MIN } from "../side.mjs"
 import { reachedOver, shown, underDialog } from "./over-view"
 import { openTab, phoneRequest } from "./phone-chat.mjs"
+import { notices, say } from "./say"
 
 // What the editor page shows: open tabs, its file list's width (0 hidden) and the rest beside it (the icon strip).
 type Shows = { tabs: number; list: number; rest: number } | null
@@ -223,13 +224,24 @@ export function DevFocus({ chat, setChat, left, setLeft, clear, term, setTerm }:
   )
 }
 
-// The docked terminal: one of P9's own tmux sessions (the newest running one, or a new one), as the old screen's dock.
+// The docked terminal: one of P9's own tmux sessions (the newest running one, or a new one), with the picker of running
+// terminals, New and Stop in its bar.
 // onHide: the desktop's dock (its height drags, X hides it). Without it, a phone's Terminal tab: it fills its column, talks to
-// the daemon over HTTP and the daemon's socket, and has the old phone page's terminal: a row of the keys a phone keyboard
-// lacks with Paste, the picker of running terminals with New and Stop, and the copy sheet (a press and hold or double tap).
-type Running = { id: string; short: string; long: string }
-// target: a terminal to open on (a macro run's Output) instead of the newest running one; the view is that one's alone, so a
-// phone's has no picker, New or Stop.
+// the daemon over HTTP and the daemon's socket, and has a row of the keys a phone keyboard lacks with Paste, and the copy
+// sheet (a press and hold or double tap).
+type Running = { id: string; name: string; long: string }
+type Row = { id: string; state: string; created: number }
+// A list answer's running terminals, newest first; none when there was no answer.
+const runningIn = (r: { status: number; body: { terminals?: Row[] } } | null) => r?.status === 200 ? (r.body.terminals ?? []).filter((x) => x.state === "running").reverse() : []
+// Hiding the desktop's terminal ends nothing, so what still runs is said on screen: one notice, gone when it opens again.
+const HIDDEN = "terminal-hidden"
+export const sayRunning = async () => {
+  const n = runningIn(await p9().terminal("list").catch(() => null)).length
+  notices.forget(HIDDEN)
+  if (n && !document.querySelector('[data-slot="dev-terminal"]')) say({ kind: "terminal", txt: n > 1 ? n + " terminals still running. Open Terminal to pick or stop one." : "Terminal still running. Open it again to use or stop it.", key: HIDDEN }, true)
+}
+// target: a terminal to open on (a macro run's Output) instead of the newest running one; the view is that one's alone, so it
+// has no picker, New or Stop.
 // inDialog: F6 takes the focus out to its X, since the terminal keeps Escape (Claude Code's interrupt) and Tab.
 // run: a file's run terminal (the file editor): its own buttons in place of the picker, New and Stop; ended: it was stopped;
 // pressed: opened by a press, so it takes the cursor (a file opened with its program going keeps it).
@@ -249,7 +261,7 @@ export function TerminalDrawer({ onHide, target, inDialog, run, float, onFloat }
   // Kept inside its holder, with a bit of the bar always left to grab.
   const drag = (e: React.PointerEvent<HTMLDivElement>) => {
     const bar = e.currentTarget, box = bar.parentElement, holder = box?.offsetParent
-    if (!float || !box || !holder || e.button !== 0 || (e.target as Element).closest("button")) return
+    if (!float || !box || !holder || e.button !== 0 || (e.target as Element).closest("button") || !bar.contains(e.target as Element)) return // the picker's menu is not in the bar, though its presses reach here
     e.preventDefault(); bar.setPointerCapture(e.pointerId)
     const r = box.getBoundingClientRect(), h = holder.getBoundingClientRect(), dx = e.clientX - r.left, dy = e.clientY - r.top
     const place = (ev: PointerEvent) => setPos({ left: Math.max(0, Math.min(h.width - 80, ev.clientX - dx - h.left)), top: Math.max(0, Math.min(h.height - 30, ev.clientY - dy - h.top)) })
@@ -266,7 +278,8 @@ export function TerminalDrawer({ onHide, target, inDialog, run, float, onFloat }
     const ro = new ResizeObserver(() => t?.fit())
     void import("../terminal.mjs").then(({ createTerminal, desktopSocket, phoneSocket, pickShell, makeShell, pasteClipboard, terminalNames, touchScreen, KEYS, TMUX_MISSING, TMUX_MISSING_HERE, unavailableText }) => {
       if (!live || !screen.current) return
-      const ask = phone ? (a: string) => a === "list" ? phoneRequest("GET", "/terminals", undefined, { signal: AbortSignal.timeout(10000) }) : phoneRequest("POST", "/terminals", {}) : p9().terminal
+      const ask = phone ? (a: string, b?: { id: string }) => a === "list" ? phoneRequest("GET", "/terminals", undefined, { signal: AbortSignal.timeout(10000) })
+        : phoneRequest("POST", "/terminals" + (a === "stop" ? "/" + encodeURIComponent(b!.id) + "/stop" : ""), {}) : p9().terminal
       t = (createTerminal as unknown as (o: Record<string, unknown>) => any)({ screen: screen.current, ask, one: !!target, connect: phone ? phoneSocket : desktopSocket(p9()),
         state: (text: string, on: boolean) => setState({ text, on }),
         open: phone ? openTab : (url: string) => p9().openLink(url).catch(() => {}) })
@@ -274,17 +287,16 @@ export function TerminalDrawer({ onHide, target, inDialog, run, float, onFloat }
       document.addEventListener("visibilitychange", () => { if (!document.hidden) t.wake() }, { signal: gone.signal })
       // A phone: a tap brings the keyboard up; a press and hold or a double tap opens the copy sheet.
       if (phone) touchScreen(screen.current, { tap: () => t.focus(), copy: () => setCopyText(t.text()) })
-      // A phone's picker: the running terminals, newest first, named as the old phone page names them.
+      // The picker's rows.
       const list = async () => {
-        const r = await phoneRequest("GET", "/terminals")
-        const all = r.status === 200 ? (r.body.terminals as { id: string; state: string; created: number }[]).filter((x) => x.state === "running").reverse() : []
+        const all = runningIn(await ask("list").catch(() => null))
         if (live) setRunning(all.map((x) => ({ id: x.id, ...terminalNames(x.created) })))
         return all
       }
       // A phone offline closes its terminal, as the old phone page does (its bar is too narrow at 390 for the old words, 'Offline:
       // terminal closed'), and opens it again once back online.
       const OFF = "Offline: closed", away = () => phone && !navigator.onLine
-      const attach = (id: string) => { setAt(current = id); if (away()) { t.close(); return t.show(OFF) } t.attach(id); if (phone) void list() }
+      const attach = (id: string) => { setAt(current = id); if (away()) { t.close(); return t.show(OFF) } t.attach(id); if (!target) void list() }
       if (phone) {
         addEventListener("offline", () => { if (current) { t.close(); t.show(OFF) } }, { signal: gone.signal })
         addEventListener("online", () => { if (current) attach(current) }, { signal: gone.signal })
@@ -303,7 +315,7 @@ export function TerminalDrawer({ onHide, target, inDialog, run, float, onFloat }
       const stop = async () => {
         const id = current
         if (!id) return
-        const r = await phoneRequest("POST", "/terminals/" + encodeURIComponent(id) + "/stop", {})
+        const r = await ask("stop", { id })
         if (r.status !== 200) return t.show("Stop failed: " + String(r.body.error ?? r.body.result ?? r.status), t.open)
         const next = (await list())[0]
         if (!live) return
@@ -319,7 +331,8 @@ export function TerminalDrawer({ onHide, target, inDialog, run, float, onFloat }
     }, () => { if (live) setState({ text: "Terminal did not load. Open it again to retry", on: false }) })
     return () => { live = false; gone.abort(); ro.disconnect(); t?.close() }
   }, [phone, target])
-  // Offline, New and Stop wait (the old phone page's rule): neither reaches the daemon.
+  React.useEffect(() => { if (!phone && !target) notices.forget(HIDDEN) }, [phone, target])
+  // A phone offline: New and Stop wait, since neither reaches the daemon. The desktop's daemon needs no network.
   const [online, setOnline] = React.useState(navigator.onLine)
   React.useEffect(() => {
     const now = () => setOnline(navigator.onLine), stop = new AbortController()
@@ -339,6 +352,7 @@ export function TerminalDrawer({ onHide, target, inDialog, run, float, onFloat }
     e.preventDefault(); e.stopPropagation()
     e.currentTarget.querySelector<HTMLElement>('[aria-label="Hide the terminal"]')?.focus()
   }
+  const waits = phone && !online, here = running.find((x) => x.id === at)
   return (
     <section ref={shell} data-slot="dev-terminal" data-float={float || undefined} aria-label="Terminal" onKeyDownCapture={leave}
       className={cn("flex flex-col bg-panel", phone ? cn("relative min-h-0 flex-1", !run && "rounded-xl border border-border") : float
@@ -347,13 +361,13 @@ export function TerminalDrawer({ onHide, target, inDialog, run, float, onFloat }
       style={phone ? undefined : float ? (pos ? { ...pos, translate: "none" } : undefined) : { height }}>
       {!phone && !float && <div ref={grip} role="separator" aria-orientation="horizontal" aria-label="Resize terminal (arrow keys)" tabIndex={0}
         className="absolute inset-x-0 -top-1 z-10 h-2 cursor-row-resize" />}
-      <div onPointerDown={drag} className={cn("flex h-8 shrink-0 items-center gap-2 px-3 text-xs", float && "cursor-move touch-none select-none")}>
-        {phone && !target ? (
+      <div onPointerDown={drag} className={cn("flex h-8 shrink-0 items-center gap-2 px-3 text-xs", !phone && "@container/bar", float && "cursor-move touch-none select-none")}>
+        {!target ? (
           <DropdownMenu onOpenChange={(o) => { if (o) term.current?.list() }}>
             <DropdownMenuTrigger render={<Button type="button" variant="ghost" size="xs" aria-label="Choose terminal" disabled={!running.length} className="-ml-2 shrink-0 font-medium text-foreground" />}>
-              {running.find((x) => x.id === at)?.short ?? "Terminal"}<ChevronDownIcon className="size-3.5 text-muted-foreground" />
+              {here ? <span><span className="@max-sm/bar:hidden">Terminal · </span>{here.name}</span> : "Terminal"}<ChevronDownIcon className="size-3.5 text-muted-foreground" />
             </DropdownMenuTrigger>
-            <DropdownMenuContent align="start" data-slot="terminal-picker" className="max-h-72 min-w-44 overflow-y-auto">
+            <DropdownMenuContent align="start" data-slot="terminal-picker" finalFocus={phone ? undefined : () => screen.current?.querySelector("textarea") ?? true} className="max-h-72 min-w-44 overflow-y-auto">
               <DropdownMenuRadioGroup value={at} onValueChange={(v) => { if (v !== at) term.current?.attach(v as string) }}>
                 {running.map((x) => <DropdownMenuRadioItem key={x.id} value={x.id} closeOnClick>{x.long}</DropdownMenuRadioItem>)}
               </DropdownMenuRadioGroup>
@@ -361,11 +375,11 @@ export function TerminalDrawer({ onHide, target, inDialog, run, float, onFloat }
           </DropdownMenu>
         ) : <span className="font-medium text-foreground">{run ? "Run" : phone ? "Terminal" : "Shell"}</span>}
         <span data-slot="dev-terminal-state" className={cn("min-w-0 flex-1 truncate", state.on || run?.ended ? "text-muted-foreground" : "text-(--status-amber)")}>{run?.ended ? "Stopped" : state.text}</span>
-        {!state.on && !run?.ended && state.text !== "Ended" && (!phone || online) && <Button type="button" variant="ghost" size="xs" onClick={() => term.current?.start()}>Refresh</Button>}
+        {!state.on && !run?.ended && state.text !== "Ended" && !waits && <Button type="button" variant="ghost" size="xs" onClick={() => term.current?.start()}>Refresh</Button>}
         {run?.buttons}
-        {phone && !target && <>
-          <Button type="button" variant="ghost" size="icon-sm" aria-label="New terminal" title="New terminal" disabled={!online} onClick={() => term.current?.make()}><PlusIcon className="size-3.5" /></Button>
-          <Button type="button" variant="ghost" size="icon-sm" aria-label="Stop terminal" title="Stop terminal" disabled={!at || !online} onClick={() => term.current?.stop()}><SquareIcon className="size-3.5" /></Button>
+        {!target && <>
+          <Button type="button" variant="ghost" size="icon-sm" aria-label="New terminal" title="New terminal" disabled={waits} onClick={() => term.current?.make()}><PlusIcon className="size-3.5" /></Button>
+          <Button type="button" variant="ghost" size="icon-sm" aria-label="Stop terminal" title="Stop terminal" disabled={!at || waits} onClick={() => term.current?.stop()}><SquareIcon className="size-3.5" /></Button>
         </>}
         {onFloat && <Button type="button" variant="ghost" size="icon-sm" aria-label={float ? "Dock the terminal" : "Float the terminal"} title={float ? "Dock the terminal" : "Float the terminal"} onClick={onFloat}>
           {float ? <PanelBottomIcon className="size-3.5" /> : <PictureInPicture2Icon className="size-3.5" />}

@@ -434,6 +434,7 @@ test('/next Files editor: Run saves first, runs nothing after a save that failed
   assert.deepEqual(await runs(), [{ path: 'small.py', hash: 'h2' }], 'the saved text runs, by its hash');
   await settled();
   await shot('desktop-editor-run');
+  for (const name of ['Choose terminal', 'New terminal', 'Stop terminal']) assert.equal(await pane.getByRole('button', { name }).count(), 0, 'the Run view has no ' + name);
   // F6 leaves the terminal, which keeps Tab and Escape, for its X; hidden, it goes on and comes back.
   await pane.locator('.xterm-helper-textarea').focus();
   await page.keyboard.press('F6');
