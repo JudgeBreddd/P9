@@ -2391,7 +2391,7 @@ test('/next live: the chat row menu pins, renames, moves with Undo, archives wit
       if (action === 'handoff') return window.__handoff;
       if (action === 'agents') return { status: 200, body: AGENTS }; // the catalog's handOff names who has the item
       return new Promise(() => {});
-    }, terminalOpen: async () => null, terminalClose: () => {} }; // the hand-off dialog's terminal, when it loads before Escape
+    }, terminalOpen: async () => null, terminalClose: () => {}, terminal: async () => ({ status: 503 }) }; // the hand-off dialog's terminal: it never connects, and asks for the list after a second
   }, { AGENTS: publicAgents(), LIST: [...LIST, { id: 'chat-mv', provider: 'claude', title: 'Moved away', folder: '/w', project: null, created: T0 - 1e7, used: T0 - 1e7, state: 'moved', session: 's2' }], HISTORY });
   await page.goto(`http://127.0.0.1:${server.address().port}/next/`);
   await page.getByText('Reading it now.', { exact: true }).waitFor({ timeout: 15000 });
