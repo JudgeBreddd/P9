@@ -4303,7 +4303,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
     },
     // A pdf or a listed document a reply links, in pieces, for desktop main on another machine: it copies the file there and
     // opens the copy (main.mjs p9:open-found). Found again on each piece as on a click, and its last part opened without
-    // following a link. Size, mtime, ctime and inode come with each piece, so main sees a file swapped between two pieces (ctime too: a rewrite can put its mtime back).
+    // following a link. Size, mtime, ctime and inode come with each piece, so main sees a file swapped between two pieces (ctime too: a rewrite can put its mtime back). The inode goes as text: packages/files gives a BigInt on Windows.
     // A program's kind or a file this machine could run is refused here, since the copy has no execute bit to show it.
     // device: a request over the phone's listener, which gets workspace files only. phone: it is a signed-in phone's, which views
     // a linked file anywhere; for one outside the workspace phone(real) gives the checked folder and name, or the refusal.
@@ -4322,7 +4322,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
         const info = await file.stat();
         if (!info.isFile()) return refused(404, 'gone');
         if (PROGRAM.test(f.real) || process.platform !== 'win32' && info.mode & 0o111) return refused(403, 'program');
-        return { ...await readPiece(file, offset), size: info.size, mtimeMs: info.mtimeMs, ctimeMs: info.ctimeMs, ino: info.ino, type: f.type, name: path.basename(f.real) };
+        return { ...await readPiece(file, offset), size: info.size, mtimeMs: info.mtimeMs, ctimeMs: info.ctimeMs, ino: String(info.ino), type: f.type, name: path.basename(f.real) };
       } finally { await (safe ?? file).close(); }
     },
     // Confirm a token tied to the chat and directory. A used chat can only reconfirm its own work folder.

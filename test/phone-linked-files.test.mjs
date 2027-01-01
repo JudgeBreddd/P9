@@ -11,6 +11,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { pathToFileURL } from 'node:url';
 import { chromium } from '@playwright/test';
 import { enrollDevice, passkeyDevice, remoteDaemon } from './helpers.mjs';
+import { openLedger } from '../apps/server/ledger.mjs';
 import { linkPeers, startPeer } from './link-peers.mjs';
 import * as links from '../apps/server/path-links.mjs';
 import { putAway } from './next-live-shared.mjs';
@@ -190,6 +191,19 @@ test('a linked machine\'s window still opens only workspace files here', { timeo
   await far.desk('/chat', 'POST', { provider: 'claude', project });
   const own = path.join(await realpath(far.directory), '.local', 'state', 'p9-foundation', 'projects', project, 'files'); await mkdir(own, { recursive: true }); await writeFile(path.join(own, 'plan.md'), 'the plan');
   for (const route of ['/files?', '/files/image?', '/files/list?']) assert.equal((await ask('GET', route + new URLSearchParams({ path: 'plan.md', project }))).status, 404, route);
+});
+
+// Without a browser, so it runs on Windows too, where an opened file's number is a BigInt, which JSON cannot carry.
+test('a linked pdf outside the workspace answers in words JSON can carry on every system', { timeout: 30000 }, async (t) => {
+  const { createChat } = await import('../apps/server/chat.mjs'), { createLifecycle } = await import('../apps/server/lifecycle.mjs');
+  const [dir, far] = await Promise.all(['p9-piece-', 'p9-far-'].map(async (name) => realpath(await mkdtemp(path.join(os.tmpdir(), name)))));
+  await writeFile(path.join(far, 'doc.pdf'), '%PDF-1.4 outside');
+  const chat = createChat({ ledger: openLedger(path.join(dir, 'ledger.db')), workspace: dir, adapterOverride: fake, instance: 'piece-' + process.pid, lifecycle: createLifecycle() });
+  t.after(() => chat.shutdown());
+  const id = (await chat.create({ provider: 'claude' })).conversation;
+  const got = await chat.foundPiece(id, { text: path.join(far, 'doc.pdf'), offset: 0 }, true, async (real) => ({ root: path.dirname(real), file: path.basename(real), opened: true, workspace: dir }));
+  const sent = JSON.parse(JSON.stringify(got));
+  assert.deepEqual([sent.status, Buffer.from(sent.data ?? '', 'base64').toString(), typeof sent.ino], [200, '%PDF-1.4 outside', 'string']);
 });
 
 // A phone at its own size, on a chat of this machine and on one of a linked machine, each with a reply that names outside files.
