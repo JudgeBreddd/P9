@@ -37,14 +37,17 @@ export const shownChat = /** @type {{ id: string | null, typed?: boolean, words?
 // its load starts over, and on a slow network it would never arrive. This page still here means a load that may have
 // failed, so it is asked for again after an answer that is no refusal or none at all (the daemon was away, another tab
 // signed in), after the browser brought this page back, and in any case after a minute.
-let asked = -Infinity;
+let asked = -Infinity, keeping = Promise.resolve();
 const askAgain = (sent = Infinity) => { if (sent >= asked) asked = -Infinity; };
 globalThis.addEventListener?.('pageshow', () => askAgain());
 export function toLogin() {
   // Only a page the remote listener served has a sign-in page to go to; the desktop's window has none.
   if (globalThis.document?.querySelector?.('meta[name="p9-remote"]') === null) return Promise.resolve();
   const chat = shownChat.id;
-  return Promise.allSettled([...beforeLogin].map((keep) => { try { return keep(); } catch {} })).then(() => {
+  // Requests are refused several at once: a later one waits for an earlier one's write too, 2 s at most.
+  const kept = Promise.allSettled([keeping, ...[...beforeLogin].map((keep) => { try { return keep(); } catch {} })]);
+  keeping = Promise.race([kept.then(() => {}), new Promise((resolve) => setTimeout(resolve, 2000))]);
+  return keeping.then(() => {
     // The login page says the sign-in ended (p9-ended), and the token and local phone cache go with the session.
     shutPhoneCache();
     try { sessionStorage.setItem('p9-ended', '1'); localStorage.removeItem('p9-csrf'); } catch {}
@@ -84,8 +87,9 @@ export async function phoneRequest(method, path, body, { fetch = globalThis.fetc
     // No sure answer: liveCall asks again after a second, so it counts until then.
     if (counts) setTimeout(() => { writesOut.n--; }, [409, 503].includes(response?.status ?? 503) ? 1500 : 0);
   }
-  // Left on the next task: the caller gets the 401 first, so a refused send is back in its box before the boxes are kept.
-  if (!baseUrl) response.status === 401 ? setTimeout(leave) : askAgain(sent);
+  // Left a moment later: the caller gets the 401 first, so a refused send is back in its box before the boxes are kept. And a
+  // sign-in in another tab sets its cookie just before its token: a token that is no longer the refused one stays here.
+  if (!baseUrl) response.status === 401 ? setTimeout(() => { if ((csrf ?? csrfToken)() === token) leave(); }, 300) : askAgain(sent);
   if (!baseUrl && response.status === 423) shutPhoneCache();
   if (!baseUrl && response.status === 200) openPhoneCache(request);
   // gateway: the address answered and its P9 did not (Tailscale's proxy, with no words of P9's own), unlike the 503 above.

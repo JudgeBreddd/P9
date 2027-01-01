@@ -91,6 +91,29 @@ test('a phone\'s /next keeps an unsent box through every write that comes before
   assert.deepEqual(errors, []);
 });
 
+test('a phone\'s /next keeps words typed right before its session ends, when several requests are refused at once', { timeout: 120000 }, async (t) => {
+  const { page, errors, chat, server } = await phoneWithChat(t, 'next-kept-last-words');
+  const box = page.locator('[data-slot="chat-dock"] textarea').first();
+  await box.fill('half a');
+  await storedUntil(page, { words: { [chat]: 'half a' }, files: {}, sent: {} }, 'the box is kept');
+  // The browser's storage is busy for a second, as on a slow phone: a write waits its turn, and is lost if the page goes first.
+  const other = await page.context().newPage(); await other.goto(server.origin + '/login');
+  await page.context().clearCookies();
+  await other.evaluate(() => new Promise((resolve, reject) => {
+    const open = indexedDB.open('p9-next-drafts', 2); open.onerror = () => reject(open.error);
+    open.onsuccess = () => {
+      const store = open.result.transaction('chats', 'readwrite').objectStore('chats'), end = Date.now() + 1000;
+      const again = () => { resolve(); if (Date.now() < end) store.get('none').onsuccess = again; else open.result.close(); };
+      store.get('none').onsuccess = again;
+    };
+  }));
+  await box.pressSequentially(' thought');
+  await page.evaluate(() => window.dispatchEvent(new Event('online'))); // the page asks for several things at once
+  await page.waitForURL(/\/login(#chat=[0-9a-f-]{36})?$/, { timeout: 15000 });
+  assert.deepEqual(await storedBoxes(page), { words: { [chat]: 'half a thought' }, files: {}, sent: {} });
+  assert.deepEqual(errors, []);
+});
+
 // The read itself is held: the browser's storage answers only when the test lets it, or never.
 test('a phone\'s /next saves what is typed while the kept boxes are still being read, and a send then stays sent', { timeout: 120000 }, async (t) => {
   const { page, errors, chat } = await phoneWithChat(t, 'next-kept-reading');
