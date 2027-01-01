@@ -333,6 +333,9 @@ test('/next desktop: a hidden terminal is said to still run, and the bar picks, 
   await connected(); await shows('first-42');
   assert.deepEqual(await dock.boundingBox(), at, 'picking did not move the floating terminal');
   await page.keyboard.type('echo typed-4""2'); await page.keyboard.press('Enter'); await shows('typed-42'); // the keys go to the picked one
+  // Hidden with the older one shown, Open and the footer's Terminal both bring back that one, not the newest.
+  await hide(); await notice('2 terminals still running').getByRole('button', { name: 'Open', exact: true }).click(); await connected(); await shows('typed-42');
+  await hide(); await toggle.click(); await connected(); await shows('typed-42');
   // Every control is inside the floating terminal at its smallest width, Connected and not.
   await dock.evaluate((el) => { el.style.width = getComputedStyle(el).minWidth; });
   const fits = () => dock.evaluate((d) => { const r = d.getBoundingClientRect(); return [...d.querySelectorAll('button')].filter((b) => { const x = b.getBoundingClientRect(); return x.left < r.left || x.right > r.right; }).map((b) => b.ariaLabel || b.textContent); });
@@ -340,12 +343,20 @@ test('/next desktop: a hidden terminal is said to still run, and the bar picks, 
   assert.ok(await dock.locator('[data-slot="dev-terminal-state"]').evaluate((e) => e.scrollWidth <= e.clientWidth), 'Connected is whole');
   await shot('terminal-float-narrow');
 
-  // Docked: the same picker; Stop ends the one shown, in the list and in tmux, and the other opens.
+  // Docked: the same picker; Stop asks, then ends the one shown, in the list and in tmux, and the other opens.
   await button('Dock the terminal').click();
   await page.waitForFunction(() => !document.querySelector('[data-slot="dev-terminal"]')?.dataset.float);
   await choose.click(); await picker.waitFor();
   await shot('terminal-dock-picker');
   await page.keyboard.press('Escape'); await picker.waitFor({ state: 'detached' });
+  const asked = [], yes = [false, false, true, true];
+  page.on('dialog', (d) => { asked.push(d.message()); void (yes.shift() ? d.accept() : d.dismiss()); });
+  // Pressed twice and dismissed: both still run.
+  await button('Stop terminal').dblclick(); await sleep(500);
+  assert.deepEqual(asked, Array(2).fill('Stop this terminal? Whatever runs in it ends.'));
+  assert.equal((await running()).length, 2, 'a dismissed question stops nothing');
+  await button('Stop terminal').hover();
+  await shot('terminal-stop-hover');
   await button('Stop terminal').click();
   for (let i = 0; i < 100 && (await running()).includes(first); i++) await sleep(100);
   assert.deepEqual(await running(), [second]);
@@ -363,6 +374,7 @@ test('/next desktop: a hidden terminal is said to still run, and the bar picks, 
   await dock.evaluate((el) => { el.style.width = getComputedStyle(el).minWidth; });
   await button('Refresh').waitFor();
   assert.deepEqual(await fits(), []);
+  assert.equal(await dock.locator('[data-slot="dev-terminal-state"]').getAttribute('title'), 'No terminal open', 'the cut text is whole in its title');
   await hide(); await sleep(1000);
   assert.equal(await notice('still running').count(), 0, 'nothing runs, so nothing is said');
 });

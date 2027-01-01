@@ -644,7 +644,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
   const termHere = !isPhone && !pane && !!(window as { p9?: { terminalOpen?: unknown } }).p9?.terminalOpen
   const [term, setTerm] = React.useState<Record<string, boolean>>({}), [termDocked, setTermDocked] = React.useState<Record<string, boolean>>({})
   const termNow = React.useRef(term); termNow.current = term // for the shortcut, which holds an older toggleTerm
-  const showTerm = (f: string, on: boolean) => { setTerm((t) => ({ ...t, [f]: on })); if (!on) void import("./dev").then((m) => m.sayRunning(() => showTerm(termFocus(storeRef.current.getState().focus), true)), () => {}) }
+  const showTerm = (f: string, on: boolean) => { setTerm((t) => ({ ...t, [f]: on })); if (!on && f !== "dev") void import("./dev").then((m) => m.sayRunning(() => showTerm(termFocus(storeRef.current.getState().focus), true))).catch(() => {}) }
   const toggleTerm = () => { const f = termFocus(storeRef.current.getState().focus); showTerm(f, !termNow.current[f]) }
   const usageNames = React.useMemo(() => ({ claude: "Claude", codex: "Codex", ...Object.fromEntries((snap.agents as ModelAgent[]).map((a) => [a.id, a.name])) }), [snap.agents])
   const [sprintScripts, setSprintScripts] = React.useState<{ project: string; lead: string | null } | null>(null)

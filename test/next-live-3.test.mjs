@@ -1331,7 +1331,7 @@ test('/next: Dev Focus lays the editor view over its area, steps aside under a d
       onFocus: (cb) => { window.focusKey = cb; },
       onToChat: (cb) => { window.toChat = cb; },
       openLink: async () => true,
-      terminal: async (action) => { window.term.push(action); return action === 'list' ? { status: 200, body: { terminals: [{ id: 'old', state: 'exited' }] } } : { status: 201, body: { terminal: 'tm1' } }; },
+      terminal: async (action) => { window.term.push(action); return action === 'list' ? { status: 200, body: { terminals: window.shells ?? [{ id: 'old', state: 'exited' }] } } : { status: 201, body: { terminal: 'tm1' } }; },
       terminalOpen: async (id) => { window.term.push('open ' + id); setTimeout(() => { window.relay('s1', { open: true }); window.relay('s1', { text: '{"lease":"0123456789abcdef"}' }); }, 50); return 's1'; },
       terminalSend: () => {}, terminalClose: (serial) => window.term.push('close ' + serial),
       onTerminal: (cb) => { window.relay = cb; },
@@ -1571,6 +1571,19 @@ test('/next: Dev Focus lays the editor view over its area, steps aside under a d
   await column.waitFor();
   const alone = await want(), card2 = await column.locator('[data-slot="panel-header"]').first().boundingBox();
   assert.ok(alone.x + alone.width <= card2.x - 8, 'chat off: the editor ends left of the cards: ' + JSON.stringify([alone, card2]));
+  // The terminal hidden with the chat off: the header says it still runs, and the editor stays, with no notice over it.
+  await page.evaluate(() => { window.shells = [{ id: 'tm1', state: 'running', created: Date.now() }]; });
+  const sofar = await page.evaluate(() => window.asks.length), left = pane.locator('[data-slot="dev-terminal-left"]');
+  await pane.getByRole('button', { name: 'Hide the terminal' }).click();
+  await left.getByText('Terminal still running', { exact: true }).waitFor({ timeout: 5000 });
+  await page.waitForTimeout(1000);
+  assert.ok(await page.evaluate((n) => window.asks.length > n && window.asks.slice(n).every(a => a.visible), sofar), 'the editor stayed up');
+  assert.equal(await page.locator('[data-slot="dev-still"], [data-slot="toast"]').count(), 0);
+  if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT dev-terminal-hidden ' + (await page.screenshot()).toString('base64'));
+  await pane.getByRole('button', { name: 'Open the terminal' }).click();
+  await page.locator('[data-slot="dev-terminal-state"]', { hasText: 'Connected' }).waitFor();
+  assert.equal(await left.innerText(), '', 'open again, the header says nothing');
+  await page.evaluate(() => { window.shells = undefined; });
   // Ctrl or Alt 1 typed inside the editor comes back as a focus: Chat, and the view goes.
   await page.evaluate(() => window.focusKey('chat'));
   await pane.waitFor({ state: 'detached' });
