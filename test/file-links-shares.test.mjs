@@ -20,7 +20,7 @@ registerHooks({ resolve(specifier, context, next) {
   }
   return next(specifier, context);
 } });
-const { resolvePath, inReach, networkPath } = await import('../apps/server/path-links.mjs');
+const { resolvePath, inReach, linkFolders, networkPath, phoneRefusal } = await import('../apps/server/path-links.mjs');
 const { mdReply, pathAsk } = await import('../apps/web/src/helpers.mjs');
 const { pathLinks } = await import('../apps/web/src/chat-paths.mjs');
 
@@ -90,6 +90,18 @@ test('links: a share counts by whole folder names, and only in its plain form', 
   if (path.sep === '/') assert.deepEqual([here.networkPath('//tmp/a'), here.inReach('//tmp/a', []), networkPath('//tmp/a')], [false, true, true]);
 });
 
+test('links: a signed-in phone finds a file on a share only in the chat\'s folders, and a drive that leads to another share not at all', async () => {
+  const phone = { ...LOCAL, phone: true }, at = async (word, o) => (await reply('`' + word + '`', o)).found[0];
+  for (const [name, text] of Object.entries(SPELLINGS)) { const r = await reply(text, phone); assert.deepEqual([r.read.filter(network), r.found.filter(Boolean)], [[], []], name); }
+  for (const f of ['C:\\far\\b.txt', '\\\\nas\\team\\ws\\a.mjs', '\\\\nas\\people\\me\\p9\\c.txt', '\\\\nas\\repos\\app\\d.txt']) files.set(f.toLowerCase(), f);
+  files.set('m:\\e.txt', '\\\\nas\\media\\e.txt');
+  assert.equal((await at('C:\\far\\b.txt', phone))?.view, true); assert.equal(await at('M:\\e.txt', phone), null);
+  const share = { ...phone, workspace: '\\\\nas\\team\\ws', home: '\\\\nas\\people\\me', bases: ['\\\\nas\\repos\\app', null] };
+  assert.equal((await at('\\\\nas\\team\\ws\\a.mjs', share))?.rel, 'a.mjs');
+  for (const word of ['~/p9/c.txt', 'd.txt']) assert.equal((await at(word, share))?.view, true, word);
+  files.clear();
+});
+
 // The source text of one function in chat.mjs (or another file), up to its closing line.
 const text = (file) => readFileSync(new URL('../apps/server/' + file, import.meta.url), 'utf8').replaceAll('\r\n', '\n');
 const chat = text('chat.mjs'), edits = text('shell-edits.mjs');
@@ -151,6 +163,17 @@ test('chat files: one of the chat\'s own is found by its path, one on another co
   assert.equal((await mine(id, '\\\\server\\share\\x.txt')).status, 404);
   assert.deepEqual(seen, []);
   assert.deepEqual(await mine(id, root + '\\a\\x.txt'), { root, file: 'a/x.txt', privateRoot: true });
+});
+
+test('phone files: a path on another computer is refused before the disk is asked, and by where it really is', async () => {
+  const seen = [], real = new Map([['M:\\e.txt', '\\\\nas\\media\\e.txt']]), folders = linkFolders({ ...LOCAL, home: '\\\\nas\\people\\me' });
+  const target = run(cut('const absTarget = async', '\n  };\n', text('server.mjs')) + 'return absTarget;', { inReach, phoneRefusal, path: win, isGuarded: () => false, lockedName: () => false,
+    realpath: async (p) => { seen.push(p); return real.get(p) ?? p; }, devCheck: async (root) => ({ root }) });
+  for (const file of ['\\\\server\\share\\x.txt', '//server/share/x.txt', '\\\\?\\UNC\\server\\share\\x.txt', '\\\\.\\pipe\\x', '\\\\nas\\people\\me\\..\\you\\x.txt']) assert.equal((await target(file, folders)).error, 'network-path', file);
+  assert.deepEqual(seen, []);
+  assert.equal((await target('M:\\e.txt', folders)).error, 'network-path');
+  assert.deepEqual(await target('\\\\nas\\people\\me\\c.txt', folders), { root: '\\\\nas\\people\\me', file: 'c.txt' });
+  assert.equal((await target('\\\\nas\\people\\me\\.ssh\\config', folders)).error, 'sign-in-file');
 });
 
 test('shell edits: a file an edit named is matched by its real path in the chat\'s folder, one on another computer by its name', async () => {

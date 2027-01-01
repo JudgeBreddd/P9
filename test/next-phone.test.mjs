@@ -1388,9 +1388,8 @@ test('a phone\'s /next Files makes a scratch file, runs it, answers what it asks
 });
 
 // A path in a reply on a phone's /next: the daemon finds it over the phone's own route, a workspace file opens in the Files
-// editor on a tap, a folder in the Files tab, and a file outside the workspace (found in Unrestricted mode) says where it
-// opens instead; a pdf opens the Files tab at its folder.
-test('a phone\'s /next opens a workspace path in a reply in the Files editor, and says where one outside the workspace opens', { timeout: 120000 }, async (t) => {
+// editor on a tap, a folder in the Files tab, and a file outside the workspace opens there read-only; a pdf opens the Files tab at its folder.
+test('a phone\'s /next opens a workspace path in a reply in the Files editor, and one outside the workspace read-only', { timeout: 120000 }, async (t) => {
   let outside;
   const server = await remoteDaemon(t, { setup: async (paths) => {
     await mkdir(path.join(paths.workspace, 'notes', 'sub'), { recursive: true });
@@ -1400,7 +1399,6 @@ test('a phone\'s /next opens a workspace path in a reply in the Files editor, an
     await mkdir(outside, { recursive: true }); await writeFile(path.join(outside, 'away.txt'), 'away\n');
     return setup(paths);
   } });
-  // This chat runs in Bypass, so the daemon can classify the outside link for the phone.
   assert.equal((await server.desk('/agent-lock', 'POST', { on: false })).status, 200);
   assert.equal((await server.desk('/file-protection', 'POST', { on: false })).status, 200);
   const away = path.join(outside, 'away.txt');
@@ -1430,10 +1428,12 @@ test('a phone\'s /next opens a workspace path in a reply in the Files editor, an
   await page.keyboard.press('Escape');
   await editor.waitFor({ state: 'detached' });
   await link(away).click();
-  await page.locator('[data-slot="toast-title"]', { hasText: away + ' is outside the workspace; it opens in the P9 desktop app.' }).first().waitFor();
-  assert.equal(await editor.count(), 0, 'nothing opened');
+  await fileTextIs(page, 'away\n');
+  await editor.getByText('Read-only', { exact: true }).last().waitFor();
+  assert.equal(await editor.getByRole('button', { name: 'Save', exact: true }).count(), 0);
   await shot(page, 'phone-next-reply-path-outside');
-  await closeNotices(page); // they lie over the reply's last lines, where the next link is
+  await page.keyboard.press('Escape');
+  await editor.waitFor({ state: 'detached' });
   // A pdf comes over from the daemon in pieces and opens on the phone itself (this browser shares no files: a new tab).
   await page.evaluate(() => {
     // The page's CSP lets no fetch read a blob: URL, so the file is kept as it is made.

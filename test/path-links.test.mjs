@@ -381,7 +381,7 @@ test('path links: on /next in the window a pdf goes to main, and Open in Dev rea
   assert.ok(chatOpen?.error, JSON.stringify(chatOpen));
 });
 
-test('path links: a signed-in phone gets a workspace pdf in pieces, never a file outside the workspace, a program or a link', { skip: process.platform === 'win32' ? 'Windows CI has no Playwright Chromium' : false, timeout: 60000 }, async (t) => {
+test('path links: a signed-in phone gets a pdf in pieces, one outside the workspace too, never a program', { skip: process.platform === 'win32' ? 'Windows CI has no Playwright Chromium' : false, timeout: 60000 }, async (t) => {
   const server = await remoteDaemon(t);
   seedChat(server);
   const pdf = Buffer.concat([Buffer.from('%PDF-1.4\n'), Buffer.alloc(5 * 1024 * 1024, 7)]);
@@ -404,12 +404,12 @@ test('path links: a signed-in phone gets a workspace pdf in pieces, never a file
   db.prepare('INSERT INTO events (conversation, type, data, at) VALUES (?, ?, ?, ?)')
     .run(CHAT, 'mode', JSON.stringify({ name: 'Bypass permissions' }), Date.now());
   db.close();
-  // The source chat's Bypass mode lets the desktop find an outside file. A phone still cannot read it, even through a symlink.
+  // The source chat's Bypass mode lets the desktop find an outside file. A phone views it too, by its real path.
   assert.equal((await server.desk('/file-protection')).body.on, true);
   assert.equal((await server.desk('/chat/' + CHAT + '/found-piece', 'POST', { text: path.join(far, 'far.pdf'), offset: 0 })).status, 200, 'the desktop reads it');
-  assert.deepEqual([(await piece(path.join(far, 'far.pdf'), 0)).body.error, (await piece('link.pdf', 0)).body.error], ['gone', 'gone']);
+  assert.deepEqual([(await piece(path.join(far, 'far.pdf'), 0)).status, (await piece('link.pdf', 0)).body.name], [200, 'far.pdf']);
   assert.deepEqual([(await piece('run.zip', 0)).status, (await piece('run.zip', 0)).body.error], [403, 'program']);
   // No CSRF token: refused before it is read.
   assert.equal((await piece('doc.pdf', 0, { token: session.token, csrf: 'wrong' })).status, 403);
-  console.log('PASS path links phone pieces: workspace pdf in two pieces, unledgered; outside, link out and program refused; CSRF needed');
+  console.log('PASS path links phone pieces: workspace pdf in two pieces, unledgered; an outside one opens, a program is refused; CSRF needed');
 });

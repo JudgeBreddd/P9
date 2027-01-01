@@ -897,7 +897,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
   const projectFor = React.useRef<ChatThread | null>(null)
   // A path in a live chat's reply: the daemon finds it (the store's paths), it becomes a link, and a click or Enter on it
   // opens the file in the editor, a workspace folder in Files, and a pdf or other kind in main where the app is (files.tsx
-  // openReplyPath; a toast where it cannot open here). The phone and a browser have no main: there a workspace pdf or other
+  // openReplyPath; a toast where it cannot open here). The phone and a browser have no main: there a pdf or other
   // kind comes over and opens, shares or downloads there (files.tsx openHere).
   const [replyFile, setReplyFile] = React.useState<{ name: string; line?: number; chat: string; home: { on: string; name?: string } } | null>(null)
   const [filesAt, setFilesAt] = React.useState<{ dir: string; n: number } | null>(null)
@@ -910,8 +910,8 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
     if (!paths || pane) return // the main pane's listener opens a pane's path links too
     const main = !!(window as { p9?: { openFound?: unknown } }).p9?.openFound
     Object.assign(pathAsk, { ask: paths, redraw: sawPaths,
-      usable: (f: { type?: string; rel?: unknown; real?: unknown; project?: unknown }) => f.type === "dir" ? typeof f.rel === "string" && !f.project
-        : ["pdf", "other"].includes(f.type ?? "") ? main ? typeof f.rel === "string" || typeof f.real === "string" : typeof f.rel === "string" && !f.project
+      usable: (f: { type?: string; rel?: unknown; real?: unknown; project?: unknown; view?: unknown }) => f.type === "dir" ? typeof f.rel === "string" && !f.project
+        : ["pdf", "other"].includes(f.type ?? "") ? main ? typeof f.rel === "string" || typeof f.real === "string" : f.view === true || typeof f.rel === "string" && !f.project
         : ["text", "image", "svg"].includes(f.type ?? "") && (typeof f.rel === "string" || typeof f.real === "string") })
     const go = (e: MouseEvent | KeyboardEvent) => {
       const a = (e.target as Element).closest?.<HTMLElement>("[data-path-link]")

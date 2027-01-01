@@ -2517,7 +2517,7 @@ Since v0.1.9 (F10 b) a file path an agent writes in a chat (`src/a.mjs:12`) can 
 sees to `POST /chat/:id/paths` (at most 100 at a time); the daemon looks for each in the chat's folder, then its project's
 folder, takes it to its real path, and answers only the ones that exist where the chat's own reads could reach: inside
 the workspace with no locked name on the way (`_private`, `.git`, `secrets`, `.env*`, `.p9-*` while File protection is
-on), in the chat's In P9 project files, or, for a desktop chat whose provider ceiling is Bypass, at an absolute path with no locked name. P9's own folders
+on), in the chat's In P9 project files, or, for a desktop chat whose provider ceiling is Bypass and for a signed-in phone in any mode (below), at an absolute path with no locked name. P9's own folders
 (state, recovery, ownership) are never answered, in any mode. A click asks again, so a file moved or a mode changed since
 is not opened. Opening is reading: text, code and scripts open in the editor and never run.
 
@@ -2542,15 +2542,40 @@ What a click opens, by kind (F10 b reopened, 2026-12-06):
   (on a Windows server, not even that), and refuses a program's name or an execute bit there, since the copy has no execute bit.
   A file whose size, mtime, ctime or inode changes during the copy is not opened (ctime too, since a rewrite can put its
   mtime back). A second click reuses the copy while those four still match and the copy here has its own size and mtime.
-- On a signed-in phone (no desktop main) a linked pdf or listed document comes over the same route, with the session and its
-  CSRF token, and only for a workspace file: never a project's own file or one outside the workspace, in any mode. The phone
-  refuses a file over 64 MiB and one that changes between pieces. The daemon only ever answers with JSON, so no file's bytes are served from its
+- **On a signed-in phone a linked file opens to read wherever it is on the machine.** That is the chat's temp and attachments
+  folders, a project's own files and any other folder, in any chat mode: the page shows the file and nothing of it goes to the
+  chat or its agent. It gives the phone no new reach, since Change folder in Files already opens such folders there and a
+  terminal does too.
+  - *Who.* Only an enrolled device's own session: the passkey sign-in, or its pass on a linked machine. A window signed in through a linked
+    machine gets workspace files only. No session is 401 and a locked device 423. The session is checked again after the
+    file is read, so a device removed meanwhile gets nothing of it. An agent has no such session, and none of its tools
+    calls these routes.
+  - *When.* Before the tap P9 only looks up whether the file is there and what kind it is. The answers carry `no-store`, and the
+    phone keeps no copy in its saved screen, its file drafts or its service worker.
+  - *Reading only, for now.* Saving such a file from its link is not part of this. The server refuses it, as it does a new file, a
+    rename, a delete, a run and a folder list, and the page shows Read-only. Change folder still edits as before.
+  - *What stays closed*, by the file's real path, so a link or `..` changes nothing: P9's own folders, File protection's locked
+    names anywhere on the path, and, outside the workspace, the usual places where programs keep sign-ins and keys, these also
+    with File protection off: `credentialPaths` (the agents' and git's saved sign-ins, browser profiles, key stores) and, by name
+    anywhere on the path, folders such as `.ssh`, `.gnupg`, `.aws`, `.kube` and `.config/gh`, files such as `.docker/config.json`,
+    `.netrc`, `.npmrc` and `id_rsa`, and names ending in `.pem`, `.key`, `.p12`, `.kdbx` and the like (`phoneRefusal`). P9 goes by a
+    file's name and place, not by what is in it, so a password written in an ordinary file does open, and a public certificate
+    stays closed. The chat's and the project's own files go by File protection's names. The phone also gets nothing under `/proc`, `/sys` and `/dev`, and on Windows no device
+    path, and a network path (`\\server\share`) only inside a folder the chat already uses, as on the desktop (`inReach`): another one is refused
+    from its words before the disk is asked. A drive with a letter opens unless its real path is on a share outside those folders; a home folder on a mapped drive counts as outside.
+  - *How it is opened.* Outside the workspace each folder on the way is opened inside the one before, no link is followed, and only a
+    regular file with one name on the disk opens, without waiting on a pipe. A file swapped for a link after the check is
+    refused. A pdf or document in the chat's own folders or a project's own files is opened by its checked path, with no link
+    followed in its last part. A text file is at most 2 MB, a picture 6 MB.
+- With no desktop main, a linked pdf or listed document comes over the same route as above, with the session and its CSRF token.
+  The phone refuses a file over 64 MiB and one that changes between pieces. The daemon only ever answers with JSON, so no file's bytes are served from its
   origin; the phone builds the file with a type it sets from the kind (`application/pdf`, else `application/octet-stream`),
   never from the file's name or bytes, then hands it to the system share sheet, or opens a pdf in a new tab and downloads
-  anything else. The pieces are reads, so the operation ledger keeps none of them.
+  anything else. HTML shows as text and an svg in an `<img>`, so a linked file's scripts never run. The pieces are reads, so the operation ledger keeps none of them.
 - A chat on a linked machine has the file there. The window or phone reads, shows and saves it on that machine, with the
-  session the link already gives it, and only a text file or picture in that machine's workspace: its own checks decide
-  (workspace, File protection, the hash of the text that was opened). The machine comes from the list of chats, never from
+  session the link already gives it: its own checks decide (workspace, File protection, the hash of the text that was opened).
+  The window gets only a text file or picture in that machine's workspace; a phone, enrolled there too, every linked file as
+  above. A machine with an older P9 does not open those, and the page says that it needs an update. The machine comes from the list of chats, never from
   the link's words, and P9 asks again at each read and save whether it is still linked. Unlinked, not answering or refused,
   the page says so with the machine's name, and never opens or saves a file of that name on another machine. Nothing else crosses: no
   folder list, new file, rename, delete, run or default app. Agents get no route from this.

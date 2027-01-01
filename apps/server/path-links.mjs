@@ -4,7 +4,7 @@
 // project files, or anywhere else only in Unrestricted mode, P9's own folders never. The same call answers a click again.
 import path from 'node:path';
 import { realpath, stat } from 'node:fs/promises';
-import { pathAllowed, isGuarded, lockedName } from '../../packages/files/index.mjs';
+import { pathAllowed, isGuarded, lockedName, credentialPaths } from '../../packages/files/index.mjs';
 import { kindOf, copyName } from './file-kind.mjs';
 
 export { kindOf, copyName };
@@ -26,6 +26,20 @@ export const inReach = (file, folders) => {
   const full = path.resolve(file);
   return networkPath(full) && folders.some((folder) => folder && networkPath(folder) && within(folder, full));
 };
+const SYSTEM = process.platform === 'win32' ? [] : ['/proc', '/sys', '/dev']; // process secrets, and files whose read never ends
+const outOfReach = (real, folders) => !inReach(real, folders) ? 'network-path' : SYSTEM.some((root) => within(root, real)) ? 'system-file' : null;
+// The usual places of sign-ins and keys, by name anywhere on the path, so a copy in a backup counts too. Of .docker only its
+// sign-in file: a repo often keeps its Dockerfiles in a folder of that name.
+const SIGN_IN = [/\/(?:\.(?:ssh|gnupg|aws|azure|kube|password-store)|\.config\/(?:gh|gcloud|rclone|op))(?:\/|$)/i,
+  /\/(?:\.docker\/config\.json|\.config\/git\/credentials|[._]netrc|\.git-credentials|\.npmrc|\.pypirc|\.pgpass|\.my\.cnf|\.vault-token|\.claude\.json|id_(?:rsa|dsa|ecdsa|ed25519))$/i,
+  /^\/etc\/shadow$/, /\.(?:pem|key|p12|pfx|ppk|jks|keystore|kdbx)$/i];
+// Why a signed-in phone may not open the file at this real path, or null: over what the desktop refuses. folders: the chat's (linkFolders).
+export const phoneRefusal = (real, folders) => outOfReach(real, folders) ?? (SIGN_IN.some((name) => name.test(real.replaceAll(path.sep, '/')))
+  || credentialPaths().some((secret) => within(secret, real)) ? 'sign-in-file' : null);
+// The folders a chat already uses (o: resolvePath's).
+export const linkFolders = (o) => [o.workspace, o.named, o.home, ...o.bases, o.own, ...o.mine ?? []];
+// phone: a signed-in phone asks. It views a file anywhere, whatever the chat's mode (the page shows it, the agent gets nothing),
+// so each file outside the workspace comes with view; a sign-in file is found here and refused when it is opened.
 // o: workspace (its real path), named (the workspace as P9 was given it), home, loose() (Unrestricted mode), bases (the
 // chat's folder, then its project's, absolute), own (the chat's In P9 project files folder, or null), mine (the chat's own
 // temp and attachments folders, real paths: a file there is the chat's own, so it is found in every mode, as a real path
@@ -34,7 +48,7 @@ export async function resolvePath(text, o) {
   const parsed = parsePath(text); if (!parsed) return null;
   const { file } = parsed, tries = file === '~' || file.startsWith('~/') ? [path.join(o.home, file.slice(1))]
     : path.isAbsolute(file) ? [file] : o.bases.filter(Boolean).map((base) => path.resolve(base, file));
-  const folders = [o.workspace, o.named, o.home, ...o.bases, o.own, ...o.mine ?? []];
+  const folders = linkFolders(o);
   for (const full of tries) {
     if (!inReach(full, folders)) continue;
     const real = await realpath(full).catch(() => null);
@@ -42,15 +56,17 @@ export async function resolvePath(text, o) {
     if (!real || !mine && isGuarded(real) && !(o.own && within(o.own, real))) continue;
     const info = await stat(real).catch(() => null);
     if (!info || !(info.isFile() || info.isDirectory())) continue;
+    if (o.phone && outOfReach(real, folders)) continue;
+    const view = o.phone && info.isFile() && { view: true };
     const found = { text, real, ...parsed.line && { line: parsed.line }, ...parsed.col && { col: parsed.col }, type: kindOf(real, info.isDirectory()) };
-    if (mine) { if (info.isFile() && pathAllowed(path.relative(mine, real).split(path.sep).join('/'))) return { ...found, chat: true }; continue; }
+    if (mine) { if (info.isFile() && pathAllowed(path.relative(mine, real).split(path.sep).join('/'))) return { ...found, chat: true, ...view }; continue; }
     if (o.own && within(o.own, real)) {
       const rel = path.relative(o.own, real).split(path.sep).join('/');
-      if (!rel || pathAllowed(rel)) return { ...found, rel, project: true };
+      if (!rel || pathAllowed(rel)) return { ...found, rel, project: true, ...view };
     } else if (within(o.workspace, real)) {
       const rel = path.relative(o.workspace, real).split(path.sep).join('/');
       if (!rel || pathAllowed(rel)) return { ...found, rel };
-    } else if (o.loose() && !real.split(path.sep).some((part) => part && lockedName(part))) return found; // a locked name nowhere on it
+    } else if ((o.phone || o.loose()) && !real.split(path.sep).some((part) => part && lockedName(part))) return { ...found, ...view }; // a locked name nowhere on it
   }
   return null;
 }
