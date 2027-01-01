@@ -12,7 +12,8 @@ import { bodyLimit } from 'hono/body-limit';
 import { getRequestListener } from '@hono/node-server';
 import { WebSocketServer } from 'ws';
 import { ORIGIN, MAX_BYTES, PUBLIC_ROUTES, FRAME_CSP, parseSave, SIGN_IN_ORIGINS, DEVICE_CODE, signInUrl, LINK_PREVIEW_ROUTE } from '../../packages/protocol/index.mjs';
-import { inReach, phoneClosed, phoneRefusal } from './path-links.mjs';
+import { inReach, networkPath, phoneRefusal } from './path-links.mjs';
+import { mappedShares } from './mapped-drives.mjs';
 import { credentialPaths, readFile as readWorkspaceFile, readImage as readWorkspaceImage, listDirectory, guardedSave, createFile, createDirectory, moveFile, removeFile, openTrash, intoTrash, setProtection, protection, guardFolders, isGuarded, holdsWorkspace, lockedName, HEAVY, WALK_SKIP } from '../../packages/files/index.mjs';
 import { createXfer } from './xfer.mjs';
 import { createUpdate, toolPath } from './update.mjs';
@@ -533,7 +534,11 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
     return body.root === devRoot.root ? rooted(devRoot) : rootChanged;
   };
   const phoneRoots = new Map();
-  // asked: the request's path and to, names in that folder; folder: they name whole folders. One closed to a phone (phoneClosed) is refused here, for every action.
+  // Files > Change folder on a phone names no chat, so the folders in use are the workspace, the home folder and the mapped drives.
+  const phoneFolders = async (file) => networkPath(file) ? [await realpath(workspace), workspace, os.homedir(), ...await mappedShares()] : [];
+  // A network path outside those is refused from its words, before the disk is asked: asking would contact the other computer.
+  const phoneReach = async (file) => inReach(file, await phoneFolders(file));
+  // asked: the request's path and to, names in that folder; folder: they name whole folders. One closed to a phone (phoneRefusal) is refused here, for every action.
   const phoneTarget = async (c, root, asked) => {
     const own = phoneRoots.get(c.get('device'));
     if (root === undefined) return { root: workspace };
@@ -541,9 +546,10 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
     if (root !== own.root) return rootChanged;
     for (const name of [asked?.path ?? '', asked?.to]) if (typeof name === 'string' && !name.includes('\0')) {
       const full = path.resolve(own.root, name);
+      if (!await phoneReach(full)) return { status: 403, error: 'network-path' };
       // The real spelling, on a disk that takes any case; a name not there yet goes by its folder's.
       const real = await realpath(full).catch(() => realpath(path.dirname(full)).then((dir) => path.join(dir, path.basename(full)), () => full));
-      const why = phoneClosed(real, asked?.folder === true);
+      const why = phoneRefusal(real, await phoneFolders(real), asked?.folder === true);
       if (why) return { status: 403, error: why };
     }
     return rooted(own);
@@ -676,10 +682,12 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
   // for=files, a phone's Change folder: also its shortcuts (home, mounted drives), and a folder closed to it is listed with why.
   api.get('/files/folders', async (c) => {
     const browse = isPhone(c) && c.req.query('for') === 'files', places = browse ? credentialPaths() : [];
-    const closed = (full) => (isGuarded(full) ? 'private-folder' : browse && phoneClosed(full, false, places)) || null;
     const asked = (c.req.query('path') || workspace).replace(/^~(?=[\\/]|$)/, () => os.homedir());
     if (!path.isAbsolute(asked) || asked.length > 4096 || asked.includes('\0')) return c.json({ error: 'request-refused' }, 400);
+    if (browse && !await phoneReach(asked)) return c.json({ error: 'network-path' }, 403);
     let at; try { at = await realpath(asked); } catch { return c.json({ error: 'not-found', ...(browse && { nearest: await nearestFolder(asked) }) }, 404); }
+    const folders = browse ? await phoneFolders(at) : [];
+    const closed = (full) => (isGuarded(full) ? 'private-folder' : browse && phoneRefusal(full, folders, false, places)) || null;
     // Review 3 L8: P9's own folders (U5) are neither walked nor listed; a chat cannot start in one either (folderCheck).
     if (closed(at)) return c.json({ error: closed(at) }, 403);
     const entries = await listDirectory(at, '', { wide: true, workspace, opened: true, ...(browse && { credentials: [] }) }).catch(() => null);
@@ -702,9 +710,10 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
     const preview = fields === 'check,path' && input.check === true;
     if ((!preview && fields !== 'grant,path' && fields !== 'path') || typeof input?.path !== 'string' || !path.isAbsolute(input.path))
       return c.json({ error: 'request-refused' }, 400);
+    if (!await phoneReach(input.path)) return c.json({ error: 'network-path' }, 403);
     const target = await devCheck(input.path);
     if (target.error) return reply(c, target);
-    const why = phoneClosed(target.root); if (why) return c.json({ error: why }, 403);
+    const why = phoneRefusal(target.root, await phoneFolders(target.root)); if (why) return c.json({ error: why }, 403);
     stillAuthorized();
     if (preview) return c.json(previewRoot(device, target));
     if (!confirmRoot(device, input, target) && !(fields === 'path' && rememberedRoot(device, target))) return c.json({ error: 'folder-confirmation-required' }, 409);

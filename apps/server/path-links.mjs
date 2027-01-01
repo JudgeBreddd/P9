@@ -39,10 +39,8 @@ const signIn = (real, whole, places = credentialPaths()) => { const name = real.
   return SIGN_IN.some((closed) => closed.test(name)) || whole && /\/\.(?:docker|config(?:\/git)?)$/i.test(name)
     || places.some((secret) => within(secret, real) || whole && within(real, secret)) ? 'sign-in-file' : null; };
 // Why a signed-in phone may not open the linked file at this real path, or null: over what the desktop refuses. folders: the chat's (linkFolders).
-export const phoneRefusal = (real, folders) => outOfReach(real, folders) ?? signIn(real);
-// The same for the folder it opened itself (Files > Change folder), which may lie on a network share. places: worked out once by a
-// caller that asks for many, as it reads the disk.
-export const phoneClosed = (real, whole = false, places) => (networkPath(real) ? null : outOfReach(real)) ?? signIn(real, whole, places);
+// whole: signIn's. places: worked out once by a caller that asks for many, as it reads the disk.
+export const phoneRefusal = (real, folders, whole = false, places) => outOfReach(real, folders) ?? signIn(real, whole, places);
 // The folders a chat already uses (o: resolvePath's).
 export const linkFolders = (o) => [o.workspace, o.named, o.home, ...o.bases, o.own, ...o.mine ?? []];
 // phone: a signed-in phone asks. It views a file anywhere, whatever the chat's mode (the page shows it, the agent gets nothing),
