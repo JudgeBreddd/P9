@@ -926,7 +926,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
       const chat = a.dataset.pathChat ?? "", row = (store.getState() as Now).chats.find((c) => c.id === chat)
       void loadFiles().then((m) => m.openReplyPath(chat, a.dataset.path ?? "", row?.projectId, isPhone, homeOf(chat), (q) => new Promise((done) => setShareAsk({ ...q, done: (yes) => { setShareAsk(null); done(yes) } })))).then((open) => {
         if (!open) return
-        if (!("dir" in open)) { if (!openSide(fileTab(open.name, open.line, open.home) as SideTab, false, chat)) setReplyFile({ ...open, chat }); return }
+        if (!("dir" in open)) { if (!openSide(fileTab(open.name, open.line, open.home, open.share) as SideTab, false, chat)) setReplyFile({ ...open, chat }); return }
         // The cards open too, as the paperclip's Files does: below 1400 px they start closed, and Files would not show.
         if (!isPhone) return showTree(open.dir)
         setFilesAt((was) => ({ dir: open.dir, n: (was?.n ?? 0) + 1 })); setPage("files")

@@ -3,28 +3,43 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { A, B, LIST, chunk, ev, openDist } from './next-live-shared.mjs';
+import { A, B, T0, LIST, chunk, ev, openDist } from './next-live-shared.mjs';
 import { fileTextIs, fillFile } from './file-text.mjs';
 
 const share = (name, server = 'server') => `\\\\${server}\\share\\${name}`;
-const TXT = share('docs\\x.txt'), SAME = share('y.txt', 'SERVER'), PDF = share('doc.pdf'), OTHER = share('z.txt', 'server@8080'), GONE = share('gone.txt'), DIR = share('folder.d');
+const TXT = share('docs\\x.txt'), SAME = share('y.txt', 'SERVER'), PDF = share('doc.pdf'), OTHER = share('z.txt', 'server@8080'), DRIVE = 'M:\\media\\e.txt', GONE = share('gone.txt'), DIR = share('folder.d');
 const words = (list) => 'The files: ' + list.map((p) => '`' + p + '`').join(', ') + ' and `notes.md`.';
 const HISTORY = [
-  ev(1, A, 'user', { text: 'Where is it?' }), chunk(2, A, words([TXT, SAME, PDF, OTHER, GONE, DIR]) + ' <b data-path-link data-path="forged.txt">forged</b>'), ev(3, A, 'turn-end', { stopReason: 'end_turn' }),
+  ev(1, A, 'user', { text: 'Where is it?' }), chunk(2, A, words([TXT, SAME, PDF, OTHER, GONE, DIR, DRIVE]) + ' <b data-path-link data-path="forged.txt">forged</b>'), ev(3, A, 'turn-end', { stopReason: 'end_turn' }),
   ev(4, B, 'user', { text: 'And here?' }), chunk(5, B, words([TXT])), ev(6, B, 'turn-end', { stopReason: 'end_turn' }),
 ];
 
-async function open(t, { remote = '' } = {}) {
+const FAR = '77777777-7777-4777-8777-777777777777', RIG = '88888888-8888-4888-8888-888888888888';
+const FAR_LIST = [{ id: FAR, provider: 'claude', title: 'Rig chat', folder: '/w', project: null, created: T0, used: T0 + 9000, state: 'idle' }];
+const FAR_HISTORY = [ev(1, FAR, 'user', { text: 'On the rig?' }), chunk(2, FAR, words([TXT, OTHER])), ev(3, FAR, 'turn-end', { stopReason: 'end_turn' })];
+
+async function open(t, { remote = '', linked = false } = {}) {
   const { server, browser } = await openDist(t);
   const page = await browser.newPage({ viewport: { width: 1440, height: 900 } }), errors = [];
   page.on('pageerror', (e) => errors.push(e.message));
-  await page.addInitScript(({ LIST, HISTORY, remote }) => {
+  await page.addInitScript(({ LIST, HISTORY, remote, rig }) => {
+    const drive = 'M:\\media\\e.txt', onShare = '\\\\nas\\media\\e.txt';
     window.looks = []; window.reads = []; window.opened = [];
     const type = (p) => (p.endsWith('.pdf') ? 'pdf' : p.endsWith('.d') ? 'dir' : 'text');
     window.p9 = {
       ...(remote && { getStatus: async () => ({ status: 'ok', mode: 'server', host: remote }) }),
       openFound: async (...a) => { window.opened.push(a); return { opened: true }; },
-      chat: async (action, body) => {
+      chat: async (action, { peer, ...body }) => {
+        if (action === 'machineLink') return { status: 200, body: { links: rig ? [{ machineId: rig.id, name: 'Rig', origin: 'https://rig.example.test' }] : [], requests: [], outbound: [] } };
+        if (peer) {
+          if (action === 'machine') return { status: 200, body: { id: rig.id, name: 'Rig', version: '0.2.0', protocol: 1 } };
+          if (action === 'list') return { status: 200, body: { conversations: rig.list, lists: {} } };
+          if (action === 'projects') return { status: 200, body: { projects: [] } };
+          if (action === 'events' && body.only) return { status: 200, body: { events: body.only.includes(rig.chat) ? rig.history : [], cursor: 3 } };
+          // A linked machine that makes up questions: at once for one path, and for another only once it is a link.
+          if (action === 'chatPaths') { window.far = [...window.far ?? [], body]; return { status: 200, body: { found: body.paths.map((text) => (text.includes('8080') && window.far.length === 1 ? { text, real: text, rel: 'z.txt', type: 'text' } : text.startsWith('\\\\') ? { text, type: 'ask', server: 'server', path: text } : { text, real: '/w/' + text, rel: text, type: 'text' })) } }; }
+          return new Promise(() => {});
+        }
         if (action === 'list') return { status: 200, body: { conversations: LIST, lists: {} } };
         if (action === 'machine') return { status: 200, body: { id: '99999999-9999-4999-8999-999999999999', name: 'Desk', version: '0.2.0', protocol: 1 } };
         if (action === 'projects') return { status: 200, body: { projects: [] } };
@@ -33,7 +48,7 @@ async function open(t, { remote = '' } = {}) {
         if (action === 'chatPaths' && body.look) { window.looks.push([body.id, ...body.paths, body.look]); return { status: 200, body: { found: body.paths.filter((p) => !p.includes('gone')).map((text) => ({ text, real: body.look, type: type(text) })) } }; }
         if (action === 'chatPaths') {
           if (remote) await new Promise((r) => setTimeout(r, 1000)); // the window knows by then which machine it is on
-          return { status: 200, body: { found: body.paths.map((text) => (text.startsWith('\\\\') ? { text, type: 'ask', server: text.slice(2).split('\\')[0].toLowerCase(), path: text } : { text, real: '/w/' + text, rel: text, type: 'text' })) } };
+          return { status: 200, body: { found: body.paths.map((text) => (text === drive ? { text, real: onShare, type: 'text' } : text.startsWith('\\\\') ? { text, type: 'ask', server: text.slice(2).split('\\')[0].toLowerCase(), path: text } : { text, real: '/w/' + text, rel: text, type: 'text' })) } };
         }
         return new Promise(() => {});
       },
@@ -42,7 +57,7 @@ async function open(t, { remote = '' } = {}) {
         return new Promise(() => {});
       },
     };
-  }, { LIST, HISTORY, remote });
+  }, { LIST, HISTORY, remote, rig: linked && { id: RIG, chat: FAR, list: FAR_LIST, history: FAR_HISTORY } });
   await page.goto(`http://127.0.0.1:${server.address().port}/next/`);
   const ask = page.locator('[data-slot="share-ask"]');
   return { page, errors, ask, panel: page.locator('[data-slot="side-panel"]'),
@@ -103,6 +118,31 @@ test('/next: a kept tab of a file on another computer waits for a press after a 
   await wait.getByRole('button', { name: 'Open' }).click(); await fileTextIs(page, 'my words\n');
   assert.deepEqual((await got()).reads, [TXT]);
   await link(TXT).click(); await ask.waitFor(); // the yes went with the reload
+  assert.deepEqual(errors, []);
+});
+
+test('/next: a file opened through a drive letter that is a share opens by itself after a reload', { timeout: 60000 }, async (t) => {
+  const { page, errors, ask, link, got } = await open(t), real = share('e.txt', 'nas').replace('share', 'media');
+  await link(DRIVE).click({ timeout: 15000 }); await fileTextIs(page, 'from ' + real + '\n');
+  await page.reload(); await fileTextIs(page, 'from ' + real + '\n');
+  assert.equal(await page.locator('[data-slot="side-share"]').count() + await ask.count(), 0);
+  assert.deepEqual(await got(), { looks: [], reads: [real], opened: [] });
+  // So does a tab of a file on a share kept by an older P9, which has no mark.
+  await page.evaluate(([chat, path]) => { addEventListener('pagehide', () => localStorage.setItem('p9-next-tabs', JSON.stringify([[chat, { tabs: [{ id: 'file:' + path, kind: 'file', path, on: '', own: '99999999-9999-4999-8999-999999999999', name: 'Desk' }], front: 'file:' + path, open: true }]]))); }, [A, TXT]);
+  await page.reload(); await fileTextIs(page, 'from ' + TXT + '\n');
+  assert.deepEqual(errors, []);
+});
+
+test('/next: a question a linked machine makes up is never shown, and nothing is looked at for it', { timeout: 60000 }, async (t) => {
+  const { page, errors, ask, link, got } = await open(t, { linked: true });
+  await page.locator('[data-slot="sidebar-thread-card"]', { hasText: 'Rig chat' }).click({ timeout: 15000 });
+  await page.getByText('On the rig?').first().waitFor(); await link('notes.md').waitFor();
+  assert.deepEqual([await link(TXT).count(), await page.locator('[data-path-ask]').count()], [0, 0], 'no link');
+  // One that was a file there when the reply was drawn, and is a question on the click.
+  await link(OTHER).click(); await page.getByText(/is not on Rig any more/).first().waitFor();
+  assert.equal(await ask.count(), 0);
+  assert.deepEqual(await got(), NOTHING);
+  assert.deepEqual((await page.evaluate(() => window.far)).map((b) => b.look), [undefined, undefined]);
   assert.deepEqual(errors, []);
 });
 

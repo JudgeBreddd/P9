@@ -811,17 +811,17 @@ async function hand(file: File, pdf: boolean): Promise<boolean> {
   setTimeout(() => URL.revokeObjectURL(a.href), 60_000)
   return false
 }
-export async function openReplyPath(chat: string, text: string, project: string | null | undefined, phone: boolean, homeNow: () => Home | null, askShare: (q: Omit<ShareQuestion, "done">) => Promise<boolean>): Promise<{ name: string; line?: number; home: Home } | { dir: string } | null> {
+export async function openReplyPath(chat: string, text: string, project: string | null | undefined, phone: boolean, homeNow: () => Home | null, askShare: (q: Omit<ShareQuestion, "done">) => Promise<boolean>): Promise<{ name: string; line?: number; home: Home; share?: string } | { dir: string } | null> {
   const home = homeNow()
   const { askAgain, lookAt, missWords, openFound } = await import("../chat-paths.mjs")
   // Which machine the chat is on is not known: another one's file of that name is not opened instead.
   if (!home) return say({ kind: "chat", txt: text + " did not open: P9 does not know which machine this chat is on now.", level: "warn" }, true), null
-  let f = await askAgain(chat, text) as Found | "gone" | null, look: string | undefined
+  let f = await askAgain(chat, text) as Found | "gone" | null, look: string | undefined, share: string | undefined
   if (f && f !== "gone" && f.type === "ask") {
     const { path, server } = f as Required<Found>, key = chat + "\0" + server
     if (!sharesOk.has(key) && !await askShare({ path, server })) return null
     sharesOk.add(key)
-    look = path
+    look = path; share = server
     const slow = setTimeout(() => say({ kind: "chat", txt: "Waiting for " + server + " to answer.", level: "ok" }, true), 1500)
     f = await lookAt(chat, text, path) as Found | null
     clearTimeout(slow)
@@ -848,7 +848,7 @@ export async function openReplyPath(chat: string, text: string, project: string 
   if (f.type === "pdf" || f.type === "other") { const why = await openFound(chat, text, say, look); if (why) say({ kind: "chat", txt: why, level: "warn" }, true); return null }
   if (f.project && !project) return say({ kind: "chat", txt: text + " is a project's own file, and this chat is not in a project any more.", level: "warn" }, true), null
   const name = f.chat ? ":chat-files/" + chat + "/" + f.real : f.rel === undefined ? f.real : f.project ? ":project-files/" + project + "/" + f.rel : f.rel
-  return name ? { name, line: f.line, home } : null
+  return name ? { name, line: f.line, home, share } : null
 }
 
 // The editor for a path opened from a reply: the desktop's files or the phone's workspace, as their Files panels read them,

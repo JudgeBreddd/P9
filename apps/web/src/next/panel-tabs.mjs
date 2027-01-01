@@ -1,6 +1,6 @@
 // The side panel's tabs (side-panel.tsx draws them): each chat keeps its own, the one in front, and whether the panel is
 // open, on this device. No React here: it is in the first bundle, and node tests it.
-// A tab: { id, kind, name?, path?, n? } is kept; at (what it was last asked to show) and fresh (its dot) live in memory only.
+// A tab: { id, kind, name?, path?, n?, share? } is kept; at (what it was last asked to show) and fresh (its dot) live in memory only.
 const KEY = 'p9-next-tabs', MOST = 30, KINDS = ['ref', 'refs', 'file', 'tree', 'artifact', 'change', 'preview', 'web'];
 /** A kept file tab's own machine, when that one's id was not read before the tab was kept. */
 const UNREAD = '?';
@@ -33,6 +33,7 @@ export const panelTabs = {
   show(chat, tab, quiet = false) {
     const was = this.of(chat), old = was.tabs.find((t) => t.id === tab.id), behind = quiet && was.open && was.front !== tab.id;
     const next = { ...old, ...tab, at: (quiet && old ? old.at : tab.at) ?? old?.at, fresh: behind };
+    if (next.share && !quiet) next.at ??= at({}); // the user opened it: it does not wait
     put(chat, { tabs: old ? was.tabs.map((t) => (t === old ? next : t)) : [...was.tabs, next], front: behind ? was.front : tab.id, open: true });
   },
   /** The machine a preview's page was opened on (the remote's name, '' for this computer): the tab loads by itself only there. */
@@ -66,7 +67,8 @@ export const panelTabs = {
         const at = t.kind === 'file' && t.on !== undefined && t.own !== UNREAD ? t.on || t.own || own : null;
         const now = at === null || (at === own ? !t.on && t.own === own : t.on) ? t : at === own ? { ...t, id: 'file:' + t.path, on: '', own, name } : { ...t, id: 'file:' + at + ':' + t.path, on: at, own: undefined };
         if (front === t.id) front = now.id;
-        if (!tabs.has(now.id)) tabs.set(now.id, now);
+        const same = tabs.get(now.id);
+        if (!same) tabs.set(now.id, now); else if (now.share && !same.share) tabs.set(now.id, { ...same, share: now.share });
       }
       if (v.tabs.some((t) => tabs.get(t.id) !== t)) put(chat, { ...v, tabs: [...tabs.values()], front });
     }
@@ -129,11 +131,9 @@ let asked = Date.now();
 /** What a tab is asked to show; n tells one asking from the last, so the same line or folder is gone to again. */
 const at = (what) => ({ ...what, n: ++asked });
 export const refTab = (n) => (n ? { id: 'ref:' + n, kind: 'ref', n } : { id: 'refs', kind: 'refs' });
-/** The computer a Windows path on another one names (\\server\share\x), else ''. */
-export const serverOf = (path) => /^\\\\([^\\]+)/.exec(path ?? '')?.[1] ?? '';
-/** home: the machine the file is on (fileHome), kept with the tab; none: this window's own. One on another computer always has
- * at, as a web page's tab does, so a tab kept over a reload does not go there by itself. */
-export const fileTab = (path, line, { on = '', name, own } = {}) => ({ id: 'file:' + (on && on + ':') + path, kind: 'file', path, on, own, name, ...((line || serverOf(path)) && { at: at({ line }) }) });
+/** home: the machine the file is on (fileHome), kept with the tab; none: this window's own. share: the other computer the user
+ * was asked about before this file was opened (files.tsx openReplyPath), kept with the tab: after a reload it waits for a press. */
+export const fileTab = (path, line, { on = '', name, own } = {}, share) => ({ id: 'file:' + (on && on + ':') + path, kind: 'file', path, on, own, name, ...(share && { share }), ...(line && { at: at({ line }) }) });
 export const treeTab = (dir) => ({ id: 'tree', kind: 'tree', ...(dir !== undefined && { at: at({ dir }) }) });
 export const artifactTab = (a) => ({ id: 'artifact:' + a.title, kind: 'artifact', name: a.title, at: at({ a }) });
 /** A macro's preview (id: the macro's); opened again, its page loads again. */

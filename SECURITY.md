@@ -2552,7 +2552,8 @@ P9's own window on that Windows computer, it shows as a dotted grey link, known 
   form (`\\?\UNC\...`) or a whole share. What the path leads to is checked again after the look: P9's own folders and locked names are refused.
 - The daemon takes a yes only from the window's own session, with the same path the question showed, and only while the chat is
   Unrestricted. A phone, a linked machine and a window on a remote get no such link and cannot send a yes.
-- A file tab on another computer that is open when the window loads again waits for your press. Text you typed in it stays.
+- A file tab opened through this question waits for your press when the window loads again. Text you typed in it stays. One opened
+  through a drive letter opens by itself, as any other file.
 - What it does not stop: after the yes the other computer decides what the path leads to, and an agent's own commands can reach any
   computer you can. A drive letter is not asked about, wherever it leads.
 

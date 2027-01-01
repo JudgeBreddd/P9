@@ -115,3 +115,26 @@ test('a kept draft goes back to the file it was typed in, on whichever P9 the wi
   assert.equal(draftAt('\0a.txt', 'desk', undefined), null, 'waits');
   assert.equal(draftAt('\0a.txt', undefined, 'desk'), '\0a.txt', 'kept before drafts had a machine');
 });
+
+test('a file opened through the question about another computer keeps that mark, and waits only until it is opened again', async () => {
+  const SHARE = '\\\\server\\share\\x.txt', desk = { on: '', name: 'Desk', own: 'desk' }, one = await load(30), id = 'file:' + SHARE;
+  const mark = (p, chat) => p.of(chat).tabs.filter((t) => t.path === SHARE).map((t) => [t.share, !!t.at]);
+  one.panelTabs.show('q', one.fileTab(SHARE, undefined, desk, 'server'));
+  one.panelTabs.show('drive', one.fileTab(SHARE, undefined, desk)); // through a drive letter: no question, no mark
+  assert.deepEqual([mark(one.panelTabs, 'q'), mark(one.panelTabs, 'drive')], [[['server', true]], [[undefined, false]]]);
+  const { panelTabs: p, fileTab } = await load(31);
+  assert.deepEqual([mark(p, 'q'), mark(p, 'drive')], [[['server', false]], [[undefined, false]]], 'after a reload');
+  p.show('q', fileTab(SHARE, undefined, desk), true); p.front('q', id); p.shut('q'); p.shut('q', true);
+  assert.deepEqual(mark(p, 'q'), [['server', false]], 'neither an agent nor coming to the front opens it');
+  p.moveChat('q', 'r'); p.ownRead('shelf', 'Shelf'); p.ownRead('desk', 'Desk'); p.fileMoved('docs', 'papers', 'desk');
+  assert.deepEqual(mark(p, 'r'), [['server', false]], 'another chat, another P9 and back, a moved folder');
+  p.show('r', fileTab(SHARE, undefined, desk));
+  assert.deepEqual(mark(p, 'r'), [['server', true]], 'opened again through a drive letter: open, and the mark stays');
+  assert.deepEqual(mark((await load(32)).panelTabs, 'r'), [['server', false]]);
+  p.show('drive', fileTab(SHARE, 3, desk, 'server'));
+  assert.deepEqual(mark(p, 'drive'), [['server', true]], 'opened through the question later: marked from then on');
+  // Two tabs that turn out to be one file: the mark of either stays.
+  p.show('two', fileTab(SHARE, undefined, desk)); p.show('two', fileTab(SHARE, undefined, { on: 'desk', name: 'Desk' }, 'server'));
+  p.ownRead('desk', 'Desk');
+  assert.deepEqual(mark(p, 'two').map(([share]) => share), ['server']);
+});
