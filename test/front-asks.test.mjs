@@ -401,7 +401,6 @@ test('Capcom prompt reload: a Stop, a delete or a hand off while the chat restar
 
 test('Capcom prompt reload: a message whose GitHub lookup is still running when the reload starts waits for it and is answered on the new prompt', { timeout: 180000 }, async (t) => {
   const bin = fs.mkdtempSync(path.join(os.tmpdir(), 'gh-'));
-  t.after(() => fs.rmSync(bin, { recursive: true, force: true }));
   fs.writeFileSync(path.join(bin, 'gh'), `#!/bin/sh\ncase "$*" in *issueOrPullRequest*num*) touch '${bin}/asked'; sleep 1;; esac\necho '{"data":{"rateLimit":{"remaining":5000,"resetAt":"2099-01-01T00:00:00Z"},"repository":{}}}'\n`, { mode: 0o755 });
   const instance = await start(t, { PATH: bin + path.delimiter + process.env.PATH, P9_RELOAD_MS: '1000' });
   await call(instance, '/front/setting', 'POST', { on: true });

@@ -4,7 +4,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, writeFile } from 'node:fs/promises';
 import { DatabaseSync } from 'node:sqlite';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -41,7 +41,6 @@ const pr = (n, more = {}) => ({ id: 'PR_' + n, title: 'Fix card checkout', state
   viewerCanEnableAutoMerge: true, autoMergeRequest: null, author: { login: 'sam' }, reviews: { nodes: [] }, latestOpinionatedReviews: { nodes: [] }, ...more });
 async function github(t, prs) {
   const bin = await mkdtemp(path.join(tmpdir(), 'p9-pr-review-')), state = path.join(bin, 'state.json');
-  t.after(() => rm(bin, { recursive: true, force: true }));
   await writeFile(path.join(bin, 'gh'), GH, { mode: 0o755 }); await writeFile(path.join(bin, 'log'), '');
   await writeFile(state, JSON.stringify({ prs }));
   return { bin, wrote: async () => (await readFile(path.join(bin, 'log'), 'utf8')).split('\n').filter(Boolean).map((x) => JSON.parse(x)),
