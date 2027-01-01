@@ -129,8 +129,11 @@ let asked = Date.now();
 /** What a tab is asked to show; n tells one asking from the last, so the same line or folder is gone to again. */
 const at = (what) => ({ ...what, n: ++asked });
 export const refTab = (n) => (n ? { id: 'ref:' + n, kind: 'ref', n } : { id: 'refs', kind: 'refs' });
-/** home: the machine the file is on (fileHome), kept with the tab; none: this window's own. */
-export const fileTab = (path, line, { on = '', name, own } = {}) => ({ id: 'file:' + (on && on + ':') + path, kind: 'file', path, on, own, name, ...(line && { at: at({ line }) }) });
+/** The computer a Windows path on another one names (\\server\share\x), else ''. */
+export const serverOf = (path) => /^\\\\([^\\]+)/.exec(path ?? '')?.[1] ?? '';
+/** home: the machine the file is on (fileHome), kept with the tab; none: this window's own. One on another computer always has
+ * at, as a web page's tab does, so a tab kept over a reload does not go there by itself. */
+export const fileTab = (path, line, { on = '', name, own } = {}) => ({ id: 'file:' + (on && on + ':') + path, kind: 'file', path, on, own, name, ...((line || serverOf(path)) && { at: at({ line }) }) });
 export const treeTab = (dir) => ({ id: 'tree', kind: 'tree', ...(dir !== undefined && { at: at({ dir }) }) });
 export const artifactTab = (a) => ({ id: 'artifact:' + a.title, kind: 'artifact', name: a.title, at: at({ a }) });
 /** A macro's preview (id: the macro's); opened again, its page loads again. */

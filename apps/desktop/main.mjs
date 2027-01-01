@@ -811,7 +811,7 @@ export async function createDesktop({ state, open } = {}) {
     // host: which P9 did not answer, so the page can say so in words (chatFailed in helpers.mjs).
     const where = serverHost ? { host: serverHost } : {};
     if (!state) return { status: 503, body: { error: 'daemon-unavailable', ...where } };
-    const timeoutMs = ['prompt', 'runSchedule'].includes(action) ? AGENT_START_MS : ['moveAway', 'movePart', 'movePut', 'moveLand'].includes(action) ? 120_000 : ['startSprint', 'runSprintScript', 'gitAct', 'githubReview', 'githubManage', 'githubIssue', 'githubComments', 'githubChecks', 'updateProgram'].includes(action) ? SPRINT_START_MS : ['gitStatus', 'gitPr', 'githubArtifacts', 'githubFiles'].includes(action) || action === 'githubReference' || action === 'machineLink' && (rest.address !== undefined || rest.origin !== undefined) ? 60_000 : undefined;
+    const timeoutMs = ['prompt', 'runSchedule'].includes(action) ? AGENT_START_MS : ['moveAway', 'movePart', 'movePut', 'moveLand'].includes(action) ? 120_000 : ['startSprint', 'runSprintScript', 'gitAct', 'githubReview', 'githubManage', 'githubIssue', 'githubComments', 'githubChecks', 'updateProgram'].includes(action) ? SPRINT_START_MS : ['gitStatus', 'gitPr', 'githubArtifacts', 'githubFiles'].includes(action) || action === 'githubReference' || action === 'chatPaths' && rest.look !== undefined || action === 'machineLink' && (rest.address !== undefined || rest.origin !== undefined) ? 60_000 : undefined;
     // window-10: Start sprint waits for the lead's agent (up to a minute) and then each chat under it, staggered. The daemon
     // goes on if this gives up first (its route takes no signal); a press meanwhile is refused as sprint-starting.
     // A git status read is several git calls, each up to 10 s: it waits as long as the page's own deadline (60 s), so a
@@ -1618,12 +1618,12 @@ export async function createDesktop({ state, open } = {}) {
     } finally { if (out) await rm(path.dirname(out), { recursive: true, force: true }).catch(() => {}); }
   }
   ipcMain.handle('p9:open-found', async (event, ...args) => {
-    const [chat, text] = args;
-    if (!fromPage(event) || args.length !== 2 || !uuid(chat) || typeof text !== 'string' || !text || text.length > 1024) throw new Error('ipc-sender-refused');
+    const [chat, text, look] = args; // look: the path on another computer the user said yes to
+    if (!fromPage(event) || args.length !== (look === undefined ? 2 : 3) || (look !== undefined && (typeof look !== 'string' || look.length > 1024 || serverHost)) || !uuid(chat) || typeof text !== 'string' || !text || text.length > 1024) throw new Error('ipc-sender-refused');
     if (!state || serverHost && !server) return { opened: false, why: 'daemon-unavailable' };
     let f;
     if (serverHost) { f = await fromServer(chat, text); if (f.why) return { opened: false, why: f.why }; }
-    else { const r = await daemonRequest(state, 'POST', `/chat/${chat}/paths`, { paths: [text] }).catch(() => null);
+    else { const r = await daemonRequest(state, 'POST', `/chat/${chat}/paths`, { paths: [text], look }).catch(() => null);
       f = r?.status === 200 && Array.isArray(r.body?.found) ? r.body.found[0] : null; }
     if (!f || typeof f.real !== 'string' || !path.isAbsolute(f.real) || !['pdf', 'other'].includes(f.type)) return { opened: false, why: 'gone' };
     const info = await stat(f.real).catch(() => null);

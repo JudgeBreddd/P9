@@ -1,0 +1,133 @@
+// A link to a file on another computer (chat-paths.mjs, files.tsx openReplyPath): how it looks before P9 has looked at it, the
+// question its click asks, and a tab kept over a reload. The daemon's own part is in file-links-shares.test.mjs.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { A, B, LIST, chunk, ev, openDist } from './next-live-shared.mjs';
+import { fileTextIs, fillFile } from './file-text.mjs';
+
+const share = (name, server = 'server') => `\\\\${server}\\share\\${name}`;
+const TXT = share('docs\\x.txt'), SAME = share('y.txt', 'SERVER'), PDF = share('doc.pdf'), OTHER = share('z.txt', 'server@8080'), GONE = share('gone.txt'), DIR = share('folder.d');
+const words = (list) => 'The files: ' + list.map((p) => '`' + p + '`').join(', ') + ' and `notes.md`.';
+const HISTORY = [
+  ev(1, A, 'user', { text: 'Where is it?' }), chunk(2, A, words([TXT, SAME, PDF, OTHER, GONE, DIR]) + ' <b data-path-link data-path="forged.txt">forged</b>'), ev(3, A, 'turn-end', { stopReason: 'end_turn' }),
+  ev(4, B, 'user', { text: 'And here?' }), chunk(5, B, words([TXT])), ev(6, B, 'turn-end', { stopReason: 'end_turn' }),
+];
+
+async function open(t, { remote = '' } = {}) {
+  const { server, browser } = await openDist(t);
+  const page = await browser.newPage({ viewport: { width: 1440, height: 900 } }), errors = [];
+  page.on('pageerror', (e) => errors.push(e.message));
+  await page.addInitScript(({ LIST, HISTORY, remote }) => {
+    window.looks = []; window.reads = []; window.opened = [];
+    const type = (p) => (p.endsWith('.pdf') ? 'pdf' : p.endsWith('.d') ? 'dir' : 'text');
+    window.p9 = {
+      ...(remote && { getStatus: async () => ({ status: 'ok', mode: 'server', host: remote }) }),
+      openFound: async (...a) => { window.opened.push(a); return { opened: true }; },
+      chat: async (action, body) => {
+        if (action === 'list') return { status: 200, body: { conversations: LIST, lists: {} } };
+        if (action === 'machine') return { status: 200, body: { id: '99999999-9999-4999-8999-999999999999', name: 'Desk', version: '0.2.0', protocol: 1 } };
+        if (action === 'projects') return { status: 200, body: { projects: [] } };
+        if (action === 'events' && body.only?.length === 0) return { status: 200, body: { events: [], cursor: 6 } };
+        if (action === 'events' && body.only) return { status: 200, body: { events: HISTORY.filter((e) => body.only.includes(e.conversation)), cursor: 6 } };
+        if (action === 'chatPaths' && body.look) { window.looks.push([body.id, ...body.paths, body.look]); return { status: 200, body: { found: body.paths.filter((p) => !p.includes('gone')).map((text) => ({ text, real: body.look, type: type(text) })) } }; }
+        if (action === 'chatPaths') {
+          if (remote) await new Promise((r) => setTimeout(r, 1000)); // the window knows by then which machine it is on
+          return { status: 200, body: { found: body.paths.map((text) => (text.startsWith('\\\\') ? { text, type: 'ask', server: text.slice(2).split('\\')[0].toLowerCase(), path: text } : { text, real: '/w/' + text, rel: text, type: 'text' })) } };
+        }
+        return new Promise(() => {});
+      },
+      mission: async (action, body) => {
+        if (action === 'read') { window.reads.push(body.path); return { status: 200, body: { content: 'from ' + body.path + '\n', hash: 'h' } }; }
+        return new Promise(() => {});
+      },
+    };
+  }, { LIST, HISTORY, remote });
+  await page.goto(`http://127.0.0.1:${server.address().port}/next/`);
+  const ask = page.locator('[data-slot="share-ask"]');
+  return { page, errors, ask, panel: page.locator('[data-slot="side-panel"]'),
+    link: (p) => page.locator(`[data-reply] [data-path-link][data-path=${JSON.stringify(p)}]`),
+    answer: (name) => ask.getByRole('button', { name, exact: true }).click(),
+    got: () => page.evaluate(() => ({ looks: window.looks, reads: window.reads, opened: window.opened })),
+    shot: async (name) => { if (process.env.GITHUB_ACTIONS) return; for (const look of ['light', 'dark']) { await page.evaluate((d) => document.documentElement.classList.toggle('dark', d), look === 'dark'); await page.waitForTimeout(700); console.log(`P9_SHOT ${name}-${look} ` + (await page.screenshot()).toString('base64')); } } };
+}
+const NOTHING = { looks: [], reads: [], opened: [] };
+
+test('/next: a file on another computer is asked about once for each chat and computer, and opened after the yes', { timeout: 120000 }, async (t) => {
+  const { page, errors, ask, link, answer, got, shot } = await open(t);
+  await link(TXT).waitFor({ timeout: 15000 });
+  assert.equal(await link(TXT).getAttribute('title'), 'On \\\\server. P9 has not looked at it.');
+  const style = (p) => link(p).evaluate((e) => { const s = getComputedStyle(e); return [s.textDecorationStyle, s.color]; });
+  const [far, near] = [await style(TXT), await style('notes.md')];
+  assert.deepEqual([far[0], near[0]], ['dotted', 'solid']); assert.notEqual(far[1], near[1]);
+  assert.equal(await page.locator('[data-path="forged.txt"]').count(), 0, 'a reply\'s own HTML is no link');
+  await link(TXT).hover(); await shot('share-link');
+  // The words of the question, and a no: nothing is looked at, and the link stays.
+  await link(TXT).click(); await ask.waitFor();
+  const said = await ask.innerText();
+  for (const part of [TXT, 'on the computer “server”', 'with your Windows account', 'has not looked at the file yet']) assert.ok(said.includes(part), said);
+  await shot('share-question');
+  await answer('Cancel'); await ask.waitFor({ state: 'detached' });
+  await link(TXT).press('Enter'); await ask.waitFor(); await page.keyboard.press('Escape'); await ask.waitFor({ state: 'detached' });
+  assert.deepEqual(await got(), NOTHING);
+  // A yes: one look at that path, then the file. The same computer is not asked about again in this chat.
+  await link(TXT).click(); await answer('Open'); await fileTextIs(page, 'from ' + TXT + '\n');
+  await shot('share-open');
+  await link(SAME).click(); await fileTextIs(page, 'from ' + SAME + '\n');
+  await link(PDF).click(); await page.waitForFunction(() => window.opened.length === 1);
+  assert.deepEqual(await got(), { looks: [[A, TXT, TXT], [A, SAME, SAME], [A, PDF, PDF]], reads: [TXT, SAME], opened: [[A, PDF, PDF]] });
+  // One that is not there says so and can be tried again; a folder does not open.
+  await link(GONE).click(); await page.getByText('it is not there, or server did not answer').first().waitFor(); assert.equal(await link(GONE).count(), 1);
+  await link(DIR).click(); await page.getByText('is a folder outside the workspace').first().waitFor();
+  // Another port is another computer, and another chat asks for itself.
+  await link(OTHER).click(); await ask.getByText('“server@8080”').waitFor(); await answer('Cancel');
+  await page.locator('[data-slot="sidebar-thread-card"]', { hasText: LIST.find((c) => c.id === B).title }).click();
+  await page.getByText('And here?').first().waitFor();
+  await link(TXT).click(); await ask.waitFor(); await answer('Cancel');
+  assert.equal((await got()).looks.length, 5);
+  assert.deepEqual(errors, []);
+});
+
+test('/next: a kept tab of a file on another computer waits for a press after a reload, and typed text stays', { timeout: 120000 }, async (t) => {
+  const { page, errors, ask, link, answer, panel, got, shot } = await open(t);
+  await link(TXT).click({ timeout: 15000 }); await answer('Open'); await fileTextIs(page, 'from ' + TXT + '\n');
+  await fillFile(page.locator('[data-slot="file-text"]'), 'my words\n');
+  await link('notes.md').click(); await fileTextIs(page, 'from notes.md\n');
+  await panel.locator('[role="tab"]').first().click(); await fileTextIs(page, 'my words\n'); // back in front, it is still open
+  await page.waitForTimeout(1500); // the kept copy of the words is written
+  await page.reload();
+  const wait = panel.locator('[data-slot="side-share"]'); await wait.waitFor({ timeout: 15000 });
+  await link(TXT).waitFor(); await page.waitForTimeout(1500);
+  assert.deepEqual(await got(), NOTHING);
+  await shot('share-tab');
+  await wait.getByRole('button', { name: 'Open' }).click(); await fileTextIs(page, 'my words\n');
+  assert.deepEqual((await got()).reads, [TXT]);
+  await link(TXT).click(); await ask.waitFor(); // the yes went with the reload
+  assert.deepEqual(errors, []);
+});
+
+test('/next: in a window on a remote no file on another computer is a link', { timeout: 60000 }, async (t) => {
+  const { page, link, got } = await open(t, { remote: 'studio' });
+  await link('notes.md').waitFor({ timeout: 15000 });
+  assert.equal(await page.locator('[data-path-ask]').count(), 0);
+  assert.deepEqual(await got(), NOTHING);
+});
+
+test('main passes on the path the user said yes to, from P9\'s own page only and never to a remote', async () => {
+  const source = readFileSync(new URL('../apps/desktop/main.mjs', import.meta.url), 'utf8').replaceAll('\r\n', '\n'), from = source.indexOf("ipcMain.handle('p9:open-found'");
+  const handler = source.slice(from, source.indexOf('\n  });\n', from) + 6);
+  const main = (given = {}) => {
+    let fn; const sent = [];
+    const all = { ipcMain: { handle: (_name, f) => { fn = f; } }, fromPage: (e) => e.own, uuid: () => true, state: {}, serverHost: null, server: null, fromServer: async () => ({ why: 'gone' }),
+      daemonRequest: async (_state, _method, _route, body) => { sent.push(JSON.parse(JSON.stringify(body))); return { status: 200, body: { found: [] } }; }, ...given };
+    new Function(...Object.keys(all), handler)(...Object.values(all));
+    return { sent, call: async (own, ...args) => fn({ own }, ...args) };
+  };
+  const w = main();
+  await w.call(true, A, TXT, TXT); await w.call(true, A, 'doc.pdf');
+  assert.deepEqual(w.sent, [{ paths: [TXT], look: TXT }, { paths: ['doc.pdf'] }]);
+  for (const args of [[false, A, TXT, TXT], [true, A, TXT, 7], [true, A, TXT, 'x'.repeat(1025)], [true, A, TXT, TXT, 1]]) await assert.rejects(w.call(...args), /ipc-sender-refused/);
+  const far = main({ serverHost: 'studio', server: {} });
+  await assert.rejects(far.call(true, A, TXT, TXT), /ipc-sender-refused/);
+  assert.deepEqual([w.sent.length, far.sent.length], [2, 0]);
+});

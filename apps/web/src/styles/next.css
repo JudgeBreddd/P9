@@ -355,6 +355,7 @@ body {
    (typeset.css); colours for code come from code-colours.css. Below: the file paths P9 adds to a reply. */
 /* A path in a reply the daemon found (chat-paths.mjs): a link to the file, opened in the Files editor. */
 [data-md] [data-path-link] { color: var(--ring); text-decoration: underline; text-underline-offset: .15em; cursor: pointer; }
+[data-md] [data-path-ask] { color: var(--muted-foreground); text-decoration-style: dotted; }
 [data-md] [data-path-link]:focus-visible { outline: 2px solid var(--ring); outline-offset: 1px; border-radius: 4px; }
 [data-md] .link-host { color: var(--muted-foreground); font-size: .85em; }
 /* A table in a reply, as a visual's (k9/kit.mjs VISUAL): a line between rows instead of a grid, a quiet header, numbers in

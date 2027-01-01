@@ -49,7 +49,7 @@ import { shellEnd, shellStart } from './shell-edits.mjs';
 import { git } from './folder-copy.mjs';
 import { inFlight } from './git-switch.mjs';
 import { createLinks } from './links.mjs';
-import { MAX_PATHS, inReach, linkFolders, networkPath, resolvePath } from './path-links.mjs';
+import { MAX_PATHS, inReach, linkFolders, networkPath, resolvePath, shareAsk } from './path-links.mjs';
 import { toolKind } from './heartbeat.mjs';
 import { FRONT_NAME, PROVIDER_RULE, agentKey, modeUnder, modesIn } from './agents.mjs';
 import { AGENT_MAX, HANDOVER, HANDOVER_ASK, HANDOVER_BY, HANDOVER_END, HANDOVER_MAX, HANDOVER_OWN, HISTORY, IMPORTED, agentLabel, handover, unanswered } from './handover.mjs';
@@ -4304,13 +4304,16 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
     },
     // F10 b: which of the paths an agent wrote exist where this chat could read them (path-links.mjs), for its links and
     // again on a click. Bases: the chat's folder, then its project's; a chat whose folder is gone still has its project's.
+    // asks: this computer's own window asked, so a path on another computer comes back as a question for the user (shareAsk);
+    // look: the path that question showed, sent after the yes. Only that one path is then looked at.
     upload,
-    async paths(id, list, phone = false) {
+    async paths(id, list, { asks = false, look, phone = false } = {}) {
       const conversation = ID.test(id) && row(id);
       if (!conversation) return refused(404, 'unknown-conversation');
       if (!Array.isArray(list) || !list.length || list.length > MAX_PATHS || !list.every((p) => typeof p === 'string')) return refused(400, 'request-refused');
       const o = { ...await linkPlaces(conversation), phone };
-      const found = await Promise.all([...new Set(list)].map((text) => resolvePath(text, o).catch(() => null)));
+      if (look !== undefined && (!asks || list.length !== 1 || shareAsk(list[0], o)?.path !== look)) return refused(400, 'request-refused');
+      const found = await Promise.all([...new Set(list)].map(async (text) => (await resolvePath(text, { ...o, look }).catch(() => null)) ?? (asks && look === undefined ? shareAsk(text, o) : null)));
       return { status: 200, found: found.filter(Boolean) };
     },
     linkFolders: async (id) => row(id) ? linkFolders(await linkPlaces(row(id))) : [],
@@ -4332,7 +4335,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
     async foundPiece(id, body, device = false, phone = null) {
       const { text, offset } = body ?? {};
       if (typeof text !== 'string' || !text || text.length > 1024 || !Number.isSafeInteger(offset) || offset < 0) return refused(400, 'request-refused');
-      const r = await api.paths(id, [text], !!phone), f = r.found?.[0];
+      const r = await api.paths(id, [text], { phone: !!phone }), f = r.found?.[0];
       if (r.status !== 200) return r;
       if (!f || typeof f.real !== 'string' || !['pdf', 'other'].includes(f.type) || device && !phone && (typeof f.rel !== 'string' || f.project)) return refused(404, 'gone');
       const target = phone && f.rel === undefined && !f.chat ? await phone(f.real) : null;

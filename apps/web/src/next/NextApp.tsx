@@ -214,6 +214,7 @@ const DevFocus = lazy(() => import("./dev"), "DevFocus")
 const loadFiles = () => import("./files")
 const LiveFiles = lazy(() => loadFiles(), "LiveFiles")
 const PhoneFiles = lazy(() => loadFiles(), "PhoneFiles")
+const ShareAsk = lazy(() => loadFiles(), "ShareAsk")
 const ArtifactShown = lazy(() => import("./artifact-view"), "ArtifactShown")
 const SidePanel = lazy(() => import("./side-panel"), "SidePanel")
 const Terminal = lazy(() => import("./dev"), "TerminalDrawer")
@@ -900,26 +901,30 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
   // openReplyPath; a toast where it cannot open here). The phone and a browser have no main: there a pdf or other
   // kind comes over and opens, shares or downloads there (files.tsx openHere).
   const [replyFile, setReplyFile] = React.useState<{ name: string; line?: number; chat: string; home: { on: string; name?: string } } | null>(null)
+  const [shareAsk, setShareAsk] = React.useState<import("./files").ShareQuestion | null>(null)
   const [filesAt, setFilesAt] = React.useState<{ dir: string; n: number } | null>(null)
   // Browse files: Files focuses its own search box (its code may still be loading when asked).
   const [findFiles, setFindFiles] = React.useState(false)
   // Files closed: opened again by its button, it is at its own scope, not the last linked folder.
   React.useEffect(() => { if (!showFiles && page !== "files") setFilesAt(null) }, [showFiles, page])
   React.useEffect(() => {
-    const paths = (store as { paths?: (id: string, list: string[]) => Promise<unknown[] | null> }).paths
+    const paths = (store as { paths?: (id: string, list: string[], look?: string) => Promise<unknown[] | null> }).paths
     if (!paths || pane) return // the main pane's listener opens a pane's path links too
     const main = !!(window as { p9?: { openFound?: unknown } }).p9?.openFound
+    type Now = { chats: { id: string; projectId?: string }[]; machines?: unknown[] }
+    const homeOf = (chat: string) => () => { const s = store.getState() as Now; return fileHome(s.chats.find((c) => c.id === chat), s.machines) }
     Object.assign(pathAsk, { ask: paths, redraw: sawPaths,
-      usable: (f: { type?: string; rel?: unknown; real?: unknown; project?: unknown; view?: unknown }) => f.type === "dir" ? typeof f.rel === "string" && !f.project
+      usable: (f: { type?: string; rel?: unknown; real?: unknown; project?: unknown; view?: unknown }, chat: string) => f.type === "dir" ? typeof f.rel === "string" && !f.project
         : ["pdf", "other"].includes(f.type ?? "") ? main ? typeof f.rel === "string" || typeof f.real === "string" : f.view === true || typeof f.rel === "string" && !f.project
+        // On another computer: only in the window of the computer that would go there, for a chat of its own.
+        : f.type === "ask" ? main && !loadedFrom.current && homeOf(chat)()?.on === ""
         : ["text", "image", "svg"].includes(f.type ?? "") && (typeof f.rel === "string" || typeof f.real === "string") })
     const go = (e: MouseEvent | KeyboardEvent) => {
       const a = (e.target as Element).closest?.<HTMLElement>("[data-path-link]")
       if (!a || (e.type === "keydown" && (e as KeyboardEvent).key !== "Enter")) return
       e.preventDefault()
-      const chat = a.dataset.pathChat ?? "", now = store.getState() as { chats: { id: string; projectId?: string }[]; machines?: unknown[] }
-      const row = now.chats.find((c) => c.id === chat), home = () => { const s = store.getState() as typeof now; return fileHome(s.chats.find((c) => c.id === chat), s.machines) }
-      void loadFiles().then((m) => m.openReplyPath(chat, a.dataset.path ?? "", row?.projectId, isPhone, home)).then((open) => {
+      const chat = a.dataset.pathChat ?? "", row = (store.getState() as Now).chats.find((c) => c.id === chat)
+      void loadFiles().then((m) => m.openReplyPath(chat, a.dataset.path ?? "", row?.projectId, isPhone, homeOf(chat), (q) => new Promise((done) => setShareAsk({ ...q, done: (yes) => { setShareAsk(null); done(yes) } })))).then((open) => {
         if (!open) return
         if (!("dir" in open)) { if (!openSide(fileTab(open.name, open.line, open.home) as SideTab, false, chat)) setReplyFile({ ...open, chat }); return }
         // The cards open too, as the paperclip's Files does: below 1400 px they start closed, and Files would not show.
@@ -4418,6 +4423,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
         {settled && isLive && <React.Suspense fallback={null}><ImportAsk /></React.Suspense>}
         {updateAsk && <React.Suspense fallback={null}><UpdateAsk key={updateAsk.id} q={updateAsk} done={() => setUpdateAsk((was) => (was?.id === updateAsk.id ? null : was))} /></React.Suspense>}
         {news && <React.Suspense fallback={null}><WhatsNew news={news} openLink={openLink} close={() => setNews(null)} /></React.Suspense>}
+        {shareAsk && <React.Suspense fallback={null}><ShareAsk {...shareAsk} /></React.Suspense>}
         <Dialog open={!!linkAsk} onOpenChange={(open) => { if (!open) answerLink("no") }}>
           <DialogContent data-slot="link-ask" showCloseButton={false} className="sm:max-w-md">
             <DialogTitle>Open this link in your browser?</DialogTitle>

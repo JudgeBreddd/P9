@@ -736,7 +736,26 @@ export function FileEditor({ files, name, line, n, onClose, readMd, ask }: { fil
 // again. A phone opens the ones outside its workspace read-only, when the machine's P9 says it lets one (view). line: a `file:line`
 // path's line, where the editor opens. dir: a workspace folder, for the Files panel. A pdf or any other kind goes to main, as
 // on the old screen; without main (the phone, a browser) a workspace one opens here (openHere). null: nothing for NextApp to open.
-type Found = { type: string; rel?: string; real?: string; project?: boolean; chat?: boolean; line?: number; view?: boolean }
+// ask: the path is on another computer (server), and P9 has not looked at it: the user is asked with the path P9 would open.
+// Their yes is kept here for that chat and that computer, until the window loads again.
+type Found = { type: string; rel?: string; real?: string; project?: boolean; chat?: boolean; line?: number; view?: boolean; server?: string; path?: string }
+export type ShareQuestion = { path: string; server: string; done: (yes: boolean) => void }
+const sharesOk = new Set<string>()
+export function ShareAsk({ path, server, done }: ShareQuestion) {
+  return (
+    <Dialog open onOpenChange={(open) => { if (!open) done(false) }}>
+      <DialogContent data-slot="share-ask" showCloseButton={false} className="sm:max-w-md">
+        <DialogTitle>Open this file from another computer?</DialogTitle>
+        <DialogDescription className="break-all font-mono text-[12.5px] text-foreground">{path}</DialogDescription>
+        <p className="text-xs text-muted-foreground">It is on the computer “{server}”. This computer connects to it with your Windows account. P9 has not looked at the file yet.</p>
+        <DialogFooter>
+          <Button variant="outline" autoFocus onClick={() => done(false)}>Cancel</Button>
+          <Button onClick={() => done(true)}>Open</Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  )
+}
 
 // A pdf or listed document linked in a reply, opened on a device with no main (the phone): its pieces from the daemon
 // (found-piece, from the machine the chat is on), put together into one file whose type comes from its kind, never from
@@ -792,12 +811,22 @@ async function hand(file: File, pdf: boolean): Promise<boolean> {
   setTimeout(() => URL.revokeObjectURL(a.href), 60_000)
   return false
 }
-export async function openReplyPath(chat: string, text: string, project: string | null | undefined, phone: boolean, homeNow: () => Home | null): Promise<{ name: string; line?: number; home: Home } | { dir: string } | null> {
+export async function openReplyPath(chat: string, text: string, project: string | null | undefined, phone: boolean, homeNow: () => Home | null, askShare: (q: Omit<ShareQuestion, "done">) => Promise<boolean>): Promise<{ name: string; line?: number; home: Home } | { dir: string } | null> {
   const home = homeNow()
-  const { askAgain, missWords, openFound } = await import("../chat-paths.mjs")
+  const { askAgain, lookAt, missWords, openFound } = await import("../chat-paths.mjs")
   // Which machine the chat is on is not known: another one's file of that name is not opened instead.
   if (!home) return say({ kind: "chat", txt: text + " did not open: P9 does not know which machine this chat is on now.", level: "warn" }, true), null
-  const f = await askAgain(chat, text) as Found | "gone" | null
+  let f = await askAgain(chat, text) as Found | "gone" | null, look: string | undefined
+  if (f && f !== "gone" && f.type === "ask") {
+    const { path, server } = f as Required<Found>, key = chat + "\0" + server
+    if (!sharesOk.has(key) && !await askShare({ path, server })) return null
+    sharesOk.add(key)
+    look = path
+    const slow = setTimeout(() => say({ kind: "chat", txt: "Waiting for " + server + " to answer.", level: "ok" }, true), 1500)
+    f = await lookAt(chat, text, path) as Found | null
+    clearTimeout(slow)
+    if (!f) return say({ kind: "chat", txt: path + " did not open: it is not there, or " + server + " did not answer.", level: "warn" }, true), null
+  }
   // The chat moved while its machine was asked: the answer is about the one it left.
   if (homeNow()?.on !== home.on) return say({ kind: "chat", txt: text + " did not open: this chat is not on the same machine any more. Open it again.", level: "warn" }, true), null
   if (!f || f === "gone") return say({ kind: "chat", txt: missWords(text, f, home.name), level: "warn" }, true), null
@@ -809,14 +838,14 @@ export async function openReplyPath(chat: string, text: string, project: string 
     if (words && !away) return { name: f.rel!, line: f.line, home }
     return say({ kind: "chat", txt: text + " is on " + home.name + "; only text files and pictures in its workspace open from here.", level: "warn" }, true), null
   }
-  if (f.type === "dir") return { dir: f.rel! }
+  if (f.type === "dir") return f.rel === undefined ? (say({ kind: "chat", txt: text + " is a folder outside the workspace; only its files open from here.", level: "warn" }, true), null) : { dir: f.rel }
   // No main (the phone, a browser): the file comes here in pieces and opens here.
   if ((f.type === "pdf" || f.type === "other") && !(window as { p9?: { openFound?: unknown } }).p9?.openFound) {
     const why = await openHere(chat, text, f.type === "pdf", home.on)
     if (why) say({ kind: "chat", txt: why, level: "warn" }, true)
     return null
   }
-  if (f.type === "pdf" || f.type === "other") { const why = await openFound(chat, text, say); if (why) say({ kind: "chat", txt: why, level: "warn" }, true); return null }
+  if (f.type === "pdf" || f.type === "other") { const why = await openFound(chat, text, say, look); if (why) say({ kind: "chat", txt: why, level: "warn" }, true); return null }
   if (f.project && !project) return say({ kind: "chat", txt: text + " is a project's own file, and this chat is not in a project any more.", level: "warn" }, true), null
   const name = f.chat ? ":chat-files/" + chat + "/" + f.real : f.rel === undefined ? f.real : f.project ? ":project-files/" + project + "/" + f.rel : f.rel
   return name ? { name, line: f.line, home } : null

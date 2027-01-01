@@ -20,7 +20,7 @@ registerHooks({ resolve(specifier, context, next) {
   }
   return next(specifier, context);
 } });
-const { resolvePath, inReach, linkFolders, networkPath, phoneRefusal } = await import('../apps/server/path-links.mjs');
+const { resolvePath, shareAsk, inReach, linkFolders, networkPath, phoneRefusal } = await import('../apps/server/path-links.mjs');
 const { mdReply, pathAsk } = await import('../apps/web/src/helpers.mjs');
 const { pathLinks } = await import('../apps/web/src/chat-paths.mjs');
 
@@ -109,6 +109,56 @@ test('links: a signed-in phone finds a file on a share only in the chat\'s folde
   assert.equal((await at('\\\\nas\\team\\ws\\a.mjs', share))?.rel, 'a.mjs');
   for (const word of ['~/p9/c.txt', 'd.txt']) assert.equal((await at(word, share))?.view, true, word);
   files.clear();
+});
+
+// A share's link in an Unrestricted chat: known by its words alone, and looked at only with the path the question showed.
+const SHARE = '\\\\server\\share\\docs\\x.txt', FREE = { ...LOCAL, loose: () => true };
+test('share links: a plain path on another computer is offered by its words, without a look', () => {
+  read.length = 0;
+  for (const word of [SHARE, '//server/share/docs/x.txt', '\\\\server/share\\docs/x.txt', SHARE + ':12', '\\\\server\\share\\.\\docs\\x.txt'])
+    assert.deepEqual(shareAsk(word, FREE), { text: word, type: 'ask', server: 'server', path: SHARE }, word);
+  for (const [word, server] of [['\\\\SERVER\\share\\x.txt', 'server'], ['\\\\10.0.0.5\\share\\x.txt', '10.0.0.5'], ['\\\\server@8080\\share\\x.txt', 'server@8080'], ['\\\\server@SSL\\share\\x.txt', 'server@ssl']])
+    assert.equal(shareAsk(word, FREE).server, server, word);
+  assert.deepEqual(read, []);
+});
+test('share links: no offer outside Unrestricted, for a path that says something else than it is, or for one P9 never opens', () => {
+  assert.equal(shareAsk(SHARE, { ...FREE, loose: () => false }), null);
+  for (const word of ['\\\\?\\UNC\\server\\share\\x.txt', '\\\\.\\UNC\\server\\share\\x.txt', '\\??\\UNC\\server\\share\\x.txt', '\\\\C:\\share\\x.txt', '\\\\server', '\\\\server\\share', '\\\\server\\share\\',
+    '\\\\server\\share\\..\\x.txt', '\\\\server\\share\\a\\.. \\x.txt', '\\\\server\\share\\x.txt:stream', '\\\\server\\share\\a\u202etxt.exe', '\\\\good\uff3cshare\\x\\y.txt', '\\\\good server\\share\\x.txt',
+    '\\\\server\\share\\.env', '\\\\server\\_private\\x.txt', '//cdn.example.com/lib/x.js', 'C:\\far\\x.txt', 'src/a.mjs'])
+    assert.equal(shareAsk(word, FREE), null, word);
+  const share = { ...FREE, workspace: '\\\\nas\\team\\ws' };
+  assert.equal(shareAsk('\\\\nas\\team\\ws\\a.txt', share), null, 'the chat\'s own share is looked at as before');
+});
+test('share links: the daemon looks only for this window, at the one path the question showed', async () => {
+  let loose = true;
+  const id = 'c', { paths } = run(cut('const linkPlaces =', '\n  };') + 'return {' + cut('async paths(id, list', '\n    },') + '};', { ID: /./, row: () => ({}), refused: (status, error) => ({ status, error }), MAX_PATHS: 100, startOf: async () => 'C:\\ws\\app',
+    projects: {}, realpath: async (p) => p, workspace: 'C:\\ws', os: { homedir: () => 'C:\\Users\\me' }, get locked() { return false; }, providerCeiling: () => (loose ? 4 : 3), mineOf: async () => [], resolvePath, shareAsk });
+  files.set(SHARE.toLowerCase(), SHARE); read.length = 0;
+  for (const who of [{}, { asks: false, phone: true }, { asks: false, phone: false }]) { // any other caller, a phone, a linked machine
+    assert.deepEqual((await paths(id, [SHARE], who)).found, [], 'no question');
+    assert.equal((await paths(id, [SHARE], { ...who, look: SHARE })).status, 400, 'nor can it have the path looked at');
+  }
+  assert.deepEqual((await paths(id, [SHARE], { asks: true })).found, [{ text: SHARE, type: 'ask', server: 'server', path: SHARE }]);
+  for (const [list, look] of [[[SHARE], '\\\\server\\share\\other.txt'], [[SHARE], true], [[SHARE], null], [[SHARE, SHARE + ':1'], SHARE], [['C:\\ws\\a.txt'], 'C:\\ws\\a.txt']])
+    assert.equal((await paths(id, list, { asks: true, look })).status, 400, String(look));
+  assert.deepEqual(read, [], 'nothing was looked at yet');
+  const f = (await paths(id, [SHARE + ':12'], { asks: true, look: SHARE })).found[0];
+  assert.deepEqual([f.real, f.type, f.line, [...new Set(read)]], [SHARE, 'text', 12, [SHARE]]);
+  read.length = 0;
+  assert.equal((await paths(id, ['//server/share/./docs/x.txt'], { asks: true, look: SHARE })).found[0].real, SHARE);
+  assert.deepEqual([...new Set(read)], [SHARE], 'the path as the question showed it');
+  loose = false; read.length = 0;
+  assert.equal((await paths(id, [SHARE], { asks: true, look: SHARE })).status, 400, 'the chat is not Unrestricted any more');
+  assert.deepEqual(read, []);
+  files.clear();
+});
+test('share links: a phone or a linked machine never counts as this window', async () => {
+  const given = []; let device;
+  run(cut("api.post('/chat/:id/paths'", '\n', text('server.mjs')), { reply: (_c, r) => r, chat: { paths: (...a) => given.push(a) },
+    isPhone: run(cut('const isPhone =', '\n', text('server.mjs')) + 'return isPhone;', {}), api: { post: (_route, fn) => { given.route = fn; } } });
+  for (device of [undefined, 'phone-1', 'link:laptop']) await given.route({ get: (k) => (k === 'device' ? device : undefined), req: { param: () => 'c', json: async () => ({ paths: [SHARE], look: SHARE, asks: true }) } });
+  assert.deepEqual(given.map((a) => a[2]), [{ asks: true, look: SHARE, phone: false }, { asks: false, look: SHARE, phone: true }, { asks: false, look: SHARE, phone: false }]);
 });
 
 // The source text of one function in chat.mjs (or another file), up to its closing line.
