@@ -292,6 +292,7 @@
   "phone-c18.test.mjs": 11,
   "phone-c23.test.mjs": 1,
   "phone-errors.test.mjs": 47,
+  "phone-linked-files.test.mjs": 85,
   "phone-lte-perf.test.mjs": 2,
   "phone-o181-waiting-project.test.mjs": 2,
   "phone-terminal-touch.test.mjs": 20,

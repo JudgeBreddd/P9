@@ -128,8 +128,9 @@ export function saveWords(r, host) {
 // A storage fault keeps its code. far: on a linked machine, not this window's own.
 export function openWords(code, name, far = false) {
   const on = name || 'the computer P9 runs on', words = { 'not-found': 'This file is not on ' + on + '.', 'daemon-unavailable': on[0].toUpperCase() + on.slice(1) + ' did not answer, so P9 cannot open this file now.',
-    'not-linked': 'The link to ' + on + ' is gone or needs checking in Settings.', 'link-unknown': 'P9 could not check the link to ' + on + '. Try again.', 'chat-moved': 'This chat is not on ' + on + ' any more. Open the file from the chat again.' };
-  if (far) words['request-refused'] = on + ' did not open this file: a locked or protected name, or not a text file in its workspace.';
+    'not-linked': 'The link to ' + on + ' is gone or needs checking in Settings.', 'link-unknown': 'P9 could not check the link to ' + on + '. Try again.', 'sign-in-file': 'P9 keeps the usual sign-in and key files closed on the phone. It goes by a file\'s name and place, not by what is in it.', 'request-refused': 'P9 does not show this file: it is over 2 MB, not text, or a link.',
+    'chat-moved': 'This chat is not on ' + on + ' any more. Open the file from the chat again.' };
+  if (far) words['request-refused'] = on + ' did not open this file: a locked or protected name, too big, or not a text file.';
   return Object.hasOwn(words, code) ? words[code] : 'Not readable' + (far ? ' on ' + on : '') + ': ' + code;
 }
 

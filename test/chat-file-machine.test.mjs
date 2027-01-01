@@ -323,6 +323,11 @@ test('a file call to another machine carries a path in its workspace, never a fu
   }
   for (const more of [{ root: '/srv' }, { project: 'p' }, { chat: 'c' }]) { assert.equal(fileRead({ path: 'a.txt', ...more }), false); assert.equal(fileSave({ path: 'a.txt', hash, content: 'x', ...more }), false); }
   assert.equal(fileSave({ path: 'a.txt', hash: 'short', content: 'x' }), false);
+  // A read may name a file a chat links outside the workspace, by its chat or project; a save never can.
+  const id = '00000000-0000-4000-8000-0000000000c1';
+  assert.deepEqual(fileRead({ path: '/srv/a.txt', source: id }), ['GET', '/files?path=%2Fsrv%2Fa.txt&source=' + id]);
+  for (const more of [{ source: id }, { chat: id }]) { assert.ok(fileImage({ path: 'D:\\a.png', ...more })); assert.equal(fileRead({ path: 'a.txt', ...more }), false); assert.equal(fileSave({ path: '/srv/a.txt', hash, content: 'x', ...more }), false); }
+  assert.ok(fileRead({ path: 'a.txt', project: id })); assert.equal(fileRead({ path: '/srv/a.txt', project: id }), false);
 });
 
 test('which machine a chat\'s file is on: its own, this window\'s, or not known', () => {
@@ -342,7 +347,7 @@ test('why a file did not open names the machine, and a storage fault still reads
   assert.equal(openWords('daemon-unavailable', 'Shelf', true), 'Shelf did not answer, so P9 cannot open this file now.');
   assert.equal(openWords('storage-unavailable', 'Shelf', true), 'Not readable on Shelf: storage-unavailable');
   assert.equal(openWords('storage-unavailable', 'Desk'), 'Not readable: storage-unavailable');
-  assert.equal(openWords('request-refused', 'Shelf', true), 'Shelf did not open this file: a locked or protected name, or not a text file in its workspace.');
+  assert.equal(openWords('request-refused', 'Shelf', true), 'Shelf did not open this file: a locked or protected name, too big, or not a text file.');
   for (const error of ['not-linked', 'link-unknown', 'chat-moved']) assert.ok(!saveWords({ status: 400, body: { error } }, 'Shelf').includes('('), 'no code after ' + error);
   assert.match(saveWords({ status: 400, body: { error: 'chat-moved' } }, 'Shelf'), /copy your text, then open the file from the chat again/);
   assert.equal(openWords('constructor'), 'Not readable: constructor');

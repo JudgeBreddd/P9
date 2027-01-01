@@ -12,6 +12,7 @@ import { bodyLimit } from 'hono/body-limit';
 import { getRequestListener } from '@hono/node-server';
 import { WebSocketServer } from 'ws';
 import { ORIGIN, MAX_BYTES, PUBLIC_ROUTES, FRAME_CSP, parseSave, SIGN_IN_ORIGINS, DEVICE_CODE, signInUrl, LINK_PREVIEW_ROUTE } from '../../packages/protocol/index.mjs';
+import { inReach, phoneRefusal } from './path-links.mjs';
 import { readFile as readWorkspaceFile, readImage as readWorkspaceImage, listDirectory, guardedSave, createFile, createDirectory, moveFile, removeFile, openTrash, intoTrash, setProtection, protection, guardFolders, isGuarded, holdsWorkspace, lockedName, HEAVY, WALK_SKIP } from '../../packages/files/index.mjs';
 import { createXfer } from './xfer.mjs';
 import { createUpdate, toolPath } from './update.mjs';
@@ -592,37 +593,48 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
   // A file a chat's reply links outside the workspace is read and saved by its absolute path,
   // the desktop's only, with authority from the chat that linked it. Its folder passes Dev Focus's root
   // checks (devCheck); P9's own folders and a locked name anywhere on it are refused, as the link check refuses them.
-  const absTarget = async (file) => {
+  // folders: for a signed-in phone's link, its chat's (linkFolders), which phoneRefusal narrows further.
+  const absTarget = async (file, folders = null) => {
     if (file.length > 4096 || file.includes('\0')) return { status: 400, error: 'request-refused' };
+    if (folders && !inReach(file, folders)) return { status: 403, error: 'network-path' };
     const real = await realpath(file).catch(() => null);
     if (!real) return { status: 404, error: 'not-found' };
     if (isGuarded(real) || real.split(path.sep).some((part) => part && lockedName(part))) return { status: 403, error: 'locked-path' };
+    const why = folders && phoneRefusal(real, folders);
+    if (why) return { status: 403, error: why };
     const target = await devCheck(path.dirname(real));
     return target.error ? target : { ...target, file: path.basename(real) };
   };
   const outsidePath = (c, file, source) => !c.get('device') && CHAT_ID.test(source ?? '')
     && typeof file === 'string' && path.isAbsolute(file) && chat.providerCeiling(source) === 4;
+  // An enrolled device's own session, on this machine or by its pass from a linked one; never a linked machine's window (link:<id>).
+  const isPhone = (c) => !!c.get('device') && !c.get('device').startsWith('link:');
   // The desktop's reads stay in the workspace (its outside folder is read by Dev Focus's editor); a root here is the phone's.
-  const readTarget = async (c) => {
-    // A file in a chat's own temp or attachments folder, linked in its reply: the desktop's only, in any mode, read-only.
-    if (c.req.query('chat') !== undefined) return c.get('device') ? { status: 404, error: 'not-found' } : chat.mine(c.req.query('chat'), c.req.query('path'));
+  // A phone reads a linked file outside the workspace (chat, source, project) in any chat mode; no list takes one, and writeTarget refuses its save.
+  const readTarget = async (c, list = false) => {
+    const closed = c.get('device') && (list || !isPhone(c));
+    // A file in a chat's own temp or attachments folder, linked in its reply, in any mode, read-only.
+    if (c.req.query('chat') !== undefined) return closed ? { status: 404, error: 'not-found' } : chat.mine(c.req.query('chat'), c.req.query('path'));
     if (c.req.query('source') !== undefined) {
       const source = c.req.query('source'), file = c.req.query('path');
+      if (c.get('device') && !closed && CHAT_ID.test(source) && typeof file === 'string' && path.isAbsolute(file)) return absTarget(file, await chat.linkFolders(source));
       const target = outsidePath(c, file, source) ? await absTarget(file) : null;
       return target && outsidePath(c, file, source) ? target : { status: 403, error: 'outside-folder', detail: 'Open this folder in Dev Focus.' };
     }
     const project = c.req.query('project');
     if (project !== undefined) {
-      if (c.get('device')) return { status: 404, error: 'not-found' };
+      if (closed) return { status: 404, error: 'not-found' };
       // O309: a folder project's tree reads its work folder too (readRoot), not only an In P9 project's files/.
       const got = await chat.projects?.readRoot?.(project, c.req.query('folder'))?.catch((error) => error);
       if (got instanceof Error) return got.code === 'ENOENT' ? { status: 404, error: 'not-found' } : { status: 400, error: got.message };
+      // A phone's link names only an In P9 project's own files; a folder project's are found as workspace or outside files.
+      if (c.get('device') && !got?.privateRoot) return { status: 404, error: 'not-found' };
       return got ?? { status: 404, error: 'unknown-project' };
     }
     return c.get('device') ? phoneTarget(c, c.req.query('root')) : { root: workspace };
   };
   api.get('/files', async (c) => { const target = await readTarget(c); if (target.error) return reply(c, target);
-    try { return c.json(await readWorkspaceFile(target.root, target.file ?? c.req.query('path'), { privateRoot: target.privateRoot, opened: target.opened, workspace, wide: target.wide })); }
+    try { const got = await readWorkspaceFile(target.root, target.file ?? c.req.query('path'), { privateRoot: target.privateRoot, opened: target.opened, workspace, wide: target.wide }); stillAuthorized(); return c.json(got); }
     catch (error) {
       if (target.privateRoot && error.message === 'locked-path') return c.json({ error: 'locked-path' }, 400);
       if (error.code === 'ENOENT') return c.json({ error: 'not-found' }, 404); // not there, not a disk fault
@@ -632,7 +644,7 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
   // byte checks; anything else is not-an-image or request-refused, and its bytes stay here.
   api.get('/files/image', async (c) => {
     const target = await readTarget(c); if (target.error) return reply(c, target);
-    try { return c.json(await readWorkspaceImage(target.root, target.file ?? c.req.query('path'), { privateRoot: target.privateRoot, opened: target.opened, workspace, wide: target.wide })); }
+    try { const got = await readWorkspaceImage(target.root, target.file ?? c.req.query('path'), { privateRoot: target.privateRoot, opened: target.opened, workspace, wide: target.wide }); stillAuthorized(); return c.json(got); }
     catch (error) {
       if (error.message === 'not-an-image') return c.json({ error: 'not-an-image' }, 415);
       if (error.code === 'ENOENT') return c.json({ error: 'not-found' }, 404);
@@ -641,7 +653,7 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
   });
   // The file tree never shows the folders P9 does not crawl (HEAVY: node_modules, .venv and the like).
   api.get('/files/list', async (c) => {
-    const target = await readTarget(c); if (target.error) return reply(c, target);
+    const target = await readTarget(c, true); if (target.error) return reply(c, target);
     let entries;
     try { entries = await listDirectory(target.root, c.req.query('path') ?? '', { privateRoot: target.privateRoot, opened: target.opened, workspace, wide: target.wide }); }
     catch (error) { if (error.code === 'ENOENT') return c.json({ error: 'not-found' }, 404); throw error; }
@@ -1059,10 +1071,14 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
   });
   api.get('/chat/:id/notes', (c) => reply(c, chat.workerNotes(c.req.param('id'))));
   api.get('/chat/:id/folder', async (c) => reply(c, await chat.folder(c.req.param('id'))));
-  api.post('/chat/:id/paths', async (c) => { const body = await c.req.json().catch(() => null); return reply(c, await chat.paths(c.req.param('id'), body?.paths)); });
+  api.post('/chat/:id/paths', async (c) => { const body = await c.req.json().catch(() => null); return reply(c, await chat.paths(c.req.param('id'), body?.paths, isPhone(c))); });
   // A linked pdf or document in pieces: desktop main copies it to its own machine and opens it there; a phone builds the file
-  // from them and opens or shares it itself (files.tsx openReplyPath). A phone gets workspace files only (chat.foundPiece).
-  api.post('/chat/:id/found-piece', async (c) => reply(c, await chat.foundPiece(c.req.param('id'), await json(c), !!c.get('device'))));
+  // from them and opens or shares it itself (files.tsx openReplyPath). A signed-in phone gets one from anywhere, another machine's window workspace files only (chat.foundPiece).
+  api.post('/chat/:id/found-piece', async (c) => {
+    const got = await chat.foundPiece(c.req.param('id'), await json(c), !!c.get('device'), isPhone(c) ? async (real) => ({ ...await absTarget(real, await chat.linkFolders(c.req.param('id'))), workspace }) : null);
+    stillAuthorized(); // a phone removed or locked while the file was read gets nothing of it
+    return reply(c, got);
+  });
   // O302: a chat the unused-chats check archived comes back, with its group, once its message or note is taken (#601 r2).
   const taken = (id, r) => { if (r.status < 300) chat.projects.chats.used(id); return r; };
   // macro (U11): a prompt macro's send carries its macro's id and rev, and goes only as that entry is now (macros.promptCheck).

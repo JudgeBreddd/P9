@@ -591,11 +591,11 @@ export function createMultiStore(primaryStore, catalog, { sendCap, preload, usag
       emit();
       return st.reveal(chatId, cursor);
     },
-    // A file linked in a chat of another machine: read, shown or saved there (action: fileRead, fileImage, fileSave), and
+    // A file linked in a chat of another machine: read, shown or saved there (action: fileRead, fileImage, fileSave, filePiece), and
     // nowhere else. The machine is the chat's own when the file was opened; never this page's or the open chat's instead.
     async chatFile(chatId, machineId, action, body) {
       const no = (status, error) => ({ status, body: { error } });
-      if (!['fileRead', 'fileImage', 'fileSave'].includes(action) || !machineId || machineId === primaryId()) return no(400, 'request-refused');
+      if (!['fileRead', 'fileImage', 'fileSave', 'filePiece'].includes(action) || !machineId || machineId === primaryId()) return no(400, 'request-refused');
       const link = catalog.get(machineId) ? await linked(machineId) : false;
       if (link === null) return no(503, 'link-unknown');
       if (!link) return no(401, 'not-linked');

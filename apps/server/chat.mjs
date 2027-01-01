@@ -16,7 +16,7 @@ import os from 'node:os';
 import * as acp from './acp.mjs';
 import { childEnv } from './child-env.mjs';
 import { agentDirs, claudeWindow, noRoom } from './limits.mjs';
-import { imageType, protection } from '../../packages/files/index.mjs';
+import { imageType, openSafe, protection } from '../../packages/files/index.mjs';
 import { authority, captureAuthority, stillAuthorized } from './authority.mjs';
 import { launchTree, endTree, hasUserManager, memoryDelegated, atCap, descendants, sweepJobFiles } from './process-tree.mjs';
 import events from './events.cjs';
@@ -49,7 +49,7 @@ import { shellEnd, shellStart } from './shell-edits.mjs';
 import { git } from './folder-copy.mjs';
 import { inFlight } from './git-switch.mjs';
 import { createLinks } from './links.mjs';
-import { MAX_PATHS, inReach, networkPath, resolvePath } from './path-links.mjs';
+import { MAX_PATHS, inReach, linkFolders, networkPath, resolvePath } from './path-links.mjs';
 import { toolKind } from './heartbeat.mjs';
 import { FRONT_NAME, PROVIDER_RULE, agentKey, modeUnder, modesIn } from './agents.mjs';
 import { AGENT_MAX, HANDOVER, HANDOVER_ASK, HANDOVER_BY, HANDOVER_END, HANDOVER_MAX, HANDOVER_OWN, HISTORY, IMPORTED, agentLabel, handover, unanswered } from './handover.mjs';
@@ -904,6 +904,13 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
     const dir = ownFolder(root, name);
     return dir ? realpath(dir).catch(() => null) : null;
   })).then((a) => a.filter(Boolean));
+  // Where a chat's links may lead (path-links.mjs resolvePath).
+  const linkPlaces = async (conversation) => {
+    const start = await startOf(conversation).catch(() => null);
+    const project = conversation.project ? await projects.readRoot(conversation.project).catch(() => null) : null;
+    const own = project?.privateRoot ? await realpath(project.root).catch(() => null) : null;
+    return { workspace: await realpath(workspace), named: workspace, home: os.homedir(), loose: () => !locked && providerCeiling(conversation.id) === 4, bases: [start, project?.root], own, mine: await mineOf(conversation.id) };
+  };
   // An html visual in a reply may show a local image by its path (<img src="/abs/x.png">, or a file: URL). When the
   // turn ends the daemon reads each such file once and writes them as one p9_visual_images update just before the turn-end,
   // so the picture stays when the file moves or goes; the window draws them by their src (visual.tsx). Only a file whose real
@@ -4293,17 +4300,15 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
     // F10 b: which of the paths an agent wrote exist where this chat could read them (path-links.mjs), for its links and
     // again on a click. Bases: the chat's folder, then its project's; a chat whose folder is gone still has its project's.
     upload,
-    async paths(id, list) {
+    async paths(id, list, phone = false) {
       const conversation = ID.test(id) && row(id);
       if (!conversation) return refused(404, 'unknown-conversation');
       if (!Array.isArray(list) || !list.length || list.length > MAX_PATHS || !list.every((p) => typeof p === 'string')) return refused(400, 'request-refused');
-      const start = await startOf(conversation).catch(() => null);
-      const project = conversation.project ? await projects.readRoot(conversation.project).catch(() => null) : null;
-      const own = project?.privateRoot ? await realpath(project.root).catch(() => null) : null;
-      const o = { workspace: await realpath(workspace), named: workspace, home: os.homedir(), loose: () => !locked && providerCeiling(id) === 4, bases: [start, project?.root], own, mine: await mineOf(id) };
+      const o = { ...await linkPlaces(conversation), phone };
       const found = await Promise.all([...new Set(list)].map((text) => resolvePath(text, o).catch(() => null)));
       return { status: 200, found: found.filter(Boolean) };
     },
+    linkFolders: async (id) => row(id) ? linkFolders(await linkPlaces(row(id))) : [],
     // A file in the chat's own temp or attachments folder, by its real path (a link into them, see paths): the root it sits in
     // and its path there, for GET /files and /files/image, read-only (no save takes a chat). Asked again on each read.
     async mine(id, file) {
@@ -4315,23 +4320,27 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
     },
     // A pdf or a listed document a reply links, in pieces, for desktop main on another machine: it copies the file there and
     // opens the copy (main.mjs p9:open-found). Found again on each piece as on a click, and its last part opened without
-    // following a link. Size, mtime, ctime and inode come with each piece, so main sees a file swapped between two pieces (ctime too: a rewrite can put its mtime back).
+    // following a link. Size, mtime, ctime and inode come with each piece, so main sees a file swapped between two pieces (ctime too: a rewrite can put its mtime back). The inode goes as text: packages/files gives a BigInt on Windows.
     // A program's kind or a file this machine could run is refused here, since the copy has no execute bit to show it.
-    // device: a phone's ask, which gets workspace files only, as its links and Files panel do (no project file, nothing outside).
-    async foundPiece(id, body, device = false) {
+    // device: a request over the phone's listener, which gets workspace files only. phone: it is a signed-in phone's, which views
+    // a linked file anywhere; for one outside the workspace phone(real) gives the checked folder and name, or the refusal.
+    async foundPiece(id, body, device = false, phone = null) {
       const { text, offset } = body ?? {};
       if (typeof text !== 'string' || !text || text.length > 1024 || !Number.isSafeInteger(offset) || offset < 0) return refused(400, 'request-refused');
-      const r = await api.paths(id, [text]), f = r.found?.[0];
+      const r = await api.paths(id, [text], !!phone), f = r.found?.[0];
       if (r.status !== 200) return r;
-      if (!f || typeof f.real !== 'string' || !['pdf', 'other'].includes(f.type) || device && (typeof f.rel !== 'string' || f.project)) return refused(404, 'gone');
-      const file = await open(f.real, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0)).catch(() => null);
+      if (!f || typeof f.real !== 'string' || !['pdf', 'other'].includes(f.type) || device && !phone && (typeof f.rel !== 'string' || f.project)) return refused(404, 'gone');
+      const target = phone && f.rel === undefined && !f.chat ? await phone(f.real) : null;
+      if (target?.error) return target;
+      const safe = target && await openSafe(target.root, target.file, target);
+      const file = safe ? safe.file : await open(f.real, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0)).catch(() => null);
       if (!file) return refused(404, 'gone');
       try {
         const info = await file.stat();
         if (!info.isFile()) return refused(404, 'gone');
         if (PROGRAM.test(f.real) || process.platform !== 'win32' && info.mode & 0o111) return refused(403, 'program');
-        return { ...await readPiece(file, offset), size: info.size, mtimeMs: info.mtimeMs, ctimeMs: info.ctimeMs, ino: info.ino, type: f.type, name: path.basename(f.real) };
-      } finally { await file.close(); }
+        return { ...await readPiece(file, offset), size: info.size, mtimeMs: info.mtimeMs, ctimeMs: info.ctimeMs, ino: String(info.ino), type: f.type, name: path.basename(f.real) };
+      } finally { await (safe ?? file).close(); }
     },
     // Confirm a token tied to the chat and directory. A used chat can only reconfirm its own work folder.
     async allowFolder(body, device = '') {

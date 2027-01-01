@@ -76,6 +76,14 @@ const PROJECT = /^:project-files\/([0-9a-f-]{36})(?:\/(.*))?$/
 // A file in a chat's own temp or attachments folder, linked in its reply: ':chat-files/<chat>/<real path>', read by the
 // chat's id; it opens read-only, in any mode.
 const CHAT = /^:chat-files\/([0-9a-f-]{36})\/(.+)$/
+const FULL = /^(?:[/\\]|[a-z]:[/\\])/i
+// What a phone asks for a file a chat links: outside the workspace by the chat or project it belongs to, or its full path and
+// the chat that linked it. Those open read-only (viewed).
+const linked = (name: string, chat?: string): Record<string, string> => {
+  const m = PROJECT.exec(name), c = CHAT.exec(name)
+  return m ? { project: m[1], path: m[2] || "" } : c ? { chat: c[1], path: c[2] } : chat && FULL.test(name) ? { source: chat, path: name } : { path: name }
+}
+const viewed = (name: string) => FULL.test(name)
 const why = (r: Answer) => r.body?.error || String(r.status)
 // Why a read failed. A P9 from before it said not-found answers a missing file 404 storage-unavailable; a disk fault is a 5xx.
 const unread = (r: Answer) => r.status === 404 && r.body?.error === "storage-unavailable" ? "not-found" : why(r)
@@ -109,7 +117,7 @@ const scratchFiles = (send: (body: { type?: string; folder?: string }) => Promis
 // The desktop's Files: the window's mission calls, which main lets through from this page (the daemon's checks decide).
 // host: the remote P9's name, for the save words. name: this machine's, for a file it does not have.
 export function desktopFiles(mission: Mission, host?: string, name?: string, chat?: string): Files {
-  const source = (path: string) => chat && /^(?:[/\\]|[a-z]:[/\\])/i.test(path) ? { source: chat } : {};
+  const source = (path: string) => chat && FULL.test(path) ? { source: chat } : {};
   const ask = (a: string, b: Record<string, unknown>) => mission(a, b).catch((): Answer => ({ status: 503, body: { error: "daemon-unavailable" } }))
   const terminal = (a: string, b: Record<string, unknown> = {}) => Promise.resolve().then(() => (window as unknown as { p9: { terminal: Mission } }).p9.terminal(a, b)).catch((): Answer => ({ status: 503, body: { error: "daemon-unavailable" } }))
   const at = (action: string, name: string) => {
@@ -153,8 +161,9 @@ function farFiles({ on, name }: Home, chat: string, call: (action: string, body:
   return {
     place: placeOn(on), on: { name, far: true, chat },
     list: async () => ({ error: "request-refused" }),
-    read: async (path) => textOf(await chatCall("fileRead", { path })),
-    image: async (path) => imageOf(await chatCall("fileImage", { path }), unread),
+    read: async (path) => textOf(await chatCall("fileRead", linked(path, chat))),
+    image: async (path) => imageOf(await chatCall("fileImage", linked(path, chat)), unread),
+    readOnly: viewed,
     save: async (path, hash, content) => {
       const r = await chatCall("fileSave", { path, hash, content })
       if (r.status === 200) return saved(r)
@@ -557,7 +566,7 @@ export function FileEditor({ files, name, line, n, onClose, readMd, ask }: { fil
   const [reading, setReading] = useKept("file-reading", isMd)
   const key = name && (files.place ?? "") + "\0" + name
   const pressed = React.useRef("") // the run that Run or Show run opened while the file was open: its terminal takes the cursor
-  React.useEffect(() => { shown = key || null; if (!key) { setJumped(""); pressed.current = "" } }, [key]) // eslint-disable-line react-hooks/exhaustive-deps
+  React.useEffect(() => { shown = key && (DESKTOP || !fixed) ? key : null; if (!key) { setJumped(""); pressed.current = "" } }, [key]) // eslint-disable-line react-hooks/exhaustive-deps
   const readOf = React.useRef(name)
   React.useEffect(() => { if (readOf.current !== name) setReading(isMd); readOf.current = name }, [name, isMd]) // eslint-disable-line react-hooks/exhaustive-deps
   React.useEffect(() => {
@@ -666,7 +675,7 @@ export function FileEditor({ files, name, line, n, onClose, readMd, ask }: { fil
               : "error" in image ? <p className="m-auto max-w-sm px-3 text-center text-xs text-muted-foreground">{(image.error !== "not-found" && (fileImageError as Record<string, string>)[image.error]) || openWords(image.error, files.on?.name, !!far)}</p>
               : <img src={image.src} alt={shownName} className="m-auto max-h-full max-w-full object-contain" />
           ) : !d ? (
-            <p className="m-auto text-xs text-muted-foreground">{error ? openWords(error, files.on?.name, !!far) : "Loading…"}</p>
+            <p className="m-auto max-w-sm px-3 text-center text-xs text-muted-foreground">{error ? openWords(error, files.on?.name, !!far) : "Loading…"}</p>
           ) : reading ? (
             // md shows raw HTML as text and links and images as plain text, as the old screens' preview.
             <div data-md data-slot="file-rendered" data-keep-scroll className="min-w-0 flex-1 overflow-auto p-3 text-sm">
@@ -724,26 +733,27 @@ export function FileEditor({ files, name, line, n, onClose, readMd, ask }: { fil
 // A path linked in a chat's reply (chat-paths.mjs marks and finds it; NextApp sets pathAsk): asked again on the click, since
 // the file may have gone since the reply, then the name FileEditor opens it by. A workspace file by its path, a project's own
 // file by its project, a file outside the workspace (Unrestricted mode) by its real path; the daemon checks each read and save
-// again. The phone reads only the workspace, so anything else there gets a toast saying where it opens. line: a `file:line`
+// again. A phone opens the ones outside its workspace read-only, when the machine's P9 says it lets one (view). line: a `file:line`
 // path's line, where the editor opens. dir: a workspace folder, for the Files panel. A pdf or any other kind goes to main, as
 // on the old screen; without main (the phone, a browser) a workspace one opens here (openHere). null: nothing for NextApp to open.
-type Found = { type: string; rel?: string; real?: string; project?: boolean; chat?: boolean; line?: number }
+type Found = { type: string; rel?: string; real?: string; project?: boolean; chat?: boolean; line?: number; view?: boolean }
 
 // A pdf or listed document linked in a reply, opened on a device with no main (the phone): its pieces from the daemon
-// (found-piece, workspace files only for a phone), put together into one file whose type comes from its kind, never from
+// (found-piece, from the machine the chat is on), put together into one file whose type comes from its kind, never from
 // its bytes or name. Where the device can share files (the share sheet shows a pdf) it is shared; else a pdf opens in a new
 // tab and anything else downloads. A share needs a fresh tap, which a slow fetch has spent: then a toast's button shares it.
 // Null once it opened (or the sheet was closed), else the toast's words.
 const OPEN_HERE_MAX = 64 * 1024 * 1024 // ponytail: the whole file sits in the phone's memory; a bigger one opens in the desktop app
 type Piece = { data?: unknown; size?: unknown; mtimeMs?: unknown; ctimeMs?: unknown; ino?: unknown; name?: unknown; error?: unknown }
-async function openHere(chat: string, text: string, pdf: boolean): Promise<string | null> {
+async function openHere(chat: string, text: string, pdf: boolean, on: string): Promise<string | null> {
   const began = Date.now(), parts: Uint8Array[] = []
   let size = 0, offset = 0, was = "", name = ""
   const slow = setTimeout(() => say({ kind: "chat", txt: text + " is opening.", level: "ok" }, true), 1500)
   try {
     do {
-      const r = await phoneRequest("POST", "/chat/" + chat + "/found-piece", { text, offset }), b = (r.body ?? {}) as Piece
+      const r = await (on ? shownChat.file?.(chat, on, "filePiece", { id: chat, text, offset }) : phoneRequest("POST", "/chat/" + chat + "/found-piece", { text, offset })) ?? { status: 503 } as Answer, b = (r.body ?? {}) as Piece
       if (r.status === 403 && b.error === "program") return text + " did not open: P9 never runs a program from a link."
+      if (b.error === "sign-in-file") return openWords(b.error)
       if (r.status !== 200 || typeof b.data !== "string" || typeof b.size !== "number" || !Number.isSafeInteger(b.size) || b.size < 0)
         return r.status === 404 ? text + " is not there any more." : text + " did not open."
       // Size, times and inode come with each piece, so a file swapped between two pieces is never opened half old, half new.
@@ -791,23 +801,22 @@ export async function openReplyPath(chat: string, text: string, project: string 
   // The chat moved while its machine was asked: the answer is about the one it left.
   if (homeNow()?.on !== home.on) return say({ kind: "chat", txt: text + " did not open: this chat is not on the same machine any more. Open it again.", level: "warn" }, true), null
   if (!f || f === "gone") return say({ kind: "chat", txt: missWords(text, f, home.name), level: "warn" }, true), null
-  // On a linked machine: its workspace's text and pictures open here, by its rules; nothing else crosses.
-  if (home.on) {
-    if (["text", "image", "svg"].includes(f.type) && f.rel !== undefined && !f.project && !f.chat) return { name: f.rel, line: f.line, home }
+  const words = ["text", "image", "svg"].includes(f.type), away = f.rel === undefined || !!f.project || !!f.chat
+  if (phone && f.type !== "dir" && away && !f.view)
+    return say({ kind: "chat", txt: text + " did not open: P9 on " + (home.name || "this machine") + " needs an update before it opens this file on a phone.", level: "warn" }, true), null
+  // On a linked machine: its workspace's text and pictures open here, and on a phone every linked file, by its rules.
+  if (home.on && !(phone && f.type !== "dir")) {
+    if (words && !away) return { name: f.rel!, line: f.line, home }
     return say({ kind: "chat", txt: text + " is on " + home.name + "; only text files and pictures in its workspace open from here.", level: "warn" }, true), null
   }
   if (f.type === "dir") return { dir: f.rel! }
-  // The phone reads only the workspace: a project's own file or an outside one says where it opens.
-  const away = () => say({ kind: "chat", txt: text + (f.project ? " is one of the project's own files" : " is outside the workspace") + "; it opens in the P9 desktop app.", level: "warn" }, true)
-  // No main (the phone, a browser): a workspace file comes here in pieces and opens here.
+  // No main (the phone, a browser): the file comes here in pieces and opens here.
   if ((f.type === "pdf" || f.type === "other") && !(window as { p9?: { openFound?: unknown } }).p9?.openFound) {
-    if (f.rel === undefined || f.project) return away(), null
-    const why = await openHere(chat, text, f.type === "pdf")
+    const why = await openHere(chat, text, f.type === "pdf", home.on)
     if (why) say({ kind: "chat", txt: why, level: "warn" }, true)
     return null
   }
   if (f.type === "pdf" || f.type === "other") { const why = await openFound(chat, text, say); if (why) say({ kind: "chat", txt: why, level: "warn" }, true); return null }
-  if (phone && (f.rel === undefined || f.project)) return away(), null
   if (f.project && !project) return say({ kind: "chat", txt: text + " is a project's own file, and this chat is not in a project any more.", level: "warn" }, true), null
   const name = f.chat ? ":chat-files/" + chat + "/" + f.real : f.rel === undefined ? f.real : f.project ? ":project-files/" + project + "/" + f.rel : f.rel
   return name ? { name, line: f.line, home } : null
@@ -818,7 +827,7 @@ export async function openReplyPath(chat: string, text: string, project: string 
 export function ReplyFile({ name, line, n, host, phone, chat, home: { on, name: machine }, onClose, ask }: { name: string | null; line?: number; n?: number; host?: string; phone: boolean; chat: string; home: Home; onClose: () => void; ask?: Ask }) {
   const mission = (window as unknown as { p9?: { mission?: Mission } }).p9?.mission
   const files = React.useMemo(() => on ? farFiles({ on, name: machine }, chat, (action, body) => shownChat.file?.(chat, on, action, body))
-    : phone ? { ...phoneFiles(null, () => {}), on: { name: machine, far: false } } : mission ? desktopFiles(mission, host, machine, chat) : null, [phone, mission, host, chat, on, machine])
+    : phone ? { ...phoneFiles(null, () => {}, undefined, undefined, chat), readOnly: viewed, on: { name: machine, far: false } } : mission ? desktopFiles(mission, host, machine, chat) : null, [phone, mission, host, chat, on, machine])
   return files && <FileEditor files={files} name={name} line={line} n={n} onClose={onClose} readMd={phone && !line} ask={ask} />
 }
 
@@ -909,8 +918,8 @@ type Net = Parameters<typeof phoneRequest>[3]
 const LOST = /^dev-root-(unset|changed)$/
 
 // wrote: called after each save, new file or folder, rename and delete that went through.
-export function phoneFiles(place: string | null, onLost: () => void, net?: Net, wrote: () => void = () => {}): Files {
-  const q = (p: string) => "path=" + encodeURIComponent(p) + (place ? "&root=" + encodeURIComponent(place) : "")
+export function phoneFiles(place: string | null, onLost: () => void, net?: Net, wrote: () => void = () => {}, chat?: string): Files {
+  const q = (p: string) => new URLSearchParams(place ? { path: p, root: place } : linked(p, chat))
   const get = async (route: string, p: string) => { const r = await phoneRequest("GET", route + "?" + q(p), undefined, net); if (place && LOST.test(r.body?.error ?? "")) onLost(); return r }
   const change = async (method: string, route: string, body: Record<string, unknown>) => {
     const r = await phoneRequest(method, route, { ...body, ...(place && { root: place }) }, net)

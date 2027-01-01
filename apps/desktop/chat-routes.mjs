@@ -8,6 +8,11 @@ import { projectRoutes } from './project-routes.mjs';
 // A file named inside a machine's workspace, as a reply's link opens it there: never a full path of any system, so a chat's
 // machine is asked only for what a signed-in device may have.
 const inWorkspace = file => typeof file === 'string' && file.length > 0 && file.length <= 1000 && !/^[\\/:]|^~([\\/]|$)|^[a-z]:|\0/i.test(file) && !file.split(/[\\/]/).includes('..');
+// A read of a file a chat links: a workspace path, or one outside it named by its chat, project or full path (the
+// machine that has it lets only its own signed-in phone read those).
+const fullPath = file => typeof file === 'string' && file.length <= 4096 && /^(?:[\\/]|[a-z]:[\\/])/i.test(file) && !file.includes('\0');
+const linkedFile = body => only(body, 'path') ? inWorkspace(body.path) : only(body, 'path,project') ? uuid(body.project) && inWorkspace(body.path)
+  : (only(body, 'path,source') && uuid(body.source) || only(body, 'chat,path') && uuid(body.chat)) && fullPath(body.path);
 const only = (body, keys) => Object.keys(body).sort().join() === keys;
 export const uuid = value => typeof value === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(value);
 const uuids = value => Array.isArray(value) && value.length <= 32 && value.every(uuid);
@@ -70,7 +75,7 @@ export const NEXT_ACTIONS = [
   'answer',
   'image',
   'shot',
-  'fileRead', 'fileImage', 'fileSave',
+  'fileRead', 'fileImage', 'fileSave', 'filePiece',
   'agents',
   'setup',
   'agentTerminal',
@@ -305,9 +310,10 @@ export const chatRoutes = (AGENT_IDS) => {
     // An agent's picture by its place in the events (the daemon's shot: "cursor/n"), fetched when it scrolls into view.
     shot: ({ id: chat, shot, ...rest }) => uuid(chat) && !Object.keys(rest).length && typeof shot === 'string' && /^\d{1,15}\/\d{1,2}$/.test(shot) && ['GET', `/chat/${chat}/shots/${shot}`],
     // A file linked in a chat of a linked machine (multi-store.mjs chatFile): read, picture and save, the same guarded routes a
-    // signed-in phone uses there. No project, chat or outside root can be named, and nothing here makes, moves, deletes or runs.
-    fileRead: body => only(body, 'path') && inWorkspace(body.path) && ['GET', '/files?' + new URLSearchParams({ path: body.path })],
-    fileImage: body => only(body, 'path') && inWorkspace(body.path) && ['GET', '/files/image?' + new URLSearchParams({ path: body.path })],
+    // signed-in phone uses there. Only a read names a file outside the workspace; nothing here makes, moves, deletes or runs.
+    fileRead: body => linkedFile(body) && ['GET', '/files?' + new URLSearchParams(body)],
+    fileImage: body => linkedFile(body) && ['GET', '/files/image?' + new URLSearchParams(body)],
+    filePiece: ({ id, text, offset, ...rest }) => uuid(id) && !Object.keys(rest).length && typeof text === 'string' && text.length > 0 && text.length <= 1024 && Number.isSafeInteger(offset) && offset >= 0 && ['POST', `/chat/${id}/found-piece`, { text, offset }],
     fileSave: body => only(body, 'content,hash,path') && inWorkspace(body.path) && typeof body.hash === 'string' && /^[a-f0-9]{64}$/.test(body.hash)
       && typeof body.content === 'string' && new TextEncoder().encode(body.content).length <= 2 * 1024 * 1024 && ['PUT', '/files', { path: body.path, hash: body.hash, content: body.content }],
     lock: () => ['GET', '/agent-lock'],
