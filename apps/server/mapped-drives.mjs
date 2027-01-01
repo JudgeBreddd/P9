@@ -3,9 +3,10 @@
 import { lookup } from 'node:dns/promises';
 import os from 'node:os';
 import { quietFfi } from '../../packages/files/index.mjs';
+import { inReach } from './path-links.mjs';
 
 let mpr;
-// Windows' own list, which contacts no other computer: the share of each letter that has one.
+// Windows' own list, which contacts no other computer: the share of each letter that has one, also while it is not connected (1201).
 export async function connections() {
   mpr ??= quietFfi(async () => process.getBuiltinModule('node:ffi').dlopen('mpr.dll', {
     WNetGetConnectionW: { return: 'uint32', arguments: ['buffer', 'buffer', 'buffer'] },
@@ -13,7 +14,8 @@ export async function connections() {
   const { WNetGetConnectionW } = await mpr;
   return [...'ABCDEFGHIJKLMNOPQRSTUVWXYZ'].flatMap((letter) => {
     const name = Buffer.alloc(4096), size = Buffer.alloc(4); size.writeUInt32LE(name.length / 2);
-    return WNetGetConnectionW(Buffer.from(letter + ':\0', 'utf16le'), name, size) === 0 ? [name.toString('utf16le').split('\0')[0]] : [];
+    const answer = WNetGetConnectionW(Buffer.from(letter + ':\0', 'utf16le'), name, size), share = name.toString('utf16le').split('\0')[0];
+    return share && [0, 1201].includes(answer) ? [share] : [];
   });
 }
 // A name that cannot be looked up counts as this computer: its share stays closed.
@@ -22,9 +24,9 @@ async function thisComputer(share) {
   const at = await lookup(/^\\\\([^\\]+)/.exec(share)?.[1] ?? '', { all: true }).catch(() => []);
   return !at.length || at.some(({ address }) => address.startsWith('127.') || own.includes(bare(address)));
 }
-// list: a test's stand-in for Windows' own.
-export async function mappedShares(list = process.platform === 'win32' ? connections : () => []) {
-  const shares = await Promise.resolve().then(list).catch(() => []);
+// Only the share this path lies in, so a drive whose computer is off slows no other. list: a test's stand-in for Windows' own.
+export async function mappedShares(file, list = process.platform === 'win32' ? connections : () => []) {
+  const shares = (await Promise.resolve().then(list).catch(() => [])).filter((share) => inReach(file, [share]));
   const own = await Promise.all(shares.map(thisComputer));
   return shares.filter((_, i) => !own[i]);
 }

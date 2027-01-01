@@ -535,7 +535,7 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
   };
   const phoneRoots = new Map();
   // Files > Change folder on a phone names no chat, so the folders in use are the workspace, the home folder and the mapped drives.
-  const phoneFolders = async (file) => networkPath(file) ? [await realpath(workspace), workspace, os.homedir(), ...await mappedShares()] : [];
+  const phoneFolders = async (file) => networkPath(file) ? [await realpath(workspace), workspace, os.homedir(), ...await mappedShares(file)] : [];
   // A network path outside those is refused from its words, before the disk is asked: asking would contact the other computer.
   const phoneReach = async (file) => inReach(file, await phoneFolders(file));
   // asked: the request's path and to, names in that folder; folder: they name whole folders. One closed to a phone (phoneRefusal) is refused here, for every action.

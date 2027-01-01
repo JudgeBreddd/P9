@@ -237,6 +237,9 @@ test('a folder of a Windows computer opens with one tap, typed with / or in smal
     await box.fill(words); await press('Open this folder'); await pick.getByText('P9 keeps that folder private.').waitFor({ timeout: 8000 }).catch(() => {});
     assert.deepEqual(asked, [real], words); await press('Cancel'); await pick.waitFor({ state: 'detached' });
   }
+  // While a share's path is typed, no folder of the one listed before is offered.
+  await view.getByRole('button', { name: 'Change folder' }).tap(); await row('docker').waitFor(); await box.fill('\\\\server\\do'); await pick.getByText('No folders to show for this path.').waitFor(); assert.equal(await pick.locator('[data-fdir]').count(), 0);
+  await press('Cancel'); await pick.waitFor({ state: 'detached' });
   // One that leads elsewhere is still shown first.
   await view.getByRole('button', { name: 'Change folder' }).tap(); await row('docker').waitFor(); asked.length = 0;
   await box.fill('C:\\leads'); await press('Open this folder'); await pick.getByText('That path leads to the folder below.').waitFor(); assert.deepEqual(asked, []);

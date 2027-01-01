@@ -30,7 +30,7 @@ const bare = (path: string) => path.replace(/(.)[/\\]+$/, "$1")
 // To tell whether two paths are one: on Windows either slash and any case name the same folder.
 const plain = (path: string) => bare(windowsPath.test(path) ? path.replaceAll("/", "\\").toLowerCase() : path)
 // The folder a typed full path is in so far ("" for a name alone), and the start of the next name.
-const split = (bar: string): [string, string] => bar === "~" ? ["~/", ""] : [/^(?:\/|~[/\\]|[a-z]:[/\\])/i.test(bar) ? bar.slice(0, bar.length - lastPart(bar).length) : "", lastPart(bar)]
+const split = (bar: string): [string, string] => bar === "~" ? ["~/", ""] : [/^(?:[/\\]|~[/\\]|[a-z]:[/\\])/i.test(bar) ? bar.slice(0, bar.length - lastPart(bar).length) : "", lastPart(bar)]
 const CLOSED: Record<string, string> = { "private-folder": "P9's own", "sign-in-file": "sign-ins and keys", "system-file": "system" }
 
 

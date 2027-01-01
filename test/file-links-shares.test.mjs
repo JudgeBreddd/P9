@@ -5,8 +5,8 @@ import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import os from 'node:os';
 import path from 'node:path';
-import { readFileSync } from 'node:fs';
-import { registerHooks } from 'node:module';
+import { mkdtempSync, readFileSync, realpathSync } from 'node:fs';
+import { registerHooks, syncBuiltinESMExports } from 'node:module';
 import { fileURLToPath } from 'node:url';
 
 const win = path.win32, read = [], files = new Map();
@@ -197,7 +197,7 @@ test('Change folder on a phone follows the same rule for network paths as a link
     listDirectory: async () => [], mountedDrives: async () => [], nearestFolder: async () => null, json: async (at) => at.body, devCheck: async (root) => { seen.push(root); return { root: real.get(root) ?? root }; },
     reply: (at, got) => got, stillAuthorized: () => {}, previewRoot: (_, got) => got, rootPreviews: new Map() });
   const list = (at) => routes['GET /files/folders'](c(at)), check = (at) => routes['POST /files/root'](c(at, { path: at, check: true })), act = (at) => target(c(), own.root, { path: at }), ways = { list, check, act };
-  for (const file of ['\\\\server\\share', '//server/share/x', '\\\\?\\UNC\\server\\share', '\\\\.\\UNC\\server\\share', '\\\\localhost\\C$', '\\\\127.0.0.1\\C$\\x', '\\\\nas\\media2\\x', '\\\\nas\\team\\ws2'])
+  for (const file of ['\\\\server\\share', '//server/share/x', '\\\\?\\UNC\\server\\share', '\\\\.\\UNC\\server\\share', '\\\\localhost\\files', '\\\\127.0.0.1\\files\\x', '\\\\nas\\media2\\x', '\\\\nas\\team\\ws2'])
     for (const [way, ask] of Object.entries(ways)) assert.equal((await ask(file)).error, 'network-path', way + ' ' + file);
   // An action's path is a name in the open folder, where this form is a name on its own drive.
   for (const ask of [list, check]) assert.equal((await ask('\\??\\UNC\\server\\share')).error, 'network-path');
@@ -208,17 +208,25 @@ test('Change folder on a phone follows the same rule for network paths as a link
   assert.equal((await list('\\\\nas\\media\\.ssh')).error, 'sign-in-file');
 });
 
-test('mapped drives: the share of a letter counts, one of this computer or of no known name does not', async () => {
-  const { mappedShares } = await import('../apps/server/mapped-drives.mjs');
-  const mine = Object.values(os.networkInterfaces()).flat().filter((at) => at.family === 'IPv4').map((at) => `\\\\${at.address}\\files`);
-  assert.deepEqual(await mappedShares(() => ['\\\\192.0.2.7\\media', '\\\\localhost\\files', '\\\\127.0.0.2\\files', ...mine, '\\\\made-up.invalid\\files']), ['\\\\192.0.2.7\\media']);
-  assert.deepEqual(await mappedShares(() => { throw new Error('no list'); }), []);
+test('mapped drives: the share of a letter counts, one of this computer or of a name not found is left out', async () => {
+  const { mappedShares } = await import('../apps/server/mapped-drives.mjs'), own = Object.values(os.networkInterfaces()).flat().filter((at) => at.family === 'IPv4').map((at) => at.address);
+  const all = ['192.0.2.7', 'localhost', '127.0.0.2', ...own, 'made-up.invalid'].map((name) => `\\\\${name}\\files`), counts = async (file) => mappedShares(file, () => all);
+  assert.deepEqual(await counts('\\\\192.0.2.7\\files\\a'), all.slice(0, 1));
+  for (const share of all.slice(1)) assert.deepEqual(await counts(share + '\\a'), [], share);
+  // Only the share the path lies in is asked about: another one's computer may be off, and slow to look up.
+  assert.deepEqual(await counts('\\\\192.0.2.8\\files\\a'), []);
+  const asked = [], dns = await import('node:dns/promises'), real = dns.default.lookup; dns.default.lookup = async (name) => { asked.push(name); return [{ address: '192.0.2.7' }]; }; syncBuiltinESMExports();
+  try { await counts('\\\\192.0.2.7\\files\\a'); } finally { dns.default.lookup = real; syncBuiltinESMExports(); }
+  assert.deepEqual(asked, ['192.0.2.7']);
+  assert.deepEqual(await mappedShares('\\\\192.0.2.7\\files', () => { throw new Error('no list'); }), []);
 });
 
-test('mapped drives: Windows lists a mapped letter', { skip: process.platform !== 'win32' || !process.env.GITHUB_ACTIONS ? 'maps a drive, so only on a Windows CI machine' : false }, async (t) => {
-  const { connections } = await import('../apps/server/mapped-drives.mjs');
-  execFileSync('net', ['use', 'P:', '\\\\localhost\\C$']); t.after(() => execFileSync('net', ['use', 'P:', '/delete', '/y']));
-  assert.ok((await connections()).some((share) => share.toLowerCase() === '\\\\localhost\\c$'));
+test('mapped drives: Windows lists a mapped letter, and the rule goes by it', { skip: process.platform !== 'win32' || !process.env.GITHUB_ACTIONS ? 'maps a drive, so only on a Windows CI machine' : false }, async (t) => {
+  const { connections, mappedShares } = await import('../apps/server/mapped-drives.mjs'), dir = realpathSync.native(mkdtempSync(path.join(os.tmpdir(), 'p9-files-')));
+  execFileSync('net', ['share', 'p9files=' + dir]); t.after(() => execFileSync('net', ['share', 'p9files', '/delete', '/y']));
+  execFileSync('net', ['use', 'P:', '\\\\localhost\\p9files']); t.after(() => execFileSync('net', ['use', 'P:', '/delete', '/y']));
+  assert.ok((await connections()).some((share) => share.toLowerCase() === '\\\\localhost\\p9files'));
+  assert.deepEqual(await mappedShares('\\\\localhost\\p9files\\a'), []);
 });
 
 test('shell edits: a file an edit named is matched by its real path in the chat\'s folder, one on another computer by its name', async () => {
