@@ -145,7 +145,7 @@ export function createLinkOverSsh({ links, machine, address, root, version, ssh 
       throw new Error('server-not-answering');
     });
     try { return await first(); } catch (error) {
-      if (error.message !== 'ssh-login-needed') throw error;
+      if (error.message !== 'ssh-login-needed' && !error.noPassword) throw error;
       // user: the name ssh logs in as, so the window can show it.
       const user = error.noPassword || !password ? (await sshTarget(host, ssh)).user || undefined : undefined;
       live();
