@@ -1561,7 +1561,7 @@ test('/next: Dev Focus lays the editor view over its area, steps aside under a d
   const before = (await last()).height;
   await pane.getByRole('button', { name: 'Terminal' }).click();
   await page.locator('[data-slot="dev-terminal-state"]', { hasText: 'Connected' }).waitFor();
-  assert.deepEqual(await page.evaluate(() => window.term), ['list', 'create', 'list', 'open tm1'], 'no running shell: a new one is made and opened, and the picker reads the list');
+  assert.deepEqual(await page.evaluate(() => window.term), ['list', 'create', 'open tm1', 'list'], 'no running shell: a new one is made and opened, and the picker reads the list');
   await page.waitForFunction((h) => window.asks.at(-1)?.visible && window.asks.at(-1).height < h - 150, before);
   if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT dev-terminal ' + (await page.screenshot()).toString('base64'));
   // The chat off again: the cards float beside the editor once more, and the view keeps clear of them.
