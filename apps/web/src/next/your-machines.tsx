@@ -356,8 +356,8 @@ export function YourMachines({ turned }: { turned?: () => void } = {}) {
       }
       // ssh got in to a Mac and found no P9 running: that is why its address does not answer, and all there is to say.
       if (why && job?.error === "mac-not-found" && r?.body?.error === "peer-unreachable") return setNote(why)
-      // A refused login comes before the address, which P9 turns on by itself once it is in.
-      if (why && job && nameCan(job) && r?.body?.error === "peer-unreachable") return setNote(why + ", and P9 there gave no code.")
+      // P9 turns the address on by itself only once it is in, so the code needs it on already.
+      if (why && job && nameCan(job) && r?.body?.error === "peer-unreachable") return setNote(why + ", and P9 there gave no code. For a code, turn on Private https address in P9 there.")
       setNote((Object.hasOwn(refused, r?.body?.error) ? refused[r.body.error] : requestFailed(clean)) + (why ? " " + why.replace(/[.]?$/, ".") : ""))
     }
   }

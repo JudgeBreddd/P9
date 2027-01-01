@@ -259,7 +259,7 @@ export function createLinkOverSsh({ links, machine, address, root, version, ssh 
     // Answers at once; the job goes on and state() tells how far it is.
     start(body) {
       const { ssh: host, password, update, with: joins, ...extra } = body && typeof body === 'object' && !Array.isArray(body) ? body : {};
-      if (Object.keys(extra).length || typeof host !== 'string' || !HOST.test(host) || host.split('@').length > 2 || (password !== undefined && !PASSWORD(password))
+      if (Object.keys(extra).length || typeof host !== 'string' || !HOST.test(host) || (password !== undefined && !PASSWORD(password))
           || (update !== undefined && update !== true) || (joins !== undefined && !Array.isArray(joins))) return { status: 400, error: 'request-refused' };
       if (running) return { status: 409, error: 'link-running', host: state.host };
       state = { id: randomUUID(), host, phase: 'connecting' };

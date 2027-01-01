@@ -4,7 +4,7 @@ import * as React from "react"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { installWhy, keyChanged, needNames } from "../remote-words.mjs"
-import { StepCard, STEPS } from "./private-address"
+import { saidOf, StepCard, STEPS } from "./private-address"
 import { Row } from "./settings"
 
 export type Machine = { name: string; address: string; host: string; os: "linux" | "windows" | "macos"; online: boolean; older: boolean }
@@ -170,14 +170,14 @@ export function LinkProgress({ job, where, start, code, cancel, dismiss }: { job
       updating: `Updating P9 on ${name}…` + (job.turns ? ` It waits for ${job.turns === 1 ? "a running turn" : job.turns + " running turns"} to finish.` : ""),
       address: "Turning on the private https address…",
       linking: `Linking ${name}…`,
-      done: `Linked. This machine and ${name} trust each other now.` + (job.temporary ? ` P9 on ${name} is on Temporary, so the link works only while it runs. Always on keeps it.` : "")
-        // A user name typed here is in no file, so ssh picks its own again the next time.
-        + (job.host.includes("@") ? ` SSH logged in as ${login}. To use that name every time, set User ${login} under Host ${hostOf(job)} in ~/.ssh/config on this machine.` : ""),
+      done: `Linked. This machine and ${name} trust each other now.` + (job.temporary ? ` P9 on ${name} is on Temporary, so the link works only while it runs. Always on keeps it.` : ""),
     }
     return (
       <div data-slot="machine-link-progress" data-phase={job.phase} role="status" className="flex items-center justify-between gap-3 py-2 text-xs">
         <span className="flex min-w-0 flex-col">
-          <span className={job.phase === "done" ? "text-success" : ""}>{said[job.phase]}</span>
+          <span className={job.phase === "done" ? "text-success" : ""}>{saidOf(said[job.phase], where)}</span>
+          {/* A user name typed here is in no file, so ssh picks its own again the next time. */}
+          {job.phase === "done" && job.host.includes("@") && <span className="text-muted-foreground">{saidOf(`SSH logged in as ${login}. To use that name every time, set User ${login} under Host ${hostOf(job)} in ~/.ssh/config on this machine.`, where)}</span>}
           {job.phase === "installing" && job.line && <span className="truncate font-mono text-muted-foreground">{job.line}</span>}
         </span>
         {job.phase === "done" && close}
@@ -198,7 +198,7 @@ export function LinkProgress({ job, where, start, code, cancel, dismiss }: { job
         // Left as it was: the machine as it was given. Emptied: the name ssh picks by itself.
         start({ ssh: as === login ? job.host : as ? as + "@" + hostOf(job) : hostOf(job), ...(!keys && { password: typed }) })
       }}>
-        <p role="status">{keys ? `${linkWhy(job)}. Which user name is yours on ${name}? If that one is right, add this machine's ssh key there.` : job.error === "wrong-password" ? `The user name or password did not work on ${name}.${login ? ` P9 tried ${login}.` : ""} Check both and try again.` : `No ssh key works on ${name} yet. Type your password there once; P9 does not keep it.`}</p>
+        <p role="status">{keys ? saidOf(`${linkWhy(job)}. Which user name is yours on ${name}? If that one is right, add this machine's ssh key there.`, where) : job.error === "wrong-password" ? `The user name or password did not work on ${name}.${login ? ` P9 tried ${login}.` : ""} Check both and try again.` : `No ssh key works on ${name} yet. Type your password there once; P9 does not keep it.`}</p>
         <div className="flex flex-wrap gap-2">
           <Input ref={user} aria-label={`User name on ${name}`} placeholder="User name there, if it is another" defaultValue={login} maxLength={64} autoComplete="off" spellCheck={false} autoFocus={keys} className="flex-1 basis-48" />
           {!keys && <Input ref={password} type="password" aria-label={`Password on ${name}`} placeholder="Password" maxLength={1024} autoComplete="off" autoFocus className="flex-1 basis-48" />}
