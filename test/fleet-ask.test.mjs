@@ -251,3 +251,9 @@ test('a window that is ready asks whether the update still stands before any cha
     if (stands) { e.wait(true); await tick(); assert.equal((await e.window({ at: 5, state: 'ready' })).go, true); } else assert.deepEqual(e.it.state(V, 5), { state: 'failed', error: 'press-stopped' });
   }
 });
+
+test('a window whose question cannot be answered ends with a reason and holds no chat', async () => {
+  const e = engine(); await e.it.refresh(); await e.window(); await e.it.start(V, false, 5, async () => { throw new Error('closed'); });
+  await e.window({ at: 5, state: 'yes' }); await e.window({ at: 5, state: 'ready' }); await tick();
+  assert.deepEqual(e.it.state(V, 5), { state: 'failed', error: 'press-stopped' }); assert.equal(e.held, false); assert.equal(e.wait, null);
+});

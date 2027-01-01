@@ -3,6 +3,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { DatabaseSync } from 'node:sqlite';
+import { fleetLines } from '../apps/web/src/next/fleet-rows.mjs';
 import { createFleetUpdate, LIMIT } from '../apps/server/fleet-update.mjs';
 import { BUILD_MS, TURN_LIMIT_MS } from '../apps/server/update.mjs';
 import { DOWNLOAD_MS } from '../apps/server/windows-update.mjs';
@@ -270,8 +271,9 @@ test('one of the rest that stays at waiting is not waited for after ten minutes,
   const f = fleet({ a: {}, b: {}, c: {} }), { a, b, c } = f.all;
   await a.update.start('p9'); await f.settle(); const wake = hang(c); b.finish(); await f.settle();
   await wait(f, 8); assert.equal(a.starts, 0); await wait(f, 4); assert.equal(a.starts, 1); assert.equal(stuckIn(a, 'c'), true);
+  a.fails = 'failed'; a.finish(); await f.settle(); assert.equal(a.update.view().press.phase, 'done');
   await a.update.start('p9'); await f.settle(); assert.notEqual(a.update.view().press.first, 'c');
-  wake(); await f.settle(); assert.equal(c.starts, 1, 'it still updates when it goes on'); c.finish(); await f.settle(); assert.equal(stuckIn(a, 'c'), false);
+  wake(); await f.settle(); assert.equal(c.starts, 1, 'it still updates when it goes on'); c.finish(); await f.settle(); await a.update.refresh(); assert.equal(stuckIn(a, 'c'), false);
 });
 
 test('a machine that waits its rightful turn is never one that does not finish', async () => {
@@ -351,4 +353,27 @@ test('an update made ready does not wait for ever for a pressed machine that han
   t.mock.timers.enable({ apis: ['setTimeout'] }); let said; void b.wanted().then((v) => { said = v; });
   const round = async (minutes) => { f.time.now += minutes * MIN; for (let i = 0; i < 20; i++) await new Promise(setImmediate); t.mock.timers.tick(10_000); for (let i = 0; i < 20; i++) await new Promise(setImmediate); };
   await round(0); await round(100); assert.equal(said, undefined, 'another is first'); await round(31); await round(0); assert.equal(said, false);
+});
+
+test('P9 pressed again for the same version leaves a press under way as it is; one that stopped or is done starts again', async () => {
+  const at = (m) => m.db.prepare("SELECT at FROM fleet_updates WHERE product = 'p9'").get().at;
+  const f = fleet({ a: {}, b: {}, c: {} }), { a, b } = f.all;
+  await a.update.start('p9'); await f.settle(); const first = at(a); b.doing.state = { state: 'waiting-turns', turns: 1 }; await wait(f, 70);
+  assert.equal((await a.update.start('p9')).status, 202); assert.equal(at(a), first); assert.equal(b.starts, 1);
+  f.time.newest = { stable: '0.3.1', nightly: null }; await a.update.start('p9'); assert.notEqual(at(a), first, 'a newer version replaces it');
+  for (const [ends, phase] of [['rolled-back', 'stopped'], ['done', 'done']]) {
+    const g = fleet({ a: { fails: ends === 'done' ? 'failed' : undefined }, b: { fails: ends === 'done' ? undefined : ends } }), { a: x, b: y } = g.all;
+    await x.update.start('p9'); await g.settle(); y.finish(); await g.settle(); if (ends === 'done') { x.finish(); await g.settle(); }
+    assert.equal(x.update.view().press.phase, phase); const was = at(x); await x.update.start('p9'); assert.notEqual(at(x), was, phase);
+  }
+});
+
+test('on a third machine a stopped update can be pressed again, and a newer release during one', async () => {
+  const f = fleet({ a: {}, b: { fails: 'rolled-back' }, c: {} }), { a, b, c } = f.all;
+  const line = (stable) => fleetLines({ ...c.update.view({ p9: { stable, nightly: null } }), newest: { stable, nightly: null }, programs: [] })[0];
+  await a.update.start('p9'); await f.settle(); await a.sync(); await c.update.refresh();
+  assert.equal(line('0.3.0').locked, true, 'under way'); assert.equal(line('0.3.1').locked, false, 'a newer one came out');
+  b.finish(); await f.settle(); await a.sync(); await c.update.refresh();
+  for (const v of ['0.3.0', '0.3.1']) { assert.equal(line(v).locked, false, v); assert.equal(line(v).action, 'Update'); }
+  assert.equal(line('0.3.0').rows.find((r) => r.id === 'a').text, 'Not started (has 0.2.0)');
 });
