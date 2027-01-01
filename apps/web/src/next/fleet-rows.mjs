@@ -3,7 +3,7 @@
 const WHY = {
   'local-changes': 'its source folder has changes of its own', 'not-a-release': 'that version is not on GitHub Releases', 'turn-never-ended': 'a running chat did not finish in time',
   'no-answer': 'it stopped answering', 'install-not-finished': 'the install did not finish', 'nothing-changed': 'its update command changed nothing', 'update-failed': 'its update command failed',
-  'no-way-to-update': 'P9 cannot update itself there', 'download-failed': 'the download failed', 'not-offered': 'its updater did not find that version', 'update-running': 'another update is running there', 'press-stopped': 'the update of all machines was stopped',
+  'no-way-to-update': 'P9 cannot update itself there', 'download-failed': 'the download failed', 'unpack-failed': 'the update could not be unpacked. Try again. If it still fails, free some disk space there or install P9 from its GitHub releases page', 'not-offered': 'its updater did not find that version', 'update-running': 'another update is running there', 'press-stopped': 'the update of all machines was stopped',
   'swap-failed': 'the new version could not be put in place', 'start-failed': 'the new version did not start', 'rollback-failed': 'the old version could not be put back', 'rollback-start-failed': 'neither version starts',
 };
 const why = (code) => WHY[code] ?? (code ? code.replaceAll('-', ' ') : 'no reason given');

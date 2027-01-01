@@ -4,6 +4,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';
 import { fleetAsk, ASK_MS, AGAIN_MS } from '../apps/desktop/fleet-ask.mjs';
+import { UNPACK } from '../apps/desktop/mac.mjs';
 import { createFleetEngine } from '../apps/server/fleet-engine.mjs';
 
 const V = '99.1.0';
@@ -42,9 +43,9 @@ test('Later asks again in an hour, also when it is said at the go; a press on th
 });
 
 test('a failed download, and a version the updater does not offer, say so; the daemon taking it back closes the question', async () => {
-  for (const [state, error] of [['error', 'download-failed'], ['idle', 'not-offered']]) {
+  for (const [state, error, reason] of [['error', 'download-failed'], ['error', 'unpack-failed', UNPACK], ['idle', 'not-offered']]) {
     const w = window(); await w.round(); w.ask.answer(w.q.id, 'now'); await w.round();
-    w.up = { state, available: null }; const said = await w.round(2);
+    w.up = { state, available: null, reason }; const said = await w.round(2);
     assert.deepEqual([said.state, said.error], ['failed', error]);
   }
   const w = window(); await w.round(); w.off = true; await w.round(); assert.ok(w.ask.busy(), 'no answer changes nothing');

@@ -3,13 +3,17 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
+import { execFile } from 'node:child_process';
 import { existsSync } from 'node:fs';
+import { promisify } from 'node:util';
 import { mkdir, mkdtemp, writeFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import os from 'node:os';
 import path from 'node:path';
+import { unpackApp } from '../apps/desktop/mac-swap.mjs';
+import { startUpdater } from '../apps/desktop/updater.mjs';
 import { mergeLatest } from '../scripts/merge-latest.mjs';
-import { dropFailed, isMac, keepRunning, macUpdater, menuTemplate, placeReason, previousVersion } from '../apps/desktop/mac.mjs';
+import { dropFailed, isMac, keepRunning, macUpdater, menuTemplate, placeReason, previousVersion, UNPACK } from '../apps/desktop/mac.mjs';
 
 const temp = () => mkdtemp(path.join(os.tmpdir(), 'p9-mac-'));
 
@@ -38,6 +42,7 @@ test('an update is ready only once it is unpacked and checked; Update now swaps 
   const updater = await macUpdater({ app: { quit: () => order.push('quit') }, share, exe: '/Applications/P9.app/Contents/MacOS/P9', load: async () => MacUpdater,
     unpack: async (zip, dir) => { order.push(`unpack ${zip}`); if (broken) throw new Error('a sealed resource is missing or invalid'); return path.join(dir, 'P9.app'); },
     swap: ({ log, ...paths }) => { assert.equal(typeof log, 'number'); order.push(paths); } });
+  const logged = []; updater.logger = { error: (line) => logged.push(line) };
   updater.on('update-downloaded', ({ version }) => order.push('ready ' + version));
   updater.quitAndInstall();
   assert.deepEqual(order, [], 'nothing downloaded: no swap and no quit');
@@ -46,9 +51,24 @@ test('an update is ready only once it is unpacked and checked; Update now swaps 
   assert.deepEqual(order, ['unpack /cache/a.zip', 'ready 1.1.0',
     { app: '/Applications/P9.app', next: path.join(share, 'next', 'P9.app'), old: path.join(share, 'previous.app') }, 'quit']);
   order.length = 0; broken = true;
-  await assert.rejects(updater.updateDownloaded({}, { downloadedFile: '/cache/b.zip', version: '1.2.0' }), /sealed resource/);
+  await assert.rejects(updater.updateDownloaded({}, { downloadedFile: '/cache/b.zip', version: '1.2.0' }), /could not be unpacked\. Check again\. If it still fails, free some disk space/);
+  assert.ok(UNPACK.length <= 200, 'the updater shows 200 characters of a reason');
+  assert.deepEqual(logged, ['unpack failed: a sealed resource is missing or invalid'], 'the cause is in the log');
   updater.quitAndInstall();
   assert.deepEqual(order, ['unpack /cache/b.zip'], 'neither the bad one nor the one before it is swapped in');
+});
+
+test('the update log holds the unpacking program\'s own reason, whole, on its first line', { skip: process.platform === 'win32' }, async () => {
+  const share = await temp(), log = [];
+  await writeFile(path.join(share, 'app-update.yml'), 'provider: github\n');
+  class Fails extends MacUpdater { async checkForUpdates() { await this.updateDownloaded({}, { downloadedFile: 'a.zip', version: '1.0.1' }).catch((error) => this.emit('error', error)); } }
+  const program = (file) => (file.endsWith('ditto') ? promisify(execFile)('/bin/sh', ['-c', 'echo "ditto: a.zip:" >&2; echo "No space left on device" >&2; exit 1']) : Promise.resolve());
+  const updater = await startUpdater({ app: { isPackaged: true }, version: '1.0.0', log: (line) => log.push(line), resources: share, platform: 'win32', env: {},
+    load: () => macUpdater({ app: {}, share, load: async () => Fails, unpack: (zip, dir, say) => unpackApp(zip, dir, say, program) }) });
+  updater.check();
+  for (const end = Date.now() + 5000; updater.read().state !== 'error' && Date.now() < end; await new Promise((resolve) => setTimeout(resolve, 20)));
+  assert.equal(updater.read().reason, UNPACK);
+  assert.ok(log.includes('unpack failed: ditto: a.zip: No space left on device'), log.join('\n'));
 });
 
 // electron-updater's own answer to "is there an update", for a P9 of that chip and for one from before the chip was asked.
