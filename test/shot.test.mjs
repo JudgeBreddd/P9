@@ -61,7 +61,7 @@ test('O146: the screenshot script sends only GET and HEAD and never shows the to
   await new Promise((resolve) => proxy.listen(0, '127.0.0.1', resolve));
   t.after(() => new Promise((resolve) => { proxy.closeAllConnections(); proxy.close(resolve); }));
   const out = await mkdtemp(path.join(os.tmpdir(), 'p9-shot-'));
-  const env = { P9_SHOT_BASE: 'http://app.p9.localhost:' + proxy.address().port, P9_SHOT_TOKEN: session.token, P9_SHOT_OUT: out, P9_SHOT_WAIT: '1500' };
+  const env = { P9_SHOT_BASE: 'http://app.p9.localhost:' + proxy.address().port, P9_SHOT_TOKEN: session.token, P9_SHOT_CSRF: session.csrf, P9_SHOT_OUT: out, P9_SHOT_WAIT: '1500' };
 
   const probe = await run(['/probe', 'desktop'], env);
   assert.equal(probe.code, 0, 'the probe shot failed: ' + probe.stderr);
@@ -98,7 +98,7 @@ test('O146: the screenshot script sends only GET and HEAD and never shows the to
   assert.equal((page.match(/<img /g) ?? []).length, 2, 'the page does not show both shots');
 
   // The token is never printed and never written to the output folder.
-  for (const result of [probe, phoneShot, many]) assert.ok(!(result.stdout + result.stderr).includes(session.token), 'the token was printed');
-  for (const name of await readdir(day)) assert.ok(!(await readFile(path.join(day, name))).includes(session.token), 'the token was written to ' + name);
+  for (const result of [probe, phoneShot, many]) for (const secret of [session.token, session.csrf]) assert.ok(!(result.stdout + result.stderr).includes(secret), 'the sign-in was printed');
+  for (const name of await readdir(day)) for (const secret of [session.token, session.csrf]) assert.ok(!(await readFile(path.join(day, name))).includes(secret), 'the sign-in was written to ' + name);
   console.log('PASS O146: GET/HEAD only, socket live with 0 page frames out, terminal socket never upgraded, token never shown; ' + JSON.stringify({ upgrades, framesFromPage, requests: seen.length, answered: answered.length, stopped: probe.stderr.trim(), files: (await readdir(day)).length }));
 });

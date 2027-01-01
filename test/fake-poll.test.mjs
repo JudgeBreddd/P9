@@ -29,6 +29,7 @@ test('a stand-in bridge that leaves the live poll open does not say P9 is gone, 
 test('the same for a stand-in that replaces fetch, as a phone\'s page is tested', async t => {
   const { server, browser } = await openDist(t);
   const page = await browser.newPage({ viewport: { width: 390, height: 800 }, hasTouch: true });
+  await page.addInitScript(() => { try { sessionStorage.setItem('p9-csrf', 'token'); } catch {} });
   await page.route('**/next/', async route => {
     const response = await route.fetch();
     await route.fulfill({ response, body: (await response.text()).replace('</head>', '<meta name="p9-remote"></head>') });

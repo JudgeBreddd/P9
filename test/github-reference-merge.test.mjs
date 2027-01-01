@@ -169,6 +169,7 @@ test('a press that opens a pull request while the view\'s code still loads opens
       return route.fulfill({ response: got, body });
     });
     // A phone's /next: the daemon marks the page, and it asks over HTTP.
+    if (phone) await page.addInitScript(() => { try { sessionStorage.setItem('p9-csrf', 'token'); } catch {} });
     if (phone) await page.route('**/next/', async (route) => { const got = await route.fetch(); await route.fulfill({ response: got, body: (await got.text()).replace('</head>', '<meta name="p9-remote"></head>') }); });
     await page.addInitScript(({ list, history, repo, phone }) => {
       window.reads = [];

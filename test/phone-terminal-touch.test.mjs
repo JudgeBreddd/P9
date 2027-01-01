@@ -4,7 +4,7 @@ import path from 'node:path';
 import os from 'node:os';
 import { mkdir } from 'node:fs/promises';
 import { chromium } from '@playwright/test';
-import { remoteDaemon, enrollDevice, passkeyDevice } from './helpers.mjs';
+import { remoteDaemon, enrollDevice, loginDevice, passkeyDevice } from './helpers.mjs';
 
 const evidence = process.env.P9_SCREENSHOTS || path.join(os.tmpdir(), 'p9-phone-terminal-touch');
 
@@ -34,7 +34,7 @@ async function phone(t, server, { serviceWorkers = 'allow', open = true } = {}) 
   const cdp = await context.newCDPSession(page);
   const touch = (type, points) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints: points.map(([x, y], id) => ({ x, y, id })) });
   if (open) await openTerminal(page);
-  return { page, cdp, touch, session, context };
+  return { page, cdp, touch, session, context, device };
 }
 const SCREEN = '[data-slot="dev-terminal-screen"]';
 const openTerminal = (page) => page.locator('[data-slot="phone-nav"]').getByRole('button', { name: 'Terminal', exact: true }).click();
@@ -260,4 +260,52 @@ test('O179: the phone terminal leaves no empty band taller than one row under it
     assert.ok(m.band < m.row, 'the band under the last row is less than one row: ' + JSON.stringify(m));
     assert.ok(m.clipped <= 0.5, 'no row is cut off at the bottom: ' + JSON.stringify(m));
   }
+});
+
+test('the terminal of a reopened phone opens with the kept token; one with none left signs in; a page from before the update says to open P9 again', { timeout: 240000 }, async (t) => {
+  const server = await remoteDaemon(t, {}), { page, context, session } = await phone(t, server, { open: false });
+  const state = page.locator('[data-slot="dev-terminal-state"]');
+  // Reopened: the tab's own copy is gone, the one kept at sign-in is there. Opening asks for no more than it did.
+  const asked = [];
+  page.on('request', (r) => { if (r.url().endsWith('/terminals')) asked.push(r.method()); });
+  page.on('websocket', () => asked.push('socket'));
+  await page.evaluate((token) => { sessionStorage.clear(); localStorage.setItem('p9-csrf', JSON.stringify({ token, at: Date.now() })); }, session.csrf);
+  await page.reload(); await openTerminal(page); await connected(page);
+  assert.deepEqual(asked.sort(), ['GET', 'GET', 'POST', 'socket']); // the second list is the picker's
+  // A page of the build before: its socket and its list go out with the cookie alone.
+  const old = await context.newPage();
+  await old.addInitScript(() => {
+    const Real = WebSocket; window.WebSocket = class extends Real { constructor(url) { super(url); } };
+    const real = window.fetch; window.fetch = (url, o) => { if (o?.method === 'GET' && String(url).endsWith('/terminals') && window.updated) delete o.headers['x-p9-csrf']; return real(url, o); };
+  });
+  await old.setViewportSize({ width: 390, height: 844 });
+  await old.goto(server.origin + '/next/'); await openTerminal(old);
+  await old.getByText('Closed: press Refresh to reconnect').waitFor({ timeout: 90000 }); // a refused socket may be tried again for a minute first
+  await old.evaluate(() => { window.updated = true; });
+  await old.getByRole('button', { name: 'Refresh', exact: true }).click();
+  await old.getByText('P9 was updated: close and open it again').waitFor({ timeout: 15000 });
+  assert.equal(new URL(old.url()).pathname, '/next/', 'it is still signed in');
+  await shot(old, 'terminal-older-page');
+  await old.close();
+  // No token anywhere: the sign-in page.
+  await page.evaluate(() => { sessionStorage.clear(); localStorage.removeItem('p9-csrf'); });
+  await page.reload();
+  await page.waitForURL('**/login*', { timeout: 15000 });
+  await state.waitFor({ state: 'detached' });
+});
+
+test('a tab left open over a sign-in in another tab of the same browser still opens its terminal, before and after a reload', { timeout: 120000 }, async (t) => {
+  const server = await remoteDaemon(t, {}), { page, context, device } = await phone(t, server, { open: false });
+  const other = await context.newPage(); await other.goto(server.origin + '/login');
+  const again = await loginDevice(server, device);
+  assert.equal(again.result.status, 200, again.result.text);
+  // As the login page leaves it: one cookie and one kept token for all tabs, this tab's own copy the older one.
+  const older = await page.evaluate(() => sessionStorage.getItem('p9-csrf'));
+  assert.ok(older && older !== again.csrf);
+  // The cookie and the token come as two steps here, the cookie first: no request with the older token may meet it in between.
+  await page.route('**/*', (route) => (route.request().headers()['x-p9-csrf'] === older ? route.abort() : route.fallback()));
+  await context.addCookies([{ name: 'p9s', value: again.token, url: server.origin, httpOnly: true, secure: true, sameSite: 'Strict' }]);
+  await other.evaluate((token) => localStorage.setItem('p9-csrf', JSON.stringify({ token, at: Date.now() })), again.csrf);
+  await openTerminal(page); await connected(page);
+  await page.reload(); await openTerminal(page); await connected(page);
 });

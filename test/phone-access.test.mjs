@@ -87,6 +87,8 @@ async function linkPeer(t, server) {
   assert.equal(pass.status, 200, pass.text);
   const window = remoteSession(await server.remote('/auth/pass', { method: 'POST', body: { pass: pass.body.pass } }));
   assert.ok(window.token && window.csrf, 'the linked machine\'s window is signed in here');
+  // An app of before sends no token with a read; its cookie is in no browser.
+  assert.equal((await server.remote('/chat', { headers: { cookie: 'p9s=' + window.token } })).status, 200);
   const db = new DatabaseSync(ledgerPath(peer), { readOnly: true });
   try { return { peer, window, token: db.prepare('SELECT outbound_token FROM machine_links').get().outbound_token }; } finally { db.close(); }
 }

@@ -19,7 +19,7 @@ import { authority } from '../apps/server/authority.mjs';
 import { createPeerChat } from '../apps/desktop/peer-chat.mjs';
 import { fakeTailscale, STATUS } from './fake-tailscale.mjs';
 import { openLedger } from '../apps/server/ledger.mjs';
-import { startPeer } from './link-peers.mjs';
+import { linkPeers, startPeer } from './link-peers.mjs';
 import { daemon, http, authenticated, passkeyDevice, enrollDevice, remoteSession, fixture, ledgerPath, stopChild } from './helpers.mjs';
 
 test('tailnetRpId and parsePeerOrigin enforce tailnet PSL and origin rules', () => {
@@ -173,6 +173,22 @@ test('tailnet RP ID registers under tailnet, accepts legacy host passkey, and en
         now: () => clock, isLinkActive: (id) => activeLinks.has(id), verify: fakeVerify,
       });
       authC.mergeDevices(authA.exportDevices(), 'Machine A');
+      // A browser signed in here already keeps its session: the pass is spent, its token comes back, and no cookie. A browser
+      // whose session is no use here (none, unknown, locked, removed, a linked machine's app) gets a new one.
+      const tablet = { ...authA.exportDevices().find((d) => d.id === enrolled.device), id: randomUUID(), credential: 'cred-tablet' };
+      authC.mergeDevices([tablet], 'Machine A');
+      const pass = (deviceId, kind = 'device') => authC.mintPass({ kind, deviceId, linkId: 'link-a', sessionCreated: clock }).pass;
+      const own = authC.redeemPass(pass(tablet.id)), spent = pass(enrolled.device);
+      assert.deepEqual(authC.redeemPass(spent, own.token), { status: 200, device: tablet.id, csrf: own.csrf });
+      assert.deepEqual(authC.list().audit.map((a) => [a.event, a.device, a.detail]).find(([event]) => event === 'pass-redeemed'), ['pass-redeemed', enrolled.device, 'kept the session of ' + tablet.id]);
+      for (const no of [spent, 'x', '', undefined]) assert.deepEqual(authC.redeemPass(no, own.token), { status: 401, error: 'login-refused' }, 'the cookie alone gets no token');
+      const app = authC.redeemPass(pass(undefined, 'desktop'));
+      const anew = (held) => { const got = authC.redeemPass(pass(enrolled.device), held); assert.ok(got.token && got.csrf && got.csrf !== own.csrf && got.csrf !== app.csrf); assert.equal(got.device, enrolled.device); };
+      for (const held of [undefined, 'x'.repeat(43), app.token]) anew(held);
+      assert.ok(authC.redeemPass(pass(undefined, 'desktop'), own.token).token, 'a linked machine\'s app always gets its own');
+      authC.lock(tablet.id); anew(own.token);
+      authC.revoke(tablet.id); anew(own.token);
+
       const passExp = authC.mintPass({ kind: 'device', deviceId: enrolled.device, linkId: 'link-a', sessionCreated: clock });
       clock += PASS_MS + 1;
       assert.equal(authC.redeemPass(passExp.pass).status, 401);
@@ -373,6 +389,9 @@ test('two real daemons: link approval, pair once with real passkey, silent cross
   const readB = await b.remote('/machine', { session: phoneSessB, headers: { origin: a.origin } });
   assert.equal(readB.status, 200);
   assert.equal(readB.body.name, 'Beta Rig');
+  // A page of A from before reads asked for a token says where to update.
+  const olderA = await b.remote('/machine', { headers: { origin: a.origin, cookie: 'p9s=' + phoneSessB.token } }), update = 'update the P9 you opened this page on, then open it again';
+  assert.deepEqual([olderA.status, olderA.body], [403, { error: update, reason: update }]);
   const writeB = await b.remote('/machine', { method: 'POST', session: phoneSessB, headers: { origin: a.origin, 'x-p9-op': randomUUID() }, body: { hold: true } });
   assert.equal(writeB.status, 200);
   assert.equal(writeB.body.hold, true);
@@ -472,6 +491,42 @@ test('two real daemons: link approval, pair once with real passkey, silent cross
   const offlineUnlink = await b.desk('/machines/links/' + idC + '/unlink', 'POST');
   assert.equal(offlineUnlink.status, 200);
   assert.equal(offlineUnlink.body.peerNotified, false);
+});
+
+test('one browser with a page of each of two linked machines stays signed in to both', { timeout: 120000 }, async (t) => {
+  const a = await startPeer(t, 'two-a'), b = await startPeer(t, 'two-b');
+  assert.equal((await linkPeers(a, b)).status, 200);
+  const browser = await chromium.launch(); t.after(() => browser.close());
+  const phone = await passkeyDevice(browser, a, 'one-browser', { viewport: { width: 390, height: 844 } }), { context } = phone;
+  const inA = await enrollDevice(a, phone); await a.desk('/machines/links/sync', 'POST');
+  const machineId = (await b.desk('/machine')).body.id;
+  await context.addInitScript(() => { Object.defineProperty(navigator, 'onLine', { get: () => true, configurable: true }); });
+  const open = async (peer, session) => {
+    const page = await context.newPage();
+    await page.goto(peer.origin + '/login');
+    await context.addCookies([{ name: 'p9s', value: session.token, url: peer.origin, httpOnly: true, secure: true, sameSite: 'Strict' }]);
+    await page.evaluate((token) => localStorage.setItem('p9-csrf', JSON.stringify({ token, at: Date.now() })), session.csrf);
+    await page.goto(peer.origin + '/next/');
+    return page;
+  };
+  const vouched = await a.remote('/machines/pass-for', { method: 'POST', session: inA, body: { machineId } });
+  // Signed in to B with A's word, then as a device B enrolled itself.
+  const sessions = [remoteSession(await b.remote('/auth/pass', { method: 'POST', body: { pass: vouched.body.pass } })), await enrollDevice(b, await passkeyDevice(browser, b, 'enrolled-at-b'))];
+  for (const inB of sessions) {
+    const passes = [], seen = (r) => { if (r.url().endsWith('/auth/pass')) passes.push(r); };
+    context.on('response', seen);
+    const pageB = await open(b, inB), pageA = await open(a, inA);
+    const at = () => [pageA, pageB].map((page) => page.url()), end = Date.now() + 30000;
+    while (Date.now() < end && !passes.some((r) => r.url().startsWith(b.origin)) && !at().some((url) => url.endsWith('/login'))) await pageA.waitForTimeout(100);
+    await pageA.waitForTimeout(3000);
+    assert.deepEqual(at(), [a.origin + '/next/', b.origin + '/next/']);
+    context.off('response', seen);
+    assert.ok(passes.some((r) => r.url().startsWith(b.origin)), 'A\'s page asked B');
+    for (const pass of passes) assert.deepEqual([pass.status(), (await pass.allHeaders())['set-cookie']], [200, undefined], pass.url());
+    assert.equal((await context.cookies(b.origin)).find((c) => c.name === 'p9s').value, inB.token);
+    assert.equal(await pageB.evaluate(async (token) => (await fetch('/chat', { headers: { 'x-p9-csrf': token } })).status, inB.csrf), 200);
+    await pageA.close(); await pageB.close();
+  }
 });
 
 test('link requests count toward the rate limit, and a machine already linked cannot be linked again over its link', () => {

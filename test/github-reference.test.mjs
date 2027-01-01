@@ -416,6 +416,7 @@ test('# in the message box lists the linked repo\'s open PRs and issues; picking
     const errors = []; page.on('pageerror', e => errors.push(e.message));
     if (phone) {
       // A phone's /next: the daemon marks the page, and the live store calls this origin's HTTP (phoneChat).
+      await page.addInitScript(() => { try { sessionStorage.setItem('p9-csrf', 'token'); } catch {} });
       await page.route('**/next/', async (route) => {
         const response = await route.fetch();
         await route.fulfill({ response, body: (await response.text()).replace('</head>', '<meta name="p9-remote"></head>') });
@@ -828,6 +829,7 @@ test('#N row under the box, hover card, state colours in list and messages, live
     const errors = []; page.on('pageerror', e => errors.push(e.message));
     const say = phone ? 'phone' : 'desktop';
     if (phone) {
+      await page.addInitScript(() => { try { sessionStorage.setItem('p9-csrf', 'token'); } catch {} });
       await page.route('**/next/', async (route) => {
         const response = await route.fetch();
         await route.fulfill({ response, body: (await response.text()).replace('</head>', '<meta name="p9-remote"></head>') });

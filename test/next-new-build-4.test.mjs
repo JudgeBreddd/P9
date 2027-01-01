@@ -3,6 +3,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { openPage, PULL, SCREENS } from './next-new-build-shared.mjs';
+import { both } from './next-phone-shared.mjs';
 
 const OPEN = 'P9 was updated. Reload to open this part.';
 const USAGE = /\/_astro\/(n2-)*usage-page[-.][^/]*\.js$/;
@@ -28,6 +29,20 @@ for (const [screen, size] of SCREENS) {
     await nav('Usage').click();
     await failed.getByText('This part of P9 did not load.').waitFor({ timeout: 15000 });
     assert.equal(loads(), 1);
+  });
+
+  test(`/next on a ${screen} from before reads asked for a token says to open P9 again, stays signed in, and loads the new build when a part of it is opened`, { timeout: 120000 }, async (t) => {
+    const { app, page, nav, loads } = await openPage(t, size, 'older-page-' + screen);
+    // Its reads go out with the cookie alone, as the older build's do; the load takes this away again.
+    await page.evaluate(() => { const real = window.fetch; window.fetch = (url, o) => { if (o?.headers && (o.method ?? 'GET') === 'GET') delete o.headers['x-p9-csrf']; return real(url, o); }; });
+    await app.update(true);
+    await page.getByText(/P9 was updated: close and open it again/).first().waitFor({ timeout: 40000 });
+    await page.waitForTimeout(3000);
+    assert.deepEqual([loads(), new URL(page.url()).pathname], [0, '/next/']);
+    await both(page, 'older-page-' + screen);
+    await Promise.all([page.waitForEvent('load', { timeout: 20000 }), nav('Usage').click()]);
+    await page.locator('[data-page="usage"]').waitFor({ timeout: 20000 });
+    assert.equal(await page.getByText(/close and open it again/).count(), 0);
   });
 
   test(`/next on a ${screen}: a load by itself that does not get through is not tried again; Reload still works`, { timeout: 120000 }, async (t) => {

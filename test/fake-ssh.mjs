@@ -48,8 +48,8 @@ if (host.startsWith('changed')) {
     + "  remove with:\n  ssh-keygen -f '/tmp/fake-home/.ssh/known_hosts' -R '" + host + "'\nHost key for " + host + ' has changed and you have requested strict checking.\nHost key verification failed.\n');
   process.exit(255);
 }
-// A host named keysonly* takes no password at all.
-if (host.startsWith('keysonly')) { process.stderr.write(host + ': Permission denied (publickey).\n'); process.exit(255); }
+// A host named keysonly* takes no password at all; keysonly-sam* lets sam in by key, and nobody else.
+if (host.startsWith('keysonly') && !(host.startsWith('keysonly-sam') && userOf(to) === 'sam')) { process.stderr.write(host + ': Permission denied (publickey).\n'); process.exit(255); }
 // A host named password* has no key for this user: key-only ssh (BatchMode) is refused as OpenSSH says it. A login with
 // BatchMode=no runs SSH_ASKPASS (at most NumberOfPasswordPrompts times); FAKE_PASSWORD right, it leaves a control master at
 // ControlPath (%C: the host) that every later call rides. Each askpass run is logged with its exit code, and the names of any
