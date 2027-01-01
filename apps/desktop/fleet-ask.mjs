@@ -4,6 +4,7 @@
 // machine where Update was pressed the press was the yes, so the page only keeps. A window with an updater of its own
 // (updater.mjs) downloads the version, waits for the daemon's go (no turn is running) and has the page keep once more.
 import { randomUUID } from 'node:crypto';
+import { UNPACK } from './mac.mjs';
 
 export const ASK_MS = 60_000, AGAIN_MS = 3600_000;
 const AGREED_MS = 10 * 60_000; // long enough for the same press in two windows at once, and no longer
@@ -15,11 +16,11 @@ export function fleetAsk({ post, updater, show, now = Date.now }) {
   const ask = (until) => { q.id = randomUUID(); q.until = until; };
   // Downloads it. The updater follows its own channel, so what it has may be newer still than the version asked for.
   const get = (u) => {
-    const { state, available } = u.read();
+    const { state, available, reason } = u.read();
     if (['checking', 'downloading'].includes(state)) { q.checked = true; q.state = 'downloading'; }
     else if (state === 'ready' && (q.checked || available === q.version)) q.state = 'ready';
     else if (!q.checked) { q.checked = true; q.state = 'downloading'; u.check({ again: true }); }
-    else { q.state = 'failed'; q.error = state === 'error' ? 'download-failed' : 'not-offered'; }
+    else { q.state = 'failed'; q.error = state === 'error' ? (reason === UNPACK ? 'unpack-failed' : 'download-failed') : 'not-offered'; }
   };
   async function round() {
     const u = await updater(), about = q;

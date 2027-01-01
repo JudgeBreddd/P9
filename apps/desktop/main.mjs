@@ -542,7 +542,7 @@ export async function createDesktop({ state, open } = {}) {
         healthy(start, version);
         writeState(startFile, start);
         updateLog('healthy start ' + version);
-        if (process.platform === 'darwin') dropFailed(share);
+        if (process.platform === 'darwin') dropFailed(share).then(left => left && updateLog('could not clear a rolled-back app: ' + left));
         return promoteLauncher(share).then(promoted => promoted && updateLog('launcher promoted'));
       }
       if (start.pending !== version) return; // quit first: not counted (timedOut checks the same)

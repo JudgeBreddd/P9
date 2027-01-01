@@ -1,0 +1,162 @@
+// Which files a chat's links and pictures may name under Windows' path rules, on any system: the modules run with node:path's
+// win32 rules and a stand-in for the disk.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import path from 'node:path';
+import { readFileSync } from 'node:fs';
+import { registerHooks } from 'node:module';
+import { fileURLToPath } from 'node:url';
+
+const win = path.win32, read = [], files = new Map();
+globalThis.__disk = {
+  realpath: async (p) => { read.push(p); const f = files.get(win.resolve(p).toLowerCase()); if (!f) throw Object.assign(new Error('ENOENT'), { code: 'ENOENT' }); return f; },
+  stat: async (p) => { read.push(p); return { isFile: () => true, isDirectory: () => false }; },
+};
+const fake = (code) => ({ url: 'data:text/javascript,' + encodeURIComponent(code), shortCircuit: true });
+registerHooks({ resolve(specifier, context, next) {
+  if (/\/apps\/server\/path-links\.mjs$/.test(context.parentURL ?? '')) {
+    if (specifier === 'node:path') return fake('import p from "node:path"; export default p.win32;');
+    if (specifier === 'node:fs/promises') return fake('export const { realpath, stat } = globalThis.__disk;');
+  }
+  return next(specifier, context);
+} });
+const { resolvePath, inReach, networkPath } = await import('../apps/server/path-links.mjs');
+const { mdReply, pathAsk } = await import('../apps/web/src/helpers.mjs');
+const { pathLinks } = await import('../apps/web/src/chat-paths.mjs');
+
+// A path on another computer or a device.
+const network = (p) => /^(?:[\\/]{2}|[\\/]\?\?[\\/])/.test(p);
+const LOCAL = { workspace: 'C:\\ws', home: 'C:\\Users\\me', bases: ['C:\\ws\\app', 'C:\\ws'], own: null, mine: [] };
+let chats = 0;
+// The words a reply makes the page ask about, and what the resolver finds for them.
+async function reply(text, o = LOCAL, loose = false) {
+  const id = 'c' + ++chats, asked = [];
+  Object.assign(pathAsk, { ask: async (_id, list) => { asked.push(...list); return []; }, usable: () => true, redraw: () => {} });
+  pathLinks(mdReply.parse(text), id);
+  await new Promise((r) => setTimeout(r, 0));
+  read.length = 0;
+  const found = [];
+  for (const word of asked) found.push(await resolvePath(word, { ...o, loose: () => loose }));
+  return { asked, read: [...read], found };
+}
+const SPELLINGS = {
+  'backslashes in backticks': '`\\\\server\\share\\x.txt`',
+  'backslashes, plain words': 'see \\\\server\\share\\x.txt now',
+  'slashes, plain words': 'see //server/share/x now',
+  'mixed slashes': '`\\/server/share\\x.txt`',
+  'long form': '`\\\\?\\UNC\\server\\share\\x.txt`',
+  'long form, slashes': '`//?/UNC/server/share/x.txt`',
+  'device form': '`\\\\.\\UNC\\server\\share\\x.txt`',
+  'nt form': '`\\??\\UNC\\server\\share\\x.txt`',
+  'link, slashes': '[a](//server/share/x)',
+  'link, percent-encoded': '[a](%5C%5Cserver%5Cshare%5Cx)',
+  'link, file with four slashes': '[a](file:////server/share/x)',
+  'link, file with a host': '[a](file://server/share/x)',
+  'link, file percent-encoded': '[a](file:///%5C%5Cserver/share/x)',
+  'with a line number': '`//server/share/x.txt:12`',
+};
+
+test('links: a path on another computer is no link outside the chat\'s folders, in any mode', async () => {
+  for (const [name, text] of Object.entries(SPELLINGS)) for (const loose of [false, true]) {
+    const r = await reply(text, LOCAL, loose);
+    assert.ok(r.asked.length, name + ': the page asks about it');
+    assert.deepEqual([r.read.filter(network), r.found.filter(Boolean)], [[], []], name);
+  }
+});
+
+test('links: local paths, drives, and a workspace, home or temp folder on a share are found', async () => {
+  const at = async (word, o, loose) => (await reply('`' + word + '`', o, loose)).found[0];
+  const temp = '\\\\nas\\state\\tmp\\abc';
+  for (const f of ['C:\\ws\\app\\a.mjs', 'Z:\\far\\b.txt', '\\\\nas\\team\\ws\\app\\a.mjs', '\\\\nas\\people\\me\\p9\\c.txt', temp + '\\d.txt']) files.set(f.toLowerCase(), f);
+  files.set('m:\\e.txt', '\\\\nas\\media\\e.txt'); files.set('\\\\corp\\link\\ws\\app\\a.mjs', '\\\\nas\\team\\ws\\app\\a.mjs');
+  assert.equal((await at('a.mjs:3'))?.rel, 'app/a.mjs');
+  assert.equal((await at('C:/ws/app/a.mjs'))?.rel, 'app/a.mjs');
+  assert.equal((await at('Z:\\far\\b.txt', LOCAL, true))?.real, 'Z:\\far\\b.txt');
+  assert.equal((await at('M:\\e.txt', LOCAL, true))?.real, '\\\\nas\\media\\e.txt', 'a drive letter that is a share');
+  const share = { ...LOCAL, workspace: '\\\\nas\\team\\ws', named: '\\\\corp\\link\\ws', bases: ['\\\\nas\\team\\ws\\app', null] };
+  for (const word of ['a.mjs', '\\\\nas\\team\\ws\\app\\a.mjs', '//NAS/team/ws/app/a.mjs', '\\\\corp\\link\\ws\\app\\a.mjs'])
+    assert.equal((await at(word, share))?.rel, 'app/a.mjs', word);
+  assert.equal((await at('~/p9/c.txt', { ...LOCAL, home: '\\\\nas\\people\\me' }, true))?.real, '\\\\nas\\people\\me\\p9\\c.txt');
+  assert.equal((await at(temp + '\\d.txt', { ...LOCAL, mine: [temp] }))?.chat, true);
+  files.clear();
+});
+
+test('links: a share counts by whole folder names, and only in its plain form', async () => {
+  const folders = ['\\\\nas\\team\\ws', 'C:\\ws', null];
+  for (const p of ['C:\\x', 'src\\a', '\\a', '\\\\nas\\team\\ws', '\\\\NAS\\Team\\ws\\a', '//nas/team/ws/a/../b']) assert.equal(inReach(p, folders), true, p);
+  for (const p of ['\\\\nas\\team\\ws2\\a', '\\\\nas\\team\\ws\\..\\other', '\\\\nas\\team\\ws\\..\\..\\..\\server\\share', '\\\\?\\UNC\\nas\\team\\ws\\a',
+    '\\\\.\\C:\\ws\\a', '\\??\\C:\\ws\\a', '///ws/a', '\\\\C:\\ws\\a', '//C:/ws/a', '\\\\\\ws\\a', '\\\\server']) assert.equal(inReach(p, folders), false, p);
+  const here = await import('../apps/server/path-links.mjs?here'); // this system's own path rules
+  if (path.sep === '/') assert.deepEqual([here.networkPath('//tmp/a'), here.inReach('//tmp/a', []), networkPath('//tmp/a')], [false, true, true]);
+});
+
+// The source text of one function in chat.mjs (or another file), up to its closing line.
+const text = (file) => readFileSync(new URL('../apps/server/' + file, import.meta.url), 'utf8').replaceAll('\r\n', '\n');
+const chat = text('chat.mjs'), edits = text('shell-edits.mjs');
+const cut = (from, end, source = chat) => { const at = source.indexOf(from); assert.ok(at > 0, from); return source.slice(at, source.indexOf(end, at) + end.length); };
+const run = (code, given) => new Function(...Object.keys(given), code)(...Object.values(given));
+const toPath = (url) => fileURLToPath(url, { windows: true });
+const PNG = Buffer.from('\x89PNG\r\n\x1a\n0000', 'latin1');
+// A disk that records what it is asked for and holds a picture at every path, and chat.mjs's picture code on it.
+const opened = [], disk = { openSync: (p) => { opened.push(p); return 1; }, fstatSync: () => ({ isFile: () => true, size: PNG.length }), closeSync: () => {},
+  readSync: (_fd, to) => PNG.copy(to), lstatSync: () => ({ isDirectory: () => true }), realpathSync: (p) => { opened.push(p); return win.resolve(p); } };
+disk.realpathSync.native = (p) => win.resolve(p).replace(/^M:/, '\\\\nas\\media');
+const pictures = (workspace, cwd, text) => {
+  const sent = [];
+  const api = run(cut('const MAX_AGENT_IMAGE', '\n') + cut('function fileImage(', '\n}\n') + cut('function agentImages(', '\n}\n') + cut('const VISUAL_IMAGE', '\n')
+    + cut('const realDir =', '\n') + cut('const chatFolders =', '\n  };\n') + cut('const pictureFolders =', '\n  };\n') + cut('const visualImages = (id) => {', '\n  };\n')
+    + 'return { visualImages, agent: (update, id, cwd) => agentImages(update, () => pictureFolders(id, cwd)) };',
+  { ...disk, path: win, constants: { O_RDONLY: 0, O_NONBLOCK: 0 }, fileURLToPath: toPath, imageType: () => 'image/png', IMAGE_TYPES: new Set(['image/png']), MAX_IMAGES: 4, inReach, networkPath,
+    workspace, tmpRoot: 'C:\\state\\tmp', tmpName: (id) => id, attachDir: 'C:\\state\\attachments', live: new Map([['c', { cwd }]]), replySince: { get: () => ({ text, turn: 1 }) }, emit: (_id, _type, data) => sent.push(...data.content) });
+  return { ...api, sent };
+};
+const link = (uri) => ({ sessionUpdate: 'tool_call_update', content: [{ type: 'content', content: { type: 'resource_link', name: 'x', uri } }] });
+const AWAY = ['//server/share/x.png', 'file://server/share/x.png', 'file:////server/share/x.png', '/\\server\\share\\x.png'];
+
+test('pictures: one an agent opened is read from this computer or the chat\'s folders', () => {
+  const kind = (p, uri) => p.agent(link(uri), 'c', p.cwd).content[0].content.type;
+  const local = { ...pictures('C:\\ws', 'C:\\ws\\app'), cwd: 'C:\\ws\\app' }, share = { ...pictures('\\\\nas\\team\\ws', '\\\\nas\\team\\ws\\app'), cwd: '\\\\nas\\team\\ws\\app' };
+  opened.length = 0;
+  for (const uri of ['\\\\server\\share\\x.png', ...AWAY]) for (const p of [local, share]) assert.equal(kind(p, uri), 'resource_link', uri);
+  assert.deepEqual(opened.filter((p) => /server/.test(p)), []);
+  for (const uri of ['C:\\far\\x.png', 'file:///C:/far/x.png']) assert.equal(kind(local, uri), 'image', uri);
+  const drive = { ...pictures('M:\\ws', 'M:\\ws\\app'), cwd: 'M:\\ws\\app' };
+  for (const uri of ['M:\\ws\\x.png', '\\\\nas\\media\\ws\\x.png']) assert.equal(kind(drive, uri), 'image', uri);
+  for (const uri of ['\\\\nas\\team\\ws\\pics\\x.png', 'file://nas/team/ws/app/x.png']) assert.equal(kind(share, uri), 'image', uri);
+});
+
+test('pictures: one a visual names is read from the chat\'s folders only', () => {
+  const visual = (srcs, workspace, cwd) => { const p = pictures(workspace, cwd, '```html artifact\n' + srcs.map((s) => `<img src="${s}">`).join('\n') + '\n```\n'); p.visualImages('c'); return p.sent.map((s) => s.src); };
+  opened.length = 0;
+  assert.deepEqual(visual(AWAY, 'C:\\ws', 'C:\\ws'), []);
+  assert.deepEqual(opened.filter((p) => /server/.test(p)), []);
+  assert.deepEqual(visual(['file:///C:/ws/a.png', 'file:///C:/far/a.png'], 'C:\\ws', 'C:\\ws'), ['file:///C:/ws/a.png']);
+  assert.deepEqual(visual(['//nas/team/ws/a.png', 'file://nas/team/ws/b.png'], '\\\\nas\\team\\ws', '\\\\nas\\team\\ws'), ['//nas/team/ws/a.png', 'file://nas/team/ws/b.png']);
+});
+
+test('project files: a read on another computer is asked, one of the project\'s own is answered', async () => {
+  const seen = [], ask = (folder, file) => run(cut('const ownRead = async (id, request) => {', '\n  };\n') + 'return ownRead;',
+    { READS: { Read: { paths: ['file_path'] } }, locked: false, row: () => ({ provider: 'claude', project: 'p' }), projects: { ownFiles: async () => folder }, inReach, path: win,
+      realpath: async (p) => { seen.push(p); return p; }, lstat: async () => ({ isDirectory: () => false }), readdir: null, emit: () => {}, trim: (x) => x })(
+    'c', { toolCall: { name: 'Read', rawInput: { file_path: file } }, options: [{ kind: 'allow_once', optionId: 'y' }] });
+  assert.equal(await ask('C:\\state\\p\\files', '\\\\server\\share\\x.txt'), null);
+  assert.deepEqual(seen, ['C:\\state\\p\\files']);
+  assert.equal((await ask('C:\\state\\p\\files', 'C:\\state\\p\\files\\x.txt')).outcome.optionId, 'y');
+  assert.equal((await ask('\\\\nas\\state\\p\\files', '\\\\nas\\state\\p\\files\\x.txt')).outcome.optionId, 'y');
+});
+
+test('chat files: one of the chat\'s own is found by its path, one on another computer is not', async () => {
+  const seen = [], id = '00000000-0000-4000-8000-000000000000', root = '\\\\nas\\state\\tmp\\abc';
+  const { mine } = run('return { ' + cut('async mine(id, file) {', '\n    },') + ' };', { ID: /./, row: () => ({}), refused: (status) => ({ status }), path: win, inReach, mineOf: async () => [root], realpath: async (p) => { seen.push(p); return p; } });
+  assert.equal((await mine(id, '\\\\server\\share\\x.txt')).status, 404);
+  assert.deepEqual(seen, []);
+  assert.deepEqual(await mine(id, root + '\\a\\x.txt'), { root, file: 'a/x.txt', privateRoot: true });
+});
+
+test('shell edits: a file an edit named is matched by its real path in the chat\'s folder, one on another computer by its name', async () => {
+  const seen = [], names = (cwd, named) => run('return (async () => {' + cut('const own = new Set(await', '\n', edits) + 'return [...own]; })();',
+    { cwd, here: cwd, named, path: win, inReach, realpath: async (p) => { seen.push(p); return p.toLowerCase(); } });
+  assert.deepEqual(await names('C:\\Ws', ['A.txt', 'C:\\Far\\B.txt', '\\\\server\\share\\X.txt']), ['c:\\ws\\a.txt', 'c:\\far\\b.txt', '\\\\server\\share\\X.txt']);
+  assert.deepEqual(await names('\\\\nas\\Ws\\app', ['A.txt']), ['\\\\nas\\ws\\app\\a.txt']);
+  assert.deepEqual(seen, ['C:\\Ws\\A.txt', 'C:\\Far\\B.txt', '\\\\nas\\Ws\\app\\A.txt']);
+});

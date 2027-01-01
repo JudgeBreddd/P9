@@ -18,14 +18,25 @@ export function parsePath(text) {
   return file ? { file, ...(m[2] && { line: Number(m[2]) }), ...(m[3] && { col: Number(m[3]) }) } : null;
 }
 const within = (parent, child) => { const r = path.relative(parent, child); return !r || (r !== '..' && !r.startsWith('..' + path.sep) && !path.isAbsolute(r)); };
-// o: workspace (its real path), home, loose() (Unrestricted mode), bases (the chat's folder, then its project's, absolute),
-// own (the chat's In P9 project files folder, or null), mine (the chat's own temp and attachments folders, real paths: a
-// file there is the chat's own, so it is found in every mode, as a real path with chat set, and opens read-only).
+// Windows' forms of a path on another computer or a device: two slashes of either kind first, or \??\.
+export const networkPath = (file) => path.sep === '\\' && /^(?:[\\/]{2}|[\\/]\?\?[\\/])/.test(file);
+// A path on another computer counts only inside a folder this chat already uses.
+export const inReach = (file, folders) => {
+  if (!networkPath(file)) return true;
+  const full = path.resolve(file);
+  return networkPath(full) && folders.some((folder) => folder && networkPath(folder) && within(folder, full));
+};
+// o: workspace (its real path), named (the workspace as P9 was given it), home, loose() (Unrestricted mode), bases (the
+// chat's folder, then its project's, absolute), own (the chat's In P9 project files folder, or null), mine (the chat's own
+// temp and attachments folders, real paths: a file there is the chat's own, so it is found in every mode, as a real path
+// with chat set, and opens read-only).
 export async function resolvePath(text, o) {
   const parsed = parsePath(text); if (!parsed) return null;
   const { file } = parsed, tries = file === '~' || file.startsWith('~/') ? [path.join(o.home, file.slice(1))]
     : path.isAbsolute(file) ? [file] : o.bases.filter(Boolean).map((base) => path.resolve(base, file));
+  const folders = [o.workspace, o.named, o.home, ...o.bases, o.own, ...o.mine ?? []];
   for (const full of tries) {
+    if (!inReach(full, folders)) continue;
     const real = await realpath(full).catch(() => null);
     const mine = real ? (o.mine ?? []).find((root) => within(root, real)) : undefined;
     if (!real || !mine && isGuarded(real) && !(o.own && within(o.own, real))) continue;
