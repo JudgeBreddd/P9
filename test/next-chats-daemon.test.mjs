@@ -307,8 +307,12 @@ test('/next desktop: a hidden terminal is said to still run, and the bar picks, 
   await page.locator('[data-slot="dev-terminal-screen"]').click();
   await page.keyboard.type('echo first-4""2'); await page.keyboard.press('Enter'); await shows('first-42');
   const [first] = await running();
+  // Stop is red before the pointer reaches it.
+  const colour = (el) => getComputedStyle(el).color;
+  assert.equal(await button('Stop terminal').evaluate(colour), await page.evaluate(() => { const s = document.createElement('i'); s.style.color = 'var(--destructive)'; document.querySelector('[data-slot="dev-terminal"]').append(s); const c = getComputedStyle(s).color; s.remove(); return c; }));
   await hide();
   await notice('Terminal still running').waitFor({ timeout: 5000 });
+  assert.equal(await notice('Terminal still running').locator('[data-slot="toast-description"]').count(), 0, 'the notice is one line');
   await shot('terminal-hidden-one');
   await toggle.click(); await connected();
   await notice('still running').waitFor({ state: 'detached', timeout: 5000 });

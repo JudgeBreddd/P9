@@ -259,7 +259,7 @@ const HIDDEN = "terminal-hidden", PICKER = "Choose terminal"
 export const sayRunning = async (open: () => void) => {
   const txt = await stillRunning()
   notices.forget(HIDDEN)
-  if (txt && !document.querySelector(`[data-slot="dev-terminal"] [aria-label="${PICKER}"]`)) say({ kind: "terminal", txt, key: HIDDEN }, true, open)
+  if (txt && !document.querySelector(`[data-slot="dev-terminal"] [aria-label="${PICKER}"]`)) say({ kind: "", txt, key: HIDDEN }, true, open)
 }
 // target: a terminal to open on (a macro run's Output) instead of the one last shown (a phone: the newest); the view is
 // that one's alone, so it has no picker, New or Stop.
@@ -299,9 +299,9 @@ export function TerminalDrawer({ onHide, target, inDialog, run, float, onFloat }
     const ro = new ResizeObserver(() => t?.fit())
     void import("../terminal.mjs").then(({ createTerminal, desktopSocket, phoneSocket, pickShell, makeShell, pasteClipboard, runningIn, isShell, terminalNames, touchScreen, KEYS, TMUX_MISSING, TMUX_MISSING_HERE, unavailableText }) => {
       if (!live || !screen.current) return
-      const ask = phone ? (a: string, b?: { id: string }) => a === "list" ? phoneRequest("GET", "/terminals", undefined, { signal: AbortSignal.timeout(10000) })
+      const call = phone ? (a: string, b?: { id: string }) => a === "list" ? phoneRequest("GET", "/terminals", undefined, { signal: AbortSignal.timeout(10000) })
         : phoneRequest("POST", "/terminals" + (a === "stop" ? "/" + encodeURIComponent(b!.id) + "/stop" : ""), {}) : p9().terminal
-      t = (createTerminal as unknown as (o: Record<string, unknown>) => any)({ screen: screen.current, ask, one: !!target, connect: phone ? phoneSocket : desktopSocket(p9()),
+      t = (createTerminal as unknown as (o: Record<string, unknown>) => any)({ screen: screen.current, ask: call, one: !!target, connect: phone ? phoneSocket : desktopSocket(p9()),
         state: (text: string, on: boolean) => setState({ text, on }),
         open: phone ? openTab : (url: string) => p9().openLink(url).catch(() => {}) })
       ro.observe(screen.current)
@@ -311,7 +311,7 @@ export function TerminalDrawer({ onHide, target, inDialog, run, float, onFloat }
       // The picker's rows; a list that failed keeps the ones there.
       let all: Row[] = []
       const list = async () => {
-        all = runningIn(await ask("list").catch(() => null)) ?? all
+        all = runningIn(await call("list").catch(() => null)) ?? all
         if (live) setRunning(all.map((x) => ({ id: x.id, file: x.file, ...terminalNames(x) })))
         return all
       }
@@ -332,7 +332,7 @@ export function TerminalDrawer({ onHide, target, inDialog, run, float, onFloat }
         else if (shell.say) t.show(shell.say)
         else { attach(shell.id); if (!phone && !run) t.focus(); else if (!phone && run?.pressed) later(() => later(() => live && t.focus())) } // a phone's keyboard comes up on a tap, not over the screen it opens on
       }
-      const start = () => opening ??= (async () => { setNote(""); use(target ? { id: target } : await pickShell(ask, phone ? "" : lastShown)) })().finally(() => { opening = null })
+      const start = () => opening ??= (async () => { setNote(""); use(target ? { id: target } : await pickShell(call, phone ? "" : lastShown)) })().finally(() => { opening = null })
       // Stop ends the open terminal, and the desktop asks first; the next running shell opens, as on the old phone page, or none is left open.
       const stop = async () => {
         const id = current
@@ -340,7 +340,7 @@ export function TerminalDrawer({ onHide, target, inDialog, run, float, onFloat }
         const yes = phone || confirm("Stop this terminal? Whatever runs in it ends.")
         if (!phone) t.focus() // off the button, where a typed space or Enter would stop a terminal again
         if (!yes) return
-        const r = await ask("stop", { id })
+        const r = await call("stop", { id })
         if (r.status !== 200) return t.show("Stop failed: " + String(r.body.error ?? r.body.result ?? r.status), t.open)
         all = all.filter((x) => x.id !== id)
         const next = (await list()).find(isShell)
@@ -348,7 +348,7 @@ export function TerminalDrawer({ onHide, target, inDialog, run, float, onFloat }
         if (next) attach(next.id)
         else { t.close(); setAt(current = ""); t.show("No terminal open") }
       }
-      term.current = { start, fit: () => t.fit(), attach, stop, list: () => void list(), make: () => void makeShell(ask).then(use),
+      term.current = { start, fit: () => t.fit(), attach, stop, list: () => void list(), make: () => void makeShell(call).then(use),
         key: (k, tap) => {
           if (k !== "paste") { t.sendKeys((KEYS as Record<string, string>)[k]); t.focus(); return }
           void pasteClipboard(t, tap).then((said: string) => { if (said) t.show(said, t.open) })
@@ -390,7 +390,7 @@ export function TerminalDrawer({ onHide, target, inDialog, run, float, onFloat }
       <div onPointerDown={drag} className={cn("flex h-8 shrink-0 items-center gap-2 px-3 text-xs", !phone && "@container/bar", float && "cursor-move touch-none select-none")}>
         {!target ? (
           <DropdownMenu onOpenChange={(o) => { if (o) term.current?.list() }}>
-            <DropdownMenuTrigger render={<Button type="button" variant="ghost" size="xs" aria-label={PICKER} disabled={!running.length} className="-ml-2 shrink-0 font-medium text-foreground" />}>
+            <DropdownMenuTrigger render={<Button type="button" variant="ghost" size="xs" aria-label={PICKER} disabled={!running.length && (phone || !at)} className="-ml-2 shrink-0 font-medium text-foreground" />}>
               {here ? <span className="flex">{!here.file && <span className="whitespace-pre @max-sm/bar:hidden">Terminal · </span>}<span className="max-w-24 truncate @max-sm/bar:max-w-12 @sm/bar:max-w-48">{here.name}</span></span> : "Terminal"}<ChevronDownIcon className="size-3.5 text-muted-foreground" />
             </DropdownMenuTrigger>
             <DropdownMenuContent align="start" data-slot="terminal-picker" finalFocus={phone ? undefined : () => screen.current?.querySelector("textarea") ?? true} className="max-h-72 w-max max-w-[min(24rem,var(--available-width))] min-w-44 overflow-y-auto">
@@ -406,7 +406,7 @@ export function TerminalDrawer({ onHide, target, inDialog, run, float, onFloat }
         {!target && <>
           <Button type="button" variant="ghost" size="icon-sm" aria-label="New terminal" title="New terminal" disabled={waits} onClick={() => term.current?.make()}><PlusIcon className="size-3.5" /></Button>
           <Button type="button" variant="ghost" size="icon-sm" aria-label="Stop terminal" title="Stop terminal" disabled={!at || waits} onClick={() => term.current?.stop()}
-            className={cn(!phone && "hover:text-destructive focus-visible:text-destructive")}><SquareIcon className={cn("size-3.5", !phone && "fill-current")} /></Button>
+            className={cn(!phone && "text-destructive hover:text-destructive")}><SquareIcon className={cn("size-3.5", !phone && "fill-current")} /></Button>
         </>}
         {onFloat && <Button type="button" variant="ghost" size="icon-sm" aria-label={float ? "Dock the terminal" : "Float the terminal"} title={float ? "Dock the terminal" : "Float the terminal"} onClick={onFloat}>
           {float ? <PanelBottomIcon className="size-3.5" /> : <PictureInPicture2Icon className="size-3.5" />}

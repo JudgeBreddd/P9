@@ -1331,7 +1331,10 @@ test('/next: Dev Focus lays the editor view over its area, steps aside under a d
       onFocus: (cb) => { window.focusKey = cb; },
       onToChat: (cb) => { window.toChat = cb; },
       openLink: async () => true,
-      terminal: async (action) => { window.term.push(action); await window.slow; return action === 'list' ? { status: 200, body: { terminals: window.shells ?? [{ id: 'old', state: 'exited' }] } } : { status: 201, body: { terminal: 'tm1' } }; },
+      // lists: how many more list calls are answered before they fail; made: the terminal this stand-in started.
+      terminal: async (action) => { window.term.push(action); await window.slow;
+        if (action === 'list') return window.lists !== undefined && window.lists-- <= 0 ? { status: 503, body: {} } : { status: 200, body: { terminals: window.shells ?? window.made ?? [{ id: 'old', state: 'exited' }] } };
+        window.made = [{ id: 'tm1', state: 'running', created: Date.now() }]; return { status: 201, body: { terminal: 'tm1' } }; },
       terminalOpen: async (id) => { window.term.push('open ' + id); setTimeout(() => { window.relay('s1', { open: true }); window.relay('s1', { text: '{"lease":"0123456789abcdef"}' }); }, 50); return 's1'; },
       terminalSend: () => {}, terminalClose: (serial) => window.term.push('close ' + serial),
       onTerminal: (cb) => { window.relay = cb; },
@@ -1563,6 +1566,10 @@ test('/next: Dev Focus lays the editor view over its area, steps aside under a d
   await page.locator('[data-slot="dev-terminal-state"]', { hasText: 'Connected' }).waitFor();
   assert.deepEqual(await page.evaluate(() => window.term), ['list', 'create', 'open tm1', 'list'], 'no running shell: a new one is made and opened, and the picker reads the list');
   await page.waitForFunction((h) => window.asks.at(-1)?.visible && window.asks.at(-1).height < h - 150, before);
+  // The picker is ready with the terminal's time, once its list is read.
+  const choose = pane.getByRole('button', { name: 'Choose terminal' }), timed = () => page.waitForFunction(() => { const b = document.querySelector('[data-slot="dev-terminal"] [aria-label="Choose terminal"]'); return b && !b.disabled && /^Terminal · \d\d:\d\d$/.test(b.textContent); }, null, { timeout: 5000 });
+  await timed();
+  if (!process.env.GITHUB_ACTIONS) await page.waitForTimeout(400); // the buttons' fade from disabled
   if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT dev-terminal ' + (await page.screenshot()).toString('base64'));
   // The chat off again: the cards float beside the editor once more, and the view keeps clear of them.
   await pane.getByRole('button', { name: 'Chat beside the editor' }).click();
@@ -1592,7 +1599,19 @@ test('/next: Dev Focus lays the editor view over its area, steps aside under a d
   assert.equal(await left.innerText(), '', 'a late list is not said');
   await pane.getByRole('button', { name: 'Terminal', exact: true }).click();
   await page.locator('[data-slot="dev-terminal-state"]', { hasText: 'Connected' }).waitFor();
-  await page.evaluate(() => { window.shells = undefined; });
+  // The list fails right after the terminal opened: the picker can still be pressed, which reads the list again.
+  await timed();
+  await pane.getByRole('button', { name: 'Hide the terminal' }).click();
+  await left.getByText('Terminal still running', { exact: true }).waitFor({ timeout: 5000 });
+  await page.evaluate(() => { window.lists = 1; });
+  await pane.getByRole('button', { name: 'Terminal', exact: true }).click();
+  await page.locator('[data-slot="dev-terminal-state"]', { hasText: 'Connected' }).waitFor();
+  await page.waitForFunction(() => window.lists < 0);
+  await page.evaluate(() => { window.lists = undefined; });
+  await choose.click({ timeout: 5000 });
+  await page.locator('[data-slot="terminal-picker"]').getByRole('menuitemradio', { name: /^Terminal · / }).waitFor({ timeout: 5000 });
+  await page.keyboard.press('Escape'); await timed();
+  await page.evaluate(() => { window.shells = window.made = undefined; });
   // Ctrl or Alt 1 typed inside the editor comes back as a focus: Chat, and the view goes.
   await page.evaluate(() => window.focusKey('chat'));
   await pane.waitFor({ state: 'detached' });
