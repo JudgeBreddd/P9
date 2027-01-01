@@ -8,6 +8,7 @@ import { Terminal } from '@xterm/xterm';
 import '@xterm/xterm/css/xterm.css';
 import { csrfToken } from './csrf.mjs';
 import { keyText } from './next/keys.mjs';
+import { TAKEN } from './terminal-relay.mjs';
 // /next loads JetBrains Mono as "JetBrains Mono Variable" (fontsource), the old pages as "JetBrains Mono": the terminal
 // and its measuring probe name both, or /next's terminal drew in the system's monospace.
 const FONT = '"JetBrains Mono Variable", "JetBrains Mono", ui-monospace, monospace';
@@ -24,7 +25,14 @@ for (const type of ['compositionend', 'keydown']) addEventListener(type, (event)
   setTimeout(() => { if (mine === owedEvents) owed = Infinity; });
 });
 
-// screen: the box xterm draws in. state(text, live): the page shows the state and turns its own key buttons on or off.
+const CLOSED = 'Closed: press Refresh to reconnect';
+const OVER = 'Ended';
+// The daemon's own closes, which the same terminal opened again would not change: ended (1000, 4404), refused input (1008, 4408),
+// no terminals here (4503); and the desktop's one line taken by a newer terminal.
+const ENDED = new Set([1000, 1008, 4404, 4408, 4503, TAKEN]);
+
+// ask(action): the daemon's terminal calls (pickShell, below). screen: the box xterm draws in. state(text, live): the page shows the state and turns its own key buttons on or off.
+// one: this view only ever shows one terminal, so once that has ended it says OVER, and Refresh has nothing to open.
 // connect(id): a WebSocket to that terminal, or anything with the same readyState, send, close and on* handlers.
 // What the dock and the phone say when the daemon reports no tmux binary.
 // tmux missing where P9 runs. Never a command to type (installing it needs the admin password, which only the desktop app
@@ -33,8 +41,8 @@ export const TMUX_MISSING = 'Terminals need tmux, and the computer P9 runs on do
 export const TMUX_MISSING_HERE = 'Terminals need tmux, and it is not installed. Open Settings → Setup → Terminal to install it with your admin password, then press Refresh.';
 // What they say when this computer has no terminal backend, or the Windows one could not start (issue #11).
 export const unavailableText = (reason) => "Terminal isn't available on this computer yet" + (reason ? ': ' + reason : '.');
-export function createTerminal({ screen, state, connect, open = null }) {
-  const term = { view: null, socket: null, leases: [] };
+export function createTerminal({ screen, state, connect, ask, open = null, one = false }) {
+  const term = { view: null, socket: null, leases: [], id: null, lost: null, tries: 0 };
   function show(text, live = false) {
     state(text, live);
     if (term.view) term.view.options.disableStdin = !live;
@@ -103,6 +111,7 @@ export function createTerminal({ screen, state, connect, open = null }) {
   }
   // Closes the open socket, if any; says whether there was one.
   function close() {
+    clearTimeout(term.lost?.timer); term.lost = null;
     const old = term.socket; term.socket = null; term.leases = []; old?.close();
     return Boolean(old);
   }
@@ -127,8 +136,36 @@ export function createTerminal({ screen, state, connect, open = null }) {
     }
     done(found.length ? found : undefined);
   }
-  function attach(id) {
+  // The connection was lost, not ended: the terminal still runs, so the same one is opened again, a little later each time.
+  // After six tries it waits for wake() or Refresh. Each try first asks P9 for its list, since a socket does not say why it
+  // failed: a device that is signed out, locked or removed tries no more. Keys typed meanwhile were dropped (no lease), and
+  // nothing is sent by this.
+  function lost() {
+    if (term.tries === 6) { term.lost = {}; return show(CLOSED); }
+    show('Closed: reconnecting');
+    term.lost = { timer: setTimeout(retry, 1000 * 2 ** term.tries++) };
+  }
+  async function retry() {
+    const mine = term.lost;
+    const { status } = await ask('list').catch(() => ({ status: 503 }));
+    if (term.lost !== mine) return;
+    if (status === 200) attach(term.id, term.tries);
+    else if ([401, 403, 423].includes(status)) { term.lost = null; show(CLOSED); }
+    else lost();
+  }
+  // The page is looked at again: a lost connection is tried at once, and so is one with no lease for 10 s (they come every 2 s):
+  // after a sleep it is gone, and the browser may not have noticed.
+  function wake() {
+    if (term.socket && term.leases.at(-1)?.at < performance.now() - 10000) { close(); term.lost = {}; }
+    if (!term.lost) return;
+    clearTimeout(term.lost.timer); term.lost = {}; term.tries = 0;
+    void retry();
+  }
+  // The same terminal opened again keeps what it showed until the new connection's first message.
+  function attach(id, tries = 0) {
+    let old = id === term.id;
     close();
+    term.id = id; term.tries = tries;
     if (!term.view) {
       term.view = new Terminal({ fontSize: 13, fontFamily: FONT, scrollback: 2000, theme: { background: '#0d131c', foreground: '#edf3fb', cursor: '#6ee7f2' },
         // xterm opens OSC 8 links in its core (confirm, then window.open); surface 13 says links do not open.
@@ -154,7 +191,7 @@ export function createTerminal({ screen, state, connect, open = null }) {
       }
       term.view.onData((data) => { const safe = mended(data); if (safe) sendKeys(safe, pasting); });
     }
-    term.view.reset();
+    if (!old) term.view.reset();
     const socket = connect(id);
     socket.binaryType = 'arraybuffer';
     term.socket = socket;
@@ -164,11 +201,13 @@ export function createTerminal({ screen, state, connect, open = null }) {
     let unrendered = 0;
     socket.onmessage = (event) => {
       if (term.socket !== socket) return;
+      if (old) { old = false; term.view.reset(); }
       // Text frames are leases, never output.
       if (typeof event.data === 'string') {
         const hex = /^\{"lease":"([0-9a-f]{16})"\}$/.exec(event.data)?.[1];
         if (!hex) return;
         if (!term.leases.length) show('Connected', true);
+        if (term.leases.length === 3) term.tries = 0; // the line has held for some seconds: one that drops at once is not tried without end
         // Read time, never earlier than arrival; 8 cover 16 s, past the daemon's 5 s, so a stalled
         // key finds the lease it was typed under and is refused, rather than finding none.
         term.leases = [...term.leases.slice(-7), { bytes: Uint8Array.from(hex.match(/../g), (pair) => parseInt(pair, 16)), at: performance.now() }];
@@ -180,9 +219,10 @@ export function createTerminal({ screen, state, connect, open = null }) {
       term.view.write(bytes, () => { unrendered -= bytes.length; });
     };
     socket.onclose = (event) => {
-      if (term.socket !== socket) return;
-      term.socket = null; term.leases = [];
-      show(event.code === 4408 ? 'Closed: keys arrived late and were dropped; press Refresh' : 'Closed: press Refresh to reconnect');
+      if (term.socket !== socket && !(term.lost && event.code === TAKEN)) return;
+      close();
+      if (!ENDED.has(event.code)) return lost();
+      show(event.code === 4408 ? 'Closed: keys arrived late and were dropped; press Refresh' : one && [1000, 4404].includes(event.code) ? OVER : CLOSED);
     };
   }
   // The last 500 lines, scrollback included, trailing blank lines dropped (the phone's copy sheet, P13).
@@ -191,7 +231,7 @@ export function createTerminal({ screen, state, connect, open = null }) {
     const lines = []; for (let i = Math.max(0, buffer.length - 500); i < buffer.length; i++) lines.push(buffer.getLine(i)?.translateToString(true) ?? '');
     return lines.join('\n').replace(/\s+$/, '');
   }
-  return { attach, close, fit, sendKeys, paste, show, text, focus: () => term.view?.focus(), get open() { return Boolean(term.socket); } };
+  return { attach, wake, close, fit, sendKeys, paste, show, text, focus: () => term.view?.focus(), get open() { return Boolean(term.socket); } };
 }
 
 // The newest running shell, or a new one, through a bridge's terminal(action) call (the desktop's p9.terminal). A file's

@@ -167,6 +167,7 @@
   "macro-card-state.test.mjs": 1,
   "macro-card.test.mjs": 2,
   "macro-hooks.test.mjs": 21,
+  "macro-output.test.mjs": 110,
   "macro-preview.test.mjs": 8,
   "macro-process.test.mjs": 2,
   "macro-prompt.test.mjs": 7,

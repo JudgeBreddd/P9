@@ -36,7 +36,7 @@ const P9_LINK_SYNC_MS = process.env.P9_TEST_HOME && Number(process.env.P9_LINK_S
 import { createMcp } from './mcp.mjs';
 import { createLifecycle } from './lifecycle.mjs';
 import { createTerminals } from './terminals.mjs';
-import { createMacros, attachLine } from './macros.mjs';
+import { createMacros } from './macros.mjs';
 import { createProcessRunner } from './macro-process.mjs';
 import { createGit, ghApi, ghWhy, githubCheckout } from './git-actions.mjs';
 import { createGithubCache } from './github-cache.mjs';
@@ -1281,10 +1281,8 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
       return c.json({ error: 'folder-refused' }, 409);
     if (body?.action === 'open-pr' && r.status === 200 && r.pr && !r.reused) prReview.opened(id, r.pr.repo, r.pr.number);
     return reply(c, r); });
-  // Output (the card): a P9 terminal attached to the running run's own session (SECURITY.md § Macros). exec: the terminal
-  // ends when the run's session does or the person detaches, so one per press does not pile up.
-  api.post('/chat/:id/macros/:mid/output', async (c) => { const r = macros.output(c.req.param('id'), c.req.param('mid'), (await json(c).catch(() => null))?.run);
-    return reply(c, r.status !== 200 ? r : await terminals.create({}, { typed: attachLine(terminals.socket, r.session), run: true, phone: !!c.get('device') })); });
+  // Output (the card): the running run's own terminal, which the terminal socket opens by the run's id (SECURITY.md § Macros).
+  api.post('/chat/:id/macros/:mid/output', async (c) => reply(c, macros.output(c.req.param('id'), c.req.param('mid'), (await json(c).catch(() => null))?.run)));
   api.post('/chat/:id/goal-line', async (c) => reply(c, macros.goalLine(c.req.param('id'), (await json(c))?.text)));
   // The chat's quick note; a signed-in phone reads and writes it too.
   api.get('/chat/:id/quick-note', (c) => reply(c, chat.quickNote(c.req.param('id'))));
@@ -1679,7 +1677,7 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
       // Before anything else: ws reports a protocol error (an over-limit frame, bad UTF-8) as an 'error' event, and an
       // unheard one would end the daemon. The socket is cut; attach's close handler stops its tmux client.
       ws.on('error', () => ws.terminate());
-      terminals.attach(match[1], ws, socket).catch(() => (ws.readyState === ws.OPEN ? ws.close(1011, 'terminal-failed') : ws.terminate()));
+      terminals.attach(match[1], ws, socket, macros.session(match[1])).catch(() => (ws.readyState === ws.OPEN ? ws.close(1011, 'terminal-failed') : ws.terminate()));
     });
   };
   const options = { maxHeaderSize: 8192, requestTimeout: 10000, headersTimeout: 5000 };
