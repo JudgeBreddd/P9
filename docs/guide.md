@@ -421,6 +421,8 @@ Link two P9 machines and each one's chats and Asks show in the other's window. L
 - **With P9 closed**, Windows and a source checkout on Linux update by themselves. A Mac and a Linux AppImage update when P9 is next opened there.
 - **No file for a machine yet:** some releases come out without a Mac version, or for one chip only. That machine says so, such as "No Mac version of 0.2.0 yet", asks nothing and holds nobody up. It is offered the next release that has its file.
 - **Running chats** finish their turn first.
+- **A machine that does not finish** holds the others up for a while only: 10 minutes when nothing starts there, half an hour for a restart, about an hour for a download or a build, a little over 2 hours for running chats. Then the rest go on and its row says "Does not finish." and what it is doing, or to restart P9 there. It still updates if it goes on by itself.
+- **A newer version came out during an update?** **Update** can be pressed again and goes to the newer one.
 - **Skipped:** a source checkout with changes of its own, and an agent program that isn't installed there.
 - **The first time**, each machine needs a P9 that has this. Update an older one there once, by hand.
 

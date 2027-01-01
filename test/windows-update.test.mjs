@@ -54,6 +54,8 @@ test('an installer that is not the listed one, a feed without it, and turns that
     assert.equal((await m.end('failed')).error, error); assert.deepEqual(m.ran, []); assert.equal(m.held, false);
     if (error === 'installer-changed') assert.equal(existsSync(path.join(m.ownership, 'update', NAME)), false);
   }
+  const stopped = await machine(t); await stopped.it.start(V, 5, () => false, async () => false);
+  assert.equal((await stopped.end('failed')).error, 'press-stopped'); assert.deepEqual(stopped.ran, []); assert.equal(stopped.held, false);
   const m = await machine(t, { run: async () => false }); await m.go();
   assert.equal((await m.end('failed')).error, 'installer-not-started'); assert.equal(m.held, false);
 });

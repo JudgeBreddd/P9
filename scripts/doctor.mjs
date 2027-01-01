@@ -224,6 +224,7 @@ export function updateFailure(t, running) {
     incomplete: 'arrived incomplete from the app.', 'unpack-failed': 'arrived as an archive that does not unpack.',
     'build-failed': 'did not build; the log shows the step that broke.',
     'dependency-check-failed': 'stopped: the check for the programs that version needs did not run.',
+    'press-stopped': 'was stopped before the switch, or a newer one took its place.',
     'turn-never-ended': 'gave up waiting for a chat\'s turn to end.', 'restart-not-started': 'built, but the switch to it could not be started.',
     'update-failed': `stopped on an error (${t.detail ?? 'no detail'}).`,
   }[t.error] ?? (t.error ? `failed while switching to it (${t.error}).` : `stopped while ${t.phase} and said nothing more.`);
