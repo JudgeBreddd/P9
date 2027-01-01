@@ -12,6 +12,7 @@ import { createXfer } from '../apps/server/xfer.mjs';
 import { fixture, externalEdit } from './helpers.mjs';
 import { MAX_BYTES } from '../packages/protocol/index.mjs';
 import { sddl as fullSddl, userSid } from './win-acl.mjs';
+import { notThisComputer, phoneFile } from './share-target.mjs';
 
 const skip = process.platform !== 'win32' && 'Windows only';
 async function canonicalFixture() {
@@ -438,4 +439,29 @@ test('Windows tunnel send: the laptop daemon stages the server\'s copy in pieces
   const gone = await xfer.commit(randomUUID(), { files: [], deletes: [{ path: 'docs/new.md', expect: hash('new') }] });
   assert.equal(gone.status, 200, JSON.stringify(gone));
   assert.deepEqual(await readdir(path.join(workspace, 'docs')), []);
+});
+
+test('Windows phone files: one at the very top of a mapped drive opens and saves, by its letter, its share and a folder link', { skip: skip || !process.env.GITHUB_ACTIONS && 'shares a folder and maps a drive, so only on a Windows CI machine', timeout: 60000 }, async (t) => {
+  const { workspace, recovery } = await canonicalFixture(), dir = await realpath(await mkdtemp(path.join(path.dirname(workspace), 'top-'))), share = '\\\\localhost\\p9top', far = path.join(workspace, 'far');
+  for (const folder of ['in', '.ssh']) await mkdir(path.join(dir, folder));
+  for (const name of ['top.txt', 'in\\x.txt', '.ssh\\config']) await writeFile(path.join(dir, name), 'first');
+  execFileSync('net', ['share', 'p9top=' + dir, '/grant:everyone,full']); t.after(() => execFileSync('net', ['share', 'p9top', '/delete', '/y']));
+  execFileSync('net', ['use', 'T:', share]); t.after(() => execFileSync('net', ['use', 'T:', '/delete', '/y']));
+  await symlink(share, far, 'dir');
+  const phone = phoneFile({ workspace, home: workspace, recovery, state: recovery });
+  assert.equal((await phone.read('T:\\top.txt')).error, 'network-path', 'a share of this computer does not count');
+  t.after(notThisComputer());
+  let now = 'first';
+  for (const top of ['T:', share, far]) for (const name of ['top.txt', 'in\\x.txt']) {
+    const file = top + '\\' + name, found = await phone.find(file);
+    assert.deepEqual([found?.real.toLowerCase(), found?.save], [(share + '\\' + name).toLowerCase(), true], file);
+    const was = await phone.read(file); assert.equal(was.error, undefined, file + ' ' + was.error);
+    const next = was.content + '.', saved = await phone.save(file, was.hash, next);
+    assert.equal(saved.kind, 'saved', file + ' ' + JSON.stringify(saved)); assert.equal(await diskRead(path.join(dir, name), 'utf8'), next);
+    if (name === 'top.txt') { assert.equal(was.content, now); now = next; }
+  }
+  for (const top of ['T:', share, far]) for (const name of ['.ssh\\config', '.SSH\\CONFIG', '.ssh\\config.', '.ssh\\config ', '.ssh.\\config'])
+    for (const act of [() => phone.read(top + '\\' + name), () => phone.save(top + '\\' + name, hash('first'), 'no')]) assert.match((await act()).error ?? 'open', /^(sign-in-file|not-found)$/, top + '\\' + name);
+  assert.equal(await diskRead(path.join(dir, '.ssh', 'config'), 'utf8'), 'first');
+  assert.deepEqual((await readdir(dir)).sort(), ['.ssh', 'in', 'top.txt'], 'no temp file is left');
 });

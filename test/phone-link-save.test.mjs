@@ -189,6 +189,14 @@ test('at 390 px a phone edits a linked file here and on a linked machine by each
   await putAway(page); await open(null, 'compose.yml'); await fileTextIs(page, 'services: { b: {} }\n'); await editor.getByRole('button', { name: 'Save', exact: true }).waitFor();
   await say(here, desk, 'go on', WIDE); await press('Save'); await foot.getByText('saved', { exact: true }).waitFor(); assert.equal(await readFile(at('compose.yml'), 'utf8'), 'services: { b: {} }\n');
 
+  // A save P9 itself answered as failed is really tried again by a second Save. An answer that is not P9's keeps the ID.
+  const puts = [], failing = [{ status: 500, json: {} }, { status: 500, json: { kind: 'failed', reason: 'save-failed', code: 'INTERNAL_FAILURE' } }];
+  const saves = (u) => u.origin === here.origin && u.pathname === '/files'; await page.route(saves, (r) => { if (r.request().method() !== 'PUT') return r.continue(); puts.push(r.request().headers()['x-p9-op']); const no = failing.shift(); return no ? r.fulfill(no) : r.continue(); });
+  await fillFile(box, 'services: { c: {} }\n');
+  for (const status of [500, 500, 200]) { const answer = page.waitForResponse((r) => saves(new URL(r.url())) && r.request().method() === 'PUT'); await press('Save'); assert.equal((await answer).status(), status); }
+  await foot.getByText('saved', { exact: true }).waitFor(); await page.unroute(saves); assert.equal(await readFile(at('compose.yml'), 'utf8'), 'services: { c: {} }\n');
+  assert.equal(puts[1], puts[0]); assert.notEqual(puts[2], puts[1]);
+
   // Changed on the disk meanwhile: both texts are offered, and neither is lost.
   await fillFile(box, 'services: { mine: {} }\n'); await writeFile(at('compose.yml'), 'services: { disk: {} }\n'); await press('Save');
   await editor.locator('[data-slot="file-conflict"]').waitFor(); await shot('conflict'); assert.equal(await readFile(at('compose.yml'), 'utf8'), 'services: { disk: {} }\n');

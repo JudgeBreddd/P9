@@ -12,7 +12,7 @@ import { bodyLimit } from 'hono/body-limit';
 import { getRequestListener } from '@hono/node-server';
 import { WebSocketServer } from 'ws';
 import { ORIGIN, MAX_BYTES, PUBLIC_ROUTES, FRAME_CSP, parseSave, SIGN_IN_ORIGINS, DEVICE_CODE, signInUrl, LINK_PREVIEW_ROUTE } from '../../packages/protocol/index.mjs';
-import { inReach, networkPath, phoneRefusal, withMapped } from './path-links.mjs';
+import { checkNamed, inReach, networkPath, phoneRefusal, withMapped } from './path-links.mjs';
 import { mappedShares } from './mapped-drives.mjs';
 import { credentialPaths, readFile as readWorkspaceFile, readImage as readWorkspaceImage, listDirectory, guardedSave, createFile, createDirectory, moveFile, removeFile, openTrash, intoTrash, setProtection, protection, guardFolders, isGuarded, holdsWorkspace, HEAVY, WALK_SKIP, namesOf, lockedOn } from '../../packages/files/index.mjs';
 import { createXfer } from './xfer.mjs';
@@ -614,15 +614,19 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
   // folders: for a signed-in phone's link, its chat's (linkFolders), to which a mapped drive is added and which phoneRefusal narrows further.
   const absTarget = async (file, folders = null) => {
     if (file.length > 4096 || file.includes('\0')) return { status: 400, error: 'request-refused' };
-    if (folders && !inReach(file, await withMapped(file, folders, mappedShares))) return { status: 403, error: 'network-path' };
+    const reach = folders && await withMapped(file, folders, mappedShares);
+    if (reach && !inReach(file, reach)) return { status: 403, error: 'network-path' };
+    // A phone's file: the links on the way are read before they are followed, as when it was found.
+    try { if (reach) await checkNamed(file, reach, { phone: true, mapped: mappedShares }); }
+    catch (error) { return error.away ? { status: 403, error: 'network-path' } : { status: 404, error: 'not-found' }; }
     const real = await realpath(file).catch(() => null);
     if (!real) return { status: 404, error: 'not-found' };
     if (isGuarded(real) || lockedOn(real)) return { status: 403, error: 'locked-path' };
     const why = folders && phoneRefusal(real, await withMapped(real, folders, mappedShares));
     if (why) return { status: 403, error: why };
     const target = await devCheck(path.dirname(real));
-    // The folder was swapped since: the refusals above were asked of another one.
-    if (folders && !target.error && target.root !== path.dirname(real)) return { status: 403, error: 'locked-path' };
+    // The folder was swapped since: the refusals above were asked of another one. The top of a share may come with its last slash or without.
+    if (folders && !target.error && path.relative(target.root, path.dirname(real))) return { status: 403, error: 'locked-path' };
     return target.error ? target : { ...target, file: path.basename(real) };
   };
   // An enrolled device's own session, on this machine or by its pass from a linked one; never a linked machine's window (link:<id>).

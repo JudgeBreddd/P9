@@ -45,7 +45,7 @@ registerHooks({ resolve(specifier, context, next) {
 } });
 const platform = Object.getOwnPropertyDescriptor(process, 'platform');
 Object.defineProperty(process, 'platform', { ...platform, value: 'win32' }); // packages/files loads its Windows part only there
-const { resolvePath, shareAsk, checkLinks, checkLinksSync, inReach, linkFolders, networkPath, phoneRefusal, withMapped } = await import('../apps/server/path-links.mjs');
+const { resolvePath, shareAsk, checkLinks, checkLinksSync, inReach, linkFolders, networkPath, phoneRefusal, withMapped, checkNamed } = await import('../apps/server/path-links.mjs');
 Object.defineProperty(process, 'platform', platform);
 const { mdReply, pathAsk } = await import('../apps/web/src/helpers.mjs');
 const { pathLinks } = await import('../apps/web/src/chat-paths.mjs');
@@ -408,18 +408,28 @@ test('chat files: one of the chat\'s own is found by its path, one on another co
 
 // A linked file on a mapped drive opens and saves by its letter or its share's name; a sign-in file there, and a letter that leads elsewhere, do not.
 const mappedShares = async (file) => (inReach(file, [MAPPED]) ? [MAPPED] : []);
-const onMapped = async (ask) => {
-  for (const file of ['M:\\e.txt', MAPPED + '\\e.txt']) assert.deepEqual(await ask(file), { root: MAPPED + '\\', file: 'e.txt' }, file);
+// A folder link on the way is read, not followed, before the disk is asked for the file: seen holds what it was asked for.
+const byLink = async (ask, seen, real) => {
+  linked(['c:\\far', '\\\\server\\share'], ['c:\\near', MAPPED + '\\films']); shut.set('c:\\gone', 'ENOENT'); seen.length = 0;
+  assert.equal((await ask('C:\\far\\x.txt')).error, 'network-path'); assert.equal((await ask('C:\\gone\\x.txt')).error, 'not-found');
+  assert.deepEqual([seen, read.filter(network)], [[], []], 'no other computer is asked');
+  real.set('C:\\near\\x.txt', MAPPED + '\\films\\x.txt'); assert.deepEqual(await ask('C:\\near\\x.txt'), { root: MAPPED + '\\films', file: 'x.txt' });
+  linked();
+};
+// devCheck may name the share without its last slash; top is how it does here.
+const onMapped = async (ask, top = MAPPED + '\\') => {
+  for (const file of ['M:\\e.txt', MAPPED + '\\e.txt']) assert.deepEqual(await ask(file), { root: top, file: 'e.txt' }, file);
   assert.equal((await ask(MAPPED + '\\.ssh\\config')).error, 'sign-in-file'); assert.equal((await ask('\\\\nas\\media2\\e.txt')).error, 'network-path');
 };
 
 test('phone files: a path on another computer is refused before the disk is asked, and by where it really is', async () => {
-  const seen = [], real = new Map([['M:\\e.txt', '\\\\nas\\media\\e.txt']]), folders = linkFolders({ ...LOCAL, home: '\\\\nas\\people\\me' }); real.set('N:\\f.txt', '\\\\other\\share\\f.txt');
-  const target = run(cut('const absTarget = async', '\n  };\n', text('server.mjs')) + 'return absTarget;', { inReach, phoneRefusal, withMapped, mappedShares, path: win, isGuarded: () => false, lockedOn: () => false,
-    realpath: async (p) => { seen.push(p); return real.get(p) ?? p; }, devCheck: async (root) => ({ root }) });
+  const seen = [], real = new Map([['M:\\e.txt', '\\\\nas\\media\\e.txt']]), folders = linkFolders({ ...LOCAL, home: '\\\\nas\\people\\me' }); real.set('N:\\f.txt', '\\\\other\\share\\f.txt'); let top = MAPPED + '\\';
+  const target = run(cut('const absTarget = async', '\n  };\n', text('server.mjs')) + 'return absTarget;', { inReach, phoneRefusal, withMapped, checkNamed, mappedShares, path: win, isGuarded: () => false, lockedOn: () => false,
+    realpath: async (p) => { seen.push(p); return real.get(p) ?? p; }, devCheck: async (root) => ({ root: root === MAPPED + '\\' ? top : root }) });
   for (const file of ['\\\\server\\share\\x.txt', '//server/share/x.txt', '\\\\?\\UNC\\server\\share\\x.txt', '\\\\.\\pipe\\x', '\\\\nas\\people\\me\\..\\you\\x.txt']) assert.equal((await target(file, folders)).error, 'network-path', file);
   assert.deepEqual(seen, []);
-  await onMapped((file) => target(file, folders));
+  await onMapped((file) => target(file, folders)); top = MAPPED; await onMapped((file) => target(file, folders), MAPPED);
+  await byLink((file) => target(file, folders), seen, real);
   assert.deepEqual(await target('N:\\f.txt'), { root: '\\\\other\\share\\', file: 'f.txt' }, 'the desktop asks for no share');
   assert.deepEqual(await target('\\\\nas\\people\\me\\c.txt', folders), { root: '\\\\nas\\people\\me', file: 'c.txt' });
   assert.equal((await target('\\\\nas\\people\\me\\.ssh\\config', folders)).error, 'sign-in-file');
@@ -427,13 +437,13 @@ test('phone files: a path on another computer is refused before the disk is aske
 
 test('a save from a phone to a path on another computer follows the chat\'s folders, as its read does', async () => {
   const seen = [], real = new Map([['M:\\e.txt', '\\\\nas\\media\\e.txt']]), server = text('server.mjs'); let wide = true, slow = () => {};
-  const write = run(cut('const absTarget = async', '\n  };\n', server) + cut('const writeTarget = async', '\n  };\n', server) + 'return writeTarget;', { inReach, phoneRefusal, withMapped, mappedShares, path: win, isGuarded: () => false, lockedName: () => false,
+  const write = run(cut('const absTarget = async', '\n  };\n', server) + cut('const writeTarget = async', '\n  };\n', server) + 'return writeTarget;', { inReach, phoneRefusal, withMapped, checkNamed, mappedShares, path: win, isGuarded: () => false, lockedName: () => false,
     realpath: async (p) => { seen.push(p); return real.get(p) ?? p; }, devCheck: async (root) => ({ root }), isPhone: () => true, outsidePath: () => wide, stillAuthorized: () => {},
     chat: { linkFolders: async () => { slow(); return linkFolders({ ...LOCAL, home: '\\\\nas\\people\\me' }); } } });
   const save = async (file) => (await write({ req: { method: 'PUT' }, get: () => 'phone' }, { path: file, source: 'c' })).target;
   for (const file of ['\\\\server\\share\\x.txt', '//server/share/x.txt', '\\\\?\\UNC\\server\\share\\x.txt']) assert.equal((await save(file)).error, 'network-path', file);
   assert.deepEqual(seen, [], 'no other computer is asked');
-  await onMapped(save);
+  await onMapped(save); await byLink(save, seen, real);
   assert.deepEqual(await save('\\\\nas\\people\\me\\c.txt'), { root: '\\\\nas\\people\\me', file: 'c.txt' });
   assert.equal((await save('\\\\nas\\people\\me\\.ssh\\config')).error, 'sign-in-file');
   slow = () => { wide = false; }; assert.equal((await save('\\\\nas\\people\\me\\c.txt')).error, 'outside-folder', 'the mode narrowed meanwhile');
@@ -468,8 +478,9 @@ test('mapped drives: the share of a letter counts, one of this computer or of a 
   // Only the share the path lies in is asked about: another one's computer may be off, and slow to look up.
   assert.deepEqual(await counts('\\\\192.0.2.8\\files\\a'), []);
   const asked = [], dns = await import('node:dns/promises'), real = dns.default.lookup; dns.default.lookup = async (name) => { asked.push(name); return [{ address: '192.0.2.7' }]; }; syncBuiltinESMExports();
-  try { await Promise.all([counts('\\\\192.0.2.7\\files\\a'), counts('\\\\192.0.2.7\\files\\b')]); } finally { dns.default.lookup = real; syncBuiltinESMExports(); }
-  assert.deepEqual(asked, ['192.0.2.7'], 'looked up once for both');
+  const two = ['\\\\NAS\\one', '\\\\nas\\two'];
+  try { await Promise.all(two.map((share) => mappedShares(share + '\\a', () => two))); } finally { dns.default.lookup = real; syncBuiltinESMExports(); }
+  assert.deepEqual(asked, ['nas'], 'looked up once for both');
   assert.deepEqual(await mappedShares('\\\\192.0.2.7\\files', () => { throw new Error('no list'); }), []);
 });
 

@@ -68,7 +68,7 @@ export function checkLinksSync(file, folders) {
   }
 }
 // The same for a file a reply names: on a phone a link may also lead to a mapped drive, asked of the path it leads to.
-async function checkNamed(file, folders, o) {
+export async function checkNamed(file, folders, o) {
   try { await checkLinks(file, folders, o.seen); } catch (error) {
     const wider = o.phone && error.away ? await withMapped(error.away, folders, o.mapped) : null;
     if (!wider || !inReach(error.away, wider)) throw error;

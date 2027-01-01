@@ -2620,7 +2620,7 @@ What a click opens, by kind (F10 b reopened, 2026-12-06):
   - *Words not saved.* When the sign-in ends, a file with unsaved changes is kept whole in the phone's local storage, as Files keeps
     its own, so that a lock does not lose what was typed. It goes when Files takes it back after the next sign-in. Removing the device
     ends its session but does not reach into the phone, so a copy kept there stays until its browser data is cleared. It is saved only by the checks above.
-  - *What stays closed*, by the file's real path, so a link or `..` changes nothing: P9's own folders, File protection's locked
+  - *What stays closed*, by the file's real path, so a link or `..` changes nothing: this computer's P9 folders, File protection's locked
     names anywhere on the path, and, outside the workspace, the usual places where programs keep sign-ins and keys, these also
     with File protection off: `credentialPaths` (the agents' and git's saved sign-ins, browser profiles, key stores) and, by name
     anywhere on the path, folders such as `.ssh`, `.gnupg`, `.aws`, `.kube` and `.config/gh`, files such as `.docker/config.json`,
