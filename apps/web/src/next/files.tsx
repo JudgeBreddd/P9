@@ -740,14 +740,16 @@ export function FileEditor({ files, name, line, n, onClose, readMd, ask }: { fil
 // Their yes is kept here for that chat and that computer, until the window loads again.
 type Found = { type: string; rel?: string; real?: string; project?: boolean; chat?: boolean; line?: number; view?: boolean; server?: string; path?: string }
 export type ShareQuestion = { path: string; server: string; done: (yes: boolean) => void }
+// One look at a time (looking: the computer waited for): one that does not answer holds a file thread of the daemon, which has four.
 const sharesOk = new Set<string>()
+let looking = ""
 export function ShareAsk({ path, server, done }: ShareQuestion) {
   return (
     <Dialog open onOpenChange={(open) => { if (!open) done(false) }}>
       <DialogContent data-slot="share-ask" showCloseButton={false} className="sm:max-w-md">
         <DialogTitle>Open this file from another computer?</DialogTitle>
-        <DialogDescription className="break-all font-mono text-[12.5px] text-foreground">{path}</DialogDescription>
-        <p className="text-xs text-muted-foreground">It is on the computer “{server}”. This computer connects to it with your Windows account. P9 has not looked at the file yet.</p>
+        <DialogDescription className="break-all whitespace-pre-wrap font-mono text-[12.5px] text-foreground">{path}</DialogDescription>
+        <p className="text-xs text-muted-foreground">An agent wrote this path. Open it only if you know the computer “{server}”: Windows signs in there with your account. P9 does not ask again about it in this chat until the window reloads.</p>
         <DialogFooter>
           <Button variant="outline" autoFocus onClick={() => done(false)}>Cancel</Button>
           <Button onClick={() => done(true)}>Open</Button>
@@ -811,20 +813,21 @@ async function hand(file: File, pdf: boolean): Promise<boolean> {
   setTimeout(() => URL.revokeObjectURL(a.href), 60_000)
   return false
 }
-export async function openReplyPath(chat: string, text: string, project: string | null | undefined, phone: boolean, homeNow: () => Home | null, askShare: (q: Omit<ShareQuestion, "done">) => Promise<boolean>): Promise<{ name: string; line?: number; home: Home; share?: string } | { dir: string } | null> {
+export async function openReplyPath(chat: string, text: string, project: string | null | undefined, phone: boolean, homeNow: () => Home | null, askShare: (q: Omit<ShareQuestion, "done">) => Promise<boolean>): Promise<{ name: string; line?: number; home: Home; share?: boolean } | { dir: string } | null> {
   const home = homeNow()
   const { askAgain, lookAt, missWords, openFound } = await import("../chat-paths.mjs")
   // Which machine the chat is on is not known: another one's file of that name is not opened instead.
   if (!home) return say({ kind: "chat", txt: text + " did not open: P9 does not know which machine this chat is on now.", level: "warn" }, true), null
-  let f = await askAgain(chat, text) as Found | "gone" | null, look: string | undefined, share: string | undefined
+  let f = await askAgain(chat, text) as Found | "gone" | null, look: string | undefined
   if (f && f !== "gone" && f.type === "ask") {
     const { path, server } = f as Required<Found>, key = chat + "\0" + server
     if (!sharesOk.has(key) && !await askShare({ path, server })) return null
     sharesOk.add(key)
-    look = path; share = server
+    if (looking) return say({ kind: "chat", txt: "Still waiting for " + looking + " to answer.", level: "warn" }, true), null
+    look = path; looking = server
     const slow = setTimeout(() => say({ kind: "chat", txt: "Waiting for " + server + " to answer.", level: "ok" }, true), 1500)
     f = await lookAt(chat, text, path) as Found | null
-    clearTimeout(slow)
+    clearTimeout(slow); looking = ""
     if (!f) return say({ kind: "chat", txt: path + " did not open: it is not there, or " + server + " did not answer.", level: "warn" }, true), null
   }
   // The chat moved while its machine was asked: the answer is about the one it left.
@@ -848,7 +851,7 @@ export async function openReplyPath(chat: string, text: string, project: string 
   if (f.type === "pdf" || f.type === "other") { const why = await openFound(chat, text, say, look); if (why) say({ kind: "chat", txt: why, level: "warn" }, true); return null }
   if (f.project && !project) return say({ kind: "chat", txt: text + " is a project's own file, and this chat is not in a project any more.", level: "warn" }, true), null
   const name = f.chat ? ":chat-files/" + chat + "/" + f.real : f.rel === undefined ? f.real : f.project ? ":project-files/" + project + "/" + f.rel : f.rel
-  return name ? { name, line: f.line, home, share } : null
+  return name ? { name, line: f.line, home, share: !!look } : null
 }
 
 // The editor for a path opened from a reply: the desktop's files or the phone's workspace, as their Files panels read them,

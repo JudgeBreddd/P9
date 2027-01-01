@@ -42,12 +42,13 @@ export const linkFolders = (o) => [o.workspace, o.named, o.home, ...o.bases, o.o
 export const climbs = (file) => file.split(/[\\/]/).some((part) => /^\.\.[. ]*$/.test(part));
 // A path on another computer that the chat may open once the user says yes (o.look), known from its words alone: nothing is
 // looked at here. Only \\server\share\name (or with slashes, unless it reads as a web address), in Unrestricted mode, and
-// with nothing in it that would make the question show another place than the one it opens.
+// with nothing in it that would make the question show another place than the one it opens: the server's name is plain
+// letters, as another alphabet's can look the same.
 export function shareAsk(text, o) {
   const file = parsePath(text)?.file;
   if (!file || !o.loose() || climbs(file) || /^\/\/[^\\/]*\./.test(file) || inReach(file, linkFolders(o))) return null;
   const full = path.resolve(file), [server, ...rest] = full.slice(2).split(path.sep);
-  if (!/^[\p{L}\p{N}_-][\p{L}\p{N}._@-]*$/u.test(server) || rest.length < 2
+  if (!/^(?:[\w-][\w.-]*(?:@ssl)?(?:@\d+)?|wsl\$)$/i.test(server) || rest.length < 2
     || rest.some((part) => !part || /[<>:"|?*\p{C}\p{Zl}\p{Zp}]/u.test(part) || lockedName(part))) return null;
   return { text, type: 'ask', server: server.toLowerCase(), path: full };
 }

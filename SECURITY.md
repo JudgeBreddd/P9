@@ -2542,14 +2542,16 @@ on), in the chat's In P9 project files, or, for a desktop chat whose provider ce
 is not opened. Opening is reading: text, code and scripts open in the editor and never run.
 
 **A file on another computer (Windows).** A network path (`\\server\share\x.txt`) outside the folders the chat already uses is never
-looked at because an agent wrote it: looking would connect to that computer with your Windows account. In an Unrestricted chat, in
-P9's own window on that Windows computer, it shows as a dotted grey link, known by its words alone.
+looked at on its own: P9 does not go to another computer because an agent wrote its name. In an Unrestricted chat,
+in P9's own window on that Windows computer, it shows as a dotted grey link, known by its words alone.
 
 - The click asks first, with the whole path and the computer's name. After your yes, P9 looks at that one path and opens it by the
   rules below. The yes is kept in the window's memory for that chat and that computer, until the window loads again. A computer
   written in another way (a number, a port) is another computer.
 - No link for a path with a `..` part, a locked name, a hidden or odd character that could make it read as another path, the long
-  form (`\\?\UNC\...`) or a whole share. What the path leads to is checked again after the look: P9's own folders and locked names are refused.
+  form (`\\?\UNC\...`) or a whole share. A computer's name with anything but plain letters, digits, `.`, `-` and `_` gets none either.
+- What the path leads to is checked again after the look: P9's own folders, by their usual path, and locked names are refused. A
+  share of this same computer can still lead to them.
 - The daemon takes a yes only from the window's own session, with the same path the question showed, and only while the chat is
   Unrestricted. A phone, a linked machine and a window on a remote get no such link and cannot send a yes.
 - A file tab opened through this question waits for your press when the window loads again. Text you typed in it stays. One opened

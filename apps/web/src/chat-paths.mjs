@@ -14,7 +14,8 @@ const pathSpan = w => { const m = /^(\(?)(.*?)([.,;:!?)]*)$/.exec(w); return pat
 // ponytail: plain text is matched per text piece, and marked cuts a piece at _ and ~, so an unquoted path with either is
 // missed; one in backticks is always seen.
 const pathText = t => t.tokens ? false : t.escaped ? t.text : t.text.split(/(\s+)/).map((w, i) => i % 2 ? w : pathSpan(w)).join('');
-const pathCode = t => pathLike(t.text) ? `<code data-path="${esc(t.text)}">${esc(t.text)}</code>` : false;
+// On another computer (two backslashes first) a folder's name often has a space, and the backticks say where the path ends.
+const pathCode = t => pathLike(/^\\\\\S/.test(t.text) ? t.text.replace(/ /g, '_') : t.text) ? `<code data-path="${esc(t.text)}">${esc(t.text)}</code>` : false;
 // A markdown link that is not a web address (helpers.mjs's textLink, the fallback, until this file loads): dead text with its target as a
 // title, and when the target is a path (file:// too) marked like the rest, so a found one is a link. Any other scheme
 // (javascript:, mailto:...) stays dead; one letter before the colon is a Windows drive.

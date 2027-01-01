@@ -117,14 +117,19 @@ test('share links: a plain path on another computer is offered by its words, wit
   read.length = 0;
   for (const word of [SHARE, '//server/share/docs/x.txt', '\\\\server/share\\docs/x.txt', SHARE + ':12', '\\\\server\\share\\.\\docs\\x.txt'])
     assert.deepEqual(shareAsk(word, FREE), { text: word, type: 'ask', server: 'server', path: SHARE }, word);
-  for (const [word, server] of [['\\\\SERVER\\share\\x.txt', 'server'], ['\\\\10.0.0.5\\share\\x.txt', '10.0.0.5'], ['\\\\server@8080\\share\\x.txt', 'server@8080'], ['\\\\server@SSL\\share\\x.txt', 'server@ssl']])
+  for (const [word, server] of [['\\\\SERVER\\share\\x.txt', 'server'], ['\\\\10.0.0.5\\share\\x.txt', '10.0.0.5'], ['\\\\server@8080\\share\\x.txt', 'server@8080'], ['\\\\server@SSL\\share\\x.txt', 'server@ssl'], ['\\\\server@SSL@8443\\share\\x.txt', 'server@ssl@8443'], ['\\\\wsl$\\Ubuntu\\x.txt', 'wsl$'], ['\\\\my_nas-2.local\\My Files\\x y.txt', 'my_nas-2.local']])
     assert.equal(shareAsk(word, FREE).server, server, word);
   assert.deepEqual(read, []);
+});
+test('share links: a share\'s path may have spaces in backticks, no other path may', () => {
+  const marked = (text) => /data-path="([^"]*)"/.exec(mdReply.parse(text))?.[1] ?? null;
+  assert.equal(marked('see `\\\\nas\\My Files\\x y.txt`'), '\\\\nas\\My Files\\x y.txt');
+  for (const text of ['`C:\\My Files\\x.txt`', '`cat src/a.mjs b.mjs`', '`\\\\nas\\My Files\\a "b".txt`', '`\\\\ nas\\x.txt`']) assert.equal(marked(text), null, text);
 });
 test('share links: no offer outside Unrestricted, for a path that says something else than it is, or for one P9 never opens', () => {
   assert.equal(shareAsk(SHARE, { ...FREE, loose: () => false }), null);
   for (const word of ['\\\\?\\UNC\\server\\share\\x.txt', '\\\\.\\UNC\\server\\share\\x.txt', '\\??\\UNC\\server\\share\\x.txt', '\\\\C:\\share\\x.txt', '\\\\server', '\\\\server\\share', '\\\\server\\share\\',
-    '\\\\server\\share\\..\\x.txt', '\\\\server\\share\\a\\.. \\x.txt', '\\\\server\\share\\x.txt:stream', '\\\\server\\share\\a\u202etxt.exe', '\\\\good\uff3cshare\\x\\y.txt', '\\\\good server\\share\\x.txt',
+    '\\\\server\\share\\..\\x.txt', '\\\\server\\share\\a\\.. \\x.txt', '\\\\server\\share\\x.txt:stream', '\\\\server\\share\\a\u202etxt.exe', '\\\\good\uff3cshare\\x\\y.txt', '\\\\good server\\share\\x.txt', '\\\\other$\\share\\x.txt', '\\\\server@nas\\share\\x.txt', ...['n\u0430s', 'nas\u3164', 'n\u115fas', 'nas\uffa0', '\uff4e\uff41\uff53', 'b\u00fcro'].map((s) => '\\\\' + s + '\\share\\x.txt'),
     '\\\\server\\share\\.env', '\\\\server\\_private\\x.txt', '//cdn.example.com/lib/x.js', 'C:\\far\\x.txt', 'src/a.mjs'])
     assert.equal(shareAsk(word, FREE), null, word);
   const share = { ...FREE, workspace: '\\\\nas\\team\\ws' };

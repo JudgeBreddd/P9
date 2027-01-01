@@ -68,7 +68,7 @@ export const panelTabs = {
         const now = at === null || (at === own ? !t.on && t.own === own : t.on) ? t : at === own ? { ...t, id: 'file:' + t.path, on: '', own, name } : { ...t, id: 'file:' + at + ':' + t.path, on: at, own: undefined };
         if (front === t.id) front = now.id;
         const same = tabs.get(now.id);
-        if (!same) tabs.set(now.id, now); else if (now.share && !same.share) tabs.set(now.id, { ...same, share: now.share });
+        if (!same) tabs.set(now.id, now); else if (now.share && !same.share) tabs.set(now.id, { ...same, share: true });
       }
       if (v.tabs.some((t) => tabs.get(t.id) !== t)) put(chat, { ...v, tabs: [...tabs.values()], front });
     }
@@ -131,9 +131,9 @@ let asked = Date.now();
 /** What a tab is asked to show; n tells one asking from the last, so the same line or folder is gone to again. */
 const at = (what) => ({ ...what, n: ++asked });
 export const refTab = (n) => (n ? { id: 'ref:' + n, kind: 'ref', n } : { id: 'refs', kind: 'refs' });
-/** home: the machine the file is on (fileHome), kept with the tab; none: this window's own. share: the other computer the user
- * was asked about before this file was opened (files.tsx openReplyPath), kept with the tab: after a reload it waits for a press. */
-export const fileTab = (path, line, { on = '', name, own } = {}, share) => ({ id: 'file:' + (on && on + ':') + path, kind: 'file', path, on, own, name, ...(share && { share }), ...(line && { at: at({ line }) }) });
+/** home: the machine the file is on (fileHome), kept with the tab; none: this window's own. share: on another computer, which the
+ * user was asked about before it was opened (files.tsx openReplyPath), kept with the tab: after a reload it waits for a press. */
+export const fileTab = (path, line, { on = '', name, own } = {}, share = false) => ({ id: 'file:' + (on && on + ':') + path, kind: 'file', path, on, own, name, ...(share && { share }), ...(line && { at: at({ line }) }) });
 export const treeTab = (dir) => ({ id: 'tree', kind: 'tree', ...(dir !== undefined && { at: at({ dir }) }) });
 export const artifactTab = (a) => ({ id: 'artifact:' + a.title, kind: 'artifact', name: a.title, at: at({ a }) });
 /** A macro's preview (id: the macro's); opened again, its page loads again. */

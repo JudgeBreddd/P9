@@ -5,6 +5,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { A, B, T0, LIST, chunk, ev, openDist } from './next-live-shared.mjs';
 import { fileTextIs, fillFile } from './file-text.mjs';
+import { chatRoutes } from '../apps/desktop/chat-routes.mjs';
 
 const share = (name, server = 'server') => `\\\\${server}\\share\\${name}`;
 const TXT = share('docs\\x.txt'), SAME = share('y.txt', 'SERVER'), PDF = share('doc.pdf'), OTHER = share('z.txt', 'server@8080'), DRIVE = 'M:\\media\\e.txt', GONE = share('gone.txt'), DIR = share('folder.d');
@@ -45,8 +46,9 @@ async function open(t, { remote = '', linked = false } = {}) {
         if (action === 'projects') return { status: 200, body: { projects: [] } };
         if (action === 'events' && body.only?.length === 0) return { status: 200, body: { events: [], cursor: 6 } };
         if (action === 'events' && body.only) return { status: 200, body: { events: HISTORY.filter((e) => body.only.includes(e.conversation)), cursor: 6 } };
-        if (action === 'chatPaths' && body.look) { window.looks.push([body.id, ...body.paths, body.look]); return { status: 200, body: { found: body.paths.filter((p) => !p.includes('gone')).map((text) => ({ text, real: body.look, type: type(text) })) } }; }
+        if (action === 'chatPaths' && body.look) { window.looks.push([body.id, ...body.paths, body.look]); if (window.dead) await new Promise((r) => { window.dead = r; }); return { status: 200, body: { found: body.paths.filter((p) => !p.includes('gone')).map((text) => ({ text, real: body.look, type: type(text) })) } }; }
         if (action === 'chatPaths') {
+          window.asked = (window.asked ?? 0) + 1;
           if (remote) await new Promise((r) => setTimeout(r, 1000)); // the window knows by then which machine it is on
           return { status: 200, body: { found: body.paths.map((text) => (text === drive ? { text, real: onShare, type: 'text' } : text.startsWith('\\\\') ? { text, type: 'ask', server: text.slice(2).split('\\')[0].toLowerCase(), path: text } : { text, real: '/w/' + text, rel: text, type: 'text' })) } };
         }
@@ -80,7 +82,7 @@ test('/next: a file on another computer is asked about once for each chat and co
   // The words of the question, and a no: nothing is looked at, and the link stays.
   await link(TXT).click(); await ask.waitFor();
   const said = await ask.innerText();
-  for (const part of [TXT, 'on the computer “server”', 'with your Windows account', 'has not looked at the file yet']) assert.ok(said.includes(part), said);
+  for (const part of [TXT, 'An agent wrote this path', 'know the computer “server”', 'signs in there with your account', 'not ask again about it in this chat']) assert.ok(said.includes(part), said);
   await shot('share-question');
   await answer('Cancel'); await ask.waitFor({ state: 'detached' });
   await link(TXT).press('Enter'); await ask.waitFor(); await page.keyboard.press('Escape'); await ask.waitFor({ state: 'detached' });
@@ -94,12 +96,20 @@ test('/next: a file on another computer is asked about once for each chat and co
   // One that is not there says so and can be tried again; a folder does not open.
   await link(GONE).click(); await page.getByText('it is not there, or server did not answer').first().waitFor(); assert.equal(await link(GONE).count(), 1);
   await link(DIR).click(); await page.getByText('is a folder outside the workspace').first().waitFor();
+  // A computer that does not answer is waited for once, however often its links are clicked.
+  await page.evaluate(() => { window.dead = true; window.before = window.looks.length; window.asked = 0; });
+  for (let i = 0; i < 4; i++) await link(TXT).click();
+  await page.getByText('Still waiting for server to answer').first().waitFor();
+  await page.waitForFunction(() => window.asked === 4); await page.waitForTimeout(500); // all four clicks are dealt with
+  assert.equal(await page.evaluate(() => window.looks.length - window.before), 1);
+  await page.evaluate(() => { const go = window.dead; window.dead = null; go(); }); await fileTextIs(page, 'from ' + TXT + '\n');
+  await link(SAME).click(); await fileTextIs(page, 'from ' + SAME + '\n'); // answered: the next look goes
   // Another port is another computer, and another chat asks for itself.
   await link(OTHER).click(); await ask.getByText('“server@8080”').waitFor(); await answer('Cancel');
   await page.locator('[data-slot="sidebar-thread-card"]', { hasText: LIST.find((c) => c.id === B).title }).click();
   await page.getByText('And here?').first().waitFor();
   await link(TXT).click(); await ask.waitFor(); await answer('Cancel');
-  assert.equal((await got()).looks.length, 5);
+  assert.equal((await got()).looks.length, 7);
   assert.deepEqual(errors, []);
 });
 
@@ -114,6 +124,7 @@ test('/next: a kept tab of a file on another computer waits for a press after a 
   const wait = panel.locator('[data-slot="side-share"]'); await wait.waitFor({ timeout: 15000 });
   await link(TXT).waitFor(); await page.waitForTimeout(1500);
   assert.deepEqual(await got(), NOTHING);
+  assert.match(await wait.innerText(), /This file is on another computer/);
   await shot('share-tab');
   await wait.getByRole('button', { name: 'Open' }).click(); await fileTextIs(page, 'my words\n');
   assert.deepEqual((await got()).reads, [TXT]);
@@ -170,4 +181,22 @@ test('main passes on the path the user said yes to, from P9\'s own page only and
   const far = main({ serverHost: 'studio', server: {} });
   await assert.rejects(far.call(true, A, TXT, TXT), /ipc-sender-refused/);
   assert.deepEqual([w.sent.length, far.sent.length], [2, 0]);
+});
+
+test('the window\'s chat call takes the yes to the daemon whole, and never to a remote', async () => {
+  const { chatPaths } = chatRoutes(['claude']);
+  assert.deepEqual(chatPaths({ id: A, paths: [TXT], look: TXT }), ['POST', `/chat/${A}/paths`, { paths: [TXT], look: TXT }]);
+  for (const look of [7, null, 'x'.repeat(1025)]) assert.ok(!chatPaths({ id: A, paths: [TXT], look }), String(look));
+  const source = readFileSync(new URL('../apps/desktop/main.mjs', import.meta.url), 'utf8').replaceAll('\r\n', '\n'), from = source.indexOf("ipcMain.handle('p9:chat'");
+  const handler = source.slice(from, source.indexOf('\n  });\n', from) + 6), frame = { url: 'p9://app/' }, sender = { mainFrame: frame };
+  const call = async (serverHost, body) => {
+    let fn; const sent = [];
+    const all = { ipcMain: { handle: (_name, f) => { fn = f; } }, window: { webContents: sender }, PAGE_URL: frame.url, chatRoutes: chatRoutes(['claude']), NEXT_ACTIONS: ['chatPaths'], isPeerRequestAllowed: () => true, uuid: () => true,
+      serverHost, state: {}, AGENT_START_MS: 1, SPRINT_START_MS: 1, peerChat: {}, startsId: 0, startsN: 0, sendChat: (_peers, _call, local) => local(), daemonRequest: async (_state, _method, _route, b) => { sent.push(JSON.parse(JSON.stringify(b))); return { status: 200, body: { found: [] } }; }, failedReply: (e) => { throw e; } };
+    new Function(...Object.keys(all), handler)(...Object.values(all));
+    return { status: (await fn({ sender, senderFrame: frame }, 'chatPaths', { id: A, ...body })).status, sent };
+  };
+  assert.deepEqual(await call(null, { paths: [TXT], look: TXT }), { status: 200, sent: [{ paths: [TXT], look: TXT }] });
+  assert.deepEqual(await call('studio', { paths: [TXT], look: TXT }), { status: 400, sent: [] });
+  assert.deepEqual(await call('studio', { paths: ['a.txt'] }), { status: 200, sent: [{ paths: ['a.txt'] }] });
 });

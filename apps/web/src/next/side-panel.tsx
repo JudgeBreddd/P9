@@ -17,7 +17,7 @@ import { changeDiff } from "./live-card.mjs"
 import { fileTab, localTab, panelTabs, refTab, tabHome, treeTab } from "./panel-tabs.mjs"
 import { InTab } from "./view-frame"
 
-export type SideTab = { id: string; kind: "ref" | "refs" | "file" | "tree" | "artifact" | "change" | "preview" | "web"; name?: string; path?: string; n?: number; on?: string; own?: string; share?: string; at?: { n: number; line?: number; dir?: string; a?: Artifact }; fresh?: boolean }
+export type SideTab = { id: string; kind: "ref" | "refs" | "file" | "tree" | "artifact" | "change" | "preview" | "web"; name?: string; path?: string; n?: number; on?: string; own?: string; share?: boolean; at?: { n: number; line?: number; dir?: string; a?: Artifact }; fresh?: boolean }
 export type SideTabs = { tabs: SideTab[]; front: string | null; open: boolean }
 
 const GithubOne = lazy(() => import("./github-reference-dialog"), "GithubOne")
@@ -119,8 +119,8 @@ function TabView({ tab, ...p }: Props & { tab: SideTab }) {
     if (tab.kind === "file" && !home) return gone("P9 does not know now which machine this file is on. Open it from the chat again.")
     if (home && tab.share && !tab.at) return (
       <div data-slot="side-share" className="m-auto flex max-w-sm flex-col items-center gap-3 p-6 text-center text-sm text-muted-foreground">
-        <p className="font-mono text-xs break-all text-foreground">{tab.path}</p>
-        <p className="break-words">This file is on the computer “{tab.share}”. P9 has not looked at it since this window loaded.</p>
+        <p className="font-mono text-xs break-all whitespace-pre-wrap text-foreground">{tab.path}</p>
+        <p>This file is on another computer. P9 has not looked at it since this window loaded.</p>
         <Button size="sm" variant="outline" onClick={() => panelTabs.show(chat, tab)}>Open</Button>
       </div>
     )
