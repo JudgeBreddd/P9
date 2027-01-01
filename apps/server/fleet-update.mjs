@@ -17,6 +17,7 @@ import { newer, RELEASE_FILES } from './update.mjs';
 const DAY = 86_400_000, GONE_MS = 15 * 60_000, FRESH_MS = 20_000, ASKED_MS = 3 * 60_000, AGAIN_MS = 2 * 60_000;
 // How long a machine that was told to go may stay in one state before it is no longer waited for. Running chats: past update.mjs's own limit.
 const LIMIT = { waiting: 10 * 60_000, downloading: 30 * 60_000, building: 30 * 60_000, restarting: 30 * 60_000, 'waiting-turns': 130 * 60_000 };
+const PROGRAM_MS = 15 * 60_000, FILES_MS = 60_000; // an agent program's update (its command has 9 minutes, deps.mjs), and a read of P9's own small files
 const VERSION = /^\d{1,6}\.\d{1,6}\.\d{1,6}(?:-[0-9A-Za-z.-]{1,40})?$/, BY = /^[\w-]{1,64}$/, FILE = /^(?:none|(?:mac|windows|linux)-[a-z0-9]{1,12})$/, CODE = /^[a-z][a-z0-9-]{0,59}$/;
 // A machine's state for one product. busy: worth waiting for. The rest have ended, or wait for a person there.
 const BUSY = new Set(['waiting', 'downloading', 'building', 'waiting-turns', 'restarting', 'asking']);
@@ -42,7 +43,9 @@ export function createFleetUpdate({ db, self, links, ask, spread, version, night
   const keep = (p) => { db.prepare('INSERT OR REPLACE INTO fleet_press (id, press) VALUES (1, ?)').run(JSON.stringify(p)); changed(); };
   const heard = new Map(); // machine id -> { at, here } or { at, old: true }: what it last said of itself
   const has = new Map(); // program id -> { version, error }, read at start, on a look and after an update
-  const running = new Set();
+  const running = new Map(); // product -> since when
+  let readsAt = null; // since when this machine's own files are being read; told is whether the log has it
+  let told = false;
   let askAt = 0; // GitHub did not answer: not asked again before this
   let leadAt = 0; // the pressed machine is not asked again before this whether this one is still to go
   let readAt = 0; // when a look last read every program; each read starts it
@@ -62,7 +65,7 @@ export function createFleetUpdate({ db, self, links, ask, spread, version, night
   const settle = (r, result) => { db.prepare('UPDATE fleet_updates SET result = ? WHERE product = ? AND at = ?').run(JSON.stringify(result), r.product, r.at); changed(); };
 
   function ownP9() {
-    const r = rowOf('p9'), p = press(), file = engine.file(), base = { version, nightly: nightly(), quiet: engine.quiet(), ...(file && { file }), ...(p && { leads: { at: p.at, first: p.first, stopped: p.phase === 'stopped' } }) };
+    const r = rowOf('p9'), p = press(), file = engine.file(), base = { version, nightly: nightly(), quiet: engine.quiet(), ...(file && { file }), ...(p && { leads: { at: p.at, first: p.first, stopped: p.phase === 'stopped' } }), ...(readsAt !== null && now() - readsAt > FILES_MS && { files: true }) };
     if (!r || !needs(r)) return { ...base, state: 'current' };
     return { ...base, ...(resultOf(r) ?? engine.state(target(r), r.at) ?? { state: 'waiting' }), to: target(r), at: r.at };
   }
@@ -70,7 +73,7 @@ export function createFleetUpdate({ db, self, links, ask, spread, version, night
     const r = rowOf(id), mine = has.get(id) ?? {};
     if (mine.error === 'not-installed') return { version: null, state: 'not-installed' };
     const base = { version: mine.version ?? null };
-    if (running.has(id)) return { ...base, state: 'downloading' };
+    if (running.has(id) && !r?.result) return { ...base, state: 'downloading' };
     if (!r || (mine.version && !newer(r.stable, mine.version))) return { ...base, state: 'current' };
     return { ...base, ...(resultOf(r) ?? { state: 'waiting' }), to: r.stable, at: r.at };
   }
@@ -91,7 +94,7 @@ export function createFleetUpdate({ db, self, links, ask, spread, version, night
       if (typeof s.file === 'string' && FILE.test(s.file)) one.file = s.file;
       const { at, first, stopped } = s.leads ?? {};
       if (Number.isSafeInteger(at) && typeof stopped === 'boolean') one.leads = { at, first: typeof first === 'string' && BY.test(first) ? first : null, stopped };
-      for (const flag of ['nightly', 'quiet']) if (typeof s[flag] === 'boolean') one[flag] = s[flag];
+      for (const flag of ['nightly', 'quiet', 'files']) if (typeof s[flag] === 'boolean') one[flag] = s[flag];
       out[product] = one;
     }
     return out;
@@ -245,7 +248,7 @@ export function createFleetUpdate({ db, self, links, ask, spread, version, night
       if (asks) { leadAt = now() + AGAIN_MS; if (await verdict(r) === 'over') over(r); }
       return;
     }
-    running.add('p9');
+    running.set('p9', now());
     try {
       // Unknown (GitHub did not answer) is asked again at the next round; a version that is no release is never fetched.
       const real = await published(to).catch(() => null);
@@ -261,8 +264,12 @@ export function createFleetUpdate({ db, self, links, ask, spread, version, night
   }
   async function actProgram(id) {
     const r = rowOf(id);
-    if (!r || r.result || running.has(id)) return;
-    running.add(id);
+    if (!r || r.result) return;
+    if (running.has(id)) { // nothing is stopped and nothing starts beside it: what it really ends with still counts
+      if (now() - running.get(id) > PROGRAM_MS) settle(r, { state: 'failed', error: 'does-not-finish' });
+      return;
+    }
+    running.set(id, now());
     try {
       const mine = await programs.read(id);
       has.set(id, mine);
@@ -273,12 +280,18 @@ export function createFleetUpdate({ db, self, links, ask, spread, version, night
       has.set(id, done);
       // The version read again decides: an update command can end well and change nothing.
       settle(r, done.version && !newer(r.stable, done.version) ? { state: 'current' } : { state: 'failed', error: done.error ?? 'nothing-changed' });
-    } catch { settle(r, { state: 'failed', error: 'update-failed' }); } finally { running.delete(id); changed(); }
+    } catch { settle(r, { state: 'failed', error: 'update-failed' }); } finally {
+      running.delete(id);
+      // Pressed again meanwhile: that one starts from what is there now.
+      db.prepare('UPDATE fleet_updates SET result = NULL WHERE product = ? AND at > ?').run(id, r.at);
+      changed();
+    }
   }
 
   let ticking = null;
   function tick() {
-    ticking ??= (async () => { await engine.refresh?.(); await order(); await actP9(); })().catch((error) => { console.error('p9 fleet update: ' + (error?.message ?? error)); }).finally(() => { ticking = null; });
+    if (readsAt !== null && now() - readsAt > FILES_MS && !told) { told = true; console.error('p9 fleet update: reading its own files gives no answer'); }
+    ticking ??= (async () => { readsAt = now(); told = false; try { await engine.refresh?.(); } finally { readsAt = null; } await order(); await actP9(); })().catch((error) => { console.error('p9 fleet update: ' + (error?.message ?? error)); }).finally(() => { ticking = null; });
     return Promise.all([ticking, ...programs.ids.map(actProgram)]);
   }
 

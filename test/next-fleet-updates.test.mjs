@@ -75,6 +75,7 @@ test('a machine that does not finish is named, and a newer release can be presse
   assert.deepEqual(texts(v), ['Up to date', 'Does not finish. Restart P9 on that machine.', 'Up to date']);
   assert.deepEqual([line(v).bad, line(v).busy, line(v).action, line(v).rows[1].tone], [false, false, 'Update', 'bad']);
   assert.equal(texts(view([at('downloading', { stuck: true }), waits], { press: going }))[0], 'Does not finish. Restart P9.');
+  assert.equal(texts(view([at('waiting'), at('waiting', { stuck: true, files: true })], { press: going }))[1], 'Its files do not answer. Look for an open question from the system there.');
   const old = view([at('waiting'), at('building')], { press: going }); assert.deepEqual([line(old).locked, line(old).action], [true, 'Updating…']);
   const newer = view([at('waiting'), at('building')], { press: going, approved: { p9: { stable: '0.2.0-beta.9', nightly: null, at: 1 } } });
   assert.deepEqual([line(newer).busy, line(newer).locked, line(newer).action], [true, false, 'Update']);
