@@ -20,10 +20,12 @@ const ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/, HAS
 const VERSION = /^(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?$/;
 // A P9 source archive is a few MiB; this only stops a runaway upload or download.
 export const MAX_ARCHIVE = 256 * 1024 * 1024;
-const BUILD_MS = 20 * 60_000, TURN_POLL_MS = 2000, LOG_TAIL = 4000;
+export const BUILD_MS = 20 * 60_000;
+const TURN_POLL_MS = 2000, LOG_TAIL = 4000;
 // ponytail: a turn that has not ended in 2 h fails the update (turn-never-ended) and the server runs on; 5 min for the new
 // version to answer /health once its service is active (a slow machine's first start builds caches).
-const TURN_LIMIT_MS = 2 * 60 * 60_000, START_WAIT_MS = 5 * 60_000;
+export const TURN_LIMIT_MS = 2 * 60 * 60_000;
+const START_WAIT_MS = 5 * 60_000;
 export const ARCHIVE = 'https://github.com/JudgeBreddd/P9/archive/refs/tags/';
 // The published releases, no token (60 asks an hour per address; one answer is kept LATEST_MS, a failed ask FAILED_MS).
 export const RELEASES = 'https://api.github.com/repos/JudgeBreddd/P9/releases';

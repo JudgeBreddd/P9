@@ -14,7 +14,8 @@ import { RELEASE_FILES } from './update.mjs';
 import { unitOf, windowsStateRoot, windowsTaskName } from './windows.mjs';
 
 export const DOWNLOADS = 'https://github.com/JudgeBreddd/P9/releases/download/';
-const MAX_INSTALLER = 1024 ** 3, DOWNLOAD_MS = 60 * 60_000, INSTALL_MS = 15 * 60_000;
+export const DOWNLOAD_MS = 60 * 60_000;
+const MAX_INSTALLER = 1024 ** 3, INSTALL_MS = 15 * 60_000;
 // A window tells the daemon every 5 s that it is open: one that is up is known by then, so it is asked and never closed.
 const WINDOW_MS = 20_000;
 const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));

@@ -54,7 +54,7 @@ export function noteLines(notes) {
 // load: the test's stand-in for electron-updater. skip: the version a rollback came back from (AU5, rollback.mjs), which
 // is never downloaded again; get() reads it, clear() forgets it once a different release is offered. channel: the Nightly
 // switch (O2, 0.1.8), get() and set(on); on, GitHub pre-releases (the nightlies) are offered as well as stable releases.
-// O24: ready({ version, notes }) is the popup, answering 'now' or 'later' (O24b, 0.1.9: any other answer, or none at
+// ready({ version, notes }) is the popup, answering 'now', 'later' or 'all' (all linked machines, fleet-ask.mjs; any other answer, or none at
 // all — the box closed, P9 quit — installs nothing; only 'now' does, and the next open asks again).
 // Turning it off never goes back down: a nightly stays until a stable release newer than it is out (allowDowngrade off).
 // With it off, a pre-release already on its way (a download under way or done, or a check sent while it was on) is

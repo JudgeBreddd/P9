@@ -51,9 +51,10 @@ export function createFleetEngine({ db, update, root, installer = null, now = Da
     return null;
   };
   // The window has the update downloaded: it installs once the running turns ended, with new ones held until then.
-  const settleTurns = (d) => {
+  const settleTurns = async (d) => {
     d.turns = 0;
     const on = () => doing === d && open() && window.state === 'ready';
+    if (d.wanted && !await d.wanted()) { if (on()) gone(d, 'press-stopped'); delete d.turns; return; }
     void update.turnsEnd((n) => { d.turns = n; }, on).then((ended) => {
       if (ended && on()) d.went = now();
       else { if (ended) update.letGo(); if (on()) gone(d, 'turn-never-ended'); delete d.turns; }

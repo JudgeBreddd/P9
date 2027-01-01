@@ -411,7 +411,9 @@ Link two P9 machines and each one's chats and Asks show in the other's window. L
 - **A model or agent one machine doesn't have?** That machine keeps what it can use, and takes the shared setting once it has it.
 - **Turn it off** on any machine and it is off on all; each keeps the settings it has.
 
-**Update all your machines at once.** With machines linked, the Updates popover (the arrow at the bottom of the sidebar; on a phone, **Updates** at the bottom of the chats drawer) has one line for P9 and one for each agent program, and says how many machines need it. **Update** updates that one everywhere; **Update all** does every line.
+**Update all your machines at once.** With machines linked, the Updates popover (the arrow at the bottom of the sidebar; on a phone, **Updates** at the bottom of the chats drawer) has one line for P9 and one for each agent program, and says how many machines need it. **Update** updates that one everywhere; **Update all** does every line. The window that says an update is ready has it too: **Update all machines** updates P9 on all of them (agent programs stay as they are), **Only this one** just this machine.
+
+**What's new**, at the top of the popover, shows what changed in the version you have, at any time.
 
 - **P9** updates on one other machine first. When that one answers on the new version, the rest follow, and the machine you are on goes last. If the first one fails, no machine that this one can reach is touched and the popover says why. A machine this one has no address for updates on its own when it hears of the update.
 - **A machine that is off** updates when it is back. You don't press again.
@@ -419,7 +421,7 @@ Link two P9 machines and each one's chats and Asks show in the other's window. L
 - **With P9 closed**, Windows and a source checkout on Linux update by themselves. A Mac and a Linux AppImage update when P9 is next opened there.
 - **No file for a machine yet:** some releases come out without a Mac version, or for one chip only. That machine says so, such as "No Mac version of 0.2.0 yet", asks nothing and holds nobody up. It is offered the next release that has its file.
 - **Running chats** finish their turn first.
-- **A machine that does not finish** holds the others up for a while only: 10 minutes when nothing starts there, half an hour for a download, a build or a restart, a little over 2 hours for running chats. Then the rest go on and its row says "Does not finish. Restart P9 on that machine." It still updates if it goes on by itself.
+- **A machine that does not finish** holds the others up for a while only: 10 minutes when nothing starts there, half an hour for a restart, about an hour for a download or a build, a little over 2 hours for running chats. Then the rest go on and its row says "Does not finish." and what it is doing, or to restart P9 there. It still updates if it goes on by itself. An agent program's own update that takes over 15 minutes says it does not finish; nothing is stopped, and if it ends well after all, the row says so.
 - **A newer version came out during an update?** **Update** can be pressed again and goes to the newer one.
 - **Skipped:** a source checkout with changes of its own, and an agent program that isn't installed there.
 - **The first time**, each machine needs a P9 that has this. Update an older one there once, by hand.
@@ -575,7 +577,7 @@ For when P9 misbehaves. Each button is also in the command palette (Ctrl K).
 
 ### The installed app (Windows, AppImage)
 
-It checks P9's GitHub releases shortly after it starts and every 4 hours. It takes stable releases only, unless the [**Nightly builds**](#updates) switch is on. It downloads a newer one in the background and asks: **Update now** (closes P9, installs, opens it again) or **Later** (installs nothing; P9 asks again the next time it opens, and quitting never installs). Running agents carry on through the update. What it downloads and how that is checked: [SECURITY.md](../SECURITY.md) § Auto-update.
+It checks P9's GitHub releases shortly after it starts and every 4 hours. It takes stable releases only, unless the [**Nightly builds**](#updates) switch is on. It downloads a newer one in the background and asks: **Update now** (closes P9, installs, opens it again) or **Later** (installs nothing; P9 asks again the next time it opens, and quitting never installs). With linked machines it can [update all of them](#your-machines). Running agents carry on through the update. What it downloads and how that is checked: [SECURITY.md](../SECURITY.md) § Auto-update.
 
 ### A remote
 

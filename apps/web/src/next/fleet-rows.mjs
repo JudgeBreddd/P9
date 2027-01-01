@@ -3,12 +3,14 @@
 const WHY = {
   'local-changes': 'its source folder has changes of its own', 'not-a-release': 'that version is not on GitHub Releases', 'turn-never-ended': 'a running chat did not finish in time',
   'no-answer': 'it stopped answering', 'install-not-finished': 'the install did not finish', 'nothing-changed': 'its update command changed nothing', 'update-failed': 'its update command failed',
-  'no-way-to-update': 'P9 cannot update itself there', 'download-failed': 'the download failed', 'unpack-failed': 'the update could not be unpacked. Try again. If it still fails, free some disk space there or install P9 from its GitHub releases page', 'not-offered': 'its updater did not find that version', 'update-running': 'another update is running there', 'does-not-finish': 'it does not finish. Restart P9 on that machine', 'press-stopped': 'the update of all machines was stopped',
+  'no-way-to-update': 'P9 cannot update itself there', 'download-failed': 'the download failed', 'unpack-failed': 'the update could not be unpacked. Try again. If it still fails, free some disk space there or install P9 from its GitHub releases page', 'not-offered': 'its updater did not find that version', 'update-running': 'another update is running there', 'does-not-finish': 'it does not finish. Restart P9 on that machine', 'press-stopped': 'stopped, or replaced by a newer one',
   'swap-failed': 'the new version could not be put in place', 'start-failed': 'the new version did not start', 'rollback-failed': 'the old version could not be put back', 'rollback-start-failed': 'neither version starts',
 };
 const why = (code) => WHY[code] ?? (code ? code.replaceAll('-', ' ') : 'no reason given');
 const count = (n, one) => `${n} ${one}${n === 1 ? '' : 's'}`;
 const BUSY = new Set(['waiting', 'downloading', 'building', 'waiting-turns', 'restarting', 'asking']);
+// Past its limit, but a restart would break off work that may still end well.
+const STILL = { downloading: () => 'Still downloading.', building: () => 'Still building.', 'waiting-turns': (s) => (s.turns ? `Still waiting for ${count(s.turns, 'chat')}.` : 'Still waiting for chats.') };
 const SYSTEM = { mac: 'Mac', windows: 'Windows', linux: 'Linux' };
 // The system a release has no file for; with its chip when another chip of that system has one.
 const without = ({ file, none }) => { const [system, chip] = file.split('-'); return (none.other ? (chip === 'arm64' ? (system === 'mac' ? 'Apple silicon ' : 'Arm ') : 'Intel ') : '') + SYSTEM[system]; };
@@ -28,7 +30,7 @@ function machineRow(m, id, view, going) {
   if (s.state === 'rolled-back') return say(`Went back to ${s.version ?? 'its old copy'}: ${why(s.error)}`, 'bad', { retry: true });
   if (s.state === 'skipped') return say(`Skipped: ${why(s.error)}`, 'bad', { retry: true });
   if (s.files && BUSY.has(s.state)) return say('Its files do not answer. Look for an open question from the system there.', 'bad');
-  if (id === 'p9' && s.stuck) return say(m.here ? 'Does not finish. Restart P9.' : 'Does not finish. Restart P9 on that machine.', 'bad');
+  if (id === 'p9' && s.stuck) return say('Does not finish. ' + (STILL[s.state]?.(s) ?? (m.here ? 'Restart P9.' : 'Restart P9 on that machine.')), 'bad');
   if (s.state === 'waiting-turns') return say(s.turns ? `Waiting for ${count(s.turns, 'chat')}` : 'Waiting for chats', 'busy');
   if (s.state === 'downloading' || s.state === 'building') return say('Updating…', 'busy');
   if (s.state === 'restarting') return say('Restarting…', 'busy');

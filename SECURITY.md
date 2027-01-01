@@ -548,7 +548,7 @@ enrollment mutation; a missing or different Origin is 403.
     installed agent program's own update command. This machine asks GitHub whether that release exists and downloads it from
     there itself, checked as its own updates are ([Auto-update](#auto-update)). An older or equal version, a draft and a version
     that is no release are refused; a program that is not installed is never installed.
-  - **Your work.** An open P9 window asks first, for a minute, and updates when nobody answers. It keeps unsent messages and
+  - **Your work.** An open P9 window asks first, for a minute, and updates when nobody answers; the one you pressed in does not ask. It keeps unsent messages and
     unsaved file edits, and waits when something cannot be kept. Running chats finish their turn first. A source checkout with
     changes or commits of its own is skipped.
   - **A bad release.** One other machine updates first, and the rest start only when it answers on the new version. If it fails
@@ -3568,11 +3568,14 @@ The switch is kept in `update-channel.json` in the profile folder; anything but 
   P9 is published from. No sign-in, no token, no account: the release is public. GitHub learns your IP
   address, that P9 checked, and when.
 - **When.** Shortly after the app starts and every few hours while it is open. A found update downloads
-  in the background, then a box "P9 is ready to update" lists what it changes. Update now (or Settings >
+  in the background, then a box "P9 is ready to update" lists what it changes. With linked machines it also offers Update all machines, the same press as in the Updates
+  popover, for P9 only (Linked machines, Updates). Update now, or Only this one (or Settings >
   Maintenance > Updates) closes P9, installs it and opens P9 again. Later, or closing the box without an
   answer, installs nothing: a declined update is only offered again, never applied, and P9 asks at every
-  open until Update now. The exception is an update you started on a linked machine, or for all machines here: that press
-  is the yes, and the open window counts down a minute with a Later (Linked machines, Updates).
+  open until Update now, except in the first hour after a yes for all machines, while this one's turn may still come. The other exception is an update for linked machines: that press is the yes for each of them. An open window on
+  another machine counts down a minute with a Later. The machine you pressed on has no countdown and does not ask again: when
+  its turn comes, which can be within a minute, P9 closes there and opens again by itself; only text that cannot be kept makes
+  it ask. A yes given in this box also answers the same press made on another machine, for ten minutes (Linked machines, Updates).
   On Windows with no P9 window open, the background service then downloads that release's installer from GitHub itself, runs
   it only when its sha512 matches that release's `latest.yml`, and opens no window. Quitting P9 never
   installs anything: an installer running on the way out could end a window opened meanwhile. Installing restarts the background service on the new version, which ends a chat turn in
@@ -3581,7 +3584,7 @@ The switch is kept in `update-channel.json` in the profile folder; anything but 
   the page can already ask for (state, the two version numbers, the Nightly switch, the whole percent downloaded) at each
   change, over one event, `p9:update-state`. It has no reply, and nothing installs from it.
 - **The list in the box.** The list items of the release's notes before their first heading, as plain text (tags
-  removed, at most 12 lines of 240 characters) in a native box with two buttons: nothing in it is a link, an image
+  removed, at most 12 lines of 240 characters) in a native box with two or three buttons: nothing in it is a link, an image
   or HTML, and nothing in it runs. Whoever controls a release controls this text, as they control the release itself.
 - **How it is checked.** The downloaded file's sha512 must equal the one in `latest*.yml`, or it is
   thrown away. P9's builds are not code-signed, so there is no publisher signature to check: the
