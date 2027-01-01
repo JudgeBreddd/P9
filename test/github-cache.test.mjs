@@ -290,7 +290,7 @@ const fs = require('node:fs'); fs.appendFileSync(__dirname + '/log', process.arg
 const no = __dirname + '/refused'; if (fs.existsSync(no)) { console.error(fs.readFileSync(no, 'utf8')); process.exit(1); }
 try { console.log(fs.readFileSync(__dirname + '/answer', 'utf8')); } catch { process.exit(1); }`, { mode: 0o755 });
   process.env.PATH = bin + path.delimiter + before;
-  t.after(async () => { process.env.PATH = before; await rm(bin, { recursive: true, force: true }); });
+  t.after(() => { process.env.PATH = before; });
   return { refuse: (why) => writeFile(file('refused'), why), answer: (v) => writeFile(file('answer'), JSON.stringify(v)), calls: async () => (await readFile(file('log'), 'utf8').catch(() => '')).split('\n').filter(Boolean).length };
 }
 

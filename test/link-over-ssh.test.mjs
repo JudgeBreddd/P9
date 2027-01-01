@@ -161,6 +161,32 @@ test('Link over ssh says which user name ssh used, from the ssh config, this acc
   assert.deepEqual([refused.phase, refused.error, refused.user], ['failed', 'ssh-refused', 'sam']);
 });
 
+test('Link over ssh to a machine that takes only keys says which user name it refused, and links with the right one', { timeout: 120000, skip }, async (t) => {
+  const b = await remoteDaemon(t), ssh = await sshTo(b.state), a = await remoteDaemon(t, { setup: () => ({ env: ssh.env }) });
+  const wrong = await link(a.desk, { ssh: 'keysonly-sam' });
+  assert.deepEqual([wrong.phase, wrong.error, wrong.user], ['failed', 'ssh-refused', 'tester'], JSON.stringify(wrong));
+  // What is typed is a user name and nothing else: never an option, a second word or another machine.
+  for (const name of ['-oProxyCommand=x', 'sam x', '@']) {
+    assert.equal((await a.desk('/machines/links/ssh', 'POST', { ssh: name + '@keysonly-sam' })).status, 400, name);
+  }
+  // A domain account has an @ of its own; the machine is what follows the last one.
+  const domain = await link(a.desk, { ssh: 'sam@corp.example@keysonly-sam' });
+  assert.deepEqual([domain.error, domain.user], ['ssh-refused', 'sam@corp.example']);
+  const right = await link(a.desk, { ssh: 'sam@keysonly-sam' });
+  assert.equal(right.phase, 'done', JSON.stringify(right));
+  assert.ok((await ssh.calls()).every((call) => !('askpass' in call)), 'no password is asked for');
+});
+
+test('Link over ssh with an ssh too old to ask for a password says which user name a machine refused, too', { timeout: 60000, skip }, async (t) => {
+  const ssh = await sshTo(), file = path.join(ssh.bin, 'ssh');
+  await writeFile(file, (await readFile(file, 'utf8')).replace(' exec ', " FAKE_SSH_VERSION='OpenSSH_for_Windows_7.7p1' exec "));
+  const a = await remoteDaemon(t, { setup: () => ({ env: { ...ssh.env, P9_SSH_NO_MASTER: '1' } }) });
+  const wrong = await link(a.desk, { ssh: 'keysonly-sam' });
+  assert.deepEqual([wrong.phase, wrong.error, wrong.user], ['failed', 'ssh-refused', 'tester'], JSON.stringify(wrong));
+  // One that would take a password is another matter: this ssh can't give it.
+  assert.equal((await link(a.desk, { ssh: 'password-b' })).error, 'ssh-key-needed');
+});
+
 test('Link over ssh gives the password to the machine it was typed for, never to a jump host on the way', { timeout: 60000, skip }, async (t) => {
   const b = await remoteDaemon(t), ssh = await sshTo(b.state), a = await remoteDaemon(t, { setup: () => ({ env: ssh.env }) });
   const asked = await link(a.desk, { ssh: 'password-via-asking', password: PASSWORD });
@@ -947,6 +973,81 @@ test('/next UI: Your machines lists the person\'s computers, links one over ssh,
     await code.getByRole('button', { name: 'Cancel' }).click();
     sent = codes.length;
 
+    // Only keys there, and the user name is another: the box for it comes, with no password field and no code by itself.
+    const names = section.locator('[data-slot="machine-link-user"]'), name = names.getByLabel('User name on studio');
+    await button('Link studio').click();
+    await progress.waitFor();
+    job = { phase: 'failed', host: 'studio' + TAIL, error: 'ssh-refused', user: 'tester' };
+    await nextRead();
+    await names.getByText("studio did not let P9 log in over SSH as tester. Which user name is yours on studio? If that one is right, add my-server's ssh key there.").waitFor();
+    assert.equal(await name.inputValue(), 'tester');
+    assert.equal(await name.evaluate((box) => box === document.activeElement), true, 'the name can be typed at once');
+    assert.equal(await names.locator('input').count(), 1, 'no password field');
+    assert.equal(await section.getByText('Private https address is on there').count(), 0);
+    assert.equal(codes.length, sent, 'the code waits for a press');
+    await shots('key-only-name');
+    await tab.setViewportSize({ width: 390, height: 844 });
+    await names.scrollIntoViewIfNeeded();
+    await shots('key-only-name-phone');
+    await tab.setViewportSize({ width: 1440, height: 900 });
+    // A name the daemon does not take: said, and the box stays.
+    starts = 400;
+    await name.fill('sam x');
+    await name.press('Enter');
+    await section.getByText('Check the user name, then try again.').waitFor();
+    assert.equal(await name.inputValue(), 'sam x');
+    starts = 202;
+    // Left as it was, ssh gets the machine as it was given.
+    await name.fill('tester');
+    await name.press('Enter');
+    await progress.waitFor();
+    assert.deepEqual(asked.at(-1), { ssh: 'studio' + TAIL });
+    job = { phase: 'failed', host: 'studio' + TAIL, error: 'ssh-refused', user: 'tester' };
+    await nextRead();
+    // Emptied: ssh picks the name by itself again. Without a typed name there is nothing to set for the next time.
+    await name.fill('sam');
+    await name.press('Enter');
+    await progress.waitFor();
+    assert.deepEqual(asked.at(-1), { ssh: 'sam@studio' + TAIL });
+    job = { phase: 'failed', host: 'sam@studio' + TAIL, error: 'ssh-refused', user: 'sam' };
+    await nextRead();
+    await name.fill('');
+    await name.press('Enter');
+    await progress.waitFor();
+    assert.deepEqual(asked.at(-1), { ssh: 'studio' + TAIL });
+    job = { phase: 'done', host: 'studio' + TAIL, name: 'studio', machineId: '6f1d3c1e-0000-4000-8000-000000000002' };
+    await nextRead();
+    await progress.getByText('my-server and studio trust each other now.').waitFor();
+    assert.equal(await progress.getByText('~/.ssh/config').count(), 0);
+    await button('Dismiss').click();
+    await button('Link studio').click();
+    await progress.waitFor();
+    // The name that worked is not kept by P9, so the line for it is said.
+    job = { phase: 'done', host: 'sam@studio' + TAIL, name: 'studio', machineId: '6f1d3c1e-0000-4000-8000-000000000002' };
+    await nextRead();
+    await progress.getByText('set User sam under Host studio' + TAIL + ' in ~/.ssh/config on my-server.').waitFor();
+    await shots('key-only-linked');
+    await tab.setViewportSize({ width: 390, height: 844 });
+    await progress.scrollIntoViewIfNeeded();
+    await shots('key-only-linked-phone');
+    await tab.setViewportSize({ width: 1440, height: 900 });
+    await button('Dismiss').click();
+    // The code, when it is asked for and there is none: why ssh was refused, not the address P9 turns on itself once it is in.
+    await button('Link studio').click();
+    await progress.waitFor();
+    job = { phase: 'failed', host: 'studio' + TAIL, error: 'ssh-refused', user: 'tester' };
+    await nextRead();
+    codeSays = 'peer-unreachable';
+    await names.getByRole('button', { name: 'Use a code instead' }).click();
+    await section.getByText('studio did not let P9 log in over SSH as tester, and P9 there gave no code. For a code, turn on Private https address in P9 there.', { exact: true }).waitFor();
+    await shots('key-only-no-code');
+    await tab.setViewportSize({ width: 390, height: 844 });
+    await section.getByText('For a code, turn on').scrollIntoViewIfNeeded();
+    await shots('key-only-no-code-phone');
+    await tab.setViewportSize({ width: 1440, height: 900 });
+    codeSays = null;
+    sent = codes.length;
+
     // Opened again: a job that is still running is shown, and one it did not start never asks for a code.
     job = { phase: 'updating', host: 'studio' + TAIL, name: 'studio', turns: 2 };
     await tab.reload();
@@ -967,9 +1068,9 @@ test('/next UI: Your machines lists the person\'s computers, links one over ssh,
     await progress.waitFor();
     job = { phase: 'failed', host: 'studio' + TAIL, name: 'studio', error: 'ssh-refused', user: 'tester', ago: 10 };
     await nextRead();
-    await failed.getByText('studio did not let P9 log in over SSH as tester.').waitFor();
+    await names.getByText('studio did not let P9 log in over SSH as tester.').waitFor();
     assert.equal(codes.length, sent);
-    await failed.getByRole('button', { name: 'Use a code instead' }).click();
+    await names.getByRole('button', { name: 'Use a code instead' }).click();
     await code.waitFor();
     assert.equal(codes.length, sent + 1);
 

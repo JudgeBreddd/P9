@@ -20,10 +20,12 @@ const ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/, HAS
 const VERSION = /^(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?$/;
 // A P9 source archive is a few MiB; this only stops a runaway upload or download.
 export const MAX_ARCHIVE = 256 * 1024 * 1024;
-const BUILD_MS = 20 * 60_000, TURN_POLL_MS = 2000, LOG_TAIL = 4000;
+export const BUILD_MS = 20 * 60_000;
+const TURN_POLL_MS = 2000, LOG_TAIL = 4000;
 // ponytail: a turn that has not ended in 2 h fails the update (turn-never-ended) and the server runs on; 5 min for the new
 // version to answer /health once its service is active (a slow machine's first start builds caches).
-const TURN_LIMIT_MS = 2 * 60 * 60_000, START_WAIT_MS = 5 * 60_000;
+export const TURN_LIMIT_MS = 2 * 60 * 60_000;
+const START_WAIT_MS = 5 * 60_000;
 export const ARCHIVE = 'https://github.com/JudgeBreddd/P9/archive/refs/tags/';
 // The published releases, no token (60 asks an hour per address; one answer is kept LATEST_MS, a failed ask FAILED_MS).
 export const RELEASES = 'https://api.github.com/repos/JudgeBreddd/P9/releases';
@@ -202,7 +204,7 @@ export function createUpdate({ ownership, state, chat, lifecycle, version, root,
 
   // Unpack, check, build, check dependencies, wait for turns, hand over to the swap. Any failure before the swap removes
   // the new tree; the running checkout was never touched.
-  async function prepare(archiveFile) {
+  async function prepare(archiveFile, wanted = async () => true) {
     const next = path.join(parent, base + '.new-' + job.id);
     const fail = async (error, extra) => {
       lifecycle.release?.('updating');
@@ -243,6 +245,8 @@ export function createUpdate({ ownership, state, chat, lifecycle, version, root,
         const said = await repointCommand(root).catch((error) => 'the p9 command was not checked: ' + error.message);
         if (said) await log(said + '\n');
       }
+      // An update of all machines may have been stopped meanwhile (fleet-update.mjs).
+      if (!await wanted()) return fail('press-stopped');
       // The turn wait: a restart now would cut a turn off. Hold new starts, then look again: a prompt admitted before the
       // hold is already 'turn' (chat.mjs sets it in the same tick as its lifecycle start), so this second look sees it.
       // With holders (holders.mjs) a turn the pass keeps survives the restart, so only the others are waited for (an
@@ -279,9 +283,9 @@ export function createUpdate({ ownership, state, chat, lifecycle, version, root,
     const current = job && (({ log, ...rest }) => ({ ...rest, logTail: job.phase === 'failed' ? log.slice(-1500) : undefined }))(job);
     return { status: 200, version, node: process.versions.node, supported: supported(), ...(current ? { job: current } : {}), ...(result ? { result } : {}), ...(report ? { report } : {}) };
   }
-  function start(id, target, commit, archiveFile) {
+  function start(id, target, commit, archiveFile, wanted) {
     job = { id, phase: 'building', version: target, ...(commit ? { commit } : {}), from: version, turns: 0, missing: [], log: '', started: Date.now() };
-    prepare(archiveFile);
+    prepare(archiveFile, wanted);
     return { status: 202, id, phase: job.phase };
   }
 
@@ -307,7 +311,7 @@ export function createUpdate({ ownership, state, chat, lifecycle, version, root,
       return start(id, body.version, body.commit, staged(id));
     },
     // A packaged app (answer 7): it has no checkout to push, so this daemon downloads its version's source archive.
-    async fetch(body) {
+    async fetch(body, wanted) {
       await swept;
       const refusal = gate(body?.version);
       if (refusal) return refusal;
@@ -330,7 +334,7 @@ export function createUpdate({ ownership, state, chat, lifecycle, version, root,
           out.destroy(); await rm(file, { force: true });
           return failed(job, 'download-failed', { detail: String(error.message).slice(0, 200) });
         }
-        start(id, body.version, undefined, file);
+        start(id, body.version, undefined, file, wanted);
       })();
       return { status: 202, id, phase: job.phase };
     },

@@ -81,6 +81,15 @@ test('links: local paths, drives, and a workspace, home or temp folder on a shar
   files.clear();
 });
 
+test('links: a Windows folder and a file without an ending are found, in backticks and in plain words', async () => {
+  for (const f of ['C:\\ws\\app\\notes', 'C:\\ws\\Makefile']) files.set(f.toLowerCase(), f);
+  for (const [text, word, rel] of [['`C:\\ws\\app\\notes`', 'C:\\ws\\app\\notes', 'app/notes'], ['See C:\\ws\\app\\notes.', 'C:\\ws\\app\\notes', 'app/notes'], ['(C:\\ws\\Makefile:12), then', 'C:\\ws\\Makefile:12', 'Makefile']]) {
+    const r = await reply(text); assert.deepEqual([r.asked, r.found[0]?.rel], [[word], rel], text);
+  }
+  for (const text of ['`\\\\server\\share\\notes`', 'see \\\\server\\share\\notes now', 'a\\b']) assert.deepEqual((await reply(text)).asked, [], text);
+  files.clear();
+});
+
 test('links: a share counts by whole folder names, and only in its plain form', async () => {
   const folders = ['\\\\nas\\team\\ws', 'C:\\ws', null];
   for (const p of ['C:\\x', 'src\\a', '\\a', '\\\\nas\\team\\ws', '\\\\NAS\\Team\\ws\\a', '//nas/team/ws/a/../b']) assert.equal(inReach(p, folders), true, p);

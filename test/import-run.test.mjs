@@ -24,7 +24,7 @@ test('a window looks, brings in, opens and takes out; only the new chats reach t
   for (const days of [1, 2, 3]) s.claude(s.shop, ['Fix cart ' + days, { agent: 'Done.' }, 'And the tests', { agent: 'Passed.' }], { days });
   assert.deepEqual(await s.state(), { asked: false, running: null, found: null, ended: null, last: null, imported: 0, outside: [] });
   for (const body of [{}, [], null, 'find', { do: 'state' }, { do: 'find', more: 1 }, { do: 'bring', tokens: ['old-token'] }, { opened: 1 }, { do: ['find'] }]) assert.equal((await s.act(body)).status, 400, JSON.stringify(body));
-  const found = { chats: 3, from: ['Claude Code'], projects: 1, left: {}, outside: [] };
+  const found = { chats: 3, from: ['Claude Code'], left: {} }, brought = { ...found, projects: 1, outside: [], failed: 0 };
   assert.equal((await s.act({ do: 'find' })).status, 202);
   const looked = await s.ended();
   assert.deepEqual([looked.found, looked.ended, looked.asked], [found, { do: 'find', ...found }, false]);
@@ -32,7 +32,7 @@ test('a window looks, brings in, opens and takes out; only the new chats reach t
   const [first, second] = await Promise.all([s.act({ do: 'bring' }), s.act({ do: 'remove' })]);
   assert.deepEqual([first.status, first.body.running, first.body.asked, second.status, second.body], [202, 'bring', true, 409, { error: 'import-busy', running: 'bring' }]);
   const done = await s.ended();
-  assert.deepEqual([done.imported, done.found, done.ended], [3, null, { do: 'bring', ...found, failed: 0 }]);
+  assert.deepEqual([done.imported, done.found, done.ended], [3, null, { do: 'bring', ...brought }]);
   assert.ok(done.last.at > s.now && done.last.chats === 3, 'kept for Settings');
 
   const seen = []; let after = cursor;
@@ -193,12 +193,12 @@ test('a waiting folder is listed as the real one, once under all its names, and 
   fs.symlinkSync(real, link, 'junction');
   const names = [link, link, process.platform === 'win32' ? real[0].toLowerCase() + real.slice(1) : link]; // an old chat may have its drive letter small
   names.forEach((at, n) => s.claude(at, ['Garden notes ' + n, 'More'], { days: n + 1 }));
-  await s.act({ do: 'find' }); assert.deepEqual((await s.ended()).found.outside, [{ folder: real, chats: 3 }]);
   await s.act({ do: 'bring' }); assert.deepEqual((await s.ended()).outside, [{ folder: real, chats: 3 }]);
   // As an import before this one kept it.
   const db = new DatabaseSync(ledgerPath(s.instance)), id = (await s.list())[0].id;
   assert.equal(db.prepare("UPDATE prefs SET value = json_set(value, '$.shut', ?) WHERE key = ?").run(link, 'imported:' + id).changes, 1); db.close();
-  const { outside } = await s.state();
+  assert.deepEqual((await s.state()).outside.map((row) => row.folder).sort(), [real, link].sort(), 'as written, until the user asks to see the folders');
+  const { outside } = (await s.act({ do: 'folders' })).body;
   assert.deepEqual(outside, [{ folder: real, chats: 3 }]);
   const shown = await call(s.instance, '/project-folder', 'POST', { path: outside[0].folder, check: true });
   assert.equal(shown.status, 200, shown.text);
@@ -207,7 +207,7 @@ test('a waiting folder is listed as the real one, once under all its names, and 
   const other = s.folder(path.join(s.home, 'other'), '.git/');
   fs.unlinkSync(link); fs.symlinkSync(other, link, 'junction');
   assert.equal((await call(s.instance, ROUTE + '/use', 'POST', { folder: link })).status, 400);
-  assert.deepEqual((await s.state()).outside.map((row) => row.chats).sort(), [1, 2], 'nothing moved');
+  assert.deepEqual((await s.act({ do: 'folders' })).body.outside.map((row) => row.chats).sort(), [1, 2], 'nothing moved');
   fs.unlinkSync(link); fs.symlinkSync(real, link, 'junction');
   const used = await call(s.instance, ROUTE + '/use', 'POST', { folder: outside[0].folder });
   assert.deepEqual([used.status, used.body.used?.chats, used.body.outside], [200, 3, []], used.text);
@@ -219,11 +219,12 @@ test('a waiting folder that does not answer is listed as written, and holds up n
   ['/srv/off', '/srv/off', '/srv/link'].forEach((shut, n) => { db.prepare('INSERT INTO conversations (id) VALUES (?)').run('c' + n); db.prepare('INSERT INTO prefs VALUES (?, ?)').run('imported:c' + n, JSON.stringify({ shut })); });
   const asked = []; let answer;
   const run = createImportRun({ db, load: async () => ({}), stopping: () => false, done: () => {}, real: (folder) => { asked.push(folder); return folder === '/srv/off' ? new Promise((resolve) => { answer = resolve; }) : Promise.resolve('/srv/real'); } });
-  const read = () => Promise.race([run.state().then((now) => now.outside), pause(5000).then(() => 'no answer')]);
+  const see = () => run.act('folders').then(({ body }) => body), read = () => Promise.race([see().then((now) => now.outside), pause(5000).then(() => 'no answer')]);
   const asWritten = [{ folder: '/srv/off', chats: 2 }, { folder: '/srv/real', chats: 1 }];
+  assert.deepEqual([(await run.state()).outside.length, asked], [2, []], 'the state alone looks nothing up');
   assert.deepEqual(await read(), asWritten); assert.deepEqual(await read(), asWritten);
   assert.equal(asked.filter((folder) => folder === '/srv/off').length, 1, 'one look at a time: reading again does not pile up on a share that is off');
   answer('/srv/back'); await pause(5);
-  const back = run.state(); await pause(5); answer('/srv/back');
+  const back = see(); await pause(5); answer('/srv/back');
   assert.deepEqual((await back).outside, [{ folder: '/srv/back', chats: 2 }, { folder: '/srv/real', chats: 1 }], 'it answers again');
 });

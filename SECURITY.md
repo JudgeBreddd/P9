@@ -560,6 +560,9 @@ enrollment mutation; a missing or different Origin is 403.
     changes or commits of its own is skipped.
   - **A bad release.** One other machine updates first, and the rest start only when it answers on the new version. If it fails
     or goes back, no other machine is touched. The first machine only shows that P9 starts and answers there.
+    A first machine that makes no progress is passed over and another goes first. Before the one passed over installs, it asks
+    the machine where Update was pressed, over the same link, and installs nothing if the next first one failed. Machines tell
+    each other for this when the press was made, which machine is first and whether it was stopped. With no answer it goes on.
   - **A release without a file for some machines.** Machines also tell each other which release file they install (system and
     chip, such as `mac-arm64`; `none` for a source checkout). Where GitHub's own list of the release's files lacks it, that
     machine asks nothing, downloads nothing and is not counted as the first. When GitHub does not say, it goes on as before.
@@ -600,6 +603,7 @@ enrollment mutation; a missing or different Origin is 403.
     When this machine is Windows, its own end of the link is a named pipe that other users of this machine can open for
     reading only, as in Remote Connect: that starts an ssh login and shows them nothing, since they can send no request.
   - Where ssh cannot do it (no login, no answer, no P9 on a machine that is not Linux), P9 asks with the 6-digit code.
+    A machine that takes only ssh keys and refuses them gets a box for another user name first; the code is one press away.
     When a P9 on Windows stays silent after it was started, the card says why that can be and only offers the code.
 - **Naming a machine to link.** The daemon runs `tailscale status --json` when Your machines opens in the desktop
   app, or when a phone's address field is first used (read only, 3 s cap, the same trimmed environment as its other
@@ -2080,13 +2084,14 @@ copied before the yes, and that yes covers "Learning from them" below, as the qu
 short goes on after the next start, on the yes already given.
 
 - **What is read.** `~/.claude/projects` and `~/.codex/sessions`, with Codex's list of titles, by a worker that only opens files for reading.
-  The originals are never written, moved or deleted. To tell which project a chat belongs to, P9 also lists the names in the folders that
+  The originals are never written, moved or deleted. The look P9 takes by itself, for the question, stops there: it opens no folder a chat worked in.
+  After your yes, to tell which project a chat belongs to, P9 also lists the names in the folders that
   chat worked in, below the folder it started in, and looks for a project file above it: up to your home folder, or up to the top of the drive for a chat that
   started outside it. It opens none of those files. A chat is left out when its start folder is a network path (`\\server`, `//server`), is not a
   whole path or is over 4,096 characters. P9 cannot tell a mapped drive, a mounted share or a link to one from a folder of this computer, so
   listing names there does reach that machine; a link inside a work folder is followed the same way.
 - **Folders outside the workspace.** An earlier chat joins an existing project only when its saved folder identity still matches.
-  A chat from an unapproved folder comes in as text with no project. Its original folder stays recorded so Settings can list it.
+  A chat from an unapproved folder comes in as text with no project. Its original folder stays recorded so Settings can list it; after the import, nothing looks there again until "Show folders" looks up each one's real path or you press "Use this folder".
   Bringing in chats gives P9 no additional access to folders. "Use this folder" beside a listed folder does, for that one folder, after its own
   question (§ A chat's folder outside the workspace, "One yes per project"). It makes the project, or takes the one already on that folder, and puts the waiting chats in it; nothing
   is read or brought in again. A chat you moved or deleted stays as you left it.

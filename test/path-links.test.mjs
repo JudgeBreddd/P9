@@ -106,6 +106,9 @@ test('path links: a link into the chat\'s own temp folder opens its contents, re
 test('path links: a reply marks path-shaped words, and only the ones the daemon finds become links, asked once', async () => {
   for (const w of ['main.c', 'src/a.mjs', './a.mjs', '../x/y', '~/p9/notes.md', '/etc/hosts', 'a.mjs:12', 'a.mjs:12:3', 'README.md']) assert.ok(pathLike(w), w);
   for (const w of ['e.g.', 'e.g', 'i.e', 'U.S.', 'https://x.io/a.md', 'www.x.io/a', 'and/or ', '12/34', 'a b/c', '<x>/y']) assert.ok(!pathLike(w), w);
+  // A Windows path after a drive letter needs no ending; a share's, a drive alone and a word with a backslash stay text.
+  for (const w of ['C:\\work\\notes', 'c:\\work', 'C:\\work\\Makefile', 'C:\\work\\Makefile:12', 'C:/work/notes']) assert.ok(pathLike(w), w);
+  for (const w of ['\\\\server\\share', '\\\\server\\share\\notes', '\\\\?\\C:\\work', 'a\\b', 'and\\or', 'C:', 'C:\\', 'C:\\\\', 'ab:\\work', 'C:work', 'C:\\my notes']) assert.ok(!pathLike(w), w);
   const html = mdReply.parse('Edit `apps/a.mjs:4` and see docs/b.md, or (gone/c.txt). Not e.g. this.\n\n```\nsrc/in-code.mjs\n```');
   assert.match(html, /<code data-path="apps\/a\.mjs:4">/); assert.match(html, /<span data-path="docs\/b\.md">docs\/b\.md<\/span>,/);
   assert.match(html, /\(<span data-path="gone\/c\.txt">gone\/c\.txt<\/span>\)\./); assert.doesNotMatch(html, /data-path="e\.g/);

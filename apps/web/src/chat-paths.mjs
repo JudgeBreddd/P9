@@ -6,9 +6,10 @@ import { esc, pathAsk, mdReply, webLink } from './helpers.mjs';
 
 // F10 b: a word in a reply that looks like a file path (in backticks, or plain text) is marked data-path; pathLinks turns
 // the ones the daemon found (POST /chat/:id/paths) into links. Looks like one: no space, not a web link, has a letter, and
-// starts with ~/ ./ ../ or /, or has a /, or ends in a dot and a short extension; :line or :line:col may follow.
+// starts with ~/ ./ ../ or /, or a Windows drive (C:\work), or has a /, or ends in a dot and a short extension; :line or
+// :line:col may follow. A share (\\server\share) is not one by its start.
 export const pathLike = w => w.length >= 3 && w.length <= 300 && !/[\s<>"'`]/.test(w) && /[a-z]/i.test(w) && !/^([a-z][a-z0-9+.-]*:\/\/|www\.)/i.test(w) && !/^([a-z]\.)+[a-z]?$/i.test(w)
-  && /^(~|\.\.?)?\/|[^/]\/[^/]|\.[a-z][a-z0-9]{0,7}(:\d+){0,2}$/i.test(w);
+  && /^(~|\.\.?)?\/|^[a-z]:\\[^\\]|[^/]\/[^/]|\.[a-z][a-z0-9]{0,7}(:\d+){0,2}$/i.test(w);
 const pathSpan = w => { const m = /^(\(?)(.*?)([.,;:!?)]*)$/.exec(w); return pathLike(m[2]) ? `${esc(m[1])}<span data-path="${esc(m[2])}">${esc(m[2])}</span>${esc(m[3])}` : esc(w); };
 // ponytail: plain text is matched per text piece, and marked cuts a piece at _ and ~, so an unquoted path with either is
 // missed; one in backticks is always seen.

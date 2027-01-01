@@ -69,10 +69,11 @@ export async function readyAsk({ next, notes, version, call, show, agree, away =
   // asked about also while the older press still goes, and a press for it takes that one's place. A yes older than AGAIN_MS may be
   // held up by a machine that never finishes: this one is offered it again. After an earlier press here that is over, a yes given
   // elsewhere is not seen: this window opens, and closes when the question for all machines comes.
-  if (linked && !(now() - approved?.p9?.at > AGAIN_MS) && [approved?.p9?.stable, approved?.p9?.nightly].includes(next) && (press ? !OVER.includes(press.phase) : !ENDED.includes(own.state))) return 'later';
+  const going = linked && [approved?.p9?.stable, approved?.p9?.nightly].includes(next) && (press ? !OVER.includes(press.phase) : !ENDED.includes(own.state));
+  if (going && !(now() - approved.p9.at > AGAIN_MS)) return 'later';
   const title = 'P9 is ready to update', here = 'closes P9, installs the update and opens P9 again by itself.';
   const pick = await show({ type: 'info', title, message: `P9 ${next} is ready to install.`,
-    detail: (notes.length ? 'What changes:\n' + notes.map((line) => '• ' + line).join('\n') + '\n\n' : '')
+    detail: (going ? 'P9 was to update on all machines, and that has not finished. To update this one now, choose Only this one.\n\n' : '') + (notes.length ? 'What changes:\n' + notes.map((line) => '• ' + line).join('\n') + '\n\n' : '')
       + (linked ? 'Update all machines updates P9 on the other machines that need it first and on this one last; a machine that is off updates when it is back. Only this one ' : 'Update now ') + here
       + ' Later asks again the next time you open P9. Your workspace, chats and settings stay.',
     buttons: linked ? ['Update all machines', 'Only this one', 'Later'] : ['Update now', 'Later'], defaultId: 0, cancelId: linked ? 2 : 1, noLink: true });

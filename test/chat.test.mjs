@@ -144,7 +144,7 @@ test('O12: a folder read and a turn end publish the same folder events, the firs
 // #618 r1: a folder probe that answers after the chat was deleted writes nothing back and answers no folder.
 test('O12: a folder read whose chat is deleted during the probe writes no folder event', { skip: process.platform === 'win32' && 'a shell-script git' }, async (t) => {
   const bin = path.join(process.env.TMPDIR || '/tmp', 'p9-o12-bin-' + randomUUID()), hold = path.join(bin, 'hold'), real = execFileSync('sh', ['-c', 'command -v git']).toString().trim();
-  await mkdir(bin, { recursive: true }); t.after(() => rm(bin, { recursive: true, force: true }));
+  await mkdir(bin, { recursive: true });
   // ponytail: a git that waits while the hold file is there; only the branch probe is held, every other git runs.
   await writeFile(path.join(bin, 'git'), `#!/bin/sh\ncase "$*" in *symbolic-ref*) while [ -e '${hold}' ]; do touch '${hold}.seen'; sleep 0.1; done;; esac\nexec '${real}' "$@"\n`);
   await chmod(path.join(bin, 'git'), 0o755);

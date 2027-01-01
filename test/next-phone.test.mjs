@@ -113,13 +113,53 @@ test('a refused read sends only a page with the remote mark to sign in: what is 
       for (const net of [{}, { csrf: () => 'tok', fetch: async () => Response.json({}, { status: 401 }) }]) {
         put('document', page); did.length = 0; t.mock.timers.tick(120000);
         assert.equal((await phoneRequest('GET', '/setup/programs', undefined, net)).status, 401);
-        await new Promise((resolve) => setTimeout(resolve, 20));
+        await new Promise((resolve) => setTimeout(resolve, 400));
         assert.deepEqual(did, want);
       }
     }
     // An answer that is no refusal: the next test's sign-in is asked for anew.
     await phoneRequest('GET', '/chat', undefined, { csrf: () => 'tok', fetch: async () => Response.json({}) });
   } finally { beforeLogin.delete(keep); for (const [name, old] of was) if (old) Object.defineProperty(globalThis, name, old); else delete globalThis[name]; }
+});
+
+// A phone's page with its own location and stores, put back after: what it did is in went (addresses) and the stores.
+function barePage(t) {
+  const names = ['location', 'localStorage', 'sessionStorage'], was = names.map((name) => [name, Object.getOwnPropertyDescriptor(globalThis, name)]), went = [];
+  const store = () => { const kept = {}; return { kept, getItem: (k) => kept[k] ?? null, setItem(k, v) { kept[k] = v; }, removeItem(k) { delete kept[k]; } }; };
+  const made = { location: { replace: (url) => went.push(url) }, localStorage: store(), sessionStorage: store() };
+  for (const name of names) Object.defineProperty(globalThis, name, { value: made[name], configurable: true, writable: true });
+  t.after(async () => {
+    // An answer that is no refusal: the next test's sign-in is asked for anew.
+    await phoneRequest('GET', '/chat', undefined, { csrf: () => 'tok', fetch: async () => Response.json({}) });
+    for (const [name, old] of was) if (old) Object.defineProperty(globalThis, name, old); else delete globalThis[name];
+  });
+  return { went, sign: (token) => localStorage.setItem('p9-csrf', JSON.stringify({ token, at: Date.now() })) };
+}
+
+test('several reads refused at once leave for the sign-in page only after the first one\'s words are written, and within 2 s of a write that hangs', async (t) => {
+  const { went, sign } = barePage(t); sign('tok');
+  let unsaved = true, hang = false; const written = [];
+  // As the boxes are kept: the first call takes what is unsaved and writes it, the next finds nothing new.
+  const keep = () => { if (hang) return new Promise(() => {}); if (!unsaved) return; unsaved = false; return new Promise((resolve) => setTimeout(() => { written.push(went.length); resolve(); }, 200)); };
+  beforeLogin.add(keep); t.after(() => beforeLogin.delete(keep));
+  const refused = () => phoneRequest('GET', '/chat', undefined, { fetch: async () => Response.json({}, { status: 401 }) });
+  await Promise.all([refused(), refused(), refused()]);
+  await new Promise((resolve) => setTimeout(resolve, 900));
+  assert.deepEqual([written, went], [[0], ['/login']], 'left before the words were written');
+  await phoneRequest('GET', '/chat', undefined, { csrf: () => 'tok', fetch: async () => Response.json({}) }); // the login page did not load
+  hang = true; const at = Date.now(); await toLogin(); const took = Date.now() - at;
+  assert.equal(went.length, 2); assert.ok(took >= 1900 && took < 3000, took + ' ms');
+});
+
+test('a read refused between a sign-in\'s new cookie and its token leaves the tab and the new token alone; a token still refused leads to the sign-in page', async (t) => {
+  const { went, sign } = barePage(t), wait = () => new Promise((resolve) => setTimeout(resolve, 500));
+  const refused = () => phoneRequest('GET', '/chat', undefined, { fetch: async () => Response.json({}, { status: 401 }) });
+  sign('older');
+  assert.equal((await refused()).status, 401);
+  setTimeout(() => sign('newer'), 100); await wait();
+  assert.deepEqual([went, csrfToken()], [[], 'newer']);
+  await refused(); await wait();
+  assert.deepEqual([went, localStorage.getItem('p9-csrf')], [['/login'], null]);
 });
 
 test('the phone chat\'s sign-in hands back the chat on screen, only an exact chat id, after what is unsaved is kept', async (t) => {
@@ -165,7 +205,7 @@ test('the phone chat signs in again on a 401 or a missing token, a lost write or
   const out = fakeFetch(() => ({ status: 401, json: async () => ({ error: 'login-required' }) }));
   assert.equal((await phoneChat({ fetch: out.fetch, csrf: () => 'tok', toLogin: () => logins++ })('list', {})).status, 401);
   assert.equal(logins, 1, 'the caller has the 401 first');
-  await new Promise((resolve) => setTimeout(resolve));
+  await new Promise((resolve) => setTimeout(resolve, 400));
   assert.equal(logins, 2);
   const lost = phoneChat({ fetch: async () => { throw new TypeError('network'); }, csrf: () => 'tok', toLogin: () => logins++ });
   assert.deepEqual(await lost('cancel', { op: OP, id }), { status: 503, body: { error: 'daemon-unavailable', unsure: true } });

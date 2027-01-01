@@ -126,8 +126,11 @@ export function createImportChats({ db, ledger, projects, workspace, home, apart
     // The watcher learns which agent the chat has, so a turn sent in it later is counted under that agent.
     try { ledger.tap?.({ cursor: made.first, conversation: id, ...events[0] }); } catch {}
   }
+  // Before the question, by itself as a window opens: the chats are counted from their files alone. Their folders, some of
+  // which a Mac asks the user about, are looked in once the user has said yes (bring).
   async function find(reader) {
-    return { status: 200, ...told(await look(reader)) };
+    const { chats, from, left } = told({ ...await reader.scan({ known: known(), projects: [], apart, now: now(), look: false }), places: new Map() });
+    return { status: 200, chats, from, left };
   }
   async function bring(reader) {
     const seen = await look(reader), made = { chats: 0, failed: 0 }, starts = new Map(), joined = new Set();
