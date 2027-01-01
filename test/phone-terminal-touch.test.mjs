@@ -300,9 +300,12 @@ test('a tab left open over a sign-in in another tab of the same browser still op
   const again = await loginDevice(server, device);
   assert.equal(again.result.status, 200, again.result.text);
   // As the login page leaves it: one cookie and one kept token for all tabs, this tab's own copy the older one.
-  await other.evaluate((token) => localStorage.setItem('p9-csrf', JSON.stringify({ token, at: Date.now() })), again.csrf);
+  const older = await page.evaluate(() => sessionStorage.getItem('p9-csrf'));
+  assert.ok(older && older !== again.csrf);
+  // The cookie and the token come as two steps here, the cookie first: no request with the older token may meet it in between.
+  await page.route('**/*', (route) => (route.request().headers()['x-p9-csrf'] === older ? route.abort() : route.fallback()));
   await context.addCookies([{ name: 'p9s', value: again.token, url: server.origin, httpOnly: true, secure: true, sameSite: 'Strict' }]);
-  assert.notEqual(await page.evaluate(() => sessionStorage.getItem('p9-csrf')), again.csrf);
+  await other.evaluate((token) => localStorage.setItem('p9-csrf', JSON.stringify({ token, at: Date.now() })), again.csrf);
   await openTerminal(page); await connected(page);
   await page.reload(); await openTerminal(page); await connected(page);
 });

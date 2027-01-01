@@ -41,6 +41,8 @@ let asked = -Infinity;
 const askAgain = (sent = Infinity) => { if (sent >= asked) asked = -Infinity; };
 globalThis.addEventListener?.('pageshow', () => askAgain());
 export function toLogin() {
+  // Only a page the remote listener served has a sign-in page to go to; the desktop's window has none.
+  if (globalThis.document?.querySelector?.('meta[name="p9-remote"]') === null) return Promise.resolve();
   const chat = shownChat.id;
   return Promise.allSettled([...beforeLogin].map((keep) => { try { return keep(); } catch {} })).then(() => {
     // The login page says the sign-in ended (p9-ended), and the token and local phone cache go with the session.

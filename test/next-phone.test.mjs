@@ -100,6 +100,28 @@ test('before an update: what was kept is not named; a write that failed and what
   } finally { for (const x of [...keep, ...full]) beforeLogin.delete(x); for (const l of left) cantKeep.delete(l); }
 });
 
+test('a refused read sends only a page with the remote mark to sign in: what is unsaved first, then the token goes', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: Date.now() + 600000 });
+  const was = ['location', 'document', 'localStorage', 'sessionStorage'].map((name) => [name, Object.getOwnPropertyDescriptor(globalThis, name)]), did = [], store = () => ({ kept: {}, getItem(k) { return this.kept[k] ?? null; }, setItem(k, v) { this.kept[k] = v; }, removeItem(k) { if (k === 'p9-csrf') did.push('token dropped'); delete this.kept[k]; } });
+  const put = (name, value) => Object.defineProperty(globalThis, name, { value, configurable: true, writable: true }), keep = () => { did.push('kept'); };
+  put('location', { replace: (url) => did.push(url) }); put('localStorage', store()); put('sessionStorage', store()); beforeLogin.add(keep);
+  const mark = (selector) => (selector === 'meta[name="p9-remote"]' ? {} : null), SIGN_IN = ['kept', 'token dropped', '/login'];
+  try {
+    // No mark and no bridge; a phone's page; a stand-in document that cannot be asked.
+    for (const [page, want] of [[{ querySelector: () => null }, []], [{ querySelector: mark }, SIGN_IN], [{}, SIGN_IN]]) {
+      // Refused for having no token, and refused by the server.
+      for (const net of [{}, { csrf: () => 'tok', fetch: async () => Response.json({}, { status: 401 }) }]) {
+        put('document', page); did.length = 0; t.mock.timers.tick(120000);
+        assert.equal((await phoneRequest('GET', '/setup/programs', undefined, net)).status, 401);
+        await new Promise((resolve) => setTimeout(resolve, 20));
+        assert.deepEqual(did, want);
+      }
+    }
+    // An answer that is no refusal: the next test's sign-in is asked for anew.
+    await phoneRequest('GET', '/chat', undefined, { csrf: () => 'tok', fetch: async () => Response.json({}) });
+  } finally { beforeLogin.delete(keep); for (const [name, old] of was) if (old) Object.defineProperty(globalThis, name, old); else delete globalThis[name]; }
+});
+
 test('the phone chat\'s sign-in hands back the chat on screen, only an exact chat id, after what is unsaved is kept', async (t) => {
   t.mock.timers.enable({ apis: ['Date'], now: Date.now() });
   const was = globalThis.location, went = [];
@@ -197,9 +219,12 @@ test('a tab left open over a sign-in in another tab reads and sends with the new
   const other = await context.newPage(); await other.goto(server.origin + '/login');
   const again = await loginDevice(server, device);
   assert.equal(again.result.status, 200, again.result.text);
-  await other.evaluate((token) => localStorage.setItem('p9-csrf', JSON.stringify({ token, at: Date.now() })), again.csrf);
+  const older = await page.evaluate(() => sessionStorage.getItem('p9-csrf'));
+  assert.ok(older && older !== again.csrf);
+  // The cookie and the token come as two steps here, the cookie first: no request with the older token may meet it in between.
+  await page.route('**/*', (route) => (route.request().headers()['x-p9-csrf'] === older ? route.abort() : route.fallback()));
   await context.addCookies([{ name: 'p9s', value: again.token, url: server.origin, httpOnly: true, secure: true, sameSite: 'Strict' }]);
-  assert.notEqual(await page.evaluate(() => sessionStorage.getItem('p9-csrf')), again.csrf);
+  await other.evaluate((token) => localStorage.setItem('p9-csrf', JSON.stringify({ token, at: Date.now() })), again.csrf);
   await page.getByRole('textbox', { name: 'Message composer' }).first().fill('still here');
   await page.getByRole('button', { name: 'Send', exact: true }).first().click();
   await page.getByText('echo:still here', { exact: true }).waitFor({ timeout: 20000 });
