@@ -31,7 +31,7 @@ test('chats come in once, whole, with their own dates and project', { timeout: 1
   const s = await setup(t), made = [1, 2, 3].map((n) => s.work({ days: n }, 'Fix the zebra cart')), outside = s.folder(path.join(s.home, 'elsewhere'), '.git/');
   for (let n = 0; n < 3; n++) s.claude(outside, ['One', 'Two']);
   const count = { chats: 6, from: ['Claude Code'], projects: 1, left: {}, outside: [{ folder: outside, chats: 3 }] };
-  assert.deepEqual(await s.imports.find(), { status: 200, ...count });
+  assert.deepEqual(await s.imports.find(), { status: 200, chats: 6, from: ['Claude Code'], left: {} }, 'counted from their files alone');
   assert.equal(s.all('SELECT id FROM conversations').length, 0, 'looking brings nothing in');
   const [first, second] = await Promise.all([s.imports.bring(), s.imports.bring()]);
   assert.deepEqual(first, { status: 200, ...count, failed: 0 }); assert.equal(second.status, 409);
@@ -70,7 +70,7 @@ test('one folder under several names is one project', { timeout: 120_000 }, asyn
   const s = await setup(t), link = path.join(s.home, 'link');
   fs.symlinkSync(s.shop, link, 'junction');
   for (const at of [s.shop, link, path.join(s.typed, 'workspace', 'shop')]) for (const days of [1, 2]) s.claude(at, ['Fix the cart', 'And the tests'], { days }); // too few under any one name
-  assert.deepEqual(await s.imports.find(), { status: 200, chats: 6, from: ['Claude Code'], projects: 1, left: {}, outside: [] });
+  assert.deepEqual(await s.imports.find(), { status: 200, chats: 6, from: ['Claude Code'], left: {} });
   await s.imports.bring();
   assert.deepEqual((await s.chat.projects.list()).projects.map((p) => [p.work.folder, p.chats]), [['shop', 6]]);
   assert.deepEqual(s.all('SELECT DISTINCT folder FROM conversations'), [{ folder: 'shop' }]);
@@ -169,10 +169,8 @@ test('review: an earlier chat from an approved outside project keeps its provide
 test('an unopened outside folder stays recorded for later even though import grants no access', { timeout: 30000 }, async (t) => {
   const s = await setup(t), folder = s.folder(path.join(s.home, 'garden'), '.git/');
   const chats = [1, 2, 3].map((days) => s.claude(folder, ['Garden notes', 'Check the example'], { days }));
-  const found = await s.imports.find();
-  assert.deepEqual(found.outside, [{ folder, chats: 3 }]);
-  assert.equal('review' in found, false);
-  assert.equal((await s.imports.bring()).chats, 3);
+  const brought = await s.imports.bring();
+  assert.deepEqual([brought.chats, brought.outside], [3, [{ folder, chats: 3 }]]);
   for (const chat of chats) {
     const id = s.idOf(chat.id);
     assert.deepEqual(s.all('SELECT folder, project FROM conversations WHERE id = ?', id), [{ folder: '', project: null }]);

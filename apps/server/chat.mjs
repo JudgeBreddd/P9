@@ -1997,8 +1997,25 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
     if (!saved) return null;
     return keptPref('outside:' + id) ?? { folder: saved };
   };
+  // One look at a time per folder, shared by all who ask meanwhile: a folder that does not answer (a Mac's open question about
+  // it, a dead share) holds one of Node's 4 file threads, and four held stop every other file P9 reads. One that never ends is
+  // made again as repoDir's is, so a folder may hold two threads after a minute.
+  // ponytail: two to four such folders can still hold all four.
+  const outsideLooks = new Map();
+  const outsideList = (folder) => {
+    const one = outsideLooks.get(folder) ?? { open: 0 };
+    if (!one.look || (Date.now() - one.at >= REPO_AGAIN_MS && one.open < REPO_OPEN)) {
+      const look = listDirectory(folder, '').finally(() => {
+        one.open -= 1;
+        if (one.look === look) one.look = null;
+        if (!one.open) outsideLooks.delete(folder);
+      });
+      outsideLooks.set(folder, Object.assign(one, { look, at: Date.now(), open: one.open + 1 }));
+    }
+    return one.look;
+  };
   const outsideCheck = async (folder, expected) => {
-    await listDirectory(folder, '');
+    await outsideList(folder);
     const also = await Promise.all([state, ownership].filter(Boolean).map((own) => realpath(own).catch(() => own)));
     const root = await realpath(workspace);
     if (!recovery || await rootRefused(folder, { workspace: root, recovery: await realpath(recovery).catch(() => recovery), also, loose: true })) throw new Error('unsafe-path');

@@ -402,7 +402,7 @@ test('a moved folder keeps the project id, its chats and files, and is reported 
   await rename(path.join(instance.workspace, 'old'), path.join(instance.workspace, 'new'));
   const missing = (await call(instance, `/projects/${id}`)).body.project;
   assert.deepEqual([missing.id, missing.found, missing.chats, missing.files.map((f) => f.name), missing.agentFiles], [id, false, 1, ['brief.txt'], []]);
-  assert.equal((await call(instance, '/projects')).body.projects[0].found, false);
+  assert.equal((await call(instance, '/projects')).body.projects[0].found, undefined, 'the list looks in no work folder');
   assert.equal((await list(instance)).find((c) => c.id === chat).project, id, 'the chat keeps its project');
   assert.equal((await call(instance, `/projects/${id}/locate`, 'POST', { folder: 'nowhere' })).status, 400);
   const located = await call(instance, `/projects/${id}/locate`, 'POST', { folder: 'new' });
