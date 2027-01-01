@@ -26,6 +26,8 @@ export const running = (job: Job | null) => !!job && RUNNING.has(job.phase)
 export const hostOf = (job: Job) => job.host.replace(/^.*@/, "")
 export const nameOf = (job: Job) => job.name ?? hostOf(job).split(".")[0]
 
+// The machine refused the login with this machine's keys: another user name may be all it needs.
+export const nameCan = (job: Job) => job.phase === "failed" && job.error === "ssh-refused"
 // ssh itself could not do it, so the 6-digit code still can. A changed host key is not one: that stops the link.
 const NO_SSH = /^(ssh-(refused|jump-password|key-needed|failed|missing)|server-.+|no-p9-there|mac-not-found)$/
 export const codeCan = (job: Job) => job.phase === "failed" && NO_SSH.test(job.error ?? "")
@@ -168,7 +170,9 @@ export function LinkProgress({ job, where, start, code, cancel, dismiss }: { job
       updating: `Updating P9 on ${name}…` + (job.turns ? ` It waits for ${job.turns === 1 ? "a running turn" : job.turns + " running turns"} to finish.` : ""),
       address: "Turning on the private https address…",
       linking: `Linking ${name}…`,
-      done: `Linked. This machine and ${name} trust each other now.` + (job.temporary ? ` P9 on ${name} is on Temporary, so the link works only while it runs. Always on keeps it.` : ""),
+      done: `Linked. This machine and ${name} trust each other now.` + (job.temporary ? ` P9 on ${name} is on Temporary, so the link works only while it runs. Always on keeps it.` : "")
+        // A user name typed here is in no file, so ssh picks its own again the next time.
+        + (job.host.includes("@") ? ` SSH logged in as ${login}. To use that name every time, set User ${login} under Host ${hostOf(job)} in ~/.ssh/config on this machine.` : ""),
     }
     return (
       <div data-slot="machine-link-progress" data-phase={job.phase} role="status" className="flex items-center justify-between gap-3 py-2 text-xs">
@@ -181,21 +185,23 @@ export function LinkProgress({ job, where, start, code, cancel, dismiss }: { job
       </div>
     )
   }
-  if (job.phase === "password") {
+  // keys: the user name alone, for a login with this machine's keys.
+  const keys = nameCan(job)
+  if (job.phase === "password" || keys) {
     return (
-      <form data-slot="machine-link-password" className={card} onSubmit={(e) => {
+      <form data-slot={keys ? "machine-link-user" : "machine-link-password"} className={card} onSubmit={(e) => {
         e.preventDefault()
         // Read once and cleared: what was typed is in no React state.
         const typed = password.current?.value ?? "", as = user.current?.value.trim()
-        if (!typed) return
+        if (!keys && !typed) return
         if (password.current) password.current.value = ""
         // Left as it was: the machine as it was given. Emptied: the name ssh picks by itself.
-        start({ ssh: as === login ? job.host : as ? as + "@" + hostOf(job) : hostOf(job), password: typed })
+        start({ ssh: as === login ? job.host : as ? as + "@" + hostOf(job) : hostOf(job), ...(!keys && { password: typed }) })
       }}>
-        <p role="status">{job.error === "wrong-password" ? `The user name or password did not work on ${name}.${login ? ` P9 tried ${login}.` : ""} Check both and try again.` : `No ssh key works on ${name} yet. Type your password there once; P9 does not keep it.`}</p>
+        <p role="status">{keys ? `${linkWhy(job)}. Which user name is yours on ${name}? If that one is right, add this machine's ssh key there.` : job.error === "wrong-password" ? `The user name or password did not work on ${name}.${login ? ` P9 tried ${login}.` : ""} Check both and try again.` : `No ssh key works on ${name} yet. Type your password there once; P9 does not keep it.`}</p>
         <div className="flex flex-wrap gap-2">
-          <Input ref={user} aria-label={`User name on ${name}`} placeholder="User name there, if it is another" defaultValue={login} maxLength={64} autoComplete="off" spellCheck={false} className="flex-1 basis-48" />
-          <Input ref={password} type="password" aria-label={`Password on ${name}`} placeholder="Password" maxLength={1024} autoComplete="off" autoFocus className="flex-1 basis-48" />
+          <Input ref={user} aria-label={`User name on ${name}`} placeholder="User name there, if it is another" defaultValue={login} maxLength={64} autoComplete="off" spellCheck={false} autoFocus={keys} className="flex-1 basis-48" />
+          {!keys && <Input ref={password} type="password" aria-label={`Password on ${name}`} placeholder="Password" maxLength={1024} autoComplete="off" autoFocus className="flex-1 basis-48" />}
         </div>
         <div className="flex flex-wrap gap-2"><Button type="submit" size="sm">Link</Button>{byCode}{close}</div>
       </form>

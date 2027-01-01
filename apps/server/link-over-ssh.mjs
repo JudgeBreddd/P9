@@ -145,7 +145,7 @@ export function createLinkOverSsh({ links, machine, address, root, version, ssh 
       throw new Error('server-not-answering');
     });
     try { return await first(); } catch (error) {
-      if (error.message !== 'ssh-login-needed') throw error;
+      if (error.message !== 'ssh-login-needed' && !error.noPassword) throw error;
       // user: the name ssh logs in as, so the window can show it.
       const user = error.noPassword || !password ? (await sshTarget(host, ssh)).user || undefined : undefined;
       live();
@@ -259,7 +259,7 @@ export function createLinkOverSsh({ links, machine, address, root, version, ssh 
     // Answers at once; the job goes on and state() tells how far it is.
     start(body) {
       const { ssh: host, password, update, with: joins, ...extra } = body && typeof body === 'object' && !Array.isArray(body) ? body : {};
-      if (Object.keys(extra).length || typeof host !== 'string' || !HOST.test(host) || (password !== undefined && !PASSWORD(password))
+      if (Object.keys(extra).length || typeof host !== 'string' || !HOST.test(host) || host.split('@').length > 2 || (password !== undefined && !PASSWORD(password))
           || (update !== undefined && update !== true) || (joins !== undefined && !Array.isArray(joins))) return { status: 400, error: 'request-refused' };
       if (running) return { status: 409, error: 'link-running', host: state.host };
       state = { id: randomUUID(), host, phase: 'connecting' };
