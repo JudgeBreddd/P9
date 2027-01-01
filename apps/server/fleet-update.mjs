@@ -44,9 +44,9 @@ export function createFleetUpdate({ db, self, links, ask, spread, version, night
   const keep = (p) => { db.prepare('INSERT OR REPLACE INTO fleet_press (id, press) VALUES (1, ?)').run(JSON.stringify(p)); changed(); };
   const heard = new Map(); // machine id -> { at, here } or { at, old: true }: what it last said of itself
   const has = new Map(); // program id -> { version, error }, read at start, on a look and after an update
-  const running = new Map(); // product -> since when
-  let readsAt = null; // since when this machine's own files are being read; told is whether the log has it
-  let told = false;
+  const running = new Map(); // product -> { at: since when, logged }
+  let readsAt = null; // since when this machine's own files are being read; readsLogged is whether the log has it
+  let readsLogged = false;
   let askAt = 0; // GitHub did not answer: not asked again before this
   let leadAt = 0; // the pressed machine is not asked again before this whether this one is still to go
   let readAt = 0; // when a look last read every program; each read starts it
@@ -253,7 +253,7 @@ export function createFleetUpdate({ db, self, links, ask, spread, version, night
       if (asks) { leadAt = now() + AGAIN_MS; if (await verdict(r) === 'over') over(r); }
       return;
     }
-    running.set('p9', now());
+    running.set('p9', { at: now() });
     try {
       // Unknown (GitHub did not answer) is asked again at the next round; a version that is no release is never fetched.
       const real = await published(to).catch(() => null);
@@ -270,11 +270,13 @@ export function createFleetUpdate({ db, self, links, ask, spread, version, night
   async function actProgram(id) {
     const r = rowOf(id);
     if (!r || r.result) return;
-    if (running.has(id)) { // nothing is stopped and nothing starts beside it: what it really ends with still counts
-      if (now() - running.get(id) > PROGRAM_MS) settle(r, { state: 'failed', error: 'does-not-finish' });
-      return;
+    const run = running.get(id);
+    if (run) { // nothing is stopped and nothing starts beside it: what it really ends with still counts
+      if (now() - run.at <= PROGRAM_MS) return;
+      if (!run.logged) { run.logged = true; console.error('p9 fleet update: ' + id + ' does not finish'); }
+      return settle(r, { state: 'failed', error: 'does-not-finish' });
     }
-    running.set(id, now());
+    running.set(id, { at: now() });
     try {
       const mine = await programs.read(id);
       has.set(id, mine);
@@ -295,8 +297,8 @@ export function createFleetUpdate({ db, self, links, ask, spread, version, night
 
   let ticking = null;
   function tick() {
-    if (readsAt !== null && now() - readsAt > FILES_MS && !told) { told = true; console.error('p9 fleet update: reading its own files gives no answer'); }
-    ticking ??= (async () => { readsAt = now(); told = false; try { await engine.refresh?.(); } finally { readsAt = null; } await order(); await actP9(); })().catch((error) => { console.error('p9 fleet update: ' + (error?.message ?? error)); }).finally(() => { ticking = null; });
+    if (readsAt !== null && now() - readsAt > FILES_MS && !readsLogged) { readsLogged = true; console.error('p9 fleet update: reading its own files gives no answer'); }
+    ticking ??= (async () => { readsAt = now(); readsLogged = false; try { await engine.refresh?.(); } finally { readsAt = null; } await order(); await actP9(); })().catch((error) => { console.error('p9 fleet update: ' + (error?.message ?? error)); }).finally(() => { ticking = null; });
     return Promise.all([ticking, ...programs.ids.map(actProgram)]);
   }
 

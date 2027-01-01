@@ -253,7 +253,7 @@ test('a window that is ready asks whether the update still stands before any cha
 });
 
 test('the window says why it is back when the last update of all machines has not finished, and only then', async () => {
-  const WHY = 'The last update of all machines has not finished. Only this one does not wait for it.';
+  const WHY = 'P9 was to update on all machines, and that has not finished. To update this one now, choose Only this one.';
   const at = (ago, press, yes) => { const v = fleetView({ state: 'waiting' }, press, 1, yes); v.body.approved.p9.at = 10 * AGAIN_MS - ago; return v; };
   const shown = async (v) => (await ready(v, ['Later'], undefined, { now: () => 10 * AGAIN_MS })).shown[0]?.detail;
   const rest = { phase: 'rest', first: 'm1' };

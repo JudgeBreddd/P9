@@ -322,23 +322,42 @@ test('a newer release replaces a press that hangs; a machine just then building 
   }
 });
 
-test('an agent program whose update does not finish says so after 15 minutes; nothing starts beside it, and its real end wins', async () => {
+test('an agent program whose update does not finish says so after 15 minutes; nothing starts beside it, and its real end wins', async (t) => {
+  const log = t.mock.method(console, 'error', () => {});
   const f = fleet({ a: {}, b: {} }), { a, b } = f.all; let end; b.hangs = new Promise((r) => { end = r; });
   const round = async (minutes) => { f.time.now += minutes * MIN; for (const m of [a, b]) { void m.update.tick(); await new Promise(setImmediate); } await a.sync(); await a.update.refresh(); };
   const says = () => (({ state, error }) => [state, error])(a.update.view().machines[1].products.claude);
   await a.update.start('claude'); await round(0); await round(14); assert.deepEqual(says(), ['downloading', undefined]);
   await round(2); assert.deepEqual(says(), ['failed', 'does-not-finish']); assert.equal(b.update.busy(), false);
   await a.update.start('claude'); await round(0); await round(1); assert.equal(b.ran, 1, 'a new press starts no second one beside it');
-  assert.deepEqual(says(), ['failed', 'does-not-finish']);
+  assert.deepEqual(says(), ['failed', 'does-not-finish']); assert.deepEqual(log.mock.calls.map((c) => c.arguments[0]), ['p9 fleet update: claude does not finish'], 'once for one run');
   end(); await new Promise(setImmediate); await round(0); await round(0); assert.equal(b.ran, 1); assert.deepEqual(says(), ['current', undefined]);
 });
 
-test('file work that gives no answer for a minute is told to the other machines, and only then', async () => {
+test('file work that gives no answer for a minute is told to the other machines, and only then', async (t) => {
+  const log = t.mock.method(console, 'error', () => {});
   const f = fleet({ a: {}, b: {} }), { a, b } = f.all, files = () => a.update.view().machines[1].products.p9.files; let end;
   b.reads = new Promise((r) => { end = r; }); await a.update.start('p9');
   const round = async (ms) => { f.time.now += ms; await a.update.tick(); void b.update.tick(); await new Promise(setImmediate); await a.update.refresh(); };
   await round(1500); await round(1500); await round(50_000); assert.equal(files(), undefined); await round(20_000); assert.equal(files(), true);
-  end(); b.reads = null; await new Promise(setImmediate); await round(1500); assert.equal(files(), undefined);
+  await round(5000); await round(5000); assert.equal(log.mock.callCount(), 1, 'logged once');
+  end(); b.reads = null; await new Promise(setImmediate); await a.update.refresh(); assert.equal(files(), undefined, 'gone before the next round'); assert.equal(log.mock.callCount(), 1);
+});
+
+test('pressed again while the old run hangs, the program is updated once more when that run ends without the version', async (t) => {
+  t.mock.method(console, 'error', () => {});
+  const f = fleet({ a: { stuck: true } }), { a } = f.all; let end; a.hangs = new Promise((r) => { end = r; });
+  const round = async (minutes) => { f.time.now += minutes * MIN; void a.update.tick(); await new Promise(setImmediate); };
+  await a.update.start('claude'); await round(0); await round(16); await a.update.start('claude'); await round(1); assert.equal(a.ran, 1);
+  end(); await new Promise(setImmediate); await round(0); await round(0); assert.equal(a.ran, 2);
+});
+
+test('files that do not answer do not start the ten minutes of a machine that waits again', async (t) => {
+  t.mock.method(console, 'error', () => {});
+  const f = fleet({ a: {}, b: {} }), { a, b } = f.all; b.reads = new Promise(() => {}); await a.update.start('p9');
+  const round = async (ms) => { f.time.now += ms; await a.update.tick(); void b.update.tick(); await new Promise(setImmediate); await a.update.refresh(); };
+  await round(1500); await round(1500); const from = f.time.now; while (!stuckIn(a, 'b') && f.time.now - from < 15 * MIN) await round(10_000);
+  assert.ok(f.time.now - from <= 10 * MIN + 20_000, 'after ' + (f.time.now - from) / 1000 + ' s');
 });
 
 test('each limit is longer than the time the work itself may take', () => {
