@@ -969,10 +969,11 @@ export function phoneFiles(place: string | null, onLost: () => void, net?: Net, 
     save: async (path, hash, content) => {
       // A save with no answer (lost, outcome-unknown, or a 5xx not the daemon's) keeps its ID: saving the same again is the
       // same operation, so the daemon replays one that did land instead of calling it a changed file (the old phone page's rule).
+      // save-failed: the file was surely not touched, so the next Save is a new try.
       const body = { path, hash, content, ...(place && { root: place }) }, key = JSON.stringify(body)
       const op = unsureSaves.get(key) ?? crypto.randomUUID()
       const r = await phoneRequest("PUT", "/files", body, { ...net, op })
-      if (r.body?.unsure || r.body?.error === "outcome-unknown" || (r.status >= 500 && typeof r.body?.error !== "string")) unsureSaves.set(key, op)
+      if (r.body?.unsure || r.body?.error === "outcome-unknown" || (r.status >= 500 && typeof r.body?.error !== "string" && r.body?.reason !== "save-failed")) unsureSaves.set(key, op)
       else unsureSaves.delete(key)
       // A 409 is a changed file only with its kind; the daemon's lost outside folder is a 409 too.
       if (r.status === 409 && r.body?.kind === "conflict") return { conflict: { diskContent: r.body.diskContent as string, diskHash: r.body.diskHash as string | undefined } }

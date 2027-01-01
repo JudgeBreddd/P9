@@ -18,7 +18,7 @@ import { FRONT_NAME } from '../apps/server/agents.mjs';
 import { Client } from '../node_modules/.pnpm/node_modules/@modelcontextprotocol/sdk/dist/esm/client/index.js';
 import { StdioClientTransport } from '../node_modules/.pnpm/node_modules/@modelcontextprotocol/sdk/dist/esm/client/stdio.js';
 import { fileText, fileTextIs, fillFile } from './file-text.mjs';
-import { setup, shot, both, signedIn, phoneWithChat, closeNotices } from './next-phone-shared.mjs';
+import { setup, shot, both, bothThemes, signedIn, phoneWithChat, closeNotices } from './next-phone-shared.mjs';
 
 const OP = '11111111-2222-4333-8444-555555555555';
 
@@ -1465,6 +1465,22 @@ test('a phone\'s /next opens a workspace path in a reply in the Files editor, an
   await editor.getByRole('button', { name: 'Save', exact: true }).click();
   await editor.getByText('saved', { exact: true }).waitFor();
   assert.equal(await readFile(path.join(server.workspace, 'notes', 'plan.txt'), 'utf8'), 'from the reply\n');
+  // A save refused before the file was touched (open in another program) says so, and the next Save is a new try, not the old answer.
+  const puts = [], saves = (u) => u.pathname === '/files';
+  await page.route(saves, (r) => {
+    if (r.request().method() !== 'PUT') return r.continue();
+    return puts.push(r.request().headers()['x-p9-op']) > 1 ? r.continue() : r.fulfill({ status: 503, json: { kind: 'failed', reason: 'save-failed', code: 'EBUSY' } });
+  });
+  await fillFile(editor.locator('[data-slot="file-text"]'), 'closed there, saved here\n');
+  await editor.getByRole('button', { name: 'Save', exact: true }).click();
+  await page.getByText(/it is open in another program, or you may not change it \(EBUSY\)/).first().waitFor();
+  await bothThemes(page, 'phone-next-save-in-use');
+  await closeNotices(page);
+  await editor.getByRole('button', { name: 'Save', exact: true }).click();
+  await editor.getByText('saved', { exact: true }).waitFor();
+  assert.equal(puts.length, 2); assert.notEqual(puts[1], puts[0]);
+  assert.equal(await readFile(path.join(server.workspace, 'notes', 'plan.txt'), 'utf8'), 'closed there, saved here\n');
+  await page.unroute(saves);
   await page.keyboard.press('Escape');
   await editor.waitFor({ state: 'detached' });
   await link(away).click();
