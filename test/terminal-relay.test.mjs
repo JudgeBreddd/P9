@@ -2,7 +2,7 @@
 // the open and each frame on another channel, so either can arrive first.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { desktopSocket } from '../apps/web/src/terminal-relay.mjs';
+import { TAKEN, desktopSocket } from '../apps/web/src/terminal-relay.mjs';
 
 function bridge() {
   let listener = null, answer = null;
@@ -42,4 +42,15 @@ test('Terminal relay: a socket closed before the serial came back stays closed, 
   assert.equal(socket.readyState, 3);
   assert.equal(opened, false);
   assert.deepEqual(b.closed, [3], 'main\'s side closed once its serial came');
+});
+
+test('Terminal relay: a newer terminal takes the one line, and the older one is told, also when it had lost it', async () => {
+  const b = bridge(), open = desktopSocket(b.p9), told = [];
+  const first = open('one'); first.onclose = (e) => told.push(['one', e.code]);
+  await b.answer(1); b.tell(1, { open: true });
+  const second = open('two'); second.onclose = (e) => told.push(['two', e.code]);
+  assert.deepEqual([told, first.readyState], [[['one', TAKEN]], 3]);
+  await b.answer(2); b.tell(2, { open: true }); b.tell(2, { close: 1006 });
+  open('three');
+  assert.deepEqual(told.slice(1), [['two', 1006], ['two', TAKEN]]);
 });

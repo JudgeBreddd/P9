@@ -534,7 +534,7 @@ test('/next: a 100001-character paste shows too long and Save stays off; a row\'
   // A running one: Output asks for the run's own terminal and shows it.
   await page.locator('[data-macro-id="m-watch"]').hover();
   await page.getByRole('button', { name: 'Output of Watch', exact: true }).click();
-  await view.getByText('Running. Its own terminal, live:').waitFor();
+  await view.getByText('Its own terminal:').waitFor();
   assert.deepEqual((await sent()).filter(([a]) => a === 'macroOutput'), [['macroOutput', { id: LIST[0].id, macro: 'm-watch', run: 'r-watch' }]]);
   await view.getByText('watching: 3 of 9 done').waitFor();
   assert.deepEqual(await page.evaluate(() => window.term), ['open t-watch'], 'the run\'s own terminal opens, no other is picked or made');

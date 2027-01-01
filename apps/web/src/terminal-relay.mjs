@@ -2,6 +2,7 @@
 // terminalClose and onTerminal); this gives the page something with a WebSocket's readyState, send, close and on* handlers.
 // One dock socket at a time, as main keeps one. The bridge's onTerminal has no off, so it is heard once per bridge.
 let relay = null;
+export const TAKEN = 4000; // a close code of this file's own, never the daemon's
 const heard = new WeakSet();
 function deliver(socket, m) {
   if (socket.readyState === 3) return;
@@ -22,9 +23,11 @@ export function desktopSocket(p9) {
     });
   }
   return (id) => {
-    const socket = relay = { readyState: 0, binaryType: 'arraybuffer', serial: null, early: [], onopen: null, onmessage: null, onclose: null,
+    const before = relay, socket = relay = { readyState: 0, binaryType: 'arraybuffer', serial: null, early: [], onopen: null, onmessage: null, onclose: null,
       send: (frame) => { if (socket.readyState === 1) p9.terminalSend(socket.serial, frame); },
       close: () => { if (socket.readyState === 3) return; socket.readyState = 3; if (socket.serial) p9.terminalClose(socket.serial); } };
+    // The terminal that had the line, or waits to try it again, is told it is taken: it says Closed and does not take it back.
+    if (before) { before.readyState = 3; before.onclose?.({ code: TAKEN }); }
     const fail = () => { if (socket.readyState === 3) return; socket.readyState = 3; socket.onclose?.({ code: 1011 }); };
     p9.terminalOpen(id).then((serial) => {
       if (!serial) return fail();

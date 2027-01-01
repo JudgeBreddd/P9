@@ -22,8 +22,6 @@ export const shebang = (command) => {
   return m ? [m[1], ...(m[2] ? [m[2]] : [])] : null;
 };
 const refused = (status, error) => ({ status, error });
-// Output's line (server.mjs): a P9 terminal attached to one run's own session, by its exact name (=), never another's.
-export const attachLine = (socket, session) => `exec env -u TMUX tmux -L ${socket} attach -t =${session}`;
 
 const BOOLS = ['setup', 'wait', 'settle', 'stopOnSettle', 'afterTurn', 'openPreview'];
 const FIELDS = ['name', 'icon', 'kind', 'command', 'text', 'key', 'url', 'args', ...BOOLS];
@@ -611,12 +609,15 @@ export function createMacros({ db, home, record, link, lifecycle, tmux, proc = n
       OR started = (SELECT MAX(started) FROM macro_runs WHERE chat = r.chat AND macro = r.macro)) ORDER BY state IN ('starting', 'running', 'ending') DESC, started DESC LIMIT 100`).all(chat).map(view),
       ...(!proc && (!tmux || !hasUserManager()) && { refused: 'macros-need-tmux' }), ...(proc && { saved: true }), ...(pref('goal:' + chat) && { goal: pref('goal:' + chat) }) }
       : refused(404, 'unknown-conversation')),
-    // Output: the session of this chat's running run of that macro (run: that run only, #645 N10), for a P9 terminal to attach to (server.mjs).
+    // Output: the terminal of this chat's running run of that macro (run: that run only): the run's own id, which a
+    // terminal socket opens (session, below), so a view starts nothing and leaves nothing behind.
     // saved (runs above): with proc there is no terminal to attach; a run's output is its kept tail once it ends.
     output: (chat, mid, run) => { if (run !== undefined && (typeof run !== 'string' || !ID.test(run))) return refused(400, 'request-refused');
       if (proc) return refused(409, 'output-at-end');
-      const row = db.prepare("SELECT session FROM macro_runs WHERE chat = ? AND macro = ? AND state = 'running' AND (? IS NULL OR id = ?)").get(chat, mid, run ?? null, run ?? null);
-      return row ? { status: 200, session: row.session } : refused(409, 'not-running'); },
+      const row = db.prepare("SELECT id FROM macro_runs WHERE chat = ? AND macro = ? AND state = 'running' AND (? IS NULL OR id = ?)").get(chat, mid, run ?? null, run ?? null);
+      return row ? { status: 200, terminal: row.id } : refused(409, 'not-running'); },
+    // A running run's tmux session, for a socket on its id; undefined for any other id, and for a job's run, which has no Output.
+    session: (id) => (proc ? undefined : db.prepare("SELECT session FROM macro_runs WHERE id = ? AND state = 'running' AND chat NOT LIKE 'job:%'").get(id)?.session),
     // A prompt macro's send (the prompt route, before chat.prompt) goes only as the entry the card showed (#645 B5): its rev
     // and its text, else 409 macro-changed. null: send it. Checked once, here: from then on its text is fixed, and a queued or
     // restarted one goes like any held message, even if its chat moved project meanwhile (#645 Redesign B). macroProject,
