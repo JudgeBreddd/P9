@@ -64,7 +64,7 @@ test('text that cannot be kept at the go: the daemon hears that it is asking, an
 function engine() {
   const e = { now: 1_000_000, held: false, wait: null };
   e.it = createFleetEngine({ db: new DatabaseSync(':memory:'), root: '/none', now: () => e.now, update: {
-    status: async () => ({ supported: e.checkout ?? false }), supported: () => e.checkout ?? false, fetch: async () => e.fetch, letGo: () => { e.held = false; },
+    status: async () => ({ supported: e.checkout ?? false, job: e.job }), supported: () => e.checkout ?? false, fetch: async () => e.fetch, letGo: () => { e.held = false; },
     turnsEnd: (tell, on) => { tell(2); return new Promise((r) => { e.wait = (ok) => { if (ok) e.held = true; r(ok); }; e.on = on; }); } } });
   e.window = async (body) => (await e.it.window({ installs: true, ...body })).update;
   e.asked = async () => { await e.it.refresh(); await e.window(); await e.it.start(V, false, 5); await e.window({ at: 5, state: 'yes' }); };
@@ -130,6 +130,16 @@ test('an approval that is over for this machine takes its question back, but not
 test('a machine says which release file it needs: none where it builds itself; and whether it can start with nobody there', () => {
   const e = engine(); assert.match(e.it.file(), /^(mac|windows|linux)-/); assert.equal(e.it.quiet(), false);
   e.checkout = true; assert.equal(e.it.file(), 'none'); assert.equal(e.it.quiet(), true, 'before any round');
+});
+
+test('a newer approval while the old one installs: that comes to its end first, and turns held for it may start again', async () => {
+  const ready = async () => { const e = engine(); await e.asked(); await e.window({ at: 5, state: 'ready' }); e.wait(true); await tick(); assert.equal(e.held, true); return e; };
+  const e = await ready(); assert.equal(e.it.state('99.2.0', 6), null, 'only downloaded: the newer one is asked about');
+  await e.it.start('99.2.0', false, 6); assert.equal(e.held, false); assert.equal(e.it.state('99.2.0', 6).state, 'asking');
+  const f = await ready(); await f.window({ at: 5, state: 'restarting' }); assert.equal(f.it.state('99.2.0', 6).state, 'restarting');
+  f.now += 16 * 60_000; assert.equal(f.it.state('99.2.0', 6), null, 'an install that never came holds nothing up');
+  const g = engine(); g.checkout = true;
+  for (const [phase, state] of [['checking', 'downloading'], ['building', 'building'], ['restarting', 'restarting'], ['failed', undefined]]) { g.job = { version: V, phase }; await g.it.refresh(); assert.equal(g.it.state('99.2.0', 6)?.state, state); }
 });
 
 // The update-ready window. picks: the buttons pressed, by their words. sent: the press's answer.
@@ -231,4 +241,19 @@ test('one machine never finishes: this one is offered the version again the next
   f.time.now += 24 * 3600_000; await f.rounds(3); f.start('a');
   const shown = []; assert.equal(await f.press('a', 'Only this one', shown), 'now');
   assert.deepEqual(shown, [['Update all machines', 'Only this one', 'Later']]);
+});
+
+test('a window that is ready asks whether the update still stands before any chat is held, and ends when it does not', async () => {
+  for (const stands of [true, false]) {
+    const e = engine(); let say; await e.it.refresh(); await e.window(); await e.it.start(V, false, 5, () => new Promise((r) => { say = r; }));
+    await e.window({ at: 5, state: 'yes' }); await e.window({ at: 5, state: 'ready' }); await tick(); assert.equal(e.wait, null, 'the wait for chats has not begun');
+    say(stands); await tick(); assert.equal(!!e.wait, stands);
+    if (stands) { e.wait(true); await tick(); assert.equal((await e.window({ at: 5, state: 'ready' })).go, true); } else assert.deepEqual(e.it.state(V, 5), { state: 'failed', error: 'press-stopped' });
+  }
+});
+
+test('a window whose question cannot be answered ends with a reason and holds no chat', async () => {
+  const e = engine(); await e.it.refresh(); await e.window(); await e.it.start(V, false, 5, async () => { throw new Error('closed'); });
+  await e.window({ at: 5, state: 'yes' }); await e.window({ at: 5, state: 'ready' }); await tick();
+  assert.deepEqual(e.it.state(V, 5), { state: 'failed', error: 'press-stopped' }); assert.equal(e.held, false); assert.equal(e.wait, null);
 });

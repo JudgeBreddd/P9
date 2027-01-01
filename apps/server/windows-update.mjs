@@ -14,7 +14,8 @@ import { RELEASE_FILES } from './update.mjs';
 import { unitOf, windowsStateRoot, windowsTaskName } from './windows.mjs';
 
 export const DOWNLOADS = 'https://github.com/JudgeBreddd/P9/releases/download/';
-const MAX_INSTALLER = 1024 ** 3, DOWNLOAD_MS = 60 * 60_000, INSTALL_MS = 15 * 60_000;
+export const DOWNLOAD_MS = 60 * 60_000;
+const MAX_INSTALLER = 1024 ** 3, INSTALL_MS = 15 * 60_000;
 // A window tells the daemon every 5 s that it is open: one that is up is known by then, so it is asked and never closed.
 const WINDOW_MS = 20_000;
 const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -55,7 +56,7 @@ export function createWindowsUpdate({ ownership, update, downloads = DOWNLOADS, 
     if (!response.ok) throw new Error('HTTP ' + response.status);
     return response;
   };
-  async function install(mine, at, opened) {
+  async function install(mine, at, opened, wanted = async () => true) {
     const { version } = mine, name = `p9-event-horizon-${version}-${RELEASE_FILES['windows-' + arch]}`, file = path.join(folder, name);
     const fail = (error, detail = '') => { console.error(`p9 update to ${version} failed: ${error}${detail && ' (' + detail + ')'}`); Object.assign(mine, { state: 'failed', error }); };
     for (const old of await readdir(folder)) if (old.endsWith('.exe')) await rm(path.join(folder, old), { force: true });
@@ -69,6 +70,7 @@ export function createWindowsUpdate({ ownership, update, downloads = DOWNLOADS, 
       if (hash.digest('base64') !== want) { await rm(file, { force: true }); return fail('installer-changed'); }
     } catch (error) { await rm(file, { force: true }); return fail('download-failed', String(error.message).slice(0, 200)); }
     while (up() < WINDOW_MS) await wait(Math.min(1000, WINDOW_MS - up()));
+    if (!await wanted()) return fail('press-stopped');
     mine.state = 'waiting-turns'; mine.turns = 0;
     const ended = await update.turnsEnd((n) => { mine.turns = n; }, () => !opened());
     if (opened()) { if (ended) update.letGo(); mine.state = 'window'; return; }
@@ -81,13 +83,13 @@ export function createWindowsUpdate({ ownership, update, downloads = DOWNLOADS, 
     update.letGo(); fail('install-not-finished');
   }
   return {
-    async start(version, at, opened) {
+    async start(version, at, opened, wanted) {
       if (job && !['failed', 'window'].includes(job.state)) return { error: 'update-running' };
       await mkdir(folder, { recursive: true, mode: 0o700 });
       const tried = await readFile(mark, 'utf8').then(JSON.parse).catch(() => null);
       if (tried?.version === version && tried.at === at) return { error: 'install-not-finished' };
       const mine = job = { version, state: 'downloading' };
-      void install(mine, at, opened).catch((error) => { update.letGo(); console.error('p9 update to ' + version + ': ' + (error?.message ?? error)); Object.assign(mine, { state: 'failed', error: 'install-failed' }); });
+      void install(mine, at, opened, wanted).catch((error) => { update.letGo(); console.error('p9 update to ' + version + ': ' + (error?.message ?? error)); Object.assign(mine, { state: 'failed', error: 'install-failed' }); });
       return null;
     },
     // window: a window was opened meanwhile, so nothing was installed and it is asked.

@@ -253,6 +253,7 @@ test('doctor lines: a server older than the app that asked it to update', async 
   assert.equal(wrong.text, 'The update to P9 0.1.9-beta.27, asked on 2026-12-05 16:41, was refused: its files say they are P9 0.1.9-beta.22. That release was built wrong; this computer is fine and keeps running P9 0.1.9-beta.22.');
   assert.match(format([wrong]), /\n    Note: Nothing to do here\. Connect from an app newer than 0\.1\.9-beta\.27/);
   assert.match((await lineOf({ job: { ...live, error: 'download-failed', detail: 'HTTP 404' } })).text, /could not download that version \(HTTP 404\)\.$/);
+  assert.match((await lineOf({ job: { ...live, error: 'press-stopped' } })).text, /was stopped before the switch, or a newer one took its place\.$/);
   // Before last-try.json: a job log newer than the last finished update, with no version anywhere.
   const legacy = await lineOf({ logs: { [id + '.log']: Date.parse('2026-12-05T16:41:00'), 'b.log': 1 }, files: { [update + 'result.json']: JSON.stringify({ id: 'b', version: '0.1.9-beta.22', ok: true, at: 2 }) } });
   assert.match(legacy.text, /^An app asked this server to update on 2026-12-05 16:41 and the update did not finish\. This server runs P9 0\.1\.9-beta\.22, which does not record/);

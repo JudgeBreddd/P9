@@ -16,6 +16,8 @@ import { fileHere, toolPath } from './update.mjs';
 const OPEN_MS = 20_000, INSTALL_MS = 15 * 60_000;
 const WINDOW = new Set(['asking', 'later', 'yes', 'downloading', 'ready', 'restarting', 'failed']);
 const CODE = /^[a-z][a-z0-9-]{0,59}$/;
+// update.mjs's phases while it runs, in fleet-update.mjs's words.
+const PHASE = { checking: 'downloading', downloading: 'downloading', building: 'building', 'waiting-turns': 'waiting-turns', restarting: 'restarting' };
 
 // Work in the checkout that the update's swap would put aside: changed or new files, or commits no remote has.
 export async function checkoutHasWork(root) {
@@ -35,23 +37,24 @@ export function createFleetEngine({ db, update, root, installer = null, now = Da
   let known = null; // update.status(), read before each round
   const open = () => !!window && now() - window.seen < OPEN_MS;
   const gone = (d, error) => { back(); d.failed = error; };
-  const daemon = async (version, at) => {
+  const daemon = async (version, at, wanted) => {
     if (known?.supported) {
       if (await checkoutHasWork(root)) return { state: 'skipped', error: 'local-changes' };
-      const done = await update.fetch({ version });
+      const done = await update.fetch({ version }, wanted);
       if (done.status !== 202) { doing = null; return { error: done.error }; }
       doing = { ...doing, version, at, by: 'daemon' };
       return null;
     }
-    if (installer) { const asked = doing.by === 'window'; doing = { ...doing, version, at, by: 'installer' }; const done = await installer.start(version, at, () => !asked && open()); if (done?.error) { doing = null; return done; } return null; }
+    if (installer) { const asked = doing.by === 'window'; doing = { ...doing, version, at, by: 'installer' }; const done = await installer.start(version, at, () => !asked && open(), wanted); if (done?.error) { doing = null; return done; } return null; }
     if (open()) return { error: 'no-way-to-update' };
     doing = { ...doing, version, at, by: 'open' };
     return null;
   };
   // The window has the update downloaded: it installs once the running turns ended, with new ones held until then.
-  const settleTurns = (d) => {
+  const settleTurns = async (d) => {
     d.turns = 0;
     const on = () => doing === d && open() && window.state === 'ready';
+    if (d.wanted && !await d.wanted().catch(() => false)) { if (on()) gone(d, 'press-stopped'); delete d.turns; return; }
     void update.turnsEnd((n) => { d.turns = n; }, on).then((ended) => {
       if (ended && on()) d.went = now();
       else { if (ended) update.letGo(); if (on()) gone(d, 'turn-never-ended'); delete d.turns; }
@@ -70,9 +73,11 @@ export function createFleetEngine({ db, update, root, installer = null, now = Da
       if (!['window', 'open'].includes(doing?.by) || (doing.by === 'window' && window.state === 'restarting')) return;
       back(); doing = null;
     },
-    async start(version, pressed, at) {
-      doing = { version, at, pressed, by: null };
-      if (!open()) return daemon(version, at);
+    // wanted(): whether it is still to be installed, asked once it is ready.
+    async start(version, pressed, at, wanted) {
+      back(); // turns held for an older version
+      doing = { version, at, pressed, by: null, wanted };
+      if (!open()) return daemon(version, at, wanted);
       // This window already went off to install this one and an older P9 came back: it is not asked again and again.
       if (db.prepare('SELECT at FROM fleet_window').get()?.at === at) { doing = null; return { error: 'install-not-finished' }; }
       doing.by = 'window';
@@ -83,7 +88,14 @@ export function createFleetEngine({ db, update, root, installer = null, now = Da
       // The swap's result outlives the restart that ended doing.
       const r = known?.result;
       if (r && !r.ok && r.version === version && r.at >= at) return { state: 'rolled-back', error: CODE.test(r.reason ?? '') ? r.reason : 'swap-failed' };
-      if (doing?.version !== version || doing.at !== at) return null;
+      const job = known?.job;
+      if (doing?.version !== version || doing.at !== at) {
+        // Another approval's install that is still under way comes to its end first.
+        if (doing?.by === 'window' && window.state === 'restarting' && now() - doing.went <= INSTALL_MS) return { state: 'restarting' };
+        const said = doing?.by === 'installer' ? installer.state(doing.version) : null;
+        if (said && !['failed', 'window'].includes(said.state)) return said;
+        return PHASE[job?.phase] ? { state: PHASE[job.phase], ...(job.phase === 'waiting-turns' && { turns: job.turns }) } : null;
+      }
       if (doing.by === 'window') {
         if (doing.went && now() - doing.went > INSTALL_MS) gone(doing, 'install-not-finished');
         if (doing.failed) return { state: 'failed', error: doing.failed };
@@ -98,11 +110,10 @@ export function createFleetEngine({ db, update, root, installer = null, now = Da
         if (said?.state === 'window') { doing = null; return null; } // it starts over with the window opened meanwhile
         return said ?? { state: 'downloading' };
       }
-      const job = known?.job;
       if (job?.version !== version) return { state: 'downloading' };
       if (job.phase === 'failed') return { state: 'failed', error: CODE.test(job.error ?? '') ? job.error : 'update-failed' };
       if (job.phase === 'waiting-turns') return { state: 'waiting-turns', turns: job.turns };
-      return { state: { checking: 'downloading', downloading: 'downloading', building: 'building', restarting: 'restarting' }[job.phase] ?? 'building' };
+      return { state: PHASE[job.phase] ?? 'building' };
     },
     // The desktop's window, every 5 s: { at?, state?, error?, installs }. -> what it is to do (go: install now), or nothing (null).
     // at: the approval its state is about. installs: it can install a version by itself; if not, or if this daemon updates its own
@@ -118,10 +129,10 @@ export function createFleetEngine({ db, update, root, installer = null, now = Da
       if (window.state === 'restarting') db.prepare('INSERT OR REPLACE INTO fleet_window (id, at) VALUES (1, ?)').run(doing.at);
       if (window.state === 'ready') { if (doing.turns === undefined) settleTurns(doing); } else if (window.state !== 'restarting') back();
       if (window.state === 'yes' && (known?.supported || !installs)) {
-        const { version, at } = doing;
-        const refused = await daemon(version, at);
+        const { version, at, wanted } = doing;
+        const refused = await daemon(version, at, wanted);
         // One already building is waited for: the window's yes stands, and is tried again when it next says it is open.
-        if (refused?.error) doing = { version, at, by: 'window', ...(refused.error === 'update-running' ? {} : { failed: refused.error }) };
+        if (refused?.error) doing = { version, at, by: 'window', wanted, ...(refused.error === 'update-running' ? {} : { failed: refused.error }) };
         return { status: 200, update: null };
       }
       return { status: 200, update: { version: doing.version, at: doing.at, pressed: doing.pressed === true, ...(doing.went ? { go: true } : {}) } };

@@ -15,6 +15,9 @@
 import { newer, RELEASE_FILES } from './update.mjs';
 
 const DAY = 86_400_000, GONE_MS = 15 * 60_000, FRESH_MS = 20_000, ASKED_MS = 3 * 60_000, AGAIN_MS = 2 * 60_000;
+// How long a machine that was told to go may stay in one state before it is no longer waited for: past what the work itself may take.
+export const LIMIT = { waiting: 10 * 60_000, downloading: 65 * 60_000, building: 60 * 60_000, restarting: 30 * 60_000, 'waiting-turns': 130 * 60_000 };
+const TURN = new Set(['self', 'done']); // the press's phases in which the pressed machine itself may update
 const VERSION = /^\d{1,6}\.\d{1,6}\.\d{1,6}(?:-[0-9A-Za-z.-]{1,40})?$/, BY = /^[\w-]{1,64}$/, FILE = /^(?:none|(?:mac|windows|linux)-[a-z0-9]{1,12})$/, CODE = /^[a-z][a-z0-9-]{0,59}$/;
 // A machine's state for one product. busy: worth waiting for. The rest have ended, or wait for a person there.
 const BUSY = new Set(['waiting', 'downloading', 'building', 'waiting-turns', 'restarting', 'asking']);
@@ -25,7 +28,7 @@ const STATES = new Set([...BUSY, ...ENDED_BADLY, 'current', 'behind', 'later', '
 // on that machine, { status, body }. spread(): sync with every machine. version: this P9's. nightly(): this machine's channel.
 // newest(): { stable, nightly }, the newest published releases. published(version): whether it is one.
 // files(version): the RELEASE_FILES that release has, or null while not known.
-// engine: { quiet(): it can start with nobody's answer, file(): the one it needs, 'none' or null, drop(): stop asking, refresh(), start(version, pressed, at), state(version, at): { state, error, turns } or null }.
+// engine: { quiet(): it can start with nobody's answer, file(): the one it needs, 'none' or null, drop(): stop asking, refresh(), start(version, pressed, at, wanted), state(version, at): { state, error, turns } or null }.
 // programs: { ids, read(id): { version, error }, update(id): { version, error }, newest(id) }.
 export function createFleetUpdate({ db, self, links, ask, spread, version, nightly, newest, published, files, engine, programs, changed = () => {}, now = Date.now }) {
   db.exec(`CREATE TABLE IF NOT EXISTS fleet_updates (product TEXT PRIMARY KEY, stable TEXT, nightly TEXT, at INTEGER NOT NULL, by TEXT NOT NULL,
@@ -42,6 +45,7 @@ export function createFleetUpdate({ db, self, links, ask, spread, version, night
   const has = new Map(); // program id -> { version, error }, read at start, on a look and after an update
   const running = new Set();
   let askAt = 0; // GitHub did not answer: not asked again before this
+  let leadAt = 0; // the pressed machine is not asked again before this whether this one is still to go
   let readAt = 0; // when a look last read every program; each read starts it
 
   // The version an approval means on this machine: Nightly's only when it follows Nightly and that one is the newer.
@@ -59,7 +63,7 @@ export function createFleetUpdate({ db, self, links, ask, spread, version, night
   const settle = (r, result) => { db.prepare('UPDATE fleet_updates SET result = ? WHERE product = ? AND at = ?').run(JSON.stringify(result), r.product, r.at); changed(); };
 
   function ownP9() {
-    const r = rowOf('p9'), file = engine.file(), base = { version, nightly: nightly(), quiet: engine.quiet(), ...(file && { file }) };
+    const r = rowOf('p9'), p = press(), file = engine.file(), base = { version, nightly: nightly(), quiet: engine.quiet(), ...(file && { file }), ...(p && { leads: { at: p.at, first: p.first, stopped: p.phase === 'stopped' } }) };
     if (!r || !needs(r)) return { ...base, state: 'current' };
     return { ...base, ...(resultOf(r) ?? engine.state(target(r), r.at) ?? { state: 'waiting' }), to: target(r), at: r.at };
   }
@@ -86,15 +90,24 @@ export function createFleetUpdate({ db, self, links, ask, spread, version, night
       if (Number.isSafeInteger(s.turns) && s.turns >= 0 && s.turns < 10_000) one.turns = s.turns;
       if (Number.isSafeInteger(s.at)) one.at = s.at;
       if (typeof s.file === 'string' && FILE.test(s.file)) one.file = s.file;
+      const { at, first, stopped } = s.leads ?? {};
+      if (Number.isSafeInteger(at) && typeof stopped === 'boolean') one.leads = { at, first: typeof first === 'string' && BY.test(first) ? first : null, stopped };
       for (const flag of ['nightly', 'quiet']) if (typeof s[flag] === 'boolean') one[flag] = s[flag];
       out[product] = one;
     }
     return out;
   }
   const hear = (id, told) => {
-    const said = clean(told), was = heard.get(id);
-    if (said) heard.set(id, { at: now(), here: said, ...(said.p9?.state === 'asking' && { asking: was?.asking ?? now() }) });
+    const said = clean(told), was = heard.get(id), s = said?.p9, r = rowOf('p9');
+    if (!said) return;
+    // last: it was pressed there, so it waits for the others; here only until its own turn came.
+    const last = ((r?.by === id && r.at === s?.at) || (!!s?.leads && s.leads.at === s.at)) && !(id === self() && TURN.has(press()?.phase));
+    const key = [s?.state, s?.turns, s?.at, s?.version, last].join();
+    const goes = was?.key === key && (id === self() || now() - was.at <= GONE_MS); // one that was away starts its limit again
+    heard.set(id, { at: now(), here: said, key, last, since: goes ? was.since : now(), ...(s?.state === 'asking' && { asking: was?.asking ?? now() }) });
   };
+  // It was told to go, still answers, and has made no progress for its state's limit.
+  const stuck = (id) => { const h = heard.get(id), s = h?.here?.p9; return !!s?.at && now() - h.since > LIMIT[s.state] && !(h.last && s.state === 'waiting'); };
   // Its question has no answer for longer than its own countdown takes: something is unsaved there, and it waits for a person.
   const waitsForUser = (h) => !!h.asking && now() - h.asking > ASKED_MS;
 
@@ -108,10 +121,12 @@ export function createFleetUpdate({ db, self, links, ask, spread, version, night
       // Let go by the machine that was pressed: the first may pass it on now.
       if (!was.held || held) return false;
       db.prepare('UPDATE fleet_updates SET held = 0 WHERE product = ?').run(r.product);
+      leadAt = 0;
       return true;
     }
     if (was && (was.at > r.at || (was.at === r.at && was.by > r.by))) return false;
     put(r, held);
+    if (r.product === 'p9') leadAt = 0;
     return true;
   }
   const sendable = () => rows().filter((r) => !r.held).map(({ product, stable, nightly, at, by }) => ({ product, stable, nightly, at, by }));
@@ -157,7 +172,7 @@ export function createFleetUpdate({ db, self, links, ask, spread, version, night
       if (!p.first) {
         await look();
         const wants = (id) => { const s = lately(id)?.here?.p9, to = s && pick(r, s.nightly); return !!to && newer(to, s.version ?? to) && !lacks(to, s.file); };
-        const able = links().filter((l) => l.origin && !p.passed.includes(l.machineId) && wants(l.machineId));
+        const able = links().filter((l) => l.origin && !p.passed.includes(l.machineId) && !stuck(l.machineId) && wants(l.machineId));
         // One whose P9 is too old to say which file it needs may have none, so it goes after those that say.
         const first = able.find((l) => lately(l.machineId).here.p9.quiet) ?? able.find((l) => lately(l.machineId).here.p9.file) ?? able[0];
         if (first) return keep({ ...p, first: first.machineId, since: now() });
@@ -177,7 +192,7 @@ export function createFleetUpdate({ db, self, links, ask, spread, version, night
       // some machines: it may be one of them. Nothing was installed there, and the next first tries the version.
       if (s.state === 'failed' && s.at === r.at && !s.file && !s.quiet && ['download-failed', 'not-offered'].includes(s.error) && files(to)?.length < Object.keys(RELEASE_FILES).length) return another();
       if (ENDED_BADLY.has(s.state) && s.at === r.at) return keep({ ...p, phase: 'stopped', error: s.error ?? s.state, state: s.state });
-      if (s.state === 'later' || s.state === 'waiting-open' || waitsForUser(said)) return another();
+      if (s.state === 'later' || s.state === 'waiting-open' || waitsForUser(said) || stuck(p.first)) return another();
       if (s.state !== 'current') return;
       if (to && s.version && newer(to, s.version)) return another(); // nothing to do there, yet not on the version: it proves nothing
       db.prepare("UPDATE fleet_updates SET held = 0 WHERE product = 'p9'").run();
@@ -187,14 +202,34 @@ export function createFleetUpdate({ db, self, links, ask, spread, version, night
     if (p.phase === 'rest') {
       await look();
       // Busy ones are waited for, through their own restart too; one that is off, or waits for a person, is not.
-      const waits = links().some((l) => { const h = lately(l.machineId, GONE_MS), s = h?.here?.p9; return s && BUSY.has(s.state) && !waitsForUser(h); });
+      const waits = links().some((l) => { const h = lately(l.machineId, GONE_MS), s = h?.here?.p9; return s && BUSY.has(s.state) && !waitsForUser(h) && !stuck(l.machineId); });
       // The answer to the sync above comes first: until then a machine still says how it was before the approval.
       if (waits || now() - p.since < 1000) return;
       return keep({ ...p, phase: 'self' });
     }
     const s = ownP9();
-    if (s.state === 'current' || ENDED_BADLY.has(s.state)) keep({ ...p, phase: 'done' });
+    hear(self(), here());
+    if (s.state === 'current' || ENDED_BADLY.has(s.state) || stuck(self())) keep({ ...p, phase: 'done' });
   }
+
+  // Whether this machine is still to act on an approval that only it was given, as the first: go, wait (another is first now) or
+  // over (that one failed, or a newer press). The pressed machine knows; when it does not answer, or its P9 is too old, it goes on.
+  async function verdict({ at, by }) {
+    const r = rowOf('p9');
+    if (r?.at !== at) return 'over';
+    if (!r.held || by === self()) return 'go';
+    if (resultOf(r)?.error === 'press-stopped') return 'over';
+    await look([by]);
+    const leads = lately(by)?.here?.p9?.leads;
+    if (!leads || (leads.at === at && leads.first === self())) return 'go';
+    return leads.stopped || leads.at !== at ? 'over' : 'wait';
+  }
+  // For an update already made ready: it waits while another is first, no longer than that one may take.
+  const wanted = async (r) => {
+    for (const end = now() + LIMIT['waiting-turns']; now() <= end; await new Promise((done) => setTimeout(done, 10_000))) { const v = await verdict(r); if (v !== 'wait') return v === 'go'; }
+    return false;
+  };
+  const over = (r) => { engine.drop(); settle(r, { state: 'skipped', error: 'press-stopped' }); };
 
   async function actP9() {
     const r = rowOf('p9'), p = press();
@@ -206,9 +241,15 @@ export function createFleetUpdate({ db, self, links, ask, spread, version, night
     }
     if (!r || !needs(r) || resultOf(r) || running.has('p9') || now() < askAt) return;
     const pressed = p?.at === r.at && r.by === self();
-    if (pressed && p.phase !== 'self') return;
+    if (pressed && !TURN.has(p.phase)) return;
     const to = target(r), at = engine.state(to, r.at);
-    if (at) return ENDED_BADLY.has(at.state) ? settle(r, { state: at.state, error: at.error }) : undefined; // else under way, or waiting for a person
+    if (at && ENDED_BADLY.has(at.state)) return settle(r, { state: at.state, error: at.error });
+    if (now() < leadAt) return;
+    const asks = r.held && r.by !== self() && at?.state !== 'restarting';
+    if (at) { // under way, or waiting for a person
+      if (asks) { leadAt = now() + AGAIN_MS; if (await verdict(r) === 'over') over(r); }
+      return;
+    }
     running.add('p9');
     try {
       // Unknown (GitHub did not answer) is asked again at the next round; a version that is no release is never fetched.
@@ -216,7 +257,10 @@ export function createFleetUpdate({ db, self, links, ask, spread, version, night
       if (real === null) { askAt = now() + AGAIN_MS; return; }
       if (!real) return settle(r, { state: 'failed', error: 'not-a-release' });
       if (missing(r)) return engine.drop();
-      const refused = await engine.start(to, pressed, r.at);
+      const go = await verdict(r);
+      if (go === 'over') return over(r);
+      if (go === 'wait') { leadAt = now() + AGAIN_MS; return; }
+      const refused = await engine.start(to, pressed, r.at, () => wanted(r));
       if (refused?.error && refused.error !== 'update-running') settle(r, { state: refused.state ?? 'failed', error: refused.error });
     } finally { running.delete('p9'); changed(); }
   }
@@ -259,7 +303,10 @@ export function createFleetUpdate({ db, self, links, ask, spread, version, night
       for (const id of wanted) {
         const found = id === 'p9' ? await newest().catch(() => null) : await programs.newest(id).then((v) => (v ? { stable: v } : null), () => null);
         if (!found?.stable && !found?.nightly) { missed.push(id); continue; }
-        const at = Math.max(now(), (rowOf(id)?.at ?? 0) + 1);
+        // P9 under way for the same version: that press goes on as it is; only GitHub is asked again at once.
+        const was = rowOf(id), p = id === 'p9' ? press() : null;
+        if (p && !['stopped', 'done'].includes(p.phase) && p.at === was?.at && was.stable === (found.stable ?? null) && was.nightly === (found.nightly ?? null)) { askAt = 0; continue; }
+        const at = Math.max(now(), (was?.at ?? 0) + 1);
         put({ product: id, stable: found?.stable ?? null, nightly: found?.nightly ?? null, at, by: self() }, id === 'p9');
         if (id === 'p9') askAt = 0, keep({ at, phase: 'first', first: null, passed: [], since: now() });
       }
@@ -277,10 +324,12 @@ export function createFleetUpdate({ db, self, links, ask, spread, version, night
         const to = pick(found[id] ?? {}, s.nightly), out = !!to && !!s.version && newer(to, s.version), none = out && id === 'p9' && lacks(to, s.file);
         return [id, { ...s, behind: out && !none, ...(none && { none: { version: to, other: files(to).some((kind) => kind.split('-')[0] === s.file.split('-')[0]) } }) }];
       }));
-      return { machines: [{ id: self(), here: true, on: true, products: mark(here()) },
+      hear(self(), here());
+      const say = (id, products) => { if (products.p9 && stuck(id)) products.p9.stuck = true; return products; };
+      return { machines: [{ id: self(), here: true, on: true, products: say(self(), mark(here())) },
         ...links().map((l) => {
           const h = heard.get(l.machineId), restarts = h?.here?.p9?.state === 'restarting';
-          return { id: l.machineId, name: l.name, on: !!lately(l.machineId, restarts ? GONE_MS : l.origin ? FRESH_MS : 6 * 60_000), ...(h?.old ? { old: true } : {}), products: mark(h?.here ?? {}) };
+          return { id: l.machineId, name: l.name, on: !!lately(l.machineId, restarts ? GONE_MS : l.origin ? FRESH_MS : 6 * 60_000), ...(h?.old ? { old: true } : {}), products: say(l.machineId, mark(h?.here ?? {})) };
         })],
       approved: Object.fromEntries(rows().map((r) => [r.product, { stable: r.stable, nightly: r.nightly, at: r.at }])),
       press: p && { phase: p.phase, first: p.first, ...(p.error ? { error: p.error, state: p.state } : {}) } };
