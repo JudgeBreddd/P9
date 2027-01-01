@@ -293,7 +293,6 @@ test('update: the service moves to the new Node before the swap; a bad download 
   const deps = `export { ensureDependencies } from ${JSON.stringify(path.join(root, 'scripts/deps.mjs'))};\n`;
   for (const good of [false, true]) {
     const home = await mkdtemp(path.join(os.tmpdir(), 'p9-upd-home-'));
-    t.after(() => rm(home, { recursive: true, force: true }));
     const instance = await server(t, { env: { HOME: home } }), bin = path.join(path.dirname(instance.share), 'bin'), share = path.join(home, '.local', 'share', 'p9');
     const at = (version) => path.join(share, `node-v${version}-linux-${arch}`, 'bin', 'node'), unit = path.join(home, '.config', 'systemd', 'user', 'p9-foundation.service');
     await sh(path.join(bin, 'systemctl'), `echo "$*" >> '${bin}/systemctl.log'\n`);

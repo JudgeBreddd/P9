@@ -412,7 +412,6 @@ async function updating(t) {
   }
   const passes = [];
   t.after(() => { for (const pass of passes) fs.rmSync(pass, { force: true }); }); // each holder stops once no daemon holds it
-  t.after(() => fs.rmSync(runtime, { recursive: true, force: true }));
   const first = await daemon(t, undefined, false, async () => ({ args: ['--acp-override', path.join(root, 'test', 'fake-acp-agent.mjs')],
     path: bin + path.delimiter + process.env.PATH, env: { INVOCATION_ID: 'test', XDG_RUNTIME_DIR: runtime, P9_KEEP_WARM_MS: '200' } }));
   return { first, async swap(meanwhile = () => {}) {
