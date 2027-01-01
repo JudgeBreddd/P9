@@ -252,6 +252,15 @@ test('a window that is ready asks whether the update still stands before any cha
   }
 });
 
+test('the window says why it is back when the last update of all machines has not finished, and only then', async () => {
+  const WHY = 'P9 was to update on all machines, and that has not finished. To update this one now, choose Only this one.';
+  const at = (ago, press, yes) => { const v = fleetView({ state: 'waiting' }, press, 1, yes); v.body.approved.p9.at = 10 * AGAIN_MS - ago; return v; };
+  const shown = async (v) => (await ready(v, ['Later'], undefined, { now: () => 10 * AGAIN_MS })).shown[0]?.detail;
+  const rest = { phase: 'rest', first: 'm1' };
+  assert.ok((await shown(at(2 * AGAIN_MS, rest))).startsWith(WHY)); assert.equal(await shown(at(AGAIN_MS / 2, rest)), undefined, 'its turn may still come');
+  assert.ok(!(await shown(at(2 * AGAIN_MS, { phase: 'done', first: 'm1' }))).includes(WHY)); assert.ok(!(await shown(at(2 * AGAIN_MS, rest, '98.0.0'))).includes(WHY), 'a newer version');
+});
+
 test('a window whose question cannot be answered ends with a reason and holds no chat', async () => {
   const e = engine(); await e.it.refresh(); await e.window(); await e.it.start(V, false, 5, async () => { throw new Error('closed'); });
   await e.window({ at: 5, state: 'yes' }); await e.window({ at: 5, state: 'ready' }); await tick();

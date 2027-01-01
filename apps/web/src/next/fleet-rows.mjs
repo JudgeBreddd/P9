@@ -3,7 +3,7 @@
 const WHY = {
   'local-changes': 'its source folder has changes of its own', 'not-a-release': 'that version is not on GitHub Releases', 'turn-never-ended': 'a running chat did not finish in time',
   'no-answer': 'it stopped answering', 'install-not-finished': 'the install did not finish', 'nothing-changed': 'its update command changed nothing', 'update-failed': 'its update command failed',
-  'no-way-to-update': 'P9 cannot update itself there', 'download-failed': 'the download failed', 'unpack-failed': 'the update could not be unpacked. Try again. If it still fails, free some disk space there or install P9 from its GitHub releases page', 'not-offered': 'its updater did not find that version', 'update-running': 'another update is running there', 'press-stopped': 'stopped, or replaced by a newer one',
+  'no-way-to-update': 'P9 cannot update itself there', 'download-failed': 'the download failed', 'unpack-failed': 'the update could not be unpacked. Try again. If it still fails, free some disk space there or install P9 from its GitHub releases page', 'not-offered': 'its updater did not find that version', 'update-running': 'another update is running there', 'does-not-finish': 'it does not finish. Its P9 needs a restart', 'press-stopped': 'stopped, or replaced by a newer one',
   'swap-failed': 'the new version could not be put in place', 'start-failed': 'the new version did not start', 'rollback-failed': 'the old version could not be put back', 'rollback-start-failed': 'neither version starts',
 };
 const why = (code) => WHY[code] ?? (code ? code.replaceAll('-', ' ') : 'no reason given');
@@ -26,6 +26,7 @@ function machineRow(m, id, view, going) {
   if (s.state === 'not-installed') return say('Not installed');
   // The first machine did not make it, so the others were left alone.
   if (held?.phase === 'stopped' && m.id === held.first && !BUSY.has(s.state) && s.behind) return say(s.state === 'rolled-back' || held.state === 'rolled-back' ? `Went back to ${s.version}: ${why(held.error)}` : `Did not update: ${why(held.error)}`, 'bad', { retry: true });
+  if (m.products.p9?.files && (BUSY.has(s.state) || s.error === 'does-not-finish')) return say('Its files do not answer. Look for an open question from the system' + (m.here ? '.' : ' there.'), 'bad');
   if (s.state === 'failed') return say(`Did not update: ${why(s.error)}`, 'bad', { retry: true });
   if (s.state === 'rolled-back') return say(`Went back to ${s.version ?? 'its old copy'}: ${why(s.error)}`, 'bad', { retry: true });
   if (s.state === 'skipped') return say(`Skipped: ${why(s.error)}`, 'bad', { retry: true });

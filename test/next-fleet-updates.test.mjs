@@ -71,12 +71,19 @@ test('nothing to do shows no machines; a machine that was off when Update was pr
 });
 
 const SLOW = view([at('waiting', { stuck: true }), at('downloading', { stuck: true }), at('building', { stuck: true }), at('skipped', { error: 'press-stopped' })], { press: { phase: 'done', first: 'm1' } });
+const program = (v, i, state) => { v.machines[i].products.claude = { version: '2.1.390', behind: true, ...state }; return v; }, HANGS = { state: 'failed', error: 'does-not-finish' };
+const FILES = program(view([at('waiting'), at('waiting', { stuck: true, files: true })], { press: going }), 1, { state: 'downloading' });
+const PROGRAM = program(view([at('current'), at('current')]), 1, HANGS), HERE = program(view([at('current'), at('current')]), 0, HANGS);
 test('a machine that does not finish is named, and a newer release can be pressed during an update', () => {
   const v = view([at('current'), at('waiting', { stuck: true }), at('current')], { press: { phase: 'done', first: 'm2' } });
   assert.deepEqual(texts(v), ['Up to date', 'Does not finish. Restart P9 on that machine.', 'Up to date']);
   assert.deepEqual([line(v).bad, line(v).busy, line(v).action, line(v).rows[1].tone], [false, false, 'Update', 'bad']);
   assert.deepEqual(texts(SLOW), ['Does not finish. Restart P9.', 'Does not finish. Still downloading.', 'Does not finish. Still building.', 'Skipped: stopped, or replaced by a newer one']);
   assert.deepEqual(texts(view([at('current'), at('restarting', { stuck: true }), at('waiting-turns', { stuck: true, turns: 1 })], { press: going })).slice(1), ['Does not finish. Restart P9 on that machine.', 'Does not finish. Still waiting for 1 chat.']);
+  const of = (v, i) => line(v, 'claude').rows[i], NAMED = 'Its files do not answer. Look for an open question from the system';
+  assert.deepEqual(texts(FILES), ['Updates last', NAMED + ' there.']); assert.equal(of(FILES, 1).text, NAMED + ' there.');
+  for (const state of [{ state: 'downloading' }, HANGS]) { const v = program(view([at('current', { files: true }), at('current', { files: true })]), 1, state); assert.equal(of(v, 1).text, NAMED + ' there.'); assert.equal(of(program(v, 0, state), 0).text, NAMED + '.'); }
+  for (const [v, i] of [[PROGRAM, 1], [HERE, 0]]) assert.deepEqual([of(v, i).text, of(v, i).retry], ['Did not update: it does not finish. Its P9 needs a restart', true]);
   const old = view([at('waiting'), at('building')], { press: going }); assert.deepEqual([line(old).locked, line(old).action], [true, 'Updating…']);
   const newer = view([at('waiting'), at('building')], { press: going, approved: { p9: { stable: '0.2.0-beta.9', nightly: null, at: 1 } } });
   assert.deepEqual([line(newer).busy, line(newer).locked, line(newer).action], [true, false, 'Update']);
@@ -97,6 +104,9 @@ const PICTURES = [
   ['stuck', view([at('waiting'), at('current'), at('waiting', { stuck: true }), at('current')], { press: going })],
   ['newer', view([at('waiting'), at('current'), at('waiting', { stuck: true })], { press: going, approved: { p9: { stable: '0.2.0-beta.9', nightly: null, at: 1 } } })],
   ['slow', SLOW],
+  ['files', FILES],
+  ['program', PROGRAM],
+  ['here', HERE],
   ['stopped', view([waits, waits, waits, null], { press: { phase: 'stopped', first: 'm1', error: 'no-answer' } })],
   ['current', view([at('current'), at('current'), at('current')])],
   ['nofile', view([waits, at('current'), noFile('mac-x64', true), noFile()])],
