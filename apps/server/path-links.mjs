@@ -43,19 +43,33 @@ const signIn = (real, whole, places = credentialPaths()) => { const name = real.
 export const phoneRefusal = (real, folders, whole = false, places) => outOfReach(real, folders) ?? signIn(real, whole, places);
 // The folders a chat already uses (o: resolvePath's).
 export const linkFolders = (o) => [o.workspace, o.named, o.home, ...o.bases, o.own, ...o.mine ?? []];
+/** A .. part, as Windows reads one: the path leads somewhere else than it says. */
+export const climbs = (file) => file.split(/[\\/]/).some((part) => /^\.\.[. ]*$/.test(part));
+// A path on another computer that the chat may open once the user says yes (o.look), known from its words alone: nothing is
+// looked at here. Only \\server\share\name (or with slashes, unless it reads as a web address), in Unrestricted mode, and
+// with nothing in it that would make the question show another place than the one it opens: the server's name is plain
+// letters, as another alphabet's can look the same.
+export function shareAsk(text, o) {
+  const file = parsePath(text)?.file;
+  if (!file || !o.loose() || climbs(file) || /^\/\/[^\\/]*\./.test(file) || inReach(file, linkFolders(o))) return null;
+  const full = path.resolve(file), [server, ...rest] = full.slice(2).split(path.sep);
+  if (!/^(?:[\w-][\w.-]*(?:@ssl)?(?:@\d+)?|wsl\$)$/i.test(server) || rest.length < 2
+    || rest.some((part) => !part || /[<>:"|?*\p{C}\p{Zl}\p{Zp}]/u.test(part) || lockedName(part))) return null;
+  return { text, type: 'ask', server: server.toLowerCase(), path: full };
+}
 // phone: a signed-in phone asks. It views a file anywhere, whatever the chat's mode (the page shows it, the agent gets nothing),
 // so each file outside the workspace comes with view; a sign-in file is found here and refused when it is opened.
 // o: workspace (its real path), named (the workspace as P9 was given it), home, loose() (Unrestricted mode), bases (the
 // chat's folder, then its project's, absolute), own (the chat's In P9 project files folder, or null), mine (the chat's own
 // temp and attachments folders, real paths: a file there is the chat's own, so it is found in every mode, as a real path
-// with chat set, and opens read-only).
+// with chat set, and opens read-only), look (the path on another computer the user said yes to: only it is looked at).
 export async function resolvePath(text, o) {
   const parsed = parsePath(text); if (!parsed) return null;
-  const { file } = parsed, tries = file === '~' || file.startsWith('~/') ? [path.join(o.home, file.slice(1))]
+  const { file } = parsed, tries = o.look ? [o.look] : file === '~' || file.startsWith('~/') ? [path.join(o.home, file.slice(1))]
     : path.isAbsolute(file) ? [file] : o.bases.filter(Boolean).map((base) => path.resolve(base, file));
   const folders = linkFolders(o);
   for (const full of tries) {
-    if (!inReach(full, folders)) continue;
+    if (!o.look && !inReach(full, folders)) continue;
     const real = await realpath(full).catch(() => null);
     const mine = real ? (o.mine ?? []).find((root) => within(root, real)) : undefined;
     if (!real || !mine && isGuarded(real) && !(o.own && within(o.own, real))) continue;

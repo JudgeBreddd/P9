@@ -17,7 +17,7 @@ import { changeDiff } from "./live-card.mjs"
 import { fileTab, localTab, panelTabs, refTab, tabHome, treeTab } from "./panel-tabs.mjs"
 import { InTab } from "./view-frame"
 
-export type SideTab = { id: string; kind: "ref" | "refs" | "file" | "tree" | "artifact" | "change" | "preview" | "web"; name?: string; path?: string; n?: number; on?: string; own?: string; at?: { n: number; line?: number; dir?: string; a?: Artifact }; fresh?: boolean }
+export type SideTab = { id: string; kind: "ref" | "refs" | "file" | "tree" | "artifact" | "change" | "preview" | "web"; name?: string; path?: string; n?: number; on?: string; own?: string; share?: boolean; at?: { n: number; line?: number; dir?: string; a?: Artifact }; fresh?: boolean }
 export type SideTabs = { tabs: SideTab[]; front: string | null; open: boolean }
 
 const GithubOne = lazy(() => import("./github-reference-dialog"), "GithubOne")
@@ -117,6 +117,13 @@ function TabView({ tab, ...p }: Props & { tab: SideTab }) {
     if (tab.kind === "tree") return <LiveFiles {...p.files} openAt={tab.at?.dir !== undefined ? tab.at as { dir: string; n: number } : null} onClose={none} onOpen={(name) => { panelTabs.show(chat, fileTab(name, undefined, p.own) as SideTab); return true }} />
     const home = tab.kind === "file" ? homeOf(tab, p) : null
     if (tab.kind === "file" && !home) return gone("P9 does not know now which machine this file is on. Open it from the chat again.")
+    if (home && tab.share && !tab.at) return (
+      <div data-slot="side-share" className="m-auto flex max-w-sm flex-col items-center gap-3 p-6 text-center text-sm text-muted-foreground">
+        <p className="font-mono text-xs break-all whitespace-pre-wrap text-foreground">{tab.path}</p>
+        <p>This file is on another computer. P9 has not looked at it since this window loaded.</p>
+        <Button size="sm" variant="outline" onClick={() => panelTabs.show(chat, tab)}>Open</Button>
+      </div>
+    )
     if (home) return <ReplyFile name={tab.path!} line={tab.at?.line} n={tab.at?.n} host={p.files.host} phone={false} chat={chat} home={home} onClose={none} ask={p.files.ask} />
     if (url) {
       // On a remote P9, or in another machine's browser, the address is not this computer's: here it would be another page, or none.

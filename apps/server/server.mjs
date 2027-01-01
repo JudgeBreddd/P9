@@ -1096,7 +1096,7 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
   });
   api.get('/chat/:id/notes', (c) => reply(c, chat.workerNotes(c.req.param('id'))));
   api.get('/chat/:id/folder', async (c) => reply(c, await chat.folder(c.req.param('id'))));
-  api.post('/chat/:id/paths', async (c) => { const body = await c.req.json().catch(() => null); return reply(c, await chat.paths(c.req.param('id'), body?.paths, isPhone(c))); });
+  api.post('/chat/:id/paths', async (c) => { const body = await c.req.json().catch(() => null); return reply(c, await chat.paths(c.req.param('id'), body?.paths, { asks: !c.get('device'), look: body?.look, phone: isPhone(c) })); });
   // A linked pdf or document in pieces: desktop main copies it to its own machine and opens it there; a phone builds the file
   // from them and opens or shares it itself (files.tsx openReplyPath). A signed-in phone gets one from anywhere, another machine's window workspace files only (chat.foundPiece).
   api.post('/chat/:id/found-piece', async (c) => {
@@ -1630,7 +1630,8 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
   api.use('/devices/*', ownDevice, (c, next) => (auth ? next() : c.json({ error: 'remote-disabled' }, 404)));
   api.use('/machines/links/*', ownDevice);
   // self: the caller's own device, so a phone knows which row is the one in your hand. A linked machine's window gets no
-  // audit and no enrollment ids: whoever has an approved id can finish that enrollment, and the audit names it too.
+  // audit and no enrollment ids: whoever has an approved id can finish one
+  // asked for without a secret (a login page from before it), and the audit names it too.
   api.get('/devices', (c) => {
     const { audit, ...list } = auth.list(), self = c.get('device');
     if (self?.startsWith('link:')) return c.json({ ...list, enrollments: list.enrollments.map(({ id, ...asking }) => asking), self });
@@ -1952,7 +1953,7 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
     remoteApp.get('/login', (c) => c.html(loginPage));
     remoteApp.get('/login.js', (c) => c.body(loginScript, 200, { 'content-type': 'text/javascript; charset=utf-8' }));
     remoteApp.post('/auth/enroll', async (c) => reply(c, auth.request(await json(c))));
-    remoteApp.post('/auth/enroll/:id/options', async (c) => reply(c, await auth.enrollOptions(c.req.param('id'))));
+    remoteApp.post('/auth/enroll/:id/options', async (c) => reply(c, await auth.enrollOptions(c.req.param('id'), c.req.header('content-type') === 'application/json' ? await json(c) : {})));
     remoteApp.post('/auth/enroll/:id/verify', async (c) => login(c, await auth.enrollVerify(c.req.param('id'), await json(c))));
     remoteApp.post('/auth/login/options', async (c) => reply(c, await auth.loginOptions(c.req.header('content-type') === 'application/json' ? await json(c) : {})));
     remoteApp.post('/auth/login/verify', async (c) => login(c, await auth.loginVerify(await json(c))));

@@ -78,18 +78,21 @@ document.getElementById('enroll').onclick = async () => {
   try { await enroll(); } finally { button.disabled = false; }
 };
 async function enroll() {
-  const asked = await post('/auth/enroll', { name: document.getElementById('name').value.trim() });
+  // Only this page can finish what it asks for: P9 gets the secret's hash now, and the secret with the next steps.
+  const secret = text(crypto.getRandomValues(new Uint8Array(32)));
+  const hash = text(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(secret)));
+  const asked = await post('/auth/enroll', { name: document.getElementById('name').value.trim(), hash });
   if (asked.status !== 201) return status('Refused (' + (asked.body.error ?? asked.status) + ')');
   document.getElementById('code').textContent = asked.body.code;
   status('Approve this code on the computer or on a phone already signed in, then come back here.');
   for (let i = 0; i < 300; i++) {
-    const start = await post('/auth/enroll/' + asked.body.enrollment + '/options');
+    const start = await post('/auth/enroll/' + asked.body.enrollment + '/options', { secret }).catch(() => ({})); // no answer, like a phone just awake: asked again
     if (start.status === 200) {
       const options = start.body.options;
       const credential = await navigator.credentials.create({ publicKey: { ...options, challenge: bytes(options.challenge),
         user: { ...options.user, id: bytes(options.user.id) }, excludeCredentials: [] } }).catch(() => null);
       if (!credential) return status('Cancelled. Ask to join again.');
-      const result = await post('/auth/enroll/' + asked.body.enrollment + '/verify', encode(credential));
+      const result = await post('/auth/enroll/' + asked.body.enrollment + '/verify', { ...encode(credential), secret });
       // A passkey made now is under the current name, so a login asks for it first again.
       if (result.status < 300) localStorage.removeItem('p9-passkey-legacy');
       return done(result);

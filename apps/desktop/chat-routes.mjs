@@ -255,7 +255,8 @@ export const chatRoutes = (AGENT_IDS) => {
     chatFolder: ({ id: item }) => uuid(item) && ['GET', `/chat/${item}/folder`],
     linkPreview: ({ url }) => webLink(url) && ['POST', LINK_PREVIEW_ROUTE, { url }],
     // F10 b: which written paths this chat could read (the daemon checks each again; at most 100, as it allows).
-    chatPaths: ({ id: item, paths }) => uuid(item) && Array.isArray(paths) && paths.length >= 1 && paths.length <= 100 && paths.every(p => typeof p === 'string' && p.length <= 1024) && ['POST', `/chat/${item}/paths`, { paths }],
+    // look: the path on another computer the user said yes to, as P9's question showed it.
+    chatPaths: ({ id: item, paths, look }) => uuid(item) && Array.isArray(paths) && paths.length >= 1 && paths.length <= 100 && paths.every(p => typeof p === 'string' && p.length <= 1024) && (look === undefined || typeof look === 'string' && look.length <= 1024) && ['POST', `/chat/${item}/paths`, { paths, look }],
     prompt: ({ id: chat, ...body }) => uuid(chat) && ['POST', `/chat/${chat}/prompt`, body],
     upload: ({ id: chat, ...body }) => uuid(chat) && ['POST', `/chat/${chat}/upload`, body], // a big file's pieces, before its prompt (attach.mjs)
     answer: ({ id: chat, ...body }) => uuid(chat) && ['POST', `/chat/${chat}/answer`, body],
