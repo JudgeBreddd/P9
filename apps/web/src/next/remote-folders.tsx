@@ -27,6 +27,8 @@ const EMPTY: View = { at: "", up: null, dirs: null, picked: null, bar: "", why: 
 const windowsPath = /^(?:[a-z]:[/\\]|\\\\)/i
 const lastPart = (path: string) => path.split(/[/\\]/).pop() ?? ""
 const bare = (path: string) => path.replace(/(.)[/\\]+$/, "$1")
+// To tell whether two paths are one: on Windows either slash and any case name the same folder.
+const plain = (path: string) => bare(windowsPath.test(path) ? path.replaceAll("/", "\\").toLowerCase() : path)
 // The folder a typed full path is in so far ("" for a name alone), and the start of the next name.
 const split = (bar: string): [string, string] => bar === "~" ? ["~/", ""] : [/^(?:\/|~[/\\]|[a-z]:[/\\])/i.test(bar) ? bar.slice(0, bar.length - lastPart(bar).length) : "", lastPart(bar)]
 const CLOSED: Record<string, string> = { "private-folder": "P9's own", "sign-in-file": "sign-ins and keys", "system-file": "system" }
@@ -103,7 +105,7 @@ export default function RemoteFolders({ pick }: { pick: FolderPick | null }) {
     const path = pick.exact ?? (pick.browse && f && f !== v.at ? await go(f) : f)
     if (path === undefined) return
     // A link on the typed path leads elsewhere: the real folder is shown first, and the next tap is its yes.
-    if (pick.browse && f && path !== bare(f.replace(/^~(?=[/\\]|$)/, w.current.home))) return setV((o) => ({ ...o, why: "That path leads to the folder below." }))
+    if (pick.browse && f && plain(path) !== plain(f.replace(/^~(?=[/\\]|$)/, () => w.current.home))) return setV((o) => ({ ...o, why: "That path leads to the folder below." }))
     const name = pick.exact ?? asWorkspace(path)
     if (!pick.authorize || (!pick.exact && (path === "" || !w.current.whole || name !== path))) return pick.done(name)
     setBusy(true)

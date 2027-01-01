@@ -220,3 +220,24 @@ test('at 320 px the folder picker survives a slow list, a lost one and a drive t
   // A folder that goes by its name alone: the words say so, and what can still move it.
   await mkdir(at('other/web/.docker')); await writeFile(at('other/web/.docker/Dockerfile'), 'FROM made-up'); assert.match((await import('../apps/desktop/dev-folder.mjs')).explorerWords('sign-in-file'), /\.docker or \.config .*terminal/);
 });
+
+// A Windows computer's answers, stood in for: a path may be typed with either slash and in any case, and a drive's top ends in one.
+test('a folder of a Windows computer opens with one tap, typed with / or in small letters, and so does a drive', { skip, timeout: 120000 }, async (t) => {
+  const { page, view, pick, tab, row, box, press } = await phoneFiles(t, { width: 390, height: 844 });
+  const home = 'C:\\Users\\made-up', answers = { [home]: ['docker'], [home + '\\docker']: [], 'C:\\': ['Users'] }, asked = [];
+  await page.route((u) => u.pathname === '/files/folders', (r) => {
+    const want = (new URL(r.request().url()).searchParams.get('path') || home).replace(/^~/, () => home).replaceAll('/', '\\').toLowerCase();
+    const at = want === 'c:\\leads' ? home + '\\docker' : Object.keys(answers).find((name) => name.toLowerCase() === want);
+    return at ? r.fulfill({ json: { path: at, workspace: 'C:\\ws', parent: at === 'C:\\' ? null : home, home, drives: [], dirs: answers[at].map((name) => ({ name, path: at + '\\' + name })) } }) : r.fulfill({ status: 404, json: { error: 'not-found', nearest: 'C:\\' } });
+  });
+  await page.route((u) => u.pathname === '/files/root', (r) => { if (r.request().method() !== 'POST') return r.continue(); asked.push(r.request().postDataJSON().path); return r.fulfill({ status: 403, json: { error: 'root-refused' } }); });
+  await tab('Files');
+  for (const [words, real] of [[typed('docker'), home + '\\docker'], ['c:\\users\\made-up\\docker', home + '\\docker'], ['C:\\', 'C:\\']]) {
+    await view.getByRole('button', { name: 'Change folder' }).tap({ timeout: 30000 }); await row('docker').waitFor(); asked.length = 0;
+    await box.fill(words); await press('Open this folder'); await pick.getByText('P9 keeps that folder private.').waitFor({ timeout: 8000 }).catch(() => {});
+    assert.deepEqual(asked, [real], words); await press('Cancel'); await pick.waitFor({ state: 'detached' });
+  }
+  // One that leads elsewhere is still shown first.
+  await view.getByRole('button', { name: 'Change folder' }).tap(); await row('docker').waitFor(); asked.length = 0;
+  await box.fill('C:\\leads'); await press('Open this folder'); await pick.getByText('That path leads to the folder below.').waitFor(); assert.deepEqual(asked, []);
+});
