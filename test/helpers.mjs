@@ -270,6 +270,8 @@ export async function enrollDevice(server, dev) {
   assert.equal(options.status, 200, options.text);
   const verified = await server.remote('/auth/enroll/' + id + '/verify', { method: 'POST', body: await createPasskey(dev.page, options.body.options) });
   assert.equal(verified.status, 201, verified.text);
+  // Kept on the phone as its login page keeps it, so its /next is signed in from the first load.
+  if (dev.page.url().startsWith(server.origin + '/')) await dev.page.evaluate((token) => localStorage.setItem('p9-csrf', JSON.stringify({ token, at: Date.now() })), verified.body.csrf);
   return { ...remoteSession(verified), device: verified.body.device };
 }
 export async function loginDevice(server, dev) {

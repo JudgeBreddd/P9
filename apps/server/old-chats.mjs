@@ -280,8 +280,8 @@ function files() {
   return out;
 }
 // known: { session: why }, the sessions P9 has or was told to drop. projects: folders P9 has a project on.
-// apart: P9's own folders. Gives { chats, left: { why: count } }.
-function scan({ known, projects, apart, now }) {
+// apart: P9's own folders. look: false opens none of the chats' folders, so no chat gets one. Gives { chats, left: { why: count } }.
+function scan({ known, projects, apart, now, look = true }) {
   const left = {}, chats = [], marks = folders(), since = now - LIMITS.days * 86_400_000, names = new Map();
   const drop = (why) => { left[why] = (left[why] ?? 0) + 1; };
   const temp = [os.tmpdir(), real(os.tmpdir()), '/tmp', '/var/tmp', '/private/tmp', '/private/var/folders'];
@@ -296,7 +296,7 @@ function scan({ known, projects, apart, now }) {
       if (made.why) { drop(made.why); continue; }
       if (f.changed < since) { drop('old'); continue; }
       let start = null, score = null, title = f.provider === CODEX ? names.get(session) : null;
-      const turns = turnsOf(f, { start: (cwd) => { start = localStart(cwd); if (start) score = scorer(start, marks); }, act: (a) => score?.add(a), title: (text, spare) => { if (!spare || !title) title = text; } });
+      const turns = turnsOf(f, { start: (cwd) => { start = localStart(cwd); if (start) score = scorer(start, marks); }, act: (a) => look && score?.add(a), title: (text, spare) => { if (!spare || !title) title = text; } });
       const said = turns.filter((t) => t.role === 'user'), times = turns.map((t) => t.at).filter(Boolean);
       if (!start) { drop('short'); continue; }
       if (inside(start, apart) || said.some((t) => t.text.startsWith('[P9:'))) { drop('app'); continue; }
@@ -310,8 +310,8 @@ function scan({ known, projects, apart, now }) {
   }
   chats.sort((a, b) => b.last - a.last);
   for (let extra = chats.length - LIMITS.chats; extra > 0; extra--) { chats.pop(); drop('many'); }
-  const at = place(chats, new Set(projects), marks);
-  return { left, chats: chats.map(({ clear, own, total, title, ...chat }, i) => ({ ...chat, title: cutAt(clean(title, LIMITS.user).replace(/\s+/g, ' ').trim(), LIMITS.title), folder: at[i] })) };
+  const at = look ? place(chats, new Set(projects), marks) : [];
+  return { left, chats: chats.map(({ clear, own, total, title, ...chat }, i) => ({ ...chat, title: cutAt(clean(title, LIMITS.user).replace(/\s+/g, ' ').trim(), LIMITS.title), folder: at[i] ?? null })) };
 }
 if (!isMainThread && workerData?.p9OldChats) {
   home = workerData.home;

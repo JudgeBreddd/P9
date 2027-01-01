@@ -15,7 +15,7 @@ import { addLinkedPeers } from "./peer-auth.mjs"
 import { ownChat } from "./phone-chat.mjs"
 import { PrivateAddress } from "./private-address"
 import { noLocal } from "./keys.mjs"
-import { MachineList, LinkProgress, useSshLink, running, codeCan, linkWhy, whyByCode, hostOf, nameOf, requestFailed, type Job, type Machine, type Tailnet } from "./link-machine"
+import { MachineList, LinkProgress, useSshLink, running, codeCan, linkWhy, nameCan, whyByCode, hostOf, nameOf, requestFailed, type Job, type Machine, type Tailnet } from "./link-machine"
 import { AddMachine, at, GroupLines, JoinCard, RemoveMachine, type Ask, type Group } from "./join-machine"
 
 // level: what that machine's agents may do on this one; a P9 from before it sends none.
@@ -246,7 +246,7 @@ export function YourMachines({ turned }: { turned?: () => void } = {}) {
   const ssh = useSshLink((job, mine) => {
     if (job.phase === "done") { setPeerUrl(""); loadLinks() }
     if (job.phase === "cancelled" && job.updating) setNote(`P9 on ${nameOf(job)} goes on updating by itself. Link it again when it is done.`)
-    const origin = mine && codeCan(job) ? originOf(job) : null
+    const origin = mine && codeCan(job) && !nameCan(job) ? originOf(job) : null // a name to type comes before the code
     if (origin) { ssh.clear(); void askCode(origin, job) }
   })
 
@@ -356,6 +356,8 @@ export function YourMachines({ turned }: { turned?: () => void } = {}) {
       }
       // ssh got in to a Mac and found no P9 running: that is why its address does not answer, and all there is to say.
       if (why && job?.error === "mac-not-found" && r?.body?.error === "peer-unreachable") return setNote(why)
+      // P9 turns the address on by itself only once it is in, so the code needs it on already.
+      if (why && job && nameCan(job) && r?.body?.error === "peer-unreachable") return setNote(why + ", and P9 there gave no code. For a code, turn on Private https address in P9 there.")
       setNote((Object.hasOwn(refused, r?.body?.error) ? refused[r.body.error] : requestFailed(clean)) + (why ? " " + why.replace(/[.]?$/, ".") : ""))
     }
   }
@@ -371,7 +373,7 @@ export function YourMachines({ turned }: { turned?: () => void } = {}) {
   const startSsh = async (body: Parameters<typeof ssh.start>[0]) => {
     setNote("")
     const started = await ssh.start({ ...body, ...joins })
-    if (started !== "started") setNote(started === "refused" ? `P9 could not start the SSH link to ${body.ssh}. Check the user name and password, then try again.` : `This P9 did not answer when starting the link to ${body.ssh}. Try again in a moment.`)
+    if (started !== "started") setNote(started === "refused" ? `P9 could not start the SSH link to ${body.ssh}. Check the user name${body.password ? " and password" : ""}, then try again.` : `This P9 did not answer when starting the link to ${body.ssh}. Try again in a moment.`)
   }
 
   const answerRequest = async (req: LinkRequest, approve: boolean) => {

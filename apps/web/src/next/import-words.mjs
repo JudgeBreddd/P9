@@ -1,8 +1,8 @@
 // The words of the import of the chats from before P9, for its question (import-ask.tsx) and Settings (settings-import.tsx).
 import { plural } from '../plural.mjs';
 
-export const foundText = ({ chats, from, projects }) => `P9 found ${plural(chats, 'chat')} from ${from.join(' and ')}${projects ? `, and ${plural(projects, 'project')}` : ''}. `
-  + `It copies ${chats === 1 ? 'it' : 'them'} in. Claude Code or Codex, whichever you use next, reads ${chats === 1 ? 'it to learn from it, even if that sends it' : 'them to learn from them, even if that sends them'}`
+export const foundText = ({ chats, from }) => `P9 found ${plural(chats, 'chat')} from ${from.join(' and ')}. `
+  + `It copies ${chats === 1 ? 'it in, and looks in its folder to find its project' : 'them in, and looks in their folders to sort them into projects'}. Claude Code or Codex, whichever you use next, reads ${chats === 1 ? 'it to learn from it, even if that sends it' : 'them to learn from them, even if that sends them'}`
   + " to another company. That uses your plan or API key. Your originals aren't changed.";
 export const outsideText = (rows) => { const n = rows.reduce((all, row) => all + row.chats, 0); return `${plural(n, 'chat')} ${n === 1 ? 'is' : 'are'} from ${plural(rows.length, 'folder')} P9 can't open yet.`; };
 // What an import came to.

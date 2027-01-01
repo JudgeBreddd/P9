@@ -2,13 +2,13 @@
 //   node scripts/shot.mjs <page path> [desktop|phone]   prints the PNG's path
 //   node scripts/shot.mjs --list <shots.json>           shots.json: [{ "row": "...", "claim": "...", "path": "/next/", "size": "phone" }];
 //                                                       takes every shot and prints the path of one page that shows them all, each with its claim
-// Environment: P9_SHOT_BASE the P9 origin (required); P9_SHOT_TOKEN the session cookie's value (optional; read here only, never
-// printed or written); P9_SHOT_CHROMIUM a browser binary (Playwright's own when unset); P9_SHOT_OUT the folder that gets one
+// Environment: P9_SHOT_BASE the P9 origin (required); P9_SHOT_TOKEN the session cookie's value and P9_SHOT_CSRF that session's
+// token, the page's p9-csrf (optional, both to be signed in; read here only, never printed or written); P9_SHOT_CHROMIUM a browser binary (Playwright's own when unset); P9_SHOT_OUT the folder that gets one
 // dated folder per day (default <tmp>/p9-shots); P9_SHOT_WAIT ms to let the page settle (default 2000).
 // It only looks. Nothing is clicked or typed. Every request that is not GET or HEAD is stopped in the browser before it leaves,
 // WebSockets connect, so the page shows live data, but every frame the page sends is dropped before it leaves (frames from the
 // server still reach the page). Service workers are blocked (a request through one would skip that check). The browser
-// runs with its own throwaway profile, which Playwright deletes on close; the cookie lives only in that profile's memory.
+// runs with its own throwaway profile, which Playwright deletes on close; the cookie and token live only in that profile.
 import { chromium } from '@playwright/test';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import os from 'node:os';
@@ -51,6 +51,7 @@ try {
       if (env.P9_SHOT_TOKEN) {
         const secure = base.protocol === 'https:' || base.hostname === 'localhost' || base.hostname.endsWith('.localhost') || base.hostname === '127.0.0.1';
         await context.addCookies([{ name: 'p9s', value: env.P9_SHOT_TOKEN, url: base.origin, httpOnly: true, secure, sameSite: 'Strict' }]);
+        await context.addInitScript(([origin, token]) => { if (location.origin === origin) sessionStorage.setItem('p9-csrf', token); }, [base.origin, env.P9_SHOT_CSRF ?? '']);
       }
       await context.route('**/*', (route) => {
         const request = route.request();

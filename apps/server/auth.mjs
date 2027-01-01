@@ -367,8 +367,9 @@ export function createAuth({ ledger, rpID, legacyRpID = null, origin, now = Date
       audit('pass-minted', row.id, linkId);
       return { status: 200, pass: token, expires };
     },
-    // Redeems a single-use login pass (deleted on first read, pass or fail) and issues a bounded session.
-    redeemPass(passToken) {
+    // Redeems a single-use login pass (deleted on first read, pass or fail) and issues a bounded session. held: the session
+    // cookie the browser already has here.
+    redeemPass(passToken, held) {
       if (limited()) return { status: 429, error: 'rate-limited' };
       if (typeof passToken !== 'string' || !passToken) { fail('pass-failed', null, 'missing'); return { status: 401, error: 'login-refused' }; }
       const entry = passes.get(passToken);
@@ -383,6 +384,13 @@ export function createAuth({ ledger, rpID, legacyRpID = null, origin, now = Date
           fail('pass-failed', entry.device, 'device-changed');
           return { status: 401, error: 'login-refused' };
         }
+      }
+      // Signed in here already, by this device or as one of its own: a new cookie would sign this P9's own page out. The pass
+      // is spent all the same, so the cookie alone gets no token.
+      const mine = entry.kind === 'device' ? this.session(held, false) : {};
+      if (mine.status === 0 && !mine.device.startsWith('link:')) {
+        audit('pass-redeemed', entry.device, 'kept the session of ' + mine.device);
+        return { status: 200, device: mine.device, csrf: mine.csrf };
       }
       const issued = issue(entry.device, false, { createdAt: entry.createdAt });
       if (!issued) { fail('pass-failed', entry.device, 'session-expired'); return { status: 401, error: 'login-refused' }; }

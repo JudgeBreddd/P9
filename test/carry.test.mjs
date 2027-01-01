@@ -362,7 +362,7 @@ test('at 390 px a phone sends a chat to a linked machine: cancelled, paused, con
     const answer = await there.remote(at, { method: q.method(), body: q.postDataJSON() ?? undefined, ...(token && { session: { token, csrf: sent['x-p9-csrf'] ?? '' } }),
       headers: { origin: here.origin, ...(sent['x-p9-op'] && { 'x-p9-op': sent['x-p9-op'] }) } }).catch(() => null);
     if (!answer) return r.abort().catch(() => {});
-    if (url.pathname === '/auth/pass') token = remoteSession(answer).token ?? '';
+    if (url.pathname === '/auth/pass') token = remoteSession(answer).token ?? token; // no new cookie: a browser keeps its own
     const cors = Object.fromEntries(Object.entries(answer.headers).filter(([name]) => name.startsWith('access-control-') || name === 'content-type'));
     await r.fulfill({ status: answer.status, headers: cors, body: answer.text }).catch(() => {});
   });

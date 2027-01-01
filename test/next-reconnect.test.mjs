@@ -128,7 +128,7 @@ for (const [how, mode] of [['fails', 'down'], ['hangs', 'hang']]) test(`reconnec
 test('reconnect: the address answering 502, 503 or 504 without P9 is P9 down: said after 30 s, one notice, one when back', async (t) => {
   for (const status of [502, 503, 504]) await t.test(String(status), async (t) => {
     const p = await page(t); await p.pass(500);
-    p.mode = await phoneRequest('GET', '/chat', undefined, { fetch: async () => new Response('<html>Bad Gateway</html>', { status }) });
+    p.mode = await phoneRequest('GET', '/chat', undefined, { csrf: () => 'tok', fetch: async () => new Response('<html>Bad Gateway</html>', { status }) });
     assert.deepEqual([p.mode.status, p.mode.gateway], [status, true]);
     await p.show(false); await p.show(true); await p.pass(29000);
     assert.deepEqual([p.live().error, p.live().lost, p.notices], [null, false, []], 'nothing before 30 s');
@@ -142,7 +142,7 @@ test('reconnect: the address answering 502, 503 or 504 without P9 is P9 down: sa
 });
 
 test('reconnect: P9\'s own 503 and a request that failed are not taken for a proxy\'s answer', async (t) => {
-  const asked = (fetch) => phoneRequest('GET', '/chat', undefined, { fetch });
+  const asked = (fetch) => phoneRequest('GET', '/chat', undefined, { csrf: () => 'tok', fetch });
   const own = await asked(async () => Response.json({ error: 'shutting-down' }, { status: 503 }));
   assert.deepEqual(own, { status: 503, body: { error: 'shutting-down' } });
   assert.deepEqual(await asked(async () => { throw new TypeError('Failed to fetch'); }), DOWN);
@@ -317,7 +317,7 @@ test('reconnect: nothing is saved while P9 is locked, until it gives a good answ
   const reply = (r) => new Response(JSON.stringify(r.body), { status: r.status });
   // The phone's own calls, answered by the harness's P9.
   const p = await page(t, { saved: EMPTY, over: (answer) => {
-    const ask = phoneChat({ fetch: async (url) => {
+    const ask = phoneChat({ csrf: () => 'tok', fetch: async (url) => {
       const u = new URL(url, 'http://p9'), only = u.searchParams.getAll('only').flatMap((v) => v.split(',')).filter(Boolean);
       if (u.pathname === '/chat/events') return reply(await answer('events', { after: +u.searchParams.get('after'), wait: +u.searchParams.get('wait'), ...((u.searchParams.has('only') || !+u.searchParams.get('wait')) && { only }) }));
       return reply(await answer(u.pathname === '/chat' ? 'list' : u.pathname.slice(1), {}));
@@ -333,8 +333,8 @@ test('reconnect: nothing is saved while P9 is locked, until it gives a good answ
   p.mode = 'up'; await p.pass(3000); p.store.selectChat(B); await p.pass(1000);
   assert.equal(saved()?.length, LIST.length, 'saved again after a good answer');
   // A good answer to a request sent before the lock says nothing about now.
-  let late; const old = phoneRequest('GET', '/chat', undefined, { fetch: () => new Promise((res) => { late = () => res(reply({ status: 200, body: {} })); }) });
-  await phoneRequest('GET', '/chat', undefined, { fetch: async () => reply({ status: 423, body: { error: 'locked' } }) });
+  let late; const old = phoneRequest('GET', '/chat', undefined, { csrf: () => 'tok', fetch: () => new Promise((res) => { late = () => res(reply({ status: 200, body: {} })); }) });
+  await phoneRequest('GET', '/chat', undefined, { csrf: () => 'tok', fetch: async () => reply({ status: 423, body: { error: 'locked' } }) });
   late(); await old;
   p.store.selectChat(A); p.mode = 'hang'; await p.pass(1000);
   assert.equal(saved(), null, 'an answer from before the lock does not lift it');

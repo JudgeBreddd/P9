@@ -202,6 +202,11 @@ test('P15: the phone opens its own outside folder (checked as Dev Focus\'s), rea
   assert.deepEqual((await q('/files/list', '')).body.entries.map((entry) => entry.name).sort(), ['.env', '_' + 'private', 'a.txt']);
   assert.equal((await q('/files', 'a.txt')).body.content, 'one\n');
   assert.equal((await q('/files', '.env')).body.content, 'KEY=1\n');
+  // Its cookie without its token reads nothing there.
+  for (const [route, file] of [['/files/root', ''], ['/files/list', ''], ['/files', 'a.txt'], ['/files/image', 'a.txt'], ['/files/folders', outside]]) {
+    const bare = await server.remote(route + '?' + new URLSearchParams({ path: file, root: opened.body.root }), { headers: { cookie: 'p9s=' + session.token } });
+    assert.deepEqual([bare.status, bare.body.error], [403, 'P9 was updated: close and open it again'], route);
+  }
   assert.equal((await save(opened.body.root)).body.kind, 'saved');
   assert.equal(await readFile(path.join(outside, 'a.txt'), 'utf8'), 'phone\n');
   // Out of it is refused (.. or a link), another root is dev-root-changed, and Dev Focus's folder is untouched.
