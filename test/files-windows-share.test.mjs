@@ -217,7 +217,10 @@ test('Delete permanently of a folder on another drive says why it is refused, an
   const instance = await daemon(t);
   const post = async (route, body) => { const r = await http({ socketPath: instance.credentials.socketPath, route, method: 'POST',
     headers: { ...authenticated(instance.credentials), 'content-type': 'application/json' }, body: JSON.stringify(body) }); return { status: r.status, body: JSON.parse(r.text || '{}') }; };
-  const { body: { root } } = await post('/dev/root', { path: at.root });
-  assert.deepEqual(await post('/files/remove', { path: 'in', folder: true, permanent: true, root }), { status: 409, body: { error: 'recovery-elsewhere' } });
-  assert.equal(await diskRead(path.join(at.local, 'in', 'note.txt'), 'utf8'), 'original');
+  // A folder inside the share: its top counts as a whole drive, which opens only after a confirm.
+  await mkdir(path.join(at.local, 'in', 'box')); await writeFile(path.join(at.local, 'in', 'box', 'kept.txt'), 'kept');
+  const opened = await post('/dev/root', { path: at.root + '\\in' });
+  assert.equal(opened.status, 200, JSON.stringify(opened.body));
+  assert.deepEqual(await post('/files/remove', { path: 'box', folder: true, permanent: true, root: opened.body.root }), { status: 409, body: { error: 'recovery-elsewhere' } });
+  assert.equal(await diskRead(path.join(at.local, 'in', 'box', 'kept.txt'), 'utf8'), 'kept');
 });
