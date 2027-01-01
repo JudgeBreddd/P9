@@ -68,7 +68,9 @@ const within = (parent, child) => { const relative = path.relative(parent, child
 // Review 3 L8: for the U4 folder picker, which lists folders by absolute path outside packages/files' reads.
 // A whole folder that holds the workspace or is inside it (a folder move from a root above it, Unrestricted mode).
 export const holdsWorkspace = (full, ...workspaces) => workspaces.some((w) => w && [path.resolve(w), realOf(path.resolve(w))].some((each) => within(full, each) || within(each, full)));
-export const isGuarded = (full) => { for (const folder of guarded) if (within(folder, full)) return true; return false; };
+// A Mac's disk has a second name, /System/Volumes/Data: a folder in it is the same one without that start.
+const diskName = (full, platform) => platform === 'darwin' ? full.replace(/^\/System\/Volumes\/Data(?=\/)/i, '') : full;
+export const isGuarded = (full, platform = process.platform) => { for (const folder of guarded) if (within(diskName(folder, platform), diskName(full, platform))) return true; return false; };
 function notPrivate(root, parts, privateRoot = false) {
   const full = path.join(path.resolve(root), ...parts);
   for (const folder of guarded) if (within(folder, full) && !(privateRoot && within(folder, path.resolve(root)))) throw new Error('private-folder');

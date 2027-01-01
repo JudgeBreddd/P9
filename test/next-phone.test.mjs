@@ -1008,15 +1008,17 @@ test('a phone\'s /next has Chat, Usage and Files at the bottom, and Files edits,
   assert.equal((await image('away.png')).status, 404, 'without the root it is the workspace');
   // Change folder: a missing folder gets the old phone page's words, an outside one opens, Back to workspace returns.
   await view.getByRole('button', { name: 'Change folder' }).click();
-  const ask = page.locator('[data-slot="files-folder"]');
+  const ask = page.locator('[data-slot="remote-folders"]');
   const where = ask.getByRole('textbox');
+  await ask.locator('[data-fdir]').first().waitFor();
   await where.fill(outside + '-missing');
-  await ask.getByRole('button', { name: 'Open folder', exact: true }).click();
-  await ask.getByText('No folder there.', { exact: true }).waitFor();
+  await ask.getByRole('button', { name: 'Open this folder', exact: true }).click();
+  await ask.getByText('No folder there.').waitFor();
+  await ask.getByRole('button', { name: 'Go to ' + path.dirname(outside), exact: true }).waitFor();
   await where.fill(outside);
-  await ask.getByRole('button', { name: 'Open folder', exact: true }).click();
+  await ask.getByRole('button', { name: 'Open this folder', exact: true }).click();
   await view.locator('[data-file="away.txt"]').waitFor();
-  assert.equal(await view.locator('[data-slot="files-where"]').innerText(), 'outside');
+  assert.equal(await view.locator('[data-slot="files-where"]').innerText(), outside);
   await view.locator('[data-file="away.txt"]').click();
   await fillFile(text, 'edited away\n');
   await editor.getByRole('button', { name: 'Save', exact: true }).click();
@@ -1033,7 +1035,7 @@ test('a phone\'s /next has Chat, Usage and Files at the bottom, and Files edits,
   await page.keyboard.press('Escape');
   await view.getByRole('button', { name: 'Change folder' }).click();
   await where.fill(outside);
-  await ask.getByRole('button', { name: 'Open folder', exact: true }).click();
+  await ask.getByRole('button', { name: 'Open this folder', exact: true }).click();
   await view.locator('[data-file="away.txt"]').click();
   assert.equal(await fileText(page), 'after restart\n');
   await editor.getByRole('button', { name: 'Save', exact: true }).click();
@@ -1049,10 +1051,9 @@ test('a phone\'s /next has Chat, Usage and Files at the bottom, and Files edits,
   // The outside folder again, then Back to workspace.
   await view.getByRole('button', { name: 'Change folder' }).click();
   await where.fill(outside);
-  await ask.getByRole('button', { name: 'Open folder', exact: true }).click();
+  await ask.getByRole('button', { name: 'Open this folder', exact: true }).click();
   await view.locator('[data-file="away.txt"]').waitFor();
-  await view.getByRole('button', { name: 'Change folder' }).click();
-  await ask.getByRole('button', { name: 'Back to workspace', exact: true }).click();
+  await view.getByRole('button', { name: 'Back to workspace', exact: true }).click();
   await view.locator('[data-file="readme.md"]').waitFor();
   assert.equal(await view.locator('[data-slot="files-where"]').innerText(), 'Workspace');
   // Chat: the chat and its message box again.
@@ -1098,7 +1099,7 @@ test('a phone\'s /next has Chat, Usage and Files at the bottom, and Files edits,
   assert.notEqual(await page.evaluate(() => localStorage.getItem('p9-file-draft')), null, 'a Mission note\'s kept text is left in storage');
   assert.equal(await page.getByText('a mission note', { exact: false }).count(), 0, 'and not shown over the workspace file');
   await page.evaluate(() => localStorage.removeItem('p9-file-draft'));
-  assert.deepEqual(refused, ['409 /files', '415 /files/image', '404 /files/root', '409 /files', '409 /files/list', '401 /files'], 'only the conflict, the missing folder and the faked answers are refused');
+  assert.deepEqual(refused, ['409 /files', '415 /files/image', '404 /files/folders', '409 /files', '409 /files/list', '401 /files'], 'only the conflict, the missing folder and the faked answers are refused');
   assert.deepEqual(errors, []);
 });
 
@@ -1289,12 +1290,9 @@ test('a phone\'s /next Files makes, renames and deletes files and folders throug
   assert.equal(await readFile(path.join(trash, 'files', 'readme.md'), 'utf8'), '# Hello\n');
   // The phone's outside folder: New file lands there, not in the workspace.
   await view.getByRole('button', { name: 'Change folder' }).click();
-  await page.locator('#files-folder-path').fill(outside);
-  await page.getByRole('button', { name: 'Open folder' }).click();
-  const confirmFolder = page.getByRole('heading', { name: /^Open / });
-  await confirmFolder.waitFor();
-  await page.locator('[data-slot="files-folder"]').getByRole('button', { name: 'Open folder', exact: true }).click();
-  await view.locator('[data-slot="files-where"]').getByText('outside', { exact: true }).waitFor();
+  await page.getByRole('textbox', { name: 'Folder path' }).fill(outside);
+  await page.locator('[data-slot="remote-folders"]').getByRole('button', { name: 'Open this folder', exact: true }).click();
+  await view.locator('[data-slot="files-where"]').getByText(outside, { exact: true }).waitFor();
   await view.getByRole('button', { name: 'New file' }).click();
   await name.fill('away.txt');
   await ask.getByRole('button', { name: 'Create' }).click();
