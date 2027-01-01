@@ -1927,7 +1927,7 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
     remoteApp.get('/login', (c) => c.html(loginPage));
     remoteApp.get('/login.js', (c) => c.body(loginScript, 200, { 'content-type': 'text/javascript; charset=utf-8' }));
     remoteApp.post('/auth/enroll', async (c) => reply(c, auth.request(await json(c))));
-    remoteApp.post('/auth/enroll/:id/options', async (c) => reply(c, await auth.enrollOptions(c.req.param('id'))));
+    remoteApp.post('/auth/enroll/:id/options', async (c) => reply(c, await auth.enrollOptions(c.req.param('id'), c.req.header('content-type') === 'application/json' ? await json(c) : {})));
     remoteApp.post('/auth/enroll/:id/verify', async (c) => login(c, await auth.enrollVerify(c.req.param('id'), await json(c))));
     remoteApp.post('/auth/login/options', async (c) => reply(c, await auth.loginOptions(c.req.header('content-type') === 'application/json' ? await json(c) : {})));
     remoteApp.post('/auth/login/verify', async (c) => login(c, await auth.loginVerify(await json(c))));

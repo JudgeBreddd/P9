@@ -33,6 +33,7 @@ export function createAuth({ ledger, rpID, legacyRpID = null, origin, now = Date
     CREATE TABLE IF NOT EXISTS sessions (hash TEXT PRIMARY KEY, device TEXT NOT NULL, csrf TEXT NOT NULL, expires INTEGER NOT NULL);
     CREATE TABLE IF NOT EXISTS enrollments (id TEXT PRIMARY KEY, name TEXT NOT NULL, code TEXT NOT NULL, state TEXT NOT NULL,
       challenge TEXT, user TEXT NOT NULL, created INTEGER NOT NULL, approved INTEGER);
+    CREATE TABLE IF NOT EXISTS enrollment_secrets (id TEXT PRIMARY KEY, hash TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS device_meta (device TEXT PRIMARY KEY, rp_id TEXT, via TEXT, updated INTEGER);
     CREATE TABLE IF NOT EXISTS audit (at INTEGER NOT NULL, event TEXT NOT NULL, device TEXT, detail TEXT);`);
   // A session made before 0.1.6 has no login time; it counts from 12 h before its end.
@@ -43,6 +44,12 @@ export function createAuth({ ledger, rpID, legacyRpID = null, origin, now = Date
         rp_id = COALESCE(excluded.rp_id, device_meta.rp_id),
         via = COALESCE(excluded.via, device_meta.via),
         updated = COALESCE(excluded.updated, device_meta.updated)`).run(device, rpId ?? null, via ?? null, updated ?? null);
+  };
+  // Only the page that asked to join finishes it: it gave its secret's hash with the ask. In a table of its own, since an older
+  // P9 inserts into enrollments with no column names. No hash: a login page from before this, which the id alone finishes.
+  const ownAsk = (id, secret) => {
+    const kept = db.prepare('SELECT hash FROM enrollment_secrets WHERE id = ?').get(String(id))?.hash;
+    return !kept || (typeof secret === 'string' && hash(secret) === kept);
   };
   const getMeta = (device) => db.prepare('SELECT rp_id, via, updated FROM device_meta WHERE device = ?').get(device) ?? {};
 
@@ -110,13 +117,16 @@ export function createAuth({ ledger, rpID, legacyRpID = null, origin, now = Date
     // Public, from the TCP port: ask to enroll. Nothing is granted until the desktop or a signed-in phone approves this id.
     request(body) {
       if (limited()) return { status: 429, error: 'rate-limited' };
-      if (!body || typeof body.name !== 'string' || !NAME.test(body.name) || Object.keys(body).length !== 1) return { status: 400, error: 'request-refused' };
+      if (!body || typeof body.name !== 'string' || !NAME.test(body.name)
+        || Object.keys(body).some((key) => !['name', 'hash'].includes(key)) || (Object.hasOwn(body, 'hash') && !(typeof body.hash === 'string' && /^[0-9a-f]{64}$/.test(body.hash)))) return { status: 400, error: 'request-refused' };
       expire();
       if (db.prepare("SELECT COUNT(*) AS n FROM enrollments WHERE state = 'pending'").get().n >= MAX_PENDING) {
         quiet('enroll-flood');
         return { status: 429, error: 'too-many-pending' };
       }
       const id = randomUUID(), code = String(randomInt(0, 1e6)).padStart(6, '0');
+      // The hash first: a P9 that stops in between leaves no request that the id alone finishes.
+      if (body.hash) db.prepare('INSERT INTO enrollment_secrets VALUES (?, ?)').run(id, body.hash);
       db.prepare("INSERT INTO enrollments VALUES (?, ?, ?, 'pending', NULL, ?, ?, NULL)").run(id, body.name, code, randomUUID(), now());
       audit('enroll-requested', null, id);
       return { status: 201, enrollment: id, code };
@@ -134,9 +144,11 @@ export function createAuth({ ledger, rpID, legacyRpID = null, origin, now = Date
       if (changed) audit('enroll-refused', null, id + ' by ' + by);
       return changed ? { status: 200, result: 'refused' } : { status: 404, error: 'unknown-enrollment' };
     },
-    async enrollOptions(id) {
+    async enrollOptions(id, body) {
       if (limited()) return { status: 429, error: 'rate-limited' };
       expire();
+      // Refused as one not approved yet, and the request stays as it is: nobody else can use it up or cancel it.
+      if (!ownAsk(id, body?.secret)) { quiet('enroll-wrong-secret', String(id).slice(0, 64)); return { status: 403, error: 'approval-required' }; }
       const row = db.prepare("SELECT * FROM enrollments WHERE id = ? AND state = 'approved' AND challenge IS NULL").get(String(id));
       if (!row) return { status: 403, error: 'approval-required' };
       const options = await generateRegistrationOptions({ rpName: 'P9', rpID, userName: row.name,
@@ -146,9 +158,11 @@ export function createAuth({ ledger, rpID, legacyRpID = null, origin, now = Date
       if (!db.prepare("UPDATE enrollments SET challenge = ? WHERE id = ? AND state = 'approved' AND challenge IS NULL").run(options.challenge, id).changes) return { status: 403, error: 'approval-required' };
       return { status: 200, options };
     },
-    async enrollVerify(id, response) {
+    async enrollVerify(id, body) {
       if (limited()) return { status: 429, error: 'rate-limited' };
       expire();
+      const { secret, ...response } = body ?? {};
+      if (!ownAsk(id, secret)) { quiet('enroll-wrong-secret', String(id).slice(0, 64)); return { status: 403, error: 'approval-required' }; }
       const row = db.prepare("SELECT * FROM enrollments WHERE id = ? AND state = 'approved' AND challenge IS NOT NULL").get(String(id));
       if (!row) { quiet('enroll-refused-unapproved', String(id).slice(0, 64)); return { status: 403, error: 'approval-required' }; }
       // One attempt per approval: a failed or replayed registration burns it, and a new one needs approving again.
