@@ -539,7 +539,7 @@ async function save(root, relative, expectedHash, content, recovery, privateRoot
       ready?.();
       // shortcut: independent same-user writers can race this final check; no hash-CAS syscall exists.
       replacing = true;
-      await (win ? win.renameAt(safe.parent, temporary, safe.anchored) : io.rename(temporary, safe.anchored));
+      await (win ? win.renameAt(safe.parent, temporary, safe.anchored, true, [safe.file, latest.file]) : io.rename(temporary, safe.anchored));
       replaced = true;
       await safe.parent.sync();
       durable = true;
@@ -550,10 +550,12 @@ async function save(root, relative, expectedHash, content, recovery, privateRoot
   } catch (error) {
     if (durable) return { kind: 'saved', hash: hash(content), draftRetained: true, conflict: draft.name };
     if (draft) {
-      const reason = replacing ? 'durability-uncertain' : 'save-failed';
+      // notDone: Windows refused the rename itself (open in another program, or no right), so the old text surely stands.
+      const refused = replacing && !replaced && error.notDone;
+      const reason = replacing && !refused ? 'durability-uncertain' : 'save-failed';
       await draft.update({ reason }).catch(() => {});
-      return { kind: 'failed', reason, conflict: draft.name, content,
-        code: ['ENOSPC', 'EDQUOT', 'EACCES', 'EPERM', 'EROFS', 'EBUSY', 'EIO'].includes(error.code) ? error.code : 'INTERNAL_FAILURE' };
+      return { kind: 'failed', reason, conflict: draft.name, content, ...(error.system && { system: error.system }),
+        code: refused ? 'EBUSY' : ['ENOSPC', 'EDQUOT', 'EACCES', 'EPERM', 'EROFS', 'EBUSY', 'EIO'].includes(error.code) ? error.code : 'INTERNAL_FAILURE' };
     }
     throw error;
   } finally {
@@ -666,7 +668,7 @@ export async function replaceFile(root, relative, staged, expect, recovery, tag,
     // A new name is link()ed (Linux) or renamed without replace (Windows), so a file created meanwhile fails with
     // EEXIST rather than being replaced.
     if (win) {
-      try { await win.renameAt(safe.parent, temporary, safe.name, Boolean(safe.file)); }
+      try { await win.renameAt(safe.parent, temporary, safe.name, Boolean(safe.file), safe.file ? [safe.file] : []); }
       catch (error) { if (!safe.file && error.code === 'EEXIST') return { kind: 'changed' }; throw error; }
     } else if (safe.file) await io.rename(temporary, safe.name);
     else {

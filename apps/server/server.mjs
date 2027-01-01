@@ -352,7 +352,7 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
     const invalid = error instanceof SyntaxError || ['unsafe-path', 'locked-path', 'unsafe-file', 'path-changed',
       'binary-or-oversize', 'invalid-save', 'json-required'].includes(error.message) || ['ELOOP', 'ENOTDIR'].includes(error.code);
     const code = Object.hasOwn(statuses, error.code) ? error.code : invalid ? 'REQUEST_REFUSED' : 'INTERNAL_FAILURE';
-    if (code !== 'REQUEST_REFUSED') console.error(JSON.stringify({ event: 'P9_REQUEST_FAILED', code }));
+    if (code !== 'REQUEST_REFUSED') console.error(JSON.stringify({ event: 'P9_REQUEST_FAILED', code, system: error.system }));
     // locked: the name in the path File protection locks (packages/files partsFor), so a refusal can say which one.
     const locked = code === 'REQUEST_REFUSED' && typeof error.locked === 'string' ? { locked: error.locked } : {};
     return new Response(JSON.stringify({ error: code === 'REQUEST_REFUSED' ? 'request-refused' : 'storage-unavailable', ...locked }), {
@@ -741,7 +741,7 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
     }
     const result = await guardedSave(target.root, input.path, input.hash, content, recovery, check, { privateRoot: target.privateRoot, opened: target.opened, workspace, wide: target.wide });
     if (result.draftRetained) console.error(JSON.stringify({ event: 'P9_DRAFT_RETAINED' }));
-    if (result.kind === 'failed') console.error(JSON.stringify({ event: 'P9_REQUEST_FAILED', code: result.code }));
+    if (result.kind === 'failed') console.error(JSON.stringify({ event: 'P9_REQUEST_FAILED', code: result.code, system: result.system }));
     // A text other than the one sent comes back, so the editor shows what the file holds.
     return c.json(result.kind === 'saved' && content !== input.content ? { ...result, content } : result, result.kind === 'saved' ? 200 : result.kind === 'conflict' ? 409 : statuses[result.code] ?? 500);
   });

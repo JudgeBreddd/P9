@@ -121,7 +121,7 @@ export function saveWords(r, host) {
     'chat-moved': 'this chat is not' + (on || ' there') + ' any more; copy your text, then open the file from the chat again',
     'outcome-unknown': 'no answer came' + (host ? ' from ' + host : '') + ', so it may or may not have saved; try again',
     EACCES: 'no permission to write it', EPERM: 'no permission to write it', EROFS: 'the disk is read-only', ENOSPC: 'the disk is full',
-    EDQUOT: 'the disk quota is full', EBUSY: 'the file is busy; try again', ENOENT: 'its folder is gone' }[code];
+    EDQUOT: 'the disk quota is full', EBUSY: 'it is open in another program, or you may not change it', ENOENT: 'its folder is gone' }[code];
   return (words || 'P9 could not write it') + (['not-linked', 'link-unknown', 'chat-moved'].includes(code) ? '' : ' (' + code + ')');
 }
 // Why a file did not open, in words, naming the machine it was looked for on (name; none: the one this P9 runs on, unnamed).
