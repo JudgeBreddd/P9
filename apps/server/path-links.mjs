@@ -27,6 +27,9 @@ export const inReach = (file, folders) => {
   const full = path.resolve(file);
   return networkPath(full) && folders.some((folder) => folder && networkPath(folder) && within(folder, full));
 };
+// A signed-in phone also opens a network path on a mapped drive. mapped: the shares that count for a path (mappedShares), asked only
+// for one outside the folders, so a path of this computer looks up nothing.
+export const withMapped = async (file, folders, mapped) => (inReach(file, folders) ? folders : [...folders, ...await mapped(file)]);
 // The links on the way to file, by Windows' rules, each read before it is followed: yields every path to look at, and takes back
 // where it links to, or null. Throws at one that leads to another computer outside folders, with away: the path it leads to.
 // Looks start below the chat's own folder that holds the path: a folder the user chose may itself be a link.
@@ -64,6 +67,14 @@ export function checkLinksSync(file, folders) {
     step = links.next(lstatSync(step.value).isSymbolicLink() ? readlinkSync(step.value) : null);
   }
 }
+// The same for a file a reply names: on a phone a link may also lead to a mapped drive, asked of the path it leads to.
+async function checkNamed(file, folders, o) {
+  try { await checkLinks(file, folders, o.seen); } catch (error) {
+    const wider = o.phone && error.away ? await withMapped(error.away, folders, o.mapped) : null;
+    if (!wider || !inReach(error.away, wider)) throw error;
+    await checkNamed(file, wider, o);
+  }
+}
 const SYSTEM = process.platform === 'win32' ? [] : ['/proc', '/sys', '/dev']; // process secrets, and files whose read never ends
 const outOfReach = (real, folders) => !inReach(real, folders) ? 'network-path' : SYSTEM.some((root) => within(root, real)) ? 'system-file' : null;
 // The usual places of sign-ins and keys, by name anywhere on the path, so a copy in a backup counts too. Of .docker only its
@@ -77,7 +88,7 @@ const SIGN_IN = [/\/(?:\.(?:ssh|gnupg|aws|azure|kube|password-store)|\.config\/(
 const signIn = (real, whole, places = credentialPaths(), names = namesOf(real)) => names.some((each) => { const name = each.replaceAll(path.sep, '/');
   return SIGN_IN.some((closed) => closed.test(name)) || whole && /\/\.(?:docker|config(?:\/git)?)$/i.test(name)
     || places.some((secret) => within(secret, each) || whole && within(each, secret)); }) ? 'sign-in-file' : null;
-// Why a signed-in phone may not open the linked file at this real path, or null: over what the desktop refuses. folders: the chat's (linkFolders).
+// Why a signed-in phone may not open the linked file at this real path, or null: over what the desktop refuses. folders: the chat's (linkFolders, withMapped).
 // whole: signIn's. places: worked out once by a caller that asks for many, as it reads the disk.
 export const phoneRefusal = (real, folders, whole = false, places, names) => outOfReach(real, folders) ?? signIn(real, whole, places, names);
 // The folders a chat already uses (o: resolvePath's).
@@ -111,15 +122,17 @@ const namesUnder = (real, kept = new Map()) => {
 // chat's folder, then its project's, absolute), own (the chat's In P9 project files folder, or null), mine (the chat's own
 // temp and attachments folders, real paths: a file there is the chat's own, so it is found in every mode, as a real path
 // with chat set, and opens read-only), look (the path on another computer the user said yes to: only it is looked at),
-// asks (a path on another computer, named or reached by a link, comes back as shareAsk's question), seen (checkLinks'), names (namesUnder's kept).
+// asks (a path on another computer, named or reached by a link, comes back as shareAsk's question), seen (checkLinks'), names (namesUnder's kept),
+// mapped (withMapped's, for a phone).
 export async function resolvePath(text, o) {
   const parsed = parsePath(text); if (!parsed) return null;
   const { file } = parsed, tries = o.look ? [o.look] : file === '~' || file.startsWith('~/') ? [path.join(o.home, file.slice(1))]
     : path.isAbsolute(file) ? [file] : o.bases.filter(Boolean).map((base) => path.resolve(base, file));
-  const folders = linkFolders(o);
+  const own = linkFolders(o), reach = (at) => (o.phone ? withMapped(at, own, o.mapped) : own);
   for (const full of tries) {
+    const folders = await reach(full);
     if (!o.look && !inReach(full, folders)) continue;
-    try { if (!o.look) await checkLinks(full, folders, o.seen); }
+    try { if (!o.look) await checkNamed(full, folders, o); }
     catch (error) { const ask = o.asks && error.away ? askFor(text, error.away, o) : null; if (ask) return ask; continue; }
     const real = await realpath(full).catch(() => null);
     const mine = real ? (o.mine ?? []).find((root) => within(root, real)) : undefined;
@@ -128,7 +141,7 @@ export async function resolvePath(text, o) {
     if (!mine && (!names || isGuarded(real, undefined, names)) && !(o.own && within(o.own, real))) continue;
     const info = await stat(real).catch(() => null);
     if (!info || !(info.isFile() || info.isDirectory())) continue;
-    if (o.phone && outOfReach(real, folders)) continue;
+    if (o.phone && outOfReach(real, await reach(real))) continue;
     const view = o.phone && info.isFile() && { view: true };
     const found = { text, real, ...parsed.line && { line: parsed.line }, ...parsed.col && { col: parsed.col }, type: kindOf(real, info.isDirectory()) };
     if (mine) { if (info.isFile() && pathAllowed(path.relative(mine, real).split(path.sep).join('/'))) return { ...found, chat: true, ...view }; continue; }

@@ -45,13 +45,14 @@ registerHooks({ resolve(specifier, context, next) {
 } });
 const platform = Object.getOwnPropertyDescriptor(process, 'platform');
 Object.defineProperty(process, 'platform', { ...platform, value: 'win32' }); // packages/files loads its Windows part only there
-const { resolvePath, shareAsk, checkLinks, checkLinksSync, inReach, linkFolders, networkPath, phoneRefusal } = await import('../apps/server/path-links.mjs');
+const { resolvePath, shareAsk, checkLinks, checkLinksSync, inReach, linkFolders, networkPath, phoneRefusal, withMapped } = await import('../apps/server/path-links.mjs');
 Object.defineProperty(process, 'platform', platform);
 const { mdReply, pathAsk } = await import('../apps/web/src/helpers.mjs');
 const { pathLinks } = await import('../apps/web/src/chat-paths.mjs');
 
 // A path on another computer or a device.
 const network = (p) => /^(?:[\\/]{2}|[\\/]\?\?[\\/])/.test(p);
+const MAPPED = '\\\\nas\\media';
 const LOCAL = { workspace: 'C:\\ws', home: 'C:\\Users\\me', bases: ['C:\\ws\\app', 'C:\\ws'], own: null, mine: [] };
 let chats = 0;
 // The words a reply makes the page ask about, and what the resolver finds for them.
@@ -127,12 +128,15 @@ test('links: a share counts by whole folder names, and only in its plain form', 
   if (path.sep === '/') assert.deepEqual([here.networkPath('//tmp/a'), here.inReach('//tmp/a', []), networkPath('//tmp/a')], [false, true, true]);
 });
 
-test('links: a signed-in phone finds a file on a share only in the chat\'s folders, and a drive that leads to another share not at all', async () => {
-  const phone = { ...LOCAL, phone: true }, at = async (word, o) => (await reply('`' + word + '`', o)).found[0];
+test('links: a signed-in phone finds a file on a share in the chat\'s folders or on a mapped drive, and no other', async () => {
+  const asked = [], mapped = async (file) => { asked.push(file); return inReach(file, [MAPPED]) ? [MAPPED] : []; }, phone = { ...LOCAL, phone: true, mapped }, at = async (word, o) => (await reply('`' + word + '`', o)).found[0];
   for (const [name, text] of Object.entries(SPELLINGS)) { const r = await reply(text, phone); assert.deepEqual([r.read.filter(network), r.found.filter(Boolean)], [[], []], name); }
   for (const f of ['C:\\far\\b.txt', '\\\\nas\\team\\ws\\a.mjs', '\\\\nas\\people\\me\\p9\\c.txt', '\\\\nas\\repos\\app\\d.txt']) files.set(f.toLowerCase(), f);
-  files.set('m:\\e.txt', '\\\\nas\\media\\e.txt');
-  assert.equal((await at('C:\\far\\b.txt', phone))?.view, true); assert.equal(await at('M:\\e.txt', phone), null);
+  asked.length = 0; assert.equal((await at('C:\\far\\b.txt', phone))?.view, true); assert.deepEqual(asked, [], 'no drive is looked up for a path of this computer');
+  for (const [word, real] of [['M:\\e.txt', MAPPED + '\\e.txt'], [MAPPED + '\\e.txt', MAPPED + '\\e.txt'], ['N:\\f.txt', '\\\\other\\share\\f.txt']]) files.set(word.toLowerCase(), real);
+  for (const word of ['M:\\e.txt', MAPPED + '\\e.txt']) { assert.equal((await at(word, phone))?.real, MAPPED + '\\e.txt', word); assert.equal((await at(word, phone)).view, true); }
+  assert.equal(await at('N:\\f.txt', phone), null, 'a letter that leads to a share not in the list');
+  assert.equal(await at(MAPPED + '\\e.txt', { ...LOCAL, mapped }), null, 'not for the desktop');
   const share = { ...phone, workspace: '\\\\nas\\team\\ws', home: '\\\\nas\\people\\me', bases: ['\\\\nas\\repos\\app', null] };
   assert.equal((await at('\\\\nas\\team\\ws\\a.mjs', share))?.rel, 'a.mjs');
   for (const word of ['~/p9/c.txt', 'd.txt']) assert.equal((await at(word, share))?.view, true, word);
@@ -163,8 +167,8 @@ test('share links: no offer outside Unrestricted, for a path that says something
   const share = { ...FREE, workspace: '\\\\nas\\team\\ws' };
   assert.equal(shareAsk('\\\\nas\\team\\ws\\a.txt', share), null, 'the chat\'s own share is looked at as before');
 });
-const daemonPaths = (loose) => run(cut('const linkPlaces =', '\n  };') + 'return {' + cut('async paths(id, list', '\n    },') + '};', { ID: /./, row: () => ({}), refused: (status, error) => ({ status, error }), MAX_PATHS: 100, startOf: async () => 'C:\\ws\\app',
-  projects: {}, realpath: async (p) => p, workspace: 'C:\\ws', os: { homedir: () => 'C:\\Users\\me' }, get locked() { return false; }, providerCeiling: () => (loose() ? 4 : 3), mineOf: async () => [], resolvePath }).paths;
+const daemonPaths = (loose, mappedShares = async () => []) => run(cut('const linkPlaces =', '\n  };') + 'return {' + cut('async paths(id, list', '\n    },') + '};', { ID: /./, row: () => ({}), refused: (status, error) => ({ status, error }), MAX_PATHS: 100, startOf: async () => 'C:\\ws\\app',
+  projects: {}, realpath: async (p) => p, workspace: 'C:\\ws', os: { homedir: () => 'C:\\Users\\me' }, get locked() { return false; }, providerCeiling: () => (loose() ? 4 : 3), mineOf: async () => [], mappedShares, resolvePath }).paths;
 test('share links: the daemon looks only for this window, at the one path the question showed', async () => {
   let loose = true;
   const id = 'c', paths = daemonPaths(() => loose);
@@ -197,7 +201,7 @@ test('folder links: one that leads to another computer is not followed, and aske
   for (const [name, at, to, word, full] of FAR) {
     linked([at, to]);
     files.set(win.resolve('C:\\ws\\app', word).toLowerCase(), full);
-    for (const o of [LOCAL, { ...LOCAL, phone: true }, { ...LOCAL, asks: true }, FREE]) assert.equal(await resolvePath(word, { loose: () => false, ...o }), null, name);
+    for (const o of [LOCAL, { ...LOCAL, phone: true, mapped: async () => [] }, { ...LOCAL, asks: true }, FREE]) assert.equal(await resolvePath(word, { loose: () => false, ...o }), null, name);
     assert.deepEqual(await resolvePath(word, { ...FREE, asks: true }), { text: word, type: 'ask', server: 'server', path: full }, name);
     assert.deepEqual(read.filter((p) => network(p) || files.has(p.toLowerCase()) && !links.has(p.toLowerCase())), [], name + ': neither followed nor looked at');
   }
@@ -257,6 +261,27 @@ test('folder links: one on this computer, to a drive letter or into the chat\'s 
   linked(); const seen = new Map();
   for (const word of ['a\\b\\1.txt', 'a\\b\\2.txt', 'a\\b\\3.txt']) await checkLinks('C:\\ws\\app\\' + word, ['C:\\ws\\app'], seen);
   assert.deepEqual(read, ['C:\\ws\\app\\a', 'C:\\ws\\app\\a\\b', ...[1, 2, 3].map((n) => `C:\\ws\\app\\a\\b\\${n}.txt`)]);
+});
+test('folder links: on a phone one on this computer is followed, and one to a mapped drive by the path it leads to', async () => {
+  const asked = [], mapped = async (file) => { asked.push(file); return inReach(file, [MAPPED]) ? [MAPPED] : []; };
+  const get = (word, o) => resolvePath(word, { ...LOCAL, loose: () => false, phone: true, mapped, ...o }).then((f) => f?.real ?? null);
+  // A fault in the look would be taken for a link that may not be followed: these must be found.
+  linked(['c:\\ws\\app\\in', '..\\lib'], ['c:\\ws\\app\\out', 'D:\\far']);
+  files.set('c:\\ws\\app\\in\\x.txt', 'C:\\ws\\lib\\x.txt'); files.set('c:\\ws\\app\\out\\x.txt', 'D:\\far\\x.txt');
+  assert.deepEqual([await get('in\\x.txt'), await get('out\\x.txt'), asked], ['C:\\ws\\lib\\x.txt', 'D:\\far\\x.txt', []], 'found, and no name looked up');
+  const far = MAPPED + '\\films\\x.txt', word = 'docs\\x.txt', at = 'c:\\ws\\app\\docs';
+  linked([at, MAPPED + '\\films']); files.set(at + '\\x.txt', far);
+  assert.equal(await get(word), far);
+  assert.deepEqual([...new Set(asked)], [far], 'the rule is asked of the path the link leads to');
+  assert.equal(await get(word, { phone: false }), null, 'not for the desktop');
+  assert.equal(await get(word, { mapped: async () => [] }), null, 'a share of this computer, or of a name not found');
+  const paths = daemonPaths(() => true, mapped);
+  assert.deepEqual([(await paths('c', [word], { phone: true })).found[0]?.real, (await paths('c', [word])).found], [far, []]);
+  // From the mapped drive on to another computer.
+  linked([at, MAPPED + '\\films'], [MAPPED.toLowerCase() + '\\films', '\\\\server\\share']); files.set(at + '\\x.txt', far);
+  assert.equal(await get(word), null);
+  assert.deepEqual(read.filter((p) => /server|(?:app|media).*x\.txt$/i.test(p)), [], 'neither followed nor looked at');
+  linked();
 });
 test('folder links: after the yes the daemon looks at the path the question showed, and only while the link still leads there', async () => {
   const [, at, to, word, full] = FAR[0], paths = daemonPaths(() => true);
@@ -381,26 +406,34 @@ test('chat files: one of the chat\'s own is found by its path, one on another co
   assert.deepEqual(await mine(id, root + '\\a\\x.txt'), { root, file: 'a/x.txt', privateRoot: true });
 });
 
+// A linked file on a mapped drive opens and saves by its letter or its share's name; a sign-in file there, and a letter that leads elsewhere, do not.
+const mappedShares = async (file) => (inReach(file, [MAPPED]) ? [MAPPED] : []);
+const onMapped = async (ask) => {
+  for (const file of ['M:\\e.txt', MAPPED + '\\e.txt']) assert.deepEqual(await ask(file), { root: MAPPED + '\\', file: 'e.txt' }, file);
+  assert.equal((await ask(MAPPED + '\\.ssh\\config')).error, 'sign-in-file'); assert.equal((await ask('\\\\nas\\media2\\e.txt')).error, 'network-path');
+};
+
 test('phone files: a path on another computer is refused before the disk is asked, and by where it really is', async () => {
-  const seen = [], real = new Map([['M:\\e.txt', '\\\\nas\\media\\e.txt']]), folders = linkFolders({ ...LOCAL, home: '\\\\nas\\people\\me' });
-  const target = run(cut('const absTarget = async', '\n  };\n', text('server.mjs')) + 'return absTarget;', { inReach, phoneRefusal, path: win, isGuarded: () => false, lockedOn: () => false,
+  const seen = [], real = new Map([['M:\\e.txt', '\\\\nas\\media\\e.txt']]), folders = linkFolders({ ...LOCAL, home: '\\\\nas\\people\\me' }); real.set('N:\\f.txt', '\\\\other\\share\\f.txt');
+  const target = run(cut('const absTarget = async', '\n  };\n', text('server.mjs')) + 'return absTarget;', { inReach, phoneRefusal, withMapped, mappedShares, path: win, isGuarded: () => false, lockedOn: () => false,
     realpath: async (p) => { seen.push(p); return real.get(p) ?? p; }, devCheck: async (root) => ({ root }) });
   for (const file of ['\\\\server\\share\\x.txt', '//server/share/x.txt', '\\\\?\\UNC\\server\\share\\x.txt', '\\\\.\\pipe\\x', '\\\\nas\\people\\me\\..\\you\\x.txt']) assert.equal((await target(file, folders)).error, 'network-path', file);
   assert.deepEqual(seen, []);
-  assert.equal((await target('M:\\e.txt', folders)).error, 'network-path');
+  await onMapped((file) => target(file, folders));
+  assert.deepEqual(await target('N:\\f.txt'), { root: '\\\\other\\share\\', file: 'f.txt' }, 'the desktop asks for no share');
   assert.deepEqual(await target('\\\\nas\\people\\me\\c.txt', folders), { root: '\\\\nas\\people\\me', file: 'c.txt' });
   assert.equal((await target('\\\\nas\\people\\me\\.ssh\\config', folders)).error, 'sign-in-file');
 });
 
 test('a save from a phone to a path on another computer follows the chat\'s folders, as its read does', async () => {
   const seen = [], real = new Map([['M:\\e.txt', '\\\\nas\\media\\e.txt']]), server = text('server.mjs'); let wide = true, slow = () => {};
-  const write = run(cut('const absTarget = async', '\n  };\n', server) + cut('const writeTarget = async', '\n  };\n', server) + 'return writeTarget;', { inReach, phoneRefusal, path: win, isGuarded: () => false, lockedName: () => false,
+  const write = run(cut('const absTarget = async', '\n  };\n', server) + cut('const writeTarget = async', '\n  };\n', server) + 'return writeTarget;', { inReach, phoneRefusal, withMapped, mappedShares, path: win, isGuarded: () => false, lockedName: () => false,
     realpath: async (p) => { seen.push(p); return real.get(p) ?? p; }, devCheck: async (root) => ({ root }), isPhone: () => true, outsidePath: () => wide, stillAuthorized: () => {},
     chat: { linkFolders: async () => { slow(); return linkFolders({ ...LOCAL, home: '\\\\nas\\people\\me' }); } } });
   const save = async (file) => (await write({ req: { method: 'PUT' }, get: () => 'phone' }, { path: file, source: 'c' })).target;
   for (const file of ['\\\\server\\share\\x.txt', '//server/share/x.txt', '\\\\?\\UNC\\server\\share\\x.txt']) assert.equal((await save(file)).error, 'network-path', file);
   assert.deepEqual(seen, [], 'no other computer is asked');
-  assert.equal((await save('M:\\e.txt')).error, 'network-path', 'a drive letter that is a share');
+  await onMapped(save);
   assert.deepEqual(await save('\\\\nas\\people\\me\\c.txt'), { root: '\\\\nas\\people\\me', file: 'c.txt' });
   assert.equal((await save('\\\\nas\\people\\me\\.ssh\\config')).error, 'sign-in-file');
   slow = () => { wide = false; }; assert.equal((await save('\\\\nas\\people\\me\\c.txt')).error, 'outside-folder', 'the mode narrowed meanwhile');
@@ -435,8 +468,8 @@ test('mapped drives: the share of a letter counts, one of this computer or of a 
   // Only the share the path lies in is asked about: another one's computer may be off, and slow to look up.
   assert.deepEqual(await counts('\\\\192.0.2.8\\files\\a'), []);
   const asked = [], dns = await import('node:dns/promises'), real = dns.default.lookup; dns.default.lookup = async (name) => { asked.push(name); return [{ address: '192.0.2.7' }]; }; syncBuiltinESMExports();
-  try { await counts('\\\\192.0.2.7\\files\\a'); } finally { dns.default.lookup = real; syncBuiltinESMExports(); }
-  assert.deepEqual(asked, ['192.0.2.7']);
+  try { await Promise.all([counts('\\\\192.0.2.7\\files\\a'), counts('\\\\192.0.2.7\\files\\b')]); } finally { dns.default.lookup = real; syncBuiltinESMExports(); }
+  assert.deepEqual(asked, ['192.0.2.7'], 'looked up once for both');
   assert.deepEqual(await mappedShares('\\\\192.0.2.7\\files', () => { throw new Error('no list'); }), []);
 });
 

@@ -357,7 +357,7 @@ test('why a file did not open names the machine, and a storage fault still reads
   assert.equal(saveWords({ status: 503, body: { kind: 'failed', code: 'EBUSY' } }), 'it is open in another program, or you may not change it (EBUSY)');
   for (const code of ['EIO', 'EACCES']) assert.match(saveWords({ status: 500, body: { kind: 'failed', reason: 'durability-uncertain', code } }), /may or may not have saved; try again \(durability-uncertain\)/);
   assert.equal(openWords('constructor'), 'Not readable: constructor');
-  for (const words of [openWords('network-path'), saveWords({ status: 403, body: { error: 'network-path' } }), explorerWords('network-path')]) assert.match(words, /a mapped drive whose computer can be found/);
+  for (const words of [openWords('network-path'), saveWords({ status: 403, body: { error: 'network-path' } }), explorerWords('network-path')]) assert.match(words, /only in the workspace, your home folder, the chat's folders or a mapped drive whose computer can be found/);
 });
 
 test('a linked machine takes the window\'s session for a workspace file, and nothing past its own rules', { timeout: 90000 }, async (t) => {

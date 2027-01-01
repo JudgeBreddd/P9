@@ -12,7 +12,7 @@ import { bodyLimit } from 'hono/body-limit';
 import { getRequestListener } from '@hono/node-server';
 import { WebSocketServer } from 'ws';
 import { ORIGIN, MAX_BYTES, PUBLIC_ROUTES, FRAME_CSP, parseSave, SIGN_IN_ORIGINS, DEVICE_CODE, signInUrl, LINK_PREVIEW_ROUTE } from '../../packages/protocol/index.mjs';
-import { inReach, networkPath, phoneRefusal } from './path-links.mjs';
+import { inReach, networkPath, phoneRefusal, withMapped } from './path-links.mjs';
 import { mappedShares } from './mapped-drives.mjs';
 import { credentialPaths, readFile as readWorkspaceFile, readImage as readWorkspaceImage, listDirectory, guardedSave, createFile, createDirectory, moveFile, removeFile, openTrash, intoTrash, setProtection, protection, guardFolders, isGuarded, holdsWorkspace, HEAVY, WALK_SKIP, namesOf, lockedOn } from '../../packages/files/index.mjs';
 import { createXfer } from './xfer.mjs';
@@ -611,14 +611,14 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
   // A file a chat's reply links outside the workspace is read and saved by its absolute path, on the desktop
   // and an enrolled phone, with authority from the chat that linked it (a phone reads one in any chat mode). Its folder passes Dev Focus's root
   // checks (devCheck); P9's own folders and a locked name anywhere on it are refused, as the link check refuses them.
-  // folders: for a signed-in phone's link, its chat's (linkFolders), which phoneRefusal narrows further.
+  // folders: for a signed-in phone's link, its chat's (linkFolders), to which a mapped drive is added and which phoneRefusal narrows further.
   const absTarget = async (file, folders = null) => {
     if (file.length > 4096 || file.includes('\0')) return { status: 400, error: 'request-refused' };
-    if (folders && !inReach(file, folders)) return { status: 403, error: 'network-path' };
+    if (folders && !inReach(file, await withMapped(file, folders, mappedShares))) return { status: 403, error: 'network-path' };
     const real = await realpath(file).catch(() => null);
     if (!real) return { status: 404, error: 'not-found' };
     if (isGuarded(real) || lockedOn(real)) return { status: 403, error: 'locked-path' };
-    const why = folders && phoneRefusal(real, folders);
+    const why = folders && phoneRefusal(real, await withMapped(real, folders, mappedShares));
     if (why) return { status: 403, error: why };
     const target = await devCheck(path.dirname(real));
     // The folder was swapped since: the refusals above were asked of another one.
