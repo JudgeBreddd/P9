@@ -292,7 +292,7 @@ export function oneByOne(limit = 60_000) {
     return work;
   };
 }
-export function createDelegate({ chat, allowed, tier = () => 1, usage, macros = null, github = null, links = null, prState = async (repo, number) => await github?.state(repo, number) ?? ghPr(repo, number) }) {
+export function createDelegate({ chat, allowed, askFirst, tier = () => 1, usage, macros = null, github = null, links = null, prState = async (repo, number) => await github?.state(repo, number) ?? ghPr(repo, number) }) {
   const readyTurns = new Map();
   let far = null; // child chats on linked machines (link-chats.mjs), made last: it uses what is below
   const waiting = new Map(); // 'caller:chat' -> how many wait_chat calls that caller has open on that chat
@@ -616,6 +616,7 @@ export function createDelegate({ chat, allowed, tier = () => 1, usage, macros = 
     const namedFolder = args.folder ?? (me.folder.startsWith(':') ? undefined : me.folder); // a project's own files are placed by the project
     const folder = namedFolder && path.isAbsolute(namedFolder) ? chat.workspaceFolderName(namedFolder) : namedFolder;
     const outside = folder && path.isAbsolute(folder);
+    if (outside && !await askFirst(caller, folder, 'worker', signal)) return { error: 'not-allowed', detail: 'The user did not allow it.' };
     const target = outside ? await chat.outsideFolder(folder) : null;
     if (outside && !target) return { error: 'folder-refused', detail: 'Choose an existing folder outside P9’s private data.' };
     const remember = target && tier() === 3;
@@ -2614,7 +2615,7 @@ export function createDelegate({ chat, allowed, tier = () => 1, usage, macros = 
     return ok && NOTHING_FOR.test(said) ? null : { text: said };
   };
   far = chat.db && links ? createLinkChats({ db: chat.db, chat, links, d: { TIER, TOO_LONG, MAX_DEPTH, MAX_CHILDREN, WAIT_MS, END_HOLD_MS, WAKE_AFTER_MS, tierOf, runsIn, under, stateOf, unsettled, below, shelve, shelved, pick,
-    noRoomFor: async (provider) => noRoom((await Promise.resolve().then(() => usage?.()).catch(() => null))?.limits ?? null, provider), readPage, waitView, endWords, startFar, stillFar, take, up, wake, notify, toLane, laneFor, NOTE_MAX, CROSS_CHAT } }) : null;
+    noRoomFor: async (provider) => noRoom((await Promise.resolve().then(() => usage?.()).catch(() => null))?.limits ?? null, provider), readPage, waitView, endWords, startFar, stillFar, farRefusal, askFirst, take, up, wake, notify, toLane, laneFor, NOTE_MAX, CROSS_CHAT } }) : null;
   chat.setFar?.(far);
   // A call that names a linked machine, or a chat started there, goes there; any other is this machine's own.
   const either = (tool, here) => (args, caller, signal, conversation) => {
