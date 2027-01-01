@@ -19,17 +19,17 @@ const FAR = '77777777-7777-4777-8777-777777777777', RIG = '88888888-8888-4888-88
 const FAR_LIST = [{ id: FAR, provider: 'claude', title: 'Rig chat', folder: '/w', project: null, created: T0, used: T0 + 9000, state: 'idle' }];
 const FAR_HISTORY = [ev(1, FAR, 'user', { text: 'On the rig?' }), chunk(2, FAR, words([TXT, OTHER])), ev(3, FAR, 'turn-end', { stopReason: 'end_turn' })];
 
-async function open(t, { remote = '', linked = false } = {}) {
+async function open(t, { remote = '', linked = false, desktop = true } = {}) {
   const { server, browser } = await openDist(t);
   const page = await browser.newPage({ viewport: { width: 1440, height: 900 } }), errors = [];
   page.on('pageerror', (e) => errors.push(e.message));
-  await page.addInitScript(({ LIST, HISTORY, remote, rig }) => {
+  await page.addInitScript(({ LIST, HISTORY, remote, rig, desktop }) => {
     const drive = 'M:\\media\\e.txt', onShare = '\\\\nas\\media\\e.txt';
     window.looks = []; window.reads = []; window.opened = [];
     const type = (p) => (p.endsWith('.pdf') ? 'pdf' : p.endsWith('.d') ? 'dir' : 'text');
     window.p9 = {
       ...(remote && { getStatus: async () => ({ status: 'ok', mode: 'server', host: remote }) }),
-      openFound: async (...a) => { window.opened.push(a); return { opened: true }; },
+      ...(desktop && { openFound: async (...a) => { window.opened.push(a); return { opened: true }; } }),
       chat: async (action, { peer, ...body }) => {
         if (action === 'machineLink') return { status: 200, body: { links: rig ? [{ machineId: rig.id, name: 'Rig', origin: 'https://rig.example.test' }] : [], requests: [], outbound: [] } };
         if (peer) {
@@ -59,7 +59,7 @@ async function open(t, { remote = '', linked = false } = {}) {
         return new Promise(() => {});
       },
     };
-  }, { LIST, HISTORY, remote, rig: linked && { id: RIG, chat: FAR, list: FAR_LIST, history: FAR_HISTORY } });
+  }, { LIST, HISTORY, remote, desktop, rig: linked && { id: RIG, chat: FAR, list: FAR_LIST, history: FAR_HISTORY } });
   await page.goto(`http://127.0.0.1:${server.address().port}/next/`);
   const ask = page.locator('[data-slot="share-ask"]');
   return { page, errors, ask, panel: page.locator('[data-slot="side-panel"]'),
@@ -161,6 +161,13 @@ test('/next: in a window on a remote no file on another computer is a link', { t
   const { page, link, got } = await open(t, { remote: 'studio' });
   await link('notes.md').waitFor({ timeout: 15000 });
   assert.equal(await page.locator('[data-path-ask]').count(), 0);
+  assert.deepEqual(await got(), NOTHING);
+});
+
+test('/next: a page without the desktop app shows no link for a question it is sent', { timeout: 60000 }, async (t) => {
+  const { page, link, got } = await open(t, { desktop: false });
+  await link('notes.md').waitFor({ timeout: 15000 });
+  assert.deepEqual([await link(TXT).count(), await page.locator('[data-path-ask]').count()], [0, 0]);
   assert.deepEqual(await got(), NOTHING);
 });
 

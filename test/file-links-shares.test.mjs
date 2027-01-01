@@ -78,6 +78,8 @@ test('links: local paths, drives, and a workspace, home or temp folder on a shar
     assert.equal((await at(word, share))?.rel, 'app/a.mjs', word);
   assert.equal((await at('~/p9/c.txt', { ...LOCAL, home: '\\\\nas\\people\\me' }, true))?.real, '\\\\nas\\people\\me\\p9\\c.txt');
   assert.equal((await at(temp + '\\d.txt', { ...LOCAL, mine: [temp] }))?.chat, true);
+  files.set('\\\\nas\\p9\\files\\n.txt', '\\\\nas\\p9\\files\\n.txt');
+  const mine = await at('\\\\nas\\p9\\files\\n.txt', { ...LOCAL, own: '\\\\nas\\p9\\files' }); assert.deepEqual([mine?.rel, mine?.project], ['n.txt', true], 'a project\'s own files');
   files.clear();
 });
 
