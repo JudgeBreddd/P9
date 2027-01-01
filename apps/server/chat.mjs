@@ -49,7 +49,7 @@ import { shellEnd, shellStart } from './shell-edits.mjs';
 import { git } from './folder-copy.mjs';
 import { inFlight } from './git-switch.mjs';
 import { createLinks } from './links.mjs';
-import { MAX_PATHS, inReach, linkFolders, networkPath, resolvePath, shareAsk } from './path-links.mjs';
+import { MAX_PATHS, checkLinks, checkLinksSync, inReach, linkFolders, resolvePath } from './path-links.mjs';
 import { toolKind } from './heartbeat.mjs';
 import { FRONT_NAME, PROVIDER_RULE, agentKey, modeUnder, modesIn } from './agents.mjs';
 import { AGENT_MAX, HANDOVER, HANDOVER_ASK, HANDOVER_BY, HANDOVER_END, HANDOVER_MAX, HANDOVER_OWN, HISTORY, IMPORTED, agentLabel, handover, unanswered } from './handover.mjs';
@@ -327,14 +327,14 @@ const MAX_AGENT_IMAGE = 8 * 1024 * 1024, IMAGE_NOTE = '\n\n[image not shown: onl
 // An image the agent opened from disk arrives as a resource_link naming only its path (Codex's view_image). The daemon
 // reads that file once, here, and keeps it only when it is a regular file of at most 6 MiB whose first bytes say PNG,
 // JPEG, GIF or WebP (threat model row 27); anything else stays a plain link and nothing is read.
-// folders(): the ones this chat uses, for a path on another computer (inReach). max and flags: a visual's image (visualImages)
+// folders(): the ones this chat uses, for a path on another computer (inReach, checkLinksSync). max and flags: a visual's image (visualImages)
 // is read with its own cap and O_NOFOLLOW.
 function fileImage(block, folders, max = MAX_AGENT_IMAGE / 4 * 3, flags = 0) {
   let file = typeof block.uri === 'string' ? block.uri : '', fd;
   try {
     if (file.startsWith('file:')) file = fileURLToPath(file);
     if (!path.isAbsolute(file) || !/\.(png|jpe?g|gif|webp)$/i.test(file)) return block;
-    if (networkPath(file) && !inReach(file, folders())) return block;
+    if (path.sep === '\\') { const near = folders(); if (!inReach(file, near)) return block; checkLinksSync(file, near); }
     fd = openSync(file, constants.O_RDONLY | constants.O_NONBLOCK | flags); // non-blocking: a FIFO named x.png cannot stall the daemon
     const stat = fstatSync(fd);
     if (!stat.isFile() || stat.size < 12 || stat.size > max) return block;
@@ -946,6 +946,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
         try {
           const file = src.startsWith('file:') ? fileURLToPath(src) : src;
           if (!inReach(file, folders)) continue;
+          checkLinksSync(file, folders);
           real = realpathSync(file);
         } catch { continue; }
         if (!roots.some((r) => { const rel = path.relative(r, real); return rel && rel !== '..' && !rel.startsWith('..' + path.sep) && !path.isAbsolute(rel); })) continue;
@@ -2195,6 +2196,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
     for (const value of wanted) {
       if (typeof value !== 'string' || !path.isAbsolute(value)) return null; // no path: Glob and Grep would search the cwd
       if (!inReach(value, [folder, root])) return null; // not the project's own: the user is asked
+      await checkLinks(value, [folder, root]);
       const real = await realpath(value); // links resolved first: one inside files/ pointing out fails here
       const rel = path.relative(root, real);
       if (rel.split(path.sep)[0] === '..' || path.isAbsolute(rel)) return null;
@@ -4304,16 +4306,16 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
     },
     // F10 b: which of the paths an agent wrote exist where this chat could read them (path-links.mjs), for its links and
     // again on a click. Bases: the chat's folder, then its project's; a chat whose folder is gone still has its project's.
-    // asks: this computer's own window asked, so a path on another computer comes back as a question for the user (shareAsk);
+    // asks: this computer's own window asked, so a path on another computer, or one a link leads to, comes back as a question for the user (shareAsk);
     // look: the path that question showed, sent after the yes. Only that one path is then looked at.
     upload,
     async paths(id, list, { asks = false, look, phone = false } = {}) {
       const conversation = ID.test(id) && row(id);
       if (!conversation) return refused(404, 'unknown-conversation');
       if (!Array.isArray(list) || !list.length || list.length > MAX_PATHS || !list.every((p) => typeof p === 'string')) return refused(400, 'request-refused');
-      const o = { ...await linkPlaces(conversation), phone };
-      if (look !== undefined && (!asks || list.length !== 1 || shareAsk(list[0], o)?.path !== look)) return refused(400, 'request-refused');
-      const found = await Promise.all([...new Set(list)].map(async (text) => (await resolvePath(text, { ...o, look }).catch(() => null)) ?? (asks && look === undefined ? shareAsk(text, o) : null)));
+      const o = { ...await linkPlaces(conversation), phone, asks, seen: new Map() };
+      if (look !== undefined && (!asks || list.length !== 1 || (await resolvePath(list[0], o).catch(() => null))?.path !== look)) return refused(400, 'request-refused');
+      const found = await Promise.all([...new Set(list)].map(async (text) => resolvePath(text, { ...o, look }).catch(() => null)));
       return { status: 200, found: found.filter(Boolean) };
     },
     linkFolders: async (id) => row(id) ? linkFolders(await linkPlaces(row(id))) : [],

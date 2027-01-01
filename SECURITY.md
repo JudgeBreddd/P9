@@ -869,7 +869,8 @@ draws the chat neither asks the question nor sees how it was answered; it gets t
   - A yes to the look is kept for 10 minutes, in memory, in Manual too: the same chat, use, machine and path is not asked about the look again, and the
     usual question still comes. A no is not kept, and a restart forgets it.
   - A network path with a `..` part is refused, unless it stays in the workspace or the chat's own folder, so the path asked about is the path used.
-  - Drive letters and folders on this computer are not asked about first, wherever they lead.
+  - A folder link on this computer that leads to another one is asked about in the same way, by the path it leads to, and that path is used. When
+    the look at a part of the path fails, the path is refused. Drive letters are not asked about first, wherever they lead.
 - **What it does not stop.** It decides where P9 starts a chat. P9's own file links still open workspace files only. An agent runs as you, so a command it runs can already
   reach any folder you can, and a program running as you can reach the daemon as the window does (the same limit as
   Open Folder, below).
@@ -1724,6 +1725,7 @@ An agent can start a worker on a linked machine by the machine's name, and read,
 - **A folder on another computer (Windows).** The worker's machine looks at a folder named by a network path only after the parent's machine
   asked its user, with the path as the agent wrote it. Bypass there does not ask. A yes Auto saved there, or one given there in the last 10 minutes,
   is not asked again. The parent's daemon says that this was done, never the agent's arguments.
+  - A folder link there that leads to another computer is asked about by the path it leads to.
   - That is the other daemon's word, as the tier is. What bounds a linked machine that was taken over is the level: Read only names no folder
     here at all.
 - **Approvals.** A worker's approval is answered by the user on the worker's machine. At Full the parent's agent may pass on an answer,
@@ -2555,6 +2557,8 @@ in P9's own window on that Windows computer, it shows as a dotted grey link, kno
 - The click asks first, with the whole path and the computer's name. After your yes, P9 looks at that one path and opens it by the
   rules below. The yes is kept in the window's memory for that chat and that computer, until the window loads again. A computer
   written in another way (a number, a port) is another computer.
+- A folder link on this computer that leads to another one is treated the same way: the question shows the path it leads to. A
+  picture an agent opens through such a link is not shown in the chat.
 - No link for a path with a `..` part, a locked name, a hidden or odd character that could make it read as another path, the long
   form (`\\?\UNC\...`) or a whole share. A computer's name with anything but plain letters, digits, `.`, `-` and `_`
   gets none either, apart from `wsl$` and a port or `SSL` after an `@`.

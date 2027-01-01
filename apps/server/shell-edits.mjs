@@ -35,7 +35,7 @@ import path from 'node:path';
 import { diffs } from './acp-v2.mjs';
 import { childEnv } from './child-env.mjs';
 import { runGit } from './git-program.mjs';
-import { inReach } from './path-links.mjs';
+import { checkLinks, inReach } from './path-links.mjs';
 
 // LIMIT_MS: each snapshot's whole run (every git call in it), so a turn waits at most this long at each end.
 // FILES: the most files one turn lists. EVENT_BYTES: what the call's content and locations come to in all (each file's
@@ -170,7 +170,8 @@ export async function shellEnd(from, cwd, named = [], runs) {
     const { here } = b;
     const to = { tree: await tree(b) };
     if (to.tree === from.tree) return null;
-    const own = new Set(await Promise.all([...named].map((p) => { const at = path.resolve(cwd, p); return inReach(at, [cwd, here]) ? realpath(at).catch(() => at) : at; })));
+    const seen = new Map();
+    const own = new Set(await Promise.all([...named].map((p) => { const at = path.resolve(cwd, p); return inReach(at, [cwd, here]) ? checkLinks(at, [cwd, here], seen).then(() => realpath(at)).catch(() => at) : at; })));
     // -z name-status: "M\0path\0", "R100\0old\0new\0". A rename keeps its old path in the pathspec, so the patch still pairs them.
     // --relative: paths under the chat's folder only, relative to it.
     const parts = (await b.git(['diff', '--relative', '-M', '--name-status', '-z', from.tree, to.tree])).split('\0');

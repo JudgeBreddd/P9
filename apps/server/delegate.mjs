@@ -614,10 +614,14 @@ export function createDelegate({ chat, allowed, askFirst, tier = () => 1, usage,
     if (picked.error) return picked;
     if (args.effort !== undefined && !effortId) return { error: 'effort-unknown', detail: 'That agent\'s effort list is not known yet; leave effort out.' };
     const namedFolder = args.folder ?? (me.folder.startsWith(':') ? undefined : me.folder); // a project's own files are placed by the project
-    const folder = namedFolder && path.isAbsolute(namedFolder) ? chat.workspaceFolderName(namedFolder) : namedFolder;
+    let folder = namedFolder && path.isAbsolute(namedFolder) ? chat.workspaceFolderName(namedFolder) : namedFolder;
     const outside = folder && path.isAbsolute(folder);
-    if (outside && !await askFirst(caller, folder, 'worker', signal)) return { error: 'not-allowed', detail: 'The user did not allow it.' };
-    const target = outside ? await chat.outsideFolder(folder) : null;
+    if (outside) {
+      const at = await askFirst(caller, folder, 'worker', signal);
+      if (at === false) return { error: 'not-allowed', detail: 'The user did not allow it.' };
+      folder = at;
+    }
+    const target = outside && folder ? await chat.outsideFolder(folder) : null;
     if (outside && !target) return { error: 'folder-refused', detail: 'Choose an existing folder outside P9’s private data.' };
     const remember = target && tier() === 3;
     const saved = remember && chat.folderConsent(caller, 'worker', target.folder, target.identity);
@@ -676,7 +680,7 @@ export function createDelegate({ chat, allowed, askFirst, tier = () => 1, usage,
       if (after) return { ...after, detail: (after.detail ? after.detail + ' ' : '') + 'The worker folder was made and is kept; the worker was not started.' };
     }
     // A front chat's worker is filed under the project that owns its folder (any project); others under the caller's.
-    const project = (front && args.folder !== undefined && await chat.projects.chats.owning(args.folder)) || me.project;
+    const project = (front && args.folder !== undefined && await chat.projects.chats.owning(folder)) || me.project;
     const made = await chat.create({ provider, title, ...(own ? { folder: WORKER } : folder !== undefined && { folder }), ...(project && { project }), ...profile }, undefined, { parent: caller, key: args.key, ceiling: picked.ceiling, outside: target });
     if (made.status !== 201) return { error: made.error === 'key-taken' || made.error === 'project-archived' ? made.error : args.folder !== undefined ? 'folder-refused' : made.error ?? 'request-refused' };
     if (remember) chat.folderConsent(caller, 'worker', target.folder, target.identity, true);

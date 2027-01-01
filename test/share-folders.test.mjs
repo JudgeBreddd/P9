@@ -8,11 +8,16 @@ import { createHash, randomUUID } from 'node:crypto';
 import { registerHooks } from 'node:module';
 import { DatabaseSync } from 'node:sqlite';
 
+// The disk path-links.mjs looks for links on: links, a folder that is one and where it leads; shut, one a look at fails.
+const links = new Map(), shut = new Set(), walked = [];
+const disk = { realpath: async (p) => p, stat: async () => ({}), lstat: async (p) => { walked.push(p); if (shut.has(p)) throw Object.assign(new Error('EACCES'), { code: 'EACCES' }); return { isSymbolicLink: () => links.has(p) }; }, readlink: async (p) => links.get(p) };
+globalThis.__shareDisk = disk;
 registerHooks({ resolve(specifier, context, next) {
+  if (specifier === 'node:fs/promises' && /\/apps\/server\/path-links\.mjs$/.test(context.parentURL ?? '')) return { url: 'data:text/javascript,export const { realpath, stat, lstat, readlink } = globalThis.__shareDisk;', shortCircuit: true };
   return specifier === 'node:path' && /\/apps\/server\/(path-links|link-chats)\.mjs$/.test(context.parentURL ?? '')
     ? { url: 'data:text/javascript,' + encodeURIComponent('import p from "node:path"; export default p.win32;'), shortCircuit: true } : next(specifier, context);
 } });
-const { climbs, inReach } = await import('../apps/server/path-links.mjs');
+const { checkLinks, climbs, inReach } = await import('../apps/server/path-links.mjs');
 const { createLinkChats } = await import('../apps/server/link-chats.mjs');
 
 const win = path.win32, SHARE = '\\\\server\\share\\x', LOCAL = 'D:\\far\\x', NO = 'not-allowed';
@@ -42,7 +47,7 @@ function world({ yes = [], real = {}, folder = 'app', tier = 3, workspace = 'C:\
   };
   const given = { chat, path: win, randomUUID, quote: (x) => JSON.stringify(x), string: (v, max = 4000) => typeof v === 'string' && v.length <= max, tier: () => tier, stillAuthorized: () => {},
     allowed: async (_id, request, _signal, minimum = 4) => tier > 0 && (tier >= minimum || ask(request)), realpath: async (p) => look(p), stat: async (p) => { look(p); return { isDirectory: () => true, dev: 1n, ino: 2n }; },
-    workspace, recovery: 'C:\\r', state: 'C:\\s', isGuarded: () => false, lockedName: () => false, rootRefused: async () => false, wideFolder: async () => false, climbs, inReach };
+    workspace, recovery: 'C:\\r', state: 'C:\\s', isGuarded: () => false, lockedName: () => false, rootRefused: async () => false, wideFolder: async () => false, checkLinks, climbs, inReach };
   given.askFirst = run(cut('mcp.mjs', 'const looked = new Map();', '\n  };\n') + 'return askFirst;', given);
   return { steps, added, given, chat, kinds: () => steps.map((s) => (s.startsWith('ask P9: look at') ? 'may I' : s.split(' ')[0])).filter((s, i, all) => s !== all[i - 1]) };
 }
@@ -91,6 +96,45 @@ for (const [name, call] of Object.entries(TOOLS)) {
     }
   });
 }
+
+// A folder link on this computer, D:\far, that leads to another one.
+const FAR = SHARE.slice(0, -2), onDisk = (to, closed = []) => { links.clear(); shut.clear(); walked.length = 0; for (const [at, where] of Object.entries(to)) links.set(at, where); for (const at of closed) shut.add(at); };
+for (const [name, call] of Object.entries(TOOLS)) {
+  test(name + ': a folder link that leads to another computer is asked about by where it leads, and that path is used', async () => {
+    onDisk({ 'D:\\far': FAR + '\\' }); // as Windows gives it
+    const no = world();
+    assert.equal((await call(no, LOCAL)).error, NO);
+    assert.equal(no.steps.length, 1);
+    assert.ok(no.steps[0].startsWith('ask P9: look at') && no.steps[0].includes(JSON.stringify(SHARE) + ' on another computer? The agent may have named it through a folder link.'), no.steps[0]);
+    assert.deepEqual(walked.filter(network), []);
+    const yes = world({ yes: [true] });
+    await call(yes, LOCAL);
+    assert.deepEqual([yes.kinds(), [...new Set(yes.steps.filter((s) => s.startsWith('look')))]], [['may I', 'look', 'ask'], ['look ' + SHARE]], 'not through the link, which may have changed meanwhile');
+    onDisk({ 'D:\\far': FAR + '\\..\\..\\evil' });
+    const up = world({ yes: [true] });
+    await assert.rejects(call(up, LOCAL), { code: 'request-refused' });
+    assert.deepEqual(up.steps, []);
+    onDisk({});
+  });
+  test(name + ': a folder link on this computer or on the chat\'s own share brings no new question; one that cannot be looked at is not followed', async () => {
+    for (const [at, to, o] of [[LOCAL, { 'D:\\far': 'E:\\lib' }, {}], [LOCAL, { 'D:\\far': 'M:\\lib' }, {}], ['\\\\nas\\team\\app\\in\\x', { '\\\\nas\\team\\app\\in': '..\\app\\lib' }, { folder: '\\\\nas\\team\\app' }]]) {
+      onDisk(to);
+      const w = world(o);
+      await call(w, at);
+      assert.deepEqual(w.kinds(), ['look', 'ask'], at);
+      assert.ok(w.steps[0] === 'look ' + at, w.steps[0]);
+    }
+    onDisk({ 'D:\\far': FAR }, ['D:\\far']);
+    const w = world({ yes: [true, true] }), r = await call(w, LOCAL);
+    assert.deepEqual([w.steps, r.error && r.error !== NO], [[], true]);
+    onDisk({});
+  });
+}
+test('allow_folder and add_skill: a folder link inside the workspace brings no new question', async () => {
+  onDisk({ 'C:\\ws\\in': 'lib' });
+  for (const name of ['allow_folder', 'add_skill']) { const w = world(); await TOOLS[name](w, 'C:\\ws\\in\\x'); assert.deepEqual(w.kinds(), ['look', 'ask'], name); }
+  onDisk({});
+});
 
 const UP = ['\\\\?\\UNC\\nas\\team\\..\\..\\evil\\share\\x', '//./UNC/nas/team/../../evil/share/x', '\\\\nas\\team\\a\\..\\x', '\\\\?\\UNC\\nas\\team\\.. \\..\\evil\\share', '//?/UNC/nas/team/.../evil/share', '\\\\?\\UNC\\nas\\team\\.. . \\evil'];
 test('a path on another computer with a .. part is refused in every mode, with no question and no look', async () => {
@@ -212,6 +256,24 @@ test('linked machine: its user is asked with the path and the machine\'s name be
   assert.deepEqual(local.parent.kinds(), ['start'], 'a folder on that computer brings no new question');
   const own = machines({ folder: SHARE });
   assert.equal((await own.open(SHARE)).error, NO, 'the chat\'s own folder here is not in use there');
+});
+
+test('linked machine: a folder link there that leads to another computer is asked about by where it leads, and that path is used', async () => {
+  onDisk({ 'D:\\far': FAR });
+  const no = machines();
+  assert.equal((await no.open(LOCAL)).error, NO);
+  assert.deepEqual([no.w.steps, no.made, walked.filter(network)], [[], [], []]);
+  assert.ok(no.parent.steps[0].includes(JSON.stringify(SHARE)), no.parent.steps[0]);
+  const yes = machines({ yes: [true] });
+  assert.ok((await yes.open(LOCAL)).chat);
+  assert.deepEqual([yes.parent.kinds(), yes.made, [...new Set(yes.w.steps)]], [['may I', 'start'], [SHARE], ['look ' + SHARE]]);
+  // A parent that asked its user about the link's own name has not asked about where it leads.
+  const old = machines();
+  assert.equal((await old.look(LOCAL, true)).error, 'folder-ask-first');
+  onDisk({ 'D:\\far': FAR }, ['D:\\far']);
+  assert.equal((await old.look(LOCAL, true)).error, 'folder-refused');
+  assert.deepEqual(old.w.steps, []);
+  onDisk({});
 });
 
 test('linked machine: an agent\'s own arguments cannot stand in for the yes', async () => {
