@@ -187,7 +187,7 @@ test('phone files: a path on another computer is refused before the disk is aske
   assert.equal((await target('\\\\nas\\people\\me\\.ssh\\config', folders)).error, 'sign-in-file');
 });
 
-test('Change folder on a phone follows the same rule for network paths as a linked file', async () => {
+test('Change folder on a phone takes a network path only in a folder in use or on a mapped drive', async () => {
   const seen = [], real = new Map([['C:\\far', '\\\\server\\share'], ['M:\\', '\\\\nas\\media'], ['C:\\open\\out', '\\\\server\\share\\out']]), server = text('server.mjs'), routes = {};
   const own = { root: 'C:\\open' }, c = (path, body) => ({ get: () => 'phone', req: { query: (key) => ({ path, for: 'files' })[key] }, body, json: (answer, status = 200) => ({ status, ...answer }) });
   const api = { get: (route, run) => { routes['GET ' + route] = run; }, post: (route, run) => { routes['POST ' + route] = run; } }, kept = new Map([['phone', own]]);
