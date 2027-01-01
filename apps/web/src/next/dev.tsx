@@ -258,8 +258,8 @@ const stillRunning = async () => {
 const HIDDEN = "terminal-hidden", PICKER = "Choose terminal"
 export const sayRunning = async (open: () => void) => {
   const txt = await stillRunning()
-  notices.forget(HIDDEN)
-  if (txt && !document.querySelector(`[data-slot="dev-terminal"] [aria-label="${PICKER}"]`)) say({ kind: "", txt, key: HIDDEN }, true, open)
+  if (!txt || document.querySelector(`[data-slot="dev-terminal"] [aria-label="${PICKER}"]`)) notices.forget(HIDDEN)
+  else say({ kind: "", txt, key: HIDDEN }, true, open)
 }
 // target: a terminal to open on (a macro run's Output) instead of the one last shown (a phone: the newest); the view is
 // that one's alone, so it has no picker, New or Stop.

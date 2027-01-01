@@ -50,6 +50,7 @@ async function open(t, { width = 1440, height = 900, touch = false, dark = true 
       },
       // The desktop's terminal relay: a run's terminal opens and says which one it is. list: a plain shell, and big.py's run from before.
       terminal: async (action, body) => {
+        if (action === 'list') await window.held;
         if (action === 'list') return window.listFails ? { status: 503, body: {} } : { status: 200, body: { terminals: [{ id: 'old', state: 'stopped', file: 'small.py' }, { id: 'mine', state: window.mineEnded ? 'stopped' : 'running', created: Date.now() }, { id: 'live', state: 'running', file: window.longRun ?? 'big.py', created: Date.now() }] } };
         window.term.push(action + ' ' + body?.id); return { status: 200, body: { result: 'stopped' } }; },
       terminalOpen: async (id) => { const s = 's' + id; window.term.push('open ' + id); setTimeout(() => { window.relay(s, { open: true }); window.relay(s, { text: '{"lease":"0123456789abcdef"}' }); window.relay(s, { bytes: new TextEncoder().encode('output of ' + id + '\r\n').buffer }); }, 50); return s; },
@@ -495,6 +496,16 @@ test('/next Files editor: Run saves first, runs nothing after a save that failed
   await page.keyboard.press('Control+Backquote'); await dock.waitFor(); await note.waitFor({ state: 'detached' });
   await hides();
   await note.getByText('Terminal still running', { exact: true }).waitFor({ timeout: 5000 });
+  await page.keyboard.press('Control+Backquote'); await dock.waitFor(); await note.waitFor({ state: 'detached' });
+  // Hidden, opened and hidden again before the first list answers: one notice comes, not one that replaces another.
+  await page.evaluate(() => {
+    window.held = new Promise((r) => { window.release = r; }); window.came = [];
+    new MutationObserver((all) => { for (const m of all) for (const n of m.addedNodes) if (n.nodeType === 1 && n.matches('[data-slot="toast"]')) window.came.push(n.textContent); }).observe(document.body, { childList: true, subtree: true });
+  });
+  await hides(); await page.keyboard.press('Control+Backquote'); await dock.waitFor(); await hides();
+  await page.evaluate(() => { window.held = undefined; window.release(); });
+  await note.getByText('Terminal still running', { exact: true }).waitFor({ timeout: 5000 }); await page.waitForTimeout(300);
+  assert.deepEqual(await page.evaluate(() => window.came), ['Terminal still runningOpen'], 'one notice for two quick hides');
   await page.keyboard.press('Control+Backquote'); await dock.waitFor(); await note.waitFor({ state: 'detached' });
   await answer('mineEnded', true);
   await hides(); await page.waitForTimeout(1000);
