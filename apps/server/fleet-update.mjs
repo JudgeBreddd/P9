@@ -316,9 +316,9 @@ export function createFleetUpdate({ db, self, links, ask, spread, version, night
       for (const id of wanted) {
         const found = id === 'p9' ? await newest().catch(() => null) : await programs.newest(id).then((v) => (v ? { stable: v } : null), () => null);
         if (!found?.stable && !found?.nightly) { missed.push(id); continue; }
-        // Update all, with P9 under way for the same version: that press goes on as it is.
-        const was = rowOf(id), p = id === 'p9' && product === 'all' ? press() : null;
-        if (p && !['stopped', 'done'].includes(p.phase) && p.at === was?.at && was.stable === (found.stable ?? null) && was.nightly === (found.nightly ?? null)) continue;
+        // P9 under way for the same version: that press goes on as it is; only GitHub is asked again at once.
+        const was = rowOf(id), p = id === 'p9' ? press() : null;
+        if (p && !['stopped', 'done'].includes(p.phase) && p.at === was?.at && was.stable === (found.stable ?? null) && was.nightly === (found.nightly ?? null)) { askAt = 0; continue; }
         const at = Math.max(now(), (was?.at ?? 0) + 1);
         put({ product: id, stable: found?.stable ?? null, nightly: found?.nightly ?? null, at, by: self() }, id === 'p9');
         if (id === 'p9') askAt = 0, keep({ at, phase: 'first', first: null, passed: [], since: now() });

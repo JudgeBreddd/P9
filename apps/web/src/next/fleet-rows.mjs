@@ -38,6 +38,7 @@ function machineRow(m, id, view, going) {
   if (s.state === 'later') return say('Put off there. Asks again within the hour.');
   if (s.state === 'waiting-open') return say('Updates when P9 is opened there');
   if (held?.phase === 'stopped' && s.behind) return say(`Not started${was}`);
+  if (s.state === 'waiting' && s.leads?.stopped && s.leads.at === s.at) return say(`Not started${was}`); // pressed there, and it stopped
   if (s.state === 'waiting' || (going && s.behind)) return say(m.here && held && going ? 'Updates last' : 'Waiting its turn', 'busy');
   return s.behind ? say(`Has ${s.version}`) : say('Up to date', 'good');
 }
@@ -54,7 +55,7 @@ export function fleetLines(view) {
     // The version named is the newest a machine is missing, so a fleet on Nightly reads Nightly's.
     const nightly = id === 'p9' && (behind.length ? behind : have).some((m) => m.products.p9.nightly) ? view.newest?.nightly : null, to = nightly ?? newest;
     const busy = going || rows.some((r) => r.tone === 'busy'), bad = rows.some((r) => r.tone === 'bad');
-    const yes = view.approved[id], locked = busy && !(behind.length && to && yes && ![yes.stable, yes.nightly].includes(to));
+    const yes = view.approved[id], locked = busy && !(behind.length && to && (yes ? ![yes.stable, yes.nightly].includes(to) : rows.every((r, i) => r.tone !== 'busy' || (all[i].products[id].to ?? to) !== to)));
     const stopped = id === 'p9' && view.press?.phase === 'stopped' && behind.length;
     const note = stopped ? `P9 ${to ?? ''} stopped after the first machine. No other machine was touched.`
       : behind.length ? `${name} ${to} is out. ${count(behind.length, 'machine')} need${behind.length === 1 ? 's' : ''} it.`

@@ -260,3 +260,9 @@ test('the window says why it is back when the last update of all machines has no
   assert.ok((await shown(at(2 * AGAIN_MS, rest))).startsWith(WHY)); assert.equal(await shown(at(AGAIN_MS / 2, rest)), undefined, 'its turn may still come');
   assert.ok(!(await shown(at(2 * AGAIN_MS, { phase: 'done', first: 'm1' }))).includes(WHY)); assert.ok(!(await shown(at(2 * AGAIN_MS, rest, '98.0.0'))).includes(WHY), 'a newer version');
 });
+
+test('a window whose question cannot be answered ends with a reason and holds no chat', async () => {
+  const e = engine(); await e.it.refresh(); await e.window(); await e.it.start(V, false, 5, async () => { throw new Error('closed'); });
+  await e.window({ at: 5, state: 'yes' }); await e.window({ at: 5, state: 'ready' }); await tick();
+  assert.deepEqual(e.it.state(V, 5), { state: 'failed', error: 'press-stopped' }); assert.equal(e.held, false); assert.equal(e.wait, null);
+});
