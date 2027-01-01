@@ -4,7 +4,7 @@
 // and .local folders in the home folder. The remote is this Mac too: its own sshd on a spare port and a stand-in that answers
 // /health as a remote's P9 does.
 import { execFileSync, spawn, spawnSync } from 'node:child_process';
-import { createReadStream } from 'node:fs';
+import { createReadStream, existsSync } from 'node:fs';
 import { appendFile, chmod, mkdir, readFile, readdir, stat, writeFile } from 'node:fs/promises';
 import http from 'node:http';
 import os from 'node:os';
@@ -79,6 +79,10 @@ const daemon = http.createServer((req, res) => {
 await new Promise((resolve, reject) => daemon.once('error', reject).listen(path.join(p9, 'daemon.sock'), resolve));
 
 const places = macPlaces();
+// An update that was made ready earlier and never installed: this run's own must still get in.
+const skipped = path.join(shareRoot(), 'next', 'skipped.app');
+await mkdir(path.dirname(skipped), { recursive: true });
+run('ditto', app, skipped);
 const exe = path.join(app, 'Contents', 'MacOS', 'P9 Event Horizon');
 let p9app;
 try {
@@ -165,6 +169,8 @@ try {
   console.log('ok   Update now quit P9');
   const plist = (bundle) => run('/usr/libexec/PlistBuddy', '-c', 'Print :CFBundleShortVersionString', path.join(bundle, 'Contents', 'Info.plist')).trim();
   await until('the new version is in place', () => plist(app) === NEXT);
+  if (existsSync(skipped)) throw new Error('the update made ready earlier is still on the disk');
+  console.log('ok   the update made ready earlier is gone');
   if (plist(path.join(shareRoot(), 'previous.app')) !== version) throw new Error('the old version was not kept');
   console.log('ok   the old version is kept');
   await until('P9 opened again by itself', () => run('pgrep', '-f', exe));
