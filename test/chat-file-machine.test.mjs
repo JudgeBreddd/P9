@@ -351,6 +351,7 @@ test('why a file did not open names the machine, and a storage fault still reads
   for (const error of ['not-linked', 'link-unknown', 'chat-moved']) assert.ok(!saveWords({ status: 400, body: { error } }, 'Shelf').includes('('), 'no code after ' + error);
   assert.match(saveWords({ status: 400, body: { error: 'chat-moved' } }, 'Shelf'), /copy your text, then open the file from the chat again/);
   assert.equal(saveWords({ status: 503, body: { kind: 'failed', code: 'EBUSY' } }), 'it is open in another program, or you may not change it (EBUSY)');
+  for (const code of ['EIO', 'EACCES']) assert.match(saveWords({ status: 500, body: { kind: 'failed', reason: 'durability-uncertain', code } }), /may or may not have saved; try again \(durability-uncertain\)/);
   assert.equal(openWords('constructor'), 'Not readable: constructor');
 });
 

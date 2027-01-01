@@ -53,8 +53,9 @@ const STATUS = { 0xc0000034: 'ENOENT', 0xc000003a: 'ENOENT', 0xc0000033: 'ENOENT
   0xc0000022: 'EACCES', 0xc0000103: 'ENOTDIR', 0xc000007f: 'ENOSPC', 0xc0000043: 'EBUSY', 0xc0000044: 'EDQUOT',
   0xc0000054: 'EBUSY' /* lock conflict */, 0xc000005a: 'EPERM' /* invalid owner: the target's owner cannot be restored */, 0xc000005b: 'EPERM' /* invalid primary group, likewise */, 0xc00000a2: 'EROFS' /* write-protected */, 0xc0000121: 'EACCES' /* cannot delete: read-only */,
   0xc00000d4: 'EXDEV' /* not the same device */ };
-// A network drive's answers to a call it does not know: invalid parameter (seen on Windows' own share), invalid class, not supported.
-const UNKNOWN_CALL = new Set([0xc000000d, 0xc0000003, 0xc00000bb]);
+// A network drive's answers to a call it does not know: invalid parameter (seen on Windows' own share), invalid class, not supported,
+// invalid device request.
+const UNKNOWN_CALL = new Set([0xc000000d, 0xc0000003, 0xc00000bb, 0xc0000010]);
 // A rename's answers that surely mean nothing was renamed: no right (also a file open elsewhere), in use, read-only, name taken.
 const NOT_DONE = new Set([0xc0000022, 0xc0000043, 0xc0000121, 0xc0000035]);
 // system: Windows' own number for it, for the log.

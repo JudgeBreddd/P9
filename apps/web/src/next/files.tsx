@@ -43,7 +43,7 @@ export type Files = {
   read: (name: string) => Promise<{ content: string; hash: string } | Failed>
   image: (name: string) => Promise<{ src: string } | Failed>
   // error: the reason in words; conflict: the file changed on disk (diskHash undefined: it is gone).
-  save: (name: string, hash: string, content: string) => Promise<{ hash: string; content?: string } | { conflict: { diskContent?: string; diskHash?: string } } | Failed>
+  save: (name: string, hash: string, content: string) => Promise<{ hash: string; content?: string } | { conflict: { diskContent?: string; diskHash?: string } } | Failed & { unsure?: boolean }>
   // Which folder the names are in, when it can change under the same names (the phone's outside folder): drafts are kept per place.
   place?: string
   // The machine the files are on, for the words; far: a linked one, not this window's own, for the chat it was opened from.
@@ -114,6 +114,11 @@ const scratchFiles = (send: (body: { type?: string; folder?: string }) => Promis
   set: async (folder) => done(await send({ folder })),
 })
 
+// A save that found another text. The same text is there: an earlier save whose answer was lost, so it is saved.
+const clash = (r: Answer, sent: string) => r.body?.diskContent === sent && typeof r.body.diskHash === "string" ? { hash: r.body.diskHash } : { conflict: { diskContent: r.body?.diskContent as string, diskHash: r.body?.diskHash as string | undefined } }
+// unsure: the text may be in the file all the same, so it is not called unsaved.
+const unsaved = (r: Answer, host?: string) => ({ error: saveWords(r, host), unsure: r.body?.reason === "durability-uncertain" || r.body?.error === "outcome-unknown" })
+
 // The desktop's Files: the window's mission calls, which main lets through from this page (the daemon's checks decide).
 // host: the remote P9's name, for the save words. name: this machine's, for a file it does not have.
 export function desktopFiles(mission: Mission, host?: string, name?: string, chat?: string): Files {
@@ -131,7 +136,7 @@ export function desktopFiles(mission: Mission, host?: string, name?: string, cha
     image: async (name) => imageOf(await at("image", name)),
     save: async (path, hash, content) => {
       const r = await ask("save", { path, hash, content, ...source(path) })
-      return r.status === 200 ? saved(r) : r.status === 409 ? { conflict: { diskContent: r.body?.diskContent as string, diskHash: r.body?.diskHash as string | undefined } } : { error: saveWords(r, host) }
+      return r.status === 200 ? saved(r) : r.status === 409 ? clash(r, content) : unsaved(r, host)
     },
     edit: {
       make: async (path, folder) => done(await ask("fileMake", { path, folder })),
@@ -167,9 +172,7 @@ function farFiles({ on, name }: Home, chat: string, call: (action: string, body:
     save: async (path, hash, content) => {
       const r = await chatCall("fileSave", { path, hash, content })
       if (r.status === 200) return saved(r)
-      if (r.status !== 409 || r.body?.kind !== "conflict") return { error: saveWords(r, name) }
-      // The same text is there: an earlier save whose answer was lost.
-      return r.body.diskContent === content && typeof r.body.diskHash === "string" ? { hash: r.body.diskHash } : { conflict: { diskContent: r.body.diskContent as string, diskHash: r.body.diskHash as string | undefined } }
+      return r.status === 409 && r.body?.kind === "conflict" ? clash(r, content) : unsaved(r, name)
     },
   }
 }
@@ -609,7 +612,7 @@ export function FileEditor({ files, name, line, n, onClose, readMd, ask }: { fil
     saving.delete(key)
     if ("hash" in r) { const got = r.content ?? text; if (d.text === text) d.text = got; d.saved = got; d.hash = r.hash; clear(); say({ kind: "saved", txt: "Saved " + name + there, level: "ok" }, true) }
     else if ("conflict" in r) { setConflict({ name, ...r.conflict }); say({ kind: "not saved", txt: name + (r.conflict.diskHash === undefined ? " is no longer on " + (far || "disk") + "." : there + " changed on disk since you opened it.") + " Your text is still here.", level: "warn" }, true) }
-    else say({ kind: "not saved", txt: "Could not save " + name + there + ": " + r.error + ". Your text is still here.", level: "bad" }, true)
+    else say({ kind: r.unsure ? "not sure" : "not saved", txt: (r.unsure ? "Not sure if " + name + there + " was saved: " : "Could not save " + name + there + ": ") + r.error + ". Your text is still here.", level: "bad" }, true)
     redraw()
     return "hash" in r
   }
@@ -969,17 +972,17 @@ export function phoneFiles(place: string | null, onLost: () => void, net?: Net, 
     save: async (path, hash, content) => {
       // A save with no answer (lost, outcome-unknown, or a 5xx not the daemon's) keeps its ID: saving the same again is the
       // same operation, so the daemon replays one that did land instead of calling it a changed file (the old phone page's rule).
-      // save-failed: the file was surely not touched, so the next Save is a new try.
+      // A failed save is the daemon's own answer, so the next Save is a new try; one that did land comes back as the same text (clash).
       const body = { path, hash, content, ...(place && { root: place }) }, key = JSON.stringify(body)
       const op = unsureSaves.get(key) ?? crypto.randomUUID()
       const r = await phoneRequest("PUT", "/files", body, { ...net, op })
-      if (r.body?.unsure || r.body?.error === "outcome-unknown" || (r.status >= 500 && typeof r.body?.error !== "string" && r.body?.reason !== "save-failed")) unsureSaves.set(key, op)
+      if (r.body?.unsure || r.body?.error === "outcome-unknown" || (r.status >= 500 && typeof r.body?.error !== "string" && r.body?.kind !== "failed")) unsureSaves.set(key, op)
       else unsureSaves.delete(key)
       // A 409 is a changed file only with its kind; the daemon's lost outside folder is a 409 too.
-      if (r.status === 409 && r.body?.kind === "conflict") return { conflict: { diskContent: r.body.diskContent as string, diskHash: r.body.diskHash as string | undefined } }
+      if (r.status === 409 && r.body?.kind === "conflict") return clash(r, content)
       // Not onLost: the editor stays open with the text, and opening the folder again brings it back under the same place.
       if (place && LOST.test(r.body?.error ?? "")) return { error: "the outside folder closed (P9 restarted, or this phone was locked); open it again with Change folder, then save" }
-      if (r.status !== 200) return { error: saveWords(r) }
+      if (r.status !== 200) return unsaved(r)
       wrote()
       return saved(r)
     },

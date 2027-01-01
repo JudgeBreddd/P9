@@ -1466,10 +1466,11 @@ test('a phone\'s /next opens a workspace path in a reply in the Files editor, an
   await editor.getByText('saved', { exact: true }).waitFor();
   assert.equal(await readFile(path.join(server.workspace, 'notes', 'plan.txt'), 'utf8'), 'from the reply\n');
   // A save refused before the file was touched (open in another program) says so, and the next Save is a new try, not the old answer.
-  const puts = [], saves = (u) => u.pathname === '/files';
+  const puts = [], saves = (u) => u.pathname === '/files', answers = [{ status: 503, json: { kind: 'failed', reason: 'save-failed', code: 'EBUSY' } }];
   await page.route(saves, (r) => {
     if (r.request().method() !== 'PUT') return r.continue();
-    return puts.push(r.request().headers()['x-p9-op']) > 1 ? r.continue() : r.fulfill({ status: 503, json: { kind: 'failed', reason: 'save-failed', code: 'EBUSY' } });
+    puts.push(r.request().headers()['x-p9-op']); const no = answers.shift();
+    return no ? r.fulfill(no) : r.continue();
   });
   await fillFile(editor.locator('[data-slot="file-text"]'), 'closed there, saved here\n');
   await editor.getByRole('button', { name: 'Save', exact: true }).click();
@@ -1480,6 +1481,18 @@ test('a phone\'s /next opens a workspace path in a reply in the Files editor, an
   await editor.getByText('saved', { exact: true }).waitFor();
   assert.equal(puts.length, 2); assert.notEqual(puts[1], puts[0]);
   assert.equal(await readFile(path.join(server.workspace, 'notes', 'plan.txt'), 'utf8'), 'closed there, saved here\n');
+  // One whose answer the disk lost is not called unsaved. The next Save asks anew and finds its own text there: saved, no changed-file bar.
+  answers.push({ status: 500, json: { kind: 'failed', reason: 'durability-uncertain', code: 'EIO' } });
+  await fillFile(editor.locator('[data-slot="file-text"]'), 'landed after all\n');
+  await editor.getByRole('button', { name: 'Save', exact: true }).click();
+  await page.getByText(/Not sure if notes\/plan\.txt was saved: .*may or may not have saved; try again/).first().waitFor();
+  await bothThemes(page, 'phone-next-save-unsure');
+  await closeNotices(page);
+  await writeFile(path.join(server.workspace, 'notes', 'plan.txt'), 'landed after all\n');
+  await editor.getByRole('button', { name: 'Save', exact: true }).click();
+  await editor.getByText('saved', { exact: true }).waitFor();
+  assert.equal(await editor.locator('[data-slot="file-conflict"]').count(), 0);
+  assert.equal(puts.length, 4); assert.notEqual(puts[3], puts[2]);
   await page.unroute(saves);
   await page.keyboard.press('Escape');
   await editor.waitFor({ state: 'detached' });

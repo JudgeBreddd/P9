@@ -826,7 +826,7 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
           // drive's trash), then removed there: rm only ever runs on that new path, never on the person's folder.
           let place = recovery;
           try { await into(place, kept); }
-          catch (error) { if (error.code !== 'EXDEV') throw error; place = (await openTrash(abs)).files; await into(place, kept); }
+          catch (error) { if (error.code !== 'EXDEV' || process.platform === 'win32' /* no trash to open there */) throw error; place = (await openTrash(abs)).files; await into(place, kept); }
           // The folder has left its place now: an rm that stops part way (a read-only folder inside) is not a refusal.
           // What is left stays where it was moved, and the reply says where.
           try { await rm(path.join(place, kept), { recursive: true, force: true }); }
@@ -1586,7 +1586,7 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
     if (!keys.includes('board') || !keys.includes('space') || !keys.every((k) => ['board', 'space', 'base', 'confirm', 'file'].includes(k))
       || (body.confirm !== undefined && typeof body.confirm !== 'boolean') || (body.file !== undefined && body.file !== null && typeof body.file !== 'string')) return c.json({ error: 'request-refused' }, 400);
     const { error, ...result } = await mcp.saveBoard(body.space, body.board, body.base, body.confirm, body.file);
-    return c.json(error ? { error, ...result } : result, !error ? 200 : error === 'registry-read-only' ? 403 : ['space-changed', 'hash-conflict', 'board-changed'].includes(error) ? 409 : ['save-failed', 'file-missing'].includes(error) ? 500 : 400);
+    return c.json(error ? { error, ...result } : result, !error ? 200 : error === 'registry-read-only' ? 403 : ['space-changed', 'hash-conflict', 'board-changed'].includes(error) ? 409 : ['save-failed', 'durability-uncertain', 'file-missing'].includes(error) ? 500 : 400);
   });
   // Send to server (threat model row 51, move.mjs): a chat moves to another P9, its pieces carried by the desktop over ssh or
   // by a signed-in page between two linked machines.

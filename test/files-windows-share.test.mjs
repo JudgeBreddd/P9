@@ -7,16 +7,21 @@ import { execFileSync } from 'node:child_process';
 import { mkdir, open, readdir, readFile as diskRead, realpath, writeFile } from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';
 import path from 'node:path';
-import { externalEdit, fixture } from './helpers.mjs';
+import { authenticated, daemon, externalEdit, fixture, http } from './helpers.mjs';
 
 const windows = process.platform === 'win32', skip = !windows && 'Windows only';
 const RENAME = 65, OLD_RENAME = 10, DELETE = 64, OLD_DELETE = 13, LOST = 0xc000020c | 0 /* connection disconnected */;
-let used = [], before = () => {}, after = () => {};
+let used = [], before = () => {}, after = () => {}, flush = () => true, lost = false;
 let files, win;
 if (windows) {
   const ffi = process.getBuiltinModule('node:ffi'), real = ffi.dlopen;
   ffi.dlopen = (library, calls) => {
     const opened = real(library, calls);
+    if (library === 'kernel32.dll') {
+      const { FlushFileBuffers, GetLastError } = opened.functions;
+      return { functions: { ...opened.functions, FlushFileBuffers: (handle) => { lost = !flush(); return lost ? 0 : FlushFileBuffers(handle); },
+        GetLastError: () => (lost ? 1 /* invalid function, the folder flush's answer on a share */ : GetLastError()) } };
+    }
     if (library !== 'ntdll.dll') return opened;
     const set = opened.functions.NtSetInformationFile;
     return { functions: { ...opened.functions, NtSetInformationFile: (...args) => {
@@ -27,7 +32,7 @@ if (windows) {
   files = await import('../packages/files/index.mjs');
   win = await import('../packages/files/win32.mjs');
 }
-const watch = (hooks = {}) => { used = []; before = hooks.before ?? (() => undefined); after = hooks.after ?? ((kind, result) => result); };
+const watch = (hooks = {}) => { used = []; before = hooks.before ?? (() => undefined); after = hooks.after ?? ((kind, result) => result); flush = hooks.flush ?? (() => true); lost = false; };
 const older = () => used.filter((kind) => [OLD_RENAME, OLD_DELETE].includes(kind));
 
 async function disk() {
@@ -164,4 +169,55 @@ test('a folder flush refused after the rename is uncertain, never "not saved"', 
     assert.deepEqual([result.kind, result.reason, result.code], ['failed', 'durability-uncertain', 'EACCES']);
   } finally { execFileSync('icacls', [local, '/remove:d', process.env.USERNAME], { stdio: 'ignore' }); }
   assert.equal(await diskRead(path.join(local, 'note.txt'), 'utf8'), 'new text');
+});
+
+test('each answer for a call a drive does not know leads to the older one', { skip }, async () => {
+  for (const status of [0xc000000d, 0xc0000003, 0xc00000bb, 0xc0000010]) {
+    const { local, recovery } = await disk();
+    watch({ before: (kind) => ([RENAME, DELETE].includes(kind) ? status | 0 : undefined) });
+    assert.equal((await files.guardedSave(local, 'note.txt', old(), 'new', recovery)).kind, 'saved', status.toString(16));
+    assert.equal(await diskRead(path.join(local, 'note.txt'), 'utf8'), 'new');
+    assert.equal((await files.removeFile(local, 'note.txt', files.hash('new'), recovery, 'tag')).kind, 'removed');
+    assert.deepEqual([await left(local), await drafts(recovery), (await readdir(local)).includes('note.txt')], [[], [], false]);
+  }
+});
+
+test('on a share a whole folder is renamed, and a file open elsewhere is not replaced', { skip }, async (t) => {
+  const at = await share(t); if (!at) return;
+  watch();
+  await files.moveFile(at.root, 'in', 'renamed', { opened: true, folder: true });
+  assert.equal(await diskRead(path.join(at.local, 'renamed', 'note.txt'), 'utf8'), 'original');
+  const staged = path.join(at.recovery, 'staged'), other = await open(path.join(at.local, 'note.txt'), 'r'); await writeFile(staged, 'sent');
+  try { await assert.rejects(files.replaceFile(at.root, 'note.txt', staged, old(), at.recovery, 'tag'), { code: 'EACCES' }); } finally { await other.close(); }
+  assert.equal(await diskRead(path.join(at.local, 'note.txt'), 'utf8'), 'original');
+  assert.deepEqual(await left(at.local), []);
+});
+
+test('a file deleted on a share while another program has it open goes when that program lets go', { skip }, async (t) => {
+  const at = await share(t); if (!at) return;
+  const other = await open(path.join(at.local, 'note.txt'), 'r');
+  watch();
+  try { assert.equal((await files.removeFile(at.root, 'note.txt', old(), at.recovery, 'tag')).kind, 'removed'); } finally { await other.close(); }
+  assert.ok(!(await readdir(at.local)).includes('note.txt'));
+});
+
+test("a failed flush of the file itself never ends as saved, whatever the disk's answer", { skip }, async () => {
+  const { local, recovery } = await disk();
+  // The draft's record and its folder are flushed twice each, then the file's own temp.
+  let n = 0;
+  watch({ flush: () => ++n !== 5 });
+  const result = await files.guardedSave(local, 'note.txt', old(), 'new', recovery);
+  assert.deepEqual([result.kind, result.reason, result.system], ['failed', 'save-failed', 'Win32 1']);
+  assert.equal(await diskRead(path.join(local, 'note.txt'), 'utf8'), 'original');
+  assert.deepEqual(await left(local), []);
+});
+
+test('Delete permanently of a folder on another drive says why it is refused, and the folder stays whole', { skip, timeout: 60000 }, async (t) => {
+  const at = await share(t); if (!at) return;
+  const instance = await daemon(t);
+  const post = async (route, body) => { const r = await http({ socketPath: instance.credentials.socketPath, route, method: 'POST',
+    headers: { ...authenticated(instance.credentials), 'content-type': 'application/json' }, body: JSON.stringify(body) }); return { status: r.status, body: JSON.parse(r.text || '{}') }; };
+  const { body: { root } } = await post('/dev/root', { path: at.root });
+  assert.deepEqual(await post('/files/remove', { path: 'in', folder: true, permanent: true, root }), { status: 409, body: { error: 'recovery-elsewhere' } });
+  assert.equal(await diskRead(path.join(at.local, 'in', 'note.txt'), 'utf8'), 'original');
 });
