@@ -308,7 +308,7 @@ test('/next desktop: a hidden terminal is said to still run, and the bar picks, 
   await page.keyboard.type('echo first-4""2'); await page.keyboard.press('Enter'); await shows('first-42');
   const [first] = await running();
   await hide();
-  await notice('Terminal still running. Open it again to use or stop it.').waitFor({ timeout: 5000 });
+  await notice('Terminal still running').waitFor({ timeout: 5000 });
   await shot('terminal-hidden-one');
   await toggle.click(); await connected();
   await notice('still running').waitFor({ state: 'detached', timeout: 5000 });
@@ -318,11 +318,11 @@ test('/next desktop: a hidden terminal is said to still run, and the bar picks, 
   const second = (await running()).find((id) => id !== first);
   assert.ok(second, 'New made a second terminal');
   await hide();
-  await notice('2 terminals still running. Open Terminal to pick or stop one.').waitFor({ timeout: 5000 });
+  await notice('2 terminals still running').waitFor({ timeout: 5000 });
   await shot('terminal-hidden-two');
 
-  // Back again: both are in the picker. The older one is picked from the floating bar, whose drag leaves the menu alone.
-  await toggle.click(); await connected();
+  // The notice's Open brings it back: both are in the picker. The older one is picked from the floating bar, whose drag leaves the menu alone.
+  await notice('2 terminals still running').getByRole('button', { name: 'Open', exact: true }).click(); await connected();
   assert.equal(await dock.getAttribute('data-float'), 'true');
   await choose.click(); await picker.waitFor();
   assert.equal(await picker.getByRole('menuitemradio').count(), 2, 'both terminals are in the picker');

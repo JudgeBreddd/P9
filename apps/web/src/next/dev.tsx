@@ -233,12 +233,12 @@ type Running = { id: string; name: string; long: string }
 type Row = { id: string; state: string; created: number }
 // A list answer's running terminals, newest first; none when there was no answer.
 const runningIn = (r: { status: number; body: { terminals?: Row[] } } | null) => r?.status === 200 ? (r.body.terminals ?? []).filter((x) => x.state === "running").reverse() : []
-// Hiding the desktop's terminal ends nothing, so what still runs is said on screen: one notice, gone when it opens again.
+// Hiding the desktop's terminal ends nothing, so what still runs is said on screen: one notice, whose Open brings the terminal back, gone once it is.
 const HIDDEN = "terminal-hidden"
-export const sayRunning = async () => {
+export const sayRunning = async (open: () => void) => {
   const n = runningIn(await p9().terminal("list").catch(() => null)).length
   notices.forget(HIDDEN)
-  if (n && !document.querySelector('[data-slot="dev-terminal"]')) say({ kind: "terminal", txt: n > 1 ? n + " terminals still running. Open Terminal to pick or stop one." : "Terminal still running. Open it again to use or stop it.", key: HIDDEN }, true)
+  if (n && !document.querySelector('[data-slot="dev-terminal"]')) say({ kind: "terminal", txt: n > 1 ? n + " terminals still running" : "Terminal still running", key: HIDDEN }, true, open)
 }
 // target: a terminal to open on (a macro run's Output) instead of the newest running one; the view is that one's alone, so it
 // has no picker, New or Stop.

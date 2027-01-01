@@ -50,10 +50,11 @@ export const alertWindow = {
   close: () => { shown = null; changed() },
 }
 
-export function say(said: Notice, done = false) {
+// open: what the toast's Open does in place of the one-notice window.
+export function say(said: Notice, done = false, open?: () => void) {
   const a = { ...said, at: said.at ?? Date.now() }
   const id = toast.add({ title: a.txt, description: a.kind, type: a.level && TYPE[a.level], timeout: 6000, data: { ...a, done },
-    actionProps: { children: "Open", onClick: () => alertWindow.show(a) } })
+    actionProps: { children: "Open", onClick: open ?? (() => alertWindow.show(a)) } })
   if (a.key) up.set(a.key, id)
   if (!done) { kept = [...kept.filter((x) => !a.key || x.key !== a.key), a]; changed() }
 }
