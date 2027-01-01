@@ -75,7 +75,7 @@ test('a machine that does not finish is named, and a newer release can be presse
   const v = view([at('current'), at('waiting', { stuck: true }), at('current')], { press: { phase: 'done', first: 'm2' } });
   assert.deepEqual(texts(v), ['Up to date', 'Does not finish. Restart P9 on that machine.', 'Up to date']);
   assert.deepEqual([line(v).bad, line(v).busy, line(v).action, line(v).rows[1].tone], [false, false, 'Update', 'bad']);
-  assert.deepEqual(texts(SLOW), ['Does not finish. Restart P9.', 'Does not finish. Still downloading.', 'Does not finish. Still building.', 'Skipped: that update was stopped, or a newer one took its place']);
+  assert.deepEqual(texts(SLOW), ['Does not finish. Restart P9.', 'Does not finish. Still downloading.', 'Does not finish. Still building.', 'Skipped: stopped, or replaced by a newer one']);
   assert.deepEqual(texts(view([at('current'), at('restarting', { stuck: true }), at('waiting-turns', { stuck: true, turns: 1 })], { press: going })).slice(1), ['Does not finish. Restart P9 on that machine.', 'Does not finish. Still waiting for 1 chat.']);
   const old = view([at('waiting'), at('building')], { press: going }); assert.deepEqual([line(old).locked, line(old).action], [true, 'Updating…']);
   const newer = view([at('waiting'), at('building')], { press: going, approved: { p9: { stable: '0.2.0-beta.9', nightly: null, at: 1 } } });
