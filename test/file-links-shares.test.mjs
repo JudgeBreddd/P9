@@ -11,6 +11,8 @@ import { registerHooks, syncBuiltinESMExports } from 'node:module';
 import { fileURLToPath } from 'node:url';
 
 const win = path.win32, read = [], files = new Map();
+// Windows' rules take a path without a drive from the current folder's.
+if (process.platform !== 'win32') process.cwd = () => 'D:\\p9';
 // links: a folder or file that is a link, and where it leads, as readlink gives it.
 // shut: one that is not there, or that Windows refuses a look at, and the error's code.
 const links = new Map(), shut = new Map(), linkAt = (p) => { read.push(p); const at = win.resolve(p).toLowerCase(); if (shut.has(at)) throw Object.assign(new Error(shut.get(at)), { code: shut.get(at) }); return links.get(at); };
@@ -188,7 +190,8 @@ test('folder links: one that leads to another computer is not followed, and aske
   for (const to of ['\\\\', '//']) {
     linked(['c:\\ws\\app\\docs', to]); files.set('c:\\ws\\app\\docs\\server\\share\\x.txt', '\\\\server\\share\\x.txt');
     const f = await resolvePath('docs\\server\\share\\x.txt', { ...FREE, asks: true });
-    assert.deepEqual([f?.real, read.filter((p) => network(p) || p.endsWith('x.txt'))], [undefined, []], to);
+    // Only the link itself is looked at, and then the word in the chat's second folder, where no link is.
+    assert.deepEqual([f, read.filter((p) => p !== 'C:\\ws\\app\\docs' && !/^C:\\ws\\docs(?:\\|$)/.test(p))], [null, []], to);
     assert.throws(() => checkLinksSync('C:\\ws\\app\\docs\\server\\share\\x.txt', ['C:\\ws\\app']), { message: 'network-path' }, to);
   }
   // Over two links, over three, and links that go round.
