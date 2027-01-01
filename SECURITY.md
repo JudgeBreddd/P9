@@ -322,8 +322,11 @@ identity. Every request must carry `Host` equal to the origin's host. A mutation
 upgrade on a session must carry the same `Origin`, and so must a public login or
 enrollment mutation; a missing or different Origin is 403.
 
-- **Enrollment.** The TCP port can only ask: `POST /auth/enroll {name}` returns an id
-  and a 6-digit code (at most 3 pending). Nothing is granted until the owner approves
+- **Enrollment.** The TCP port can only ask: `POST /auth/enroll {name, hash}` returns an id
+  and a 6-digit code (at most 3 pending). `hash` is the SHA-256 of a random secret the login page
+  keeps in memory: `/options` and `/verify` need that secret, so the id alone does not finish a
+  join. Without it they answer as for a request not approved yet, and the request stays as it is. A
+  login page from before this sends no hash, and the id finishes its request. Nothing is granted until the owner approves
   that id: on the desktop, or on a phone that is already signed in. An approval allows one registration attempt;
   the first verify, good or bad, uses it. Wrong origin, wrong RP ID and replayed
   registrations are refused. A request nobody has approved expires 10 minutes
@@ -430,7 +433,7 @@ enrollment mutation; a missing or different Origin is 403.
   (existing sessions keep working; `pnpm teh devices` lists the failures). At most
   256 login challenges are outstanding; hitting that cap is audited too, so a flood of
   login starts shows on the desktop. Every auth event goes to the ledger's `audit`
-  table and stderr as `P9_AUTH`; unauthenticated noise (unknown enrollment ids, enrollment
+  table and stderr as `P9_AUTH`; unauthenticated noise (unknown enrollment ids, wrong join secrets, enrollment
   floods) is audited at most 10 times per window. The window lives in memory only: a daemon restart
   clears it, so an attacker who can also restart the daemon gets a fresh 10 tries (restarting it already
   needs your account).

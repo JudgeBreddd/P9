@@ -1605,7 +1605,8 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
   api.use('/devices/*', ownDevice, (c, next) => (auth ? next() : c.json({ error: 'remote-disabled' }, 404)));
   api.use('/machines/links/*', ownDevice);
   // self: the caller's own device, so a phone knows which row is the one in your hand. A linked machine's window gets no
-  // audit and no enrollment ids: whoever has an approved id can finish that enrollment, and the audit names it too.
+  // audit and no enrollment ids: whoever has an approved id can finish one
+  // asked for without a secret (a login page from before it), and the audit names it too.
   api.get('/devices', (c) => {
     const { audit, ...list } = auth.list(), self = c.get('device');
     if (self?.startsWith('link:')) return c.json({ ...list, enrollments: list.enrollments.map(({ id, ...asking }) => asking), self });
@@ -1927,7 +1928,7 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
     remoteApp.get('/login', (c) => c.html(loginPage));
     remoteApp.get('/login.js', (c) => c.body(loginScript, 200, { 'content-type': 'text/javascript; charset=utf-8' }));
     remoteApp.post('/auth/enroll', async (c) => reply(c, auth.request(await json(c))));
-    remoteApp.post('/auth/enroll/:id/options', async (c) => reply(c, await auth.enrollOptions(c.req.param('id'))));
+    remoteApp.post('/auth/enroll/:id/options', async (c) => reply(c, await auth.enrollOptions(c.req.param('id'), c.req.header('content-type') === 'application/json' ? await json(c) : {})));
     remoteApp.post('/auth/enroll/:id/verify', async (c) => login(c, await auth.enrollVerify(c.req.param('id'), await json(c))));
     remoteApp.post('/auth/login/options', async (c) => reply(c, await auth.loginOptions(c.req.header('content-type') === 'application/json' ? await json(c) : {})));
     remoteApp.post('/auth/login/verify', async (c) => login(c, await auth.loginVerify(await json(c))));
