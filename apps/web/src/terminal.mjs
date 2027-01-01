@@ -6,6 +6,7 @@
 // event happened, so a stalled page cannot stamp an old key with a newer lease. No lease yet, no keys.
 import { Terminal } from '@xterm/xterm';
 import '@xterm/xterm/css/xterm.css';
+import { csrfToken } from './csrf.mjs';
 import { keyText } from './next/keys.mjs';
 import { TAKEN } from './terminal-relay.mjs';
 // /next loads JetBrains Mono as "JetBrains Mono Variable" (fontsource), the old pages as "JetBrains Mono": the terminal
@@ -293,8 +294,9 @@ export function touchScreen(screen, { tap, copy }) {
     from = null;
   }, { passive: true });
 }
-// A phone's socket: the daemon's own WebSocket for that terminal, on the page's origin and cookie.
-export const phoneSocket = (id) => new WebSocket(location.origin.replace(/^http/, 'ws') + '/terminals/' + encodeURIComponent(id) + '/socket');
+// A phone's socket: the daemon's own WebSocket for that terminal, on the page's origin and cookie. A socket takes no header, so
+// the session's token goes as a subprotocol; the daemon answers with the first name.
+export const phoneSocket = (id) => new WebSocket(location.origin.replace(/^http/, 'ws') + '/terminals/' + encodeURIComponent(id) + '/socket', ['p9', 'p9.' + (csrfToken() ?? '')]);
 // The keys a phone's keyboard lacks, as its key row sends them.
 export const KEYS = { esc: '\x1b', tab: '\t', ctrlc: '\x03', up: '\x1b[A', down: '\x1b[B', left: '\x1b[D', right: '\x1b[C' };
 

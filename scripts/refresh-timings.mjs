@@ -5,8 +5,10 @@
 //   on disk is dropped.
 // - node scripts/refresh-timings.mjs --add <run id>: only the files a green run of named files timed (a Tests dispatch
 //   naming them, which runs no quick check and one shard), the way to time files only a branch has. Nothing else changes.
-// - node scripts/refresh-timings.mjs --missing: once more than LIMIT files have no time, main's newest green push run's times
-//   for those files only. A maintainer's tool runs it before a pull request opens. A merge conflict in the list: keep both sides.
+// - node scripts/refresh-timings.mjs --missing: when files have no time and main's newest green push run had uneven groups, that
+//   run's times for those files only: the ones of LONG seconds or more, and once more than LIMIT have none, all of them. A
+//   maintainer's tool runs it before a pull request opens, so without GitHub it says so and changes nothing. A merge conflict
+//   in the list: keep both sides.
 import { execFileSync } from 'node:child_process';
 import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
@@ -15,7 +17,9 @@ import { fileURLToPath } from 'node:url';
 
 export const SCRIPT = 'node scripts/refresh-timings.mjs';
 export const SHARDS = 8; // test.yaml's shard count (`node test/shard.mjs "$SHARD" 8`); test/timings.test.mjs holds them equal
-export const LIMIT = 10; // shard files --missing leaves untimed: each counts 8 s in test/shard.mjs, so a few do no harm
+export const LIMIT = 10; // short shard files --missing leaves untimed: each counts 8 s in test/shard.mjs, so a few do no harm
+const LONG = 60; // seconds from which one untimed file makes its shard late by itself
+const UNEVEN = 1.3; // the longest shard over the shortest: under it no log is read, as there is nothing to even out
 
 // fileTimes(log text) -> { 'name.test.mjs': whole seconds, at least 1 }. A file retry-once ran again has two lines, one per full
 // run of the file; the longer one is kept.
@@ -30,6 +34,12 @@ export function fileTimes(log) {
 
 // The shard files with no time.
 export const untimed = (timings, files) => files.filter((n) => !(n in timings));
+
+// Whether a run's longest Linux shard took clearly more than its shortest, from the jobs' own times.
+const uneven = (jobs) => {
+  const took = jobs.filter((j) => /^linux \(\d+\)$/.test(j.name)).map((j) => Date.parse(j.completedAt) - Date.parse(j.startedAt));
+  return Math.max(...took) > UNEVEN * Math.min(...took);
+};
 
 // Why a run can't be used, or null. run: gh run view's { workflowName, event, conclusion, jobs }; logs: shard -> its tests.log.
 // A full refresh needs all SHARDS shards; --add (add) needs the shards the run has. Each log must hold P9_RUN_DONE, which
@@ -58,17 +68,29 @@ export function merged(old, fresh, names, add = false) {
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
-  const repo = path.join(path.dirname(fileURLToPath(import.meta.url)), '..'), gh = (...args) => execFileSync('gh', args, { cwd: repo, encoding: 'utf8' }).trim();
+  const repo = path.join(path.dirname(fileURLToPath(import.meta.url)), '..'), gh = (...args) => execFileSync('gh', args, { cwd: repo, encoding: 'utf8', stdio: 'pipe' }).trim();
   const flag = process.argv[2], add = flag === '--add', missing = flag === '--missing', arg = missing ? undefined : process.argv[add ? 3 : 2];
   if (add && !arg) throw new Error(`usage: ${SCRIPT} --add <run id>`);
   const file = path.join(repo, 'test/timings.json'), old = JSON.parse(readFileSync(file, 'utf8'));
   const names = readdirSync(path.join(repo, 'test')).filter((n) => n.endsWith('.test.mjs')).sort();
+  let few = false; // --missing with up to LIMIT files: only the long ones
   if (missing) {
     const quick = execFileSync(process.execPath, ['test/shard.mjs', 'quick'], { cwd: repo, encoding: 'utf8' }).trim().split(/\s+/).map((f) => path.basename(f));
-    if (untimed(old, names.filter((n) => !quick.includes(n))).length <= LIMIT) process.exit(0);
+    const none = untimed(old, names.filter((n) => !quick.includes(n))).length;
+    if (!none) process.exit(0);
+    few = none <= LIMIT;
   }
-  const id = arg || gh('run', 'list', '--workflow', 'test.yaml', '--branch', 'main', '--event', 'push', '--status', 'success', '--limit', '1', '--json', 'databaseId', '-q', '.[0].databaseId');
-  const run = JSON.parse(gh('run', 'view', id, '--json', 'workflowName,event,conclusion,headBranch,headSha,jobs'));
+  // Opening a pull request does not wait on GitHub answering here: --missing says why and ends.
+  const ask = (...args) => {
+    try { return gh(...args); } catch (e) {
+      if (!missing) throw e;
+      console.error(`test times not added: ${String(e.stderr || e.message).trim().split('\n')[0]}`);
+      process.exit(0);
+    }
+  };
+  const id = arg || ask('run', 'list', '--workflow', 'test.yaml', '--branch', 'main', '--event', 'push', '--status', 'success', '--limit', '1', '--json', 'databaseId', '-q', '.[0].databaseId');
+  const run = JSON.parse(ask('run', 'view', id, '--json', 'workflowName,event,conclusion,headBranch,headSha,jobs'));
+  if (missing && !uneven(run.jobs)) process.exit(0);
   const dir = mkdtempSync(path.join(os.tmpdir(), 'timings-'));
   try {
     gh('run', 'download', id, '-p', 'tests-log-[0-9]*', '-D', dir);
@@ -76,6 +98,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     const why = refusal(id, run, logs, add);
     if (why) throw new Error(why);
     const fresh = Object.assign({}, ...Object.values(logs).map(fileTimes));
+    if (few) for (const n in fresh) if (fresh[n] < LONG) delete fresh[n];
     const next = merged(old, fresh, names, missing ? 'missing' : add);
     writeFileSync(file, JSON.stringify(next, null, 2) + '\n');
     const timed = names.filter((n) => n in fresh && !(missing && n in old));

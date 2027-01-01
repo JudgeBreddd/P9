@@ -7,7 +7,7 @@ import path from 'node:path';
 import { createServer } from 'node:http';
 import { DatabaseSync } from 'node:sqlite';
 import { once } from 'node:events';
-import { readFile, stat, writeFile } from 'node:fs/promises';
+import { readFile, readdir, stat, writeFile } from 'node:fs/promises';
 import { randomBytes, randomUUID } from 'node:crypto';
 import WebSocket from 'ws';
 import { chromium } from '@playwright/test';
@@ -18,6 +18,8 @@ import { http, root, authenticated, remoteDaemon as start, passkeyDevice as devi
 
 const METHODS = ['GET', 'HEAD', 'OPTIONS', 'POST', 'PUT', 'DELETE'];
 const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+// What a signed-in page offers with a terminal socket: the name P9 answers with, and the session's token.
+const named = (auth) => ['p9', 'p9.' + auth.csrf];
 function upgrade(server, route, headers) {
   return new Promise((resolve, reject) => {
     const socket = net.createConnection(server.port, '127.0.0.1');
@@ -27,8 +29,9 @@ function upgrade(server, route, headers) {
       + '\r\nConnection: Upgrade\r\nUpgrade: websocket\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: ' + randomBytes(16).toString('base64') + '\r\n'
       + Object.entries(headers).map(([name, value]) => name + ': ' + value + '\r\n').join('') + '\r\n'));
     let output = '';
-    socket.on('data', (chunk) => { output += chunk; });
-    socket.on('end', () => resolve({ status: Number(output.split(' ')[1]), output }));
+    const answered = () => resolve({ status: Number(output.split(' ')[1]), output });
+    socket.on('data', (chunk) => { output += chunk; if (/^HTTP\/1.1 101 [^]*\r\n\r\n/.test(output)) { answered(); socket.destroy(); } });
+    socket.on('end', answered);
   });
 }
 // Every route and method in the inventory, an unknown route and a terminal socket: all refused with this status, and
@@ -245,11 +248,11 @@ test('Phase 10: revoke and lock close that device\'s terminal socket and long po
   async function connect(auth) {
     const created = await server.remote('/terminals', { method: 'POST', session: auth, body: {} });
     assert.equal(created.status, 201, created.text);
-    const ws = new WebSocket('ws://127.0.0.1:' + server.port + '/terminals/' + created.body.terminal + '/socket', {
+    const ws = new WebSocket('ws://127.0.0.1:' + server.port + '/terminals/' + created.body.terminal + '/socket', named(auth), {
       headers: { host: server.host, origin: server.origin, cookie: 'p9s=' + auth.token } });  // a browser WebSocket sends no custom header
     const opened = once(ws, 'open');  // before the awaits below, or the open event can fire unseen
     for (const origin of ['https://evil.example', undefined]) {
-      const refused = new WebSocket('ws://127.0.0.1:' + server.port + '/terminals/' + created.body.terminal + '/socket', {
+      const refused = new WebSocket('ws://127.0.0.1:' + server.port + '/terminals/' + created.body.terminal + '/socket', named(auth), {
         headers: { host: server.host, ...(origin ? { origin } : {}), cookie: 'p9s=' + auth.token } });
       const status = await new Promise((resolve) => { refused.on('unexpected-response', (request, response) => resolve(response.statusCode)); refused.on('open', () => resolve(101)); refused.on('error', () => {}); });
       assert.equal(status, 403, 'terminal socket with origin ' + origin);
@@ -264,7 +267,7 @@ test('Phase 10: revoke and lock close that device\'s terminal socket and long po
     assert.ok(output.includes('P9-MARK-42'), 'terminal round trip: ' + JSON.stringify(output.slice(-200)));
     // A chat long poll held open on the same device.
     const poll = http({ port: server.port, route: '/chat/events?after=999999999&wait=8000', timeout: 15000,
-      headers: { host: server.host, origin: server.origin, cookie: 'p9s=' + auth.token } }).then((result) => ({ ended: Date.now(), result }), (error) => ({ ended: Date.now(), error }));
+      headers: { host: server.host, origin: server.origin, cookie: 'p9s=' + auth.token, 'x-p9-csrf': auth.csrf } }).then((result) => ({ ended: Date.now(), result }), (error) => ({ ended: Date.now(), error }));
     await wait(200);
     return { ws, frames, poll, terminal: created.body.terminal };
   }
@@ -359,7 +362,7 @@ test('Phase 10: a request pipelined behind a long poll on one connection does no
   const closed = once(socket, 'close').then(() => Date.now());
   const head = (route, extra = '') => 'GET ' + route + ' HTTP/1.1\r\nHost: ' + server.host + '\r\nOrigin: ' + server.origin + '\r\n' + extra + '\r\n';
   // One write: the authenticated long poll, then a public request behind it on the same keep-alive connection.
-  socket.write(head('/chat/events?after=999999999&wait=8000', 'Cookie: p9s=' + auth.token + '\r\n') + head('/login'));
+  socket.write(head('/chat/events?after=999999999&wait=8000', 'Cookie: p9s=' + auth.token + '\r\nX-P9-CSRF: ' + auth.csrf + '\r\n') + head('/login'));
   await wait(300);
   const id = (await server.desk('/devices')).body.devices[0].id;
   const started = Date.now();
@@ -378,7 +381,7 @@ test('Phase 17: terminal socket control frames and IDs (threat model surface 13,
   const created = await server.remote('/terminals', { method: 'POST', session: auth, body: {} });
   assert.equal(created.status, 201, created.text);
   const open = async (id) => {
-    const ws = new WebSocket('ws://127.0.0.1:' + server.port + '/terminals/' + id + '/socket', { headers: { host: server.host, origin: server.origin, cookie: 'p9s=' + auth.token } });
+    const ws = new WebSocket('ws://127.0.0.1:' + server.port + '/terminals/' + id + '/socket', named(auth), { headers: { host: server.host, origin: server.origin, cookie: 'p9s=' + auth.token } });
     const state = { output: '', closed: once(ws, 'close').then(([code]) => code) };
     ws.on('message', (data, binary) => { if (binary) state.output += data.toString(); });
     ws.on('error', () => {});
@@ -435,7 +438,7 @@ test('Phase 17: terminal socket control frames and IDs (threat model surface 13,
   assert.equal((await upgrade(server, route, {})).status, 401, 'no cookie');
   const raw = (origin) => new Promise((resolve) => {
     const socket = net.createConnection(server.port, '127.0.0.1', () => socket.write('GET ' + route + ' HTTP/1.1\r\nHost: ' + server.host
-      + (origin ? '\r\nOrigin: ' + origin : '') + '\r\nCookie: p9s=' + auth.token + '\r\nConnection: Upgrade\r\nUpgrade: websocket\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: '
+      + (origin ? '\r\nOrigin: ' + origin : '') + '\r\nCookie: p9s=' + auth.token + '\r\nConnection: Upgrade\r\nUpgrade: websocket\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Protocol: ' + named(auth).join(', ') + '\r\nSec-WebSocket-Key: '
       + randomBytes(16).toString('base64') + '\r\n\r\n'));
     let output = ''; socket.on('data', (chunk) => { output += chunk; }); socket.on('end', () => resolve(Number(output.split(' ')[1])));
   });
@@ -447,7 +450,7 @@ test('Phase 17: terminal socket control frames and IDs (threat model surface 13,
   assert.equal((await server.remote('/terminals/' + created.body.terminal + '/stop', { method: 'POST', session: auth, body: {} })).status, 200);
   assert.equal(await (await open(created.body.terminal)).closed, 4404);
   for (const name of ['main', '0', 'p9-' + created.body.terminal]) {
-    const refused = await upgrade(server, '/terminals/' + name + '/socket', { cookie: 'p9s=' + auth.token });
+    const refused = await upgrade(server, '/terminals/' + name + '/socket', { cookie: 'p9s=' + auth.token, 'sec-websocket-protocol': named(auth).join(', ') });
     assert.equal(refused.status, 404, name);
   }
   // Case 1, locked device: refused with 423 and no client.
@@ -477,7 +480,7 @@ test('Phase 17: keys reach only P9\'s tmux socket, and a shell that exits by its
   // A same-named canary on the default socket: a build that dropped -L would type into it.
   execFileSync('tmux', ['new-session', '-d', '-s', 'p9-' + id], { env });
   const open = async () => {
-    const ws = new WebSocket('ws://127.0.0.1:' + server.port + '/terminals/' + id + '/socket', { headers: { host: server.host, origin: server.origin, cookie: 'p9s=' + auth.token } });
+    const ws = new WebSocket('ws://127.0.0.1:' + server.port + '/terminals/' + id + '/socket', named(auth), { headers: { host: server.host, origin: server.origin, cookie: 'p9s=' + auth.token } });
     const state = { ws, output: '', closed: once(ws, 'close').then(([code]) => code), ...leased(ws) };
     ws.on('message', (data, binary) => { if (binary) state.output += data.toString(); });
     ws.on('error', () => {});
@@ -520,7 +523,7 @@ test('Phase 17: real tmux, audited: no client for refused, malformed or abandone
   const url = 'ws://127.0.0.1:' + server.port + '/terminals/' + id + '/socket';
   const headers = { host: server.host, origin: server.origin, cookie: 'p9s=' + auth.token };
   // Positive control: one real attach is logged once, so a zero below means none started.
-  const good = new WebSocket(url, { headers });
+  const good = new WebSocket(url, named(auth), { headers });
   await once(good, 'message');
   good.close();
   await once(good, 'close');
@@ -537,12 +540,12 @@ test('Phase 17: real tmux, audited: no client for refused, malformed or abandone
   assert.equal((await server.desk('/terminals')).status, 200, 'daemon alive after malformed upgrades');
   // Refused upgrades: no cookie, an unknown ID (4404), a non-ID name.
   assert.equal((await upgrade(server, '/terminals/' + id + '/socket', {})).status, 401);
-  const unknown = new WebSocket('ws://127.0.0.1:' + server.port + '/terminals/' + randomUUID() + '/socket', { headers });
+  const unknown = new WebSocket('ws://127.0.0.1:' + server.port + '/terminals/' + randomUUID() + '/socket', named(auth), { headers });
   assert.equal((await once(unknown, 'close'))[0], 4404);
-  assert.equal((await upgrade(server, '/terminals/main/socket', { cookie: 'p9s=' + auth.token })).status, 404);
+  assert.equal((await upgrade(server, '/terminals/main/socket', { cookie: 'p9s=' + auth.token, 'sec-websocket-protocol': named(auth).join(', ') })).status, 404);
   const pane = () => execFileSync(real, ['-L', socketName, 'capture-pane', '-p', '-t', '=p9-' + id + ':']).toString();
   const opened = async (options) => {
-    const ws = new WebSocket(url, { headers, ...options });
+    const ws = new WebSocket(url, named(auth), { headers, ...options });
     const state = { ws, output: '', closed: once(ws, 'close').then(([code]) => code), ...leased(ws) };
     ws.on('message', (data, binary) => { if (binary) state.output += data.toString(); });
     ws.on('error', () => {});
@@ -580,14 +583,14 @@ test('Phase 17: real tmux, audited: no client for refused, malformed or abandone
   const early = await opened();
   early.ws.send(Buffer.concat([randomBytes(8), Buffer.from('echo EARLY-4""2\r')]));
   assert.equal(await Promise.race([early.closed, wait(4000).then(() => 'still open')]), 4408);
-  const quitter = new WebSocket(url, { headers });
+  const quitter = new WebSocket(url, named(auth), { headers });
   await once(quitter, 'open');
   quitter.close();
   await once(quitter, 'close');
   await wait(2500);
   assert.equal(await attaches(), before, 'a client started for a socket closed during the lookup');
   // Case 2, lock during the lookup through the real listener: the socket is cut and no client starts.
-  const locked = new WebSocket(url, { headers });
+  const locked = new WebSocket(url, named(auth), { headers });
   const lockedClosed = once(locked, 'close');
   await once(locked, 'open');
   const deviceId = (await server.desk('/devices')).body.devices[0].id;
@@ -598,4 +601,99 @@ test('Phase 17: real tmux, audited: no client for refused, malformed or abandone
   assert.equal(await attaches(), before, 'a client started for a socket locked during the lookup');
   assert.equal(await clients(), '');
   assert.ok(!pane().includes('EARLY-42'), 'a key sent during the lookup reached the shell');
+});
+
+test('A terminal socket names its session\'s token; the answer never repeats it, and neither does a log line', async (t) => {
+  const server = await start(t, {});
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  let said = '';
+  for (const out of [server.child.stdout, server.child.stderr]) out.on('data', (chunk) => { said += chunk; });
+  const [phone, tablet] = await Promise.all(['phone-named', 'tablet-named'].map((name) => device(browser, server, name)));
+  const auth = await enroll(server, phone), other = await enroll(server, tablet);
+  // Each letter of a token may stand in the header that carries it.
+  for (const { csrf } of [auth, other]) assert.match(csrf, /^[A-Za-z0-9_-]{43}$/);
+  const id = (await server.remote('/terminals', { method: 'POST', session: auth, body: {} })).body.terminal, route = '/terminals/' + id + '/socket';
+  const offered = (...names) => upgrade(server, route, { cookie: 'p9s=' + auth.token, ...(names.length && { 'sec-websocket-protocol': names.join(', ') }) });
+  for (const [what, names] of Object.entries({ none: [], 'the name alone': ['p9'], 'an empty token': ['p9', 'p9.'], 'a wrong token': ['p9', 'p9.' + 'x'.repeat(43)], 'another session\'s token': named(other) })) {
+    const { status, output } = await offered(...names);
+    assert.equal(status, 403, what);
+    assert.doesNotMatch(output, /sec-websocket-protocol/i, what); assert.ok(!output.includes(auth.csrf) && !output.includes(other.csrf), what);
+  }
+  // Whatever the order, the name is what comes back.
+  for (const names of [named(auth), named(auth).reverse()]) {
+    const ws = new WebSocket('ws://127.0.0.1:' + server.port + route, names, { headers: { host: server.host, origin: server.origin, cookie: 'p9s=' + auth.token } });
+    const answer = once(ws, 'upgrade'); await once(ws, 'message');
+    assert.equal(ws.protocol, 'p9'); assert.ok(!JSON.stringify((await answer)[0].rawHeaders).includes(auth.csrf));
+    ws.close(); await once(ws, 'close');
+  }
+  // The header sent twice reads as one list, so what comes first still counts.
+  const twice = (first, second) => upgrade(server, route, { cookie: 'p9s=' + auth.token, 'Sec-WebSocket-Protocol': first, 'sec-websocket-protocol': second });
+  const both = await twice(...named(auth));
+  assert.equal(both.status, 101); assert.match(both.output, /sec-websocket-protocol: p9\r\n/i); assert.ok(!both.output.includes(auth.csrf));
+  assert.equal((await twice('p9.' + 'x'.repeat(43), named(auth)[1])).status, 403);
+  // A page from before this rule sends no token with the list either, and its Refresh reads the answer's words.
+  const old = await server.remote('/terminals', { headers: { cookie: 'p9s=' + auth.token } });
+  assert.deepEqual([old.status, old.body], [403, { error: 'terminal-unavailable', reason: 'P9 was updated: close and open it again' }]);
+  assert.equal((await server.remote('/terminals', { session: auth })).status, 200);
+  // A locked device and a removed one are refused as before, with the right token too.
+  const all = { cookie: 'p9s=' + auth.token, 'sec-websocket-protocol': named(auth).join(', ') }, find = async (token) => (await server.desk('/devices')).body.devices.find((d) => d.name.startsWith(token)).id;
+  assert.equal((await server.desk('/devices/' + await find('phone-named') + '/lock', 'POST')).status, 200);
+  assert.equal((await upgrade(server, route, all)).status, 423);
+  assert.equal((await server.desk('/devices/' + await find('phone-named') + '/revoke', 'POST')).status, 200);
+  assert.equal((await upgrade(server, route, all)).status, 401);
+  for (const { csrf } of [auth, other]) assert.ok(!said.includes(csrf), 'a token is in the daemon\'s output');
+});
+
+test('A device that asks to join: its id is listed for a request with the session\'s token', async (t) => {
+  const server = await start(t, {}), browser = await chromium.launch();
+  t.after(() => browser.close());
+  const auth = await enroll(server, await device(browser, server, 'phone-joins')), bare = { cookie: 'p9s=' + auth.token };
+  const id = await ask(server, 'new-tablet');
+  // Every GET route the daemon's own files name, so a new one is looked at too.
+  const folder = path.join(root, 'apps/server'), routes = new Set([...ROUTES, '/devices']);
+  for (const file of (await readdir(folder)).filter((f) => f.endsWith('.mjs')))
+    for (const [, route] of (await readFile(path.join(folder, file), 'utf8')).matchAll(/\.get\('(\/[^'*]*)'/g)) routes.add(route.replaceAll(/:\w+\??/g, auth.device));
+  assert.ok(routes.size > 100, routes.size + ' routes found');
+  const nowhere = async (when) => { for (const route of routes) { const { text } = await server.remote(route, { headers: bare }); assert.ok(!text.includes(id), when + ': ' + route + ' gives the id: ' + text.slice(0, 300)); } };
+  await nowhere('asking');
+  assert.equal((await server.remote('/devices/enrollments/' + id + '/approve', { method: 'POST', session: auth })).status, 200);
+  await nowhere('approved');
+  // The page, which sends the token, gets the ids to answer with.
+  const whole = (await server.remote('/devices', { session: auth })).body;
+  assert.deepEqual([whole.audit.some((row) => row.detail?.startsWith(id)), whole.enrollments.map((e) => e.id)], [true, [id]]);
+});
+
+test('Every read asks for the session\'s token, but for what a browser loads by itself', async (t) => {
+  const server = await start(t, {}), browser = await chromium.launch();
+  t.after(() => browser.close());
+  const auth = await enroll(server, await device(browser, server, 'phone-reads')), other = await enroll(server, await device(browser, server, 'tablet-reads'));
+  const bare = { cookie: 'p9s=' + auth.token }, WORDS = 'P9 was updated: close and open it again';
+  // Every GET route the daemon's own files name, so a new one is here without being added.
+  const folder = path.join(root, 'apps/server'), id = randomUUID(), routes = new Set([...ROUTES, '/unknown', '/%66iles/list', '/next/x', '/frame/x/y']);
+  for (const file of (await readdir(folder)).filter((f) => f.endsWith('.mjs')))
+    for (const [, route] of (await readFile(path.join(folder, file), 'utf8')).matchAll(/\.get\('(\/[^'*]*)'/g)) routes.add(route.replaceAll(/:\w+\??/g, id));
+  assert.ok(routes.size > 100, routes.size + ' routes found');
+  const free = [];
+  for (const route of routes) {
+    const got = await server.remote(route, { headers: bare });
+    if (got.status !== 403) { free.push(route); continue; }
+    assert.deepEqual(got.body, route === '/terminals' ? { error: 'terminal-unavailable', reason: WORDS } : { error: WORDS, reason: WORDS }, route);
+  }
+  // What is left holds nothing of the user's. A route that lands here has to be meant to.
+  assert.deepEqual(free.sort(), ['/', '/_astro/' + id, '/frame/', '/frame/' + id, '/login', '/login.js', '/manifest.webmanifest', '/next', '/next/', '/p9-icon.png', '/p9-mark.png', '/p9-touch-icon.png', '/phone', '/phone/', '/sw.js']);
+  assert.equal((await server.remote('/chat', { method: 'HEAD', headers: bare })).status, 403);
+  // Files in the project and in a folder opened with Change folder.
+  for (const route of ['/files?path=note.txt&root=' + encodeURIComponent(server.workspace), '/files/folders', '/files/root']) {
+    assert.deepEqual(await server.remote(route, { headers: bare }).then((r) => [r.status, r.body]), [403, { error: WORDS, reason: WORDS }], route);
+    assert.notEqual((await server.remote(route, { session: auth })).status, 403, route);
+  }
+  // Another session's token asks for a sign-in, as an ended session does; the right one reads.
+  assert.equal((await server.remote('/chat', { headers: { ...bare, 'x-p9-csrf': other.csrf } })).status, 401);
+  assert.equal((await server.remote('/chat', { session: auth })).status, 200);
+  // A locked device and a removed one hear that first.
+  assert.equal((await server.desk('/devices/' + auth.device + '/lock', 'POST')).status, 200);
+  assert.equal((await server.remote('/chat', { headers: bare })).status, 423);
+  assert.equal((await server.desk('/devices/' + auth.device + '/revoke', 'POST')).status, 200);
+  assert.equal((await server.remote('/chat', { headers: bare })).status, 401);
 });

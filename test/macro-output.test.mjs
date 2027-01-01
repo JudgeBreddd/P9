@@ -38,7 +38,7 @@ async function asking(t, label) {
 async function pageOn(t, peer, width, height) {
   const { device, session, browser } = await signedIn(t, peer, 'browser', { viewport: { width, height } }), { page, context } = device;
   await context.addInitScript(() => { const Real = WebSocket; window.sockets = [];
-    window.WebSocket = class extends Real { constructor(url) { super(window.down ? url.replace(/\/terminals\/.*/, '/down') : url); window.sockets.push(this);
+    window.WebSocket = class extends Real { constructor(url, names) { super(window.down ? url.replace(/\/terminals\/.*/, '/down') : url, names); window.sockets.push(this);
       this.addEventListener('message', (event) => { if (window.drops && typeof event.data === 'string') this.close(); }); } }; });
   await page.goto(peer.origin + '/next/');
   await page.evaluate((csrf) => sessionStorage.setItem('p9-csrf', csrf), session.csrf);

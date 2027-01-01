@@ -49,7 +49,7 @@ import { shellEnd, shellStart } from './shell-edits.mjs';
 import { git } from './folder-copy.mjs';
 import { inFlight } from './git-switch.mjs';
 import { createLinks } from './links.mjs';
-import { MAX_PATHS, resolvePath } from './path-links.mjs';
+import { MAX_PATHS, inReach, networkPath, resolvePath } from './path-links.mjs';
 import { toolKind } from './heartbeat.mjs';
 import { FRONT_NAME, PROVIDER_RULE, agentKey, modeUnder, modesIn } from './agents.mjs';
 import { AGENT_MAX, HANDOVER, HANDOVER_ASK, HANDOVER_BY, HANDOVER_END, HANDOVER_MAX, HANDOVER_OWN, HISTORY, IMPORTED, agentLabel, handover, unanswered } from './handover.mjs';
@@ -327,12 +327,14 @@ const MAX_AGENT_IMAGE = 8 * 1024 * 1024, IMAGE_NOTE = '\n\n[image not shown: onl
 // An image the agent opened from disk arrives as a resource_link naming only its path (Codex's view_image). The daemon
 // reads that file once, here, and keeps it only when it is a regular file of at most 6 MiB whose first bytes say PNG,
 // JPEG, GIF or WebP (threat model row 27); anything else stays a plain link and nothing is read.
-// max and flags: a visual's image (visualImages) is read with its own cap and O_NOFOLLOW.
-function fileImage(block, max = MAX_AGENT_IMAGE / 4 * 3, flags = 0) {
+// folders(): the ones this chat uses, for a path on another computer (inReach). max and flags: a visual's image (visualImages)
+// is read with its own cap and O_NOFOLLOW.
+function fileImage(block, folders, max = MAX_AGENT_IMAGE / 4 * 3, flags = 0) {
   let file = typeof block.uri === 'string' ? block.uri : '', fd;
   try {
     if (file.startsWith('file:')) file = fileURLToPath(file);
     if (!path.isAbsolute(file) || !/\.(png|jpe?g|gif|webp)$/i.test(file)) return block;
+    if (networkPath(file) && !inReach(file, folders())) return block;
     fd = openSync(file, constants.O_RDONLY | constants.O_NONBLOCK | flags); // non-blocking: a FIFO named x.png cannot stall the daemon
     const stat = fstatSync(fd);
     if (!stat.isFile() || stat.size < 12 || stat.size > max) return block;
@@ -341,10 +343,10 @@ function fileImage(block, max = MAX_AGENT_IMAGE / 4 * 3, flags = 0) {
     return mimeType ? { type: 'image', mimeType, data: bytes.toString('base64') } : block;
   } catch { return block; } finally { if (fd !== undefined) closeSync(fd); }
 }
-function agentImages(update) {
+function agentImages(update, folders) {
   let kept = 0;
   const check = (block) => {
-    if (block?.type === 'resource_link') block = fileImage(block);
+    if (block?.type === 'resource_link') block = fileImage(block, folders);
     if (block?.type !== 'image') return block;
     if (kept >= MAX_IMAGES || !IMAGE_TYPES.has(block.mimeType) || typeof block.data !== 'string' || !block.data
       || block.data.length > MAX_AGENT_IMAGE || !/^[A-Za-z0-9+/]+={0,2}$/.test(block.data)) return { type: 'text', text: IMAGE_NOTE };
@@ -909,6 +911,18 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
   // JPEG, GIF or WebP by its first bytes, at most 5 MB (fileImage), MAX_IMAGES a turn. Any other src stays as written and the
   // frame, which loads nothing, shows no picture. ponytail: read in the daemon's thread, as an agent's opened image is.
   const VISUAL_IMAGE = 5 * 1024 * 1024;
+  const realDir = (root, dir) => { try { return lstatSync(root).isDirectory() && lstatSync(dir).isDirectory() ? [realpathSync(dir)] : []; } catch { return []; } };
+  // The chat's folder (cwd), temp folder and attachments: as P9 names them, and the real path of each that is a real folder.
+  const chatFolders = (id, cwd) => {
+    const dirs = [[cwd, cwd], [tmpRoot, tmpRoot && path.join(tmpRoot, tmpName(id))], [attachDir, attachDir && path.join(attachDir, id)]].filter(([root]) => root);
+    return { named: dirs.map(([, dir]) => dir), real: dirs.flatMap(([root, dir]) => realDir(root, dir)) };
+  };
+  // Where a picture an agent opened may be when its path is on another computer: those folders and the workspace, each also by
+  // the name the system gives it (a drive letter that is a share has the share's own).
+  const pictureFolders = (id, cwd) => {
+    const { named, real } = chatFolders(id, cwd), full = (dir) => { try { return [realpathSync.native(dir)]; } catch { return []; } };
+    return [...named, ...real, workspace, ...realDir(workspace, workspace), ...full(cwd), ...full(workspace)];
+  };
   const visualImages = (id) => {
     try {
       const { text, turn } = replySince.get(id) ?? {};
@@ -917,15 +931,18 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
       for (const [, , body] of text.matchAll(/^(`{3,})html artifact\b[^\n]*\n([\s\S]*?)^\1[ \t]*$/gm))
         for (const [, , src] of body.matchAll(/<img\b[^>]*?\bsrc\s*=\s*(["'])([^"'<>]{1,4096})\1/gi)) if (/^(\/|file:\/)/.test(src)) srcs.add(src);
       if (!srcs.size) return;
-      const own = (root, dir) => { try { return lstatSync(root).isDirectory() && lstatSync(dir).isDirectory() ? [realpathSync(dir)] : []; } catch { return []; } };
-      const cwd = live.get(id)?.cwd;
-      const roots = [...(cwd ? own(cwd, cwd) : []), ...(tmpRoot ? own(tmpRoot, path.join(tmpRoot, tmpName(id))) : []), ...(attachDir ? own(attachDir, path.join(attachDir, id)) : [])];
+      const { named, real: roots } = chatFolders(id, live.get(id)?.cwd), folders = [...named, ...roots];
       const content = [];
       for (const src of srcs) {
         if (content.length >= MAX_IMAGES) break;
-        let real; try { real = realpathSync(src.startsWith('file:') ? fileURLToPath(src) : src); } catch { continue; }
+        let real;
+        try {
+          const file = src.startsWith('file:') ? fileURLToPath(src) : src;
+          if (!inReach(file, folders)) continue;
+          real = realpathSync(file);
+        } catch { continue; }
         if (!roots.some((r) => { const rel = path.relative(r, real); return rel && rel !== '..' && !rel.startsWith('..' + path.sep) && !path.isAbsolute(rel); })) continue;
-        const image = fileImage({ uri: real }, VISUAL_IMAGE, constants.O_NOFOLLOW ?? 0);
+        const image = fileImage({ uri: real }, () => folders, VISUAL_IMAGE, constants.O_NOFOLLOW ?? 0);
         if (image.type === 'image') content.push({ ...image, src });
       }
       if (content.length) emit(id, 'update', { sessionUpdate: 'p9_visual_images', turn, content });
@@ -2153,6 +2170,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
     const wanted = [...tool.paths.map((key) => input[key]), ...(Array.isArray(call.locations) ? call.locations.map((l) => l?.path) : [])];
     for (const value of wanted) {
       if (typeof value !== 'string' || !path.isAbsolute(value)) return null; // no path: Glob and Grep would search the cwd
+      if (!inReach(value, [folder, root])) return null; // not the project's own: the user is asked
       const real = await realpath(value); // links resolved first: one inside files/ pointing out fails here
       const rel = path.relative(root, real);
       if (rel.split(path.sep)[0] === '..' || path.isAbsolute(rel)) return null;
@@ -3088,7 +3106,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
           // A call it made anyway stays on record, and a usage reading's plan windows still reach the plan bars. Both as
           // P9's own (p9/ledger): neither counts as use, and no turn-end follows, so neither shows the chat running.
           const ours = { ...raw, _meta: { ...raw._meta, 'p9/ledger': true } };
-          if (raw.sessionUpdate === 'tool_call' || raw.sessionUpdate === 'tool_call_update') emit(conversation.id, 'update', trim(agentImages(ours)));
+          if (raw.sessionUpdate === 'tool_call' || raw.sessionUpdate === 'tool_call_update') emit(conversation.id, 'update', trim(agentImages(ours, () => pictureFolders(conversation.id, session.cwd))));
           else if (!session.profile && raw._meta?.['_claude/rateLimit']) emit(conversation.id, 'update', trim(ours));
           return;
         }
@@ -3131,7 +3149,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
         if (g !== undefined) { goals.set(conversation.id, g); session.goalHeld = !!g; } // O265: this run's agent has it (api.setGoal)
         // An oversized update is stored without its _meta (trim); its goal (set or cleared, already cut to size) is put
         // back alone, so the read-back after a restart finds it and does not bring back the one before.
-        let stored = trim(agentImages(update));
+        let stored = trim(agentImages(update, () => pictureFolders(conversation.id, session.cwd)));
         // claude-agent-acp 0.119.2 reports a reopened chat's context size with no model call behind it (no cost, no _meta, no
         // turn or run open). The meter takes it; as P9's own (p9/ledger) it is no use of the chat and no request to its model.
         if (update?.sessionUpdate === 'usage_update' && !update.cost && !update._meta && !session.turn && !unpromptedOn(conversation.id) && !session.marked && !session.compacting) stored = { ...stored, _meta: { 'p9/ledger': true } };
@@ -4265,7 +4283,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
       const start = await startOf(conversation).catch(() => null);
       const project = conversation.project ? await projects.readRoot(conversation.project).catch(() => null) : null;
       const own = project?.privateRoot ? await realpath(project.root).catch(() => null) : null;
-      const o = { workspace: await realpath(workspace), home: os.homedir(), loose: () => !locked && providerCeiling(id) === 4, bases: [start, project?.root], own, mine: await mineOf(id) };
+      const o = { workspace: await realpath(workspace), named: workspace, home: os.homedir(), loose: () => !locked && providerCeiling(id) === 4, bases: [start, project?.root], own, mine: await mineOf(id) };
       const found = await Promise.all([...new Set(list)].map((text) => resolvePath(text, o).catch(() => null)));
       return { status: 200, found: found.filter(Boolean) };
     },
@@ -4274,8 +4292,8 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
     async mine(id, file) {
       if (!ID.test(id ?? '') || !row(id)) return refused(404, 'unknown-conversation');
       if (typeof file !== 'string' || file.length > 4096 || file.includes('\0') || !path.isAbsolute(file)) return refused(400, 'request-refused');
-      const real = await realpath(file).catch(() => null);
-      const root = real && (await mineOf(id)).find((r) => { const rel = path.relative(r, real); return rel && rel !== '..' && !rel.startsWith('..' + path.sep) && !path.isAbsolute(rel); });
+      const mine = await mineOf(id), real = inReach(file, mine) ? await realpath(file).catch(() => null) : null;
+      const root = real && mine.find((r) => { const rel = path.relative(r, real); return rel && rel !== '..' && !rel.startsWith('..' + path.sep) && !path.isAbsolute(rel); });
       return root ? { root, file: path.relative(root, real).split(path.sep).join('/'), privateRoot: true } : refused(404, 'not-found');
     },
     // A pdf or a listed document a reply links, in pieces, for desktop main on another machine: it copies the file there and

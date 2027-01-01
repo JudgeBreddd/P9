@@ -23,7 +23,7 @@ export const STEPS: Record<string, { text: string; open?: string; again?: string
 }
 
 // The window may show the P9 on another machine: words about "this machine" then name it, not the computer in front of the user.
-const saidOf = (words: string, where: string) => (where ? words.replace(/this machine/gi, () => where) : words)
+export const saidOf = (words: string, where: string) => (where ? words.replace(/this machine/gi, () => where) : words)
 
 // One missing step: what it is, the command or page for it, and Check again. where: the machine it is on, when that is not this one.
 export function StepCard({ step, text, link, command, where, again, children }: {

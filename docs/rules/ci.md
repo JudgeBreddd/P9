@@ -45,8 +45,8 @@ The one place for these rules. Workflow and script comments say only what their 
 - **Main red.** Red on code the last merge changed: revert that merge first, then fix on a branch. Red on a Linux test
   the merge did not touch: quarantine it, as above. While main is red, the only merge is that revert, quarantine or
   fix; maintainers' merge tooling stops every other one.
-- **Dependency bot PRs.** Patch and minor updates (not the agent engines, not Node) open in the bot's night window and
-  merge themselves once `tests` and `review` are green. Majors, the agent engines and Node need a review like any PR.
+- **Dependency bot PRs.** Patch and minor npm updates (not the agent engines, not Node) open in the bot's night window and
+  merge themselves once `tests` and `review` are green. Majors, GitHub Actions, the agent engines and Node need a review like any PR.
   The details are `.github/renovate.json`.
 - **The weekly lockfile PR.** The packages below the direct ones, and `cmdk`, the only direct one with a version range, come as
   one PR early on Monday, with nothing in it under 3 days old. It needs a review like any PR: look at the packages that are new

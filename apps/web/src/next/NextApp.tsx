@@ -256,6 +256,7 @@ const GITHUB_MAX_WIDTH = 1080 // the GitHub page: its rows have a column on the 
 // Why a dropped folder did not go in (dropped-folder.mjs's refusals).
 // The start of the message a failed visual sends the agent (a reply to one never reports again).
 const VISUAL_FAILED = "A visual in your reply failed to draw. Fix it and send it again:"
+const ADDING_NOW = "Adding…"
 const STARTING = "Starting a chat for your message…"
 const NEW_AWAY = "Offline: New chat waits until this phone is online"
 const FOLDER_CAP = `Not added: with what is in the box, it would be over the ${MAX_TEXT.toLocaleString()} characters one message can hold.`
@@ -428,7 +429,7 @@ type Store = ReturnType<typeof createFakeStore>
 // pane: split view's right pane, a chat on its own store view. drafts: the window's boxes, one per chat, kept by the main
 // pane, so a chat's unsent words stay with it in either pane and a handed-back message goes in its box once.
 type Drafts = [Record<string, Draft>, React.Dispatch<React.SetStateAction<Record<string, Draft>>>]
-export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: boolean; drafts: Drafts }; demo?: Store } = {}) {
+export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: boolean; drafts: Drafts; adding: React.RefObject<Map<string, Promise<boolean>>> }; demo?: Store } = {}) {
   const [own, setStore] = React.useState<Store>(() => pane?.store ?? makeStore(demo))
   const store = pane?.store ?? own // a pane whose chat is replaced is handed the new chat's
   const storeRef = React.useRef(store)
@@ -460,6 +461,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
   }, []) // eslint-disable-line react-hooks/exhaustive-deps
 
   const [snap, setSnap] = React.useState(() => store.getState())
+  const boxMoving = React.useRef(false) // a box is going to the chat the store shows next (handOver)
   // What comes back when Reload loads a new build (new-build.ts); a split view's right pane keeps nothing.
   const at = (name: string) => (pane ? null : name)
   const [focusWas, setFocusWas] = useBack(at("focus"), snap.focus)
@@ -468,11 +470,13 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
   React.useEffect(() => {
     // A streaming reply sends many updates per frame; drawing each one laid the whole thread out several times a frame.
     // The first update draws at once (a click shows in its own frame); more in that frame wait and the newest draws on the
-    // next one. A hidden page gets no frames, so it takes each update as it comes.
+    // next one. A hidden page gets no frames, so it takes each update as it comes. So does one whose box is moving, or the
+    // box would be drawn empty until its chat is, and a key typed then would take the place of its words.
     let next: ReturnType<Store["getState"]> | null = null, frame = 0
     const unsub = store.subscribe((s: ReturnType<Store["getState"]>) => {
       if (typeof document !== "undefined" && document.hidden) { cancelAnimationFrame(frame); frame = 0; next = null; setSnap(s); return }
-      if (frame) { next = s; return }
+      if (frame && !boxMoving.current) { next = s; return }
+      cancelAnimationFrame(frame); next = null
       setSnap(s)
       frame = requestAnimationFrame(() => { frame = 0; const n = next; next = null; if (n) setSnap(n) })
     })
@@ -1170,7 +1174,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
   // So too a file still being read into this pane's box, and an answer to an agent's question.
   React.useEffect(() => {
     const s = store as unknown as { allOpenAsks?: () => { id: string; state: string }[]; editsLeft?: () => boolean; heldFiles?: () => boolean; questionOpen?: (id: string) => boolean }
-    const left = () => [addingRef.current.size ? ADDING : null, ...(pane ? [] : [s.allOpenAsks?.().some((a) => a.state === "open" && (askDrafts.get(a.id)?.text?.trim() || askDrafts.get(a.id)?.picked?.length)) ? "your answer to an Ask" : null,
+    const left = () => [...(pane ? [] : [addingRef.current.size ? ADDING : null, s.allOpenAsks?.().some((a) => a.state === "open" && (askDrafts.get(a.id)?.text?.trim() || askDrafts.get(a.id)?.picked?.length)) ? "your answer to an Ask" : null,
       s.editsLeft?.() ? "your edit of a queued message" : null,
       s.heldFiles?.() ? "the files of a queued message, if you take it back" : null,
       questionLeft((id) => !!s.questionOpen?.(id)) ? "your answer to an agent's question" : null])]
@@ -1290,6 +1294,15 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
   // Why a file was not attached (the old screen's words), under the box until the next send or another chat. A send clears
   // it, so one shown is newer than the chat's sendError and is said first.
   const [attachSay, setAttachSay] = React.useState<React.ReactNode>(null)
+  // The box whose Send was refused while something was still being added to it; added: it is in now. Said apart from attachSay,
+  // so nothing the adding says writes over it. It goes at the next Send, or once the box is empty.
+  const [unsent, setUnsent] = React.useState<{ box: string; added: boolean } | null>(null)
+  const isAdding = (box: string) => [...addingRef.current.keys()].some((id) => boxAt(id) === box)
+  const boxEmpty = !draft.trim() && !files.length && !quotes.length
+  React.useEffect(() => { if (unsent && boxEmpty && boxAt(unsent.box) === activeId) setUnsent(null) }, [unsent, boxEmpty, activeId])
+  const boxSays = !unsent || firstSend || boxAt(unsent.box) !== activeId ? attachSay
+    : attachSay && attachSay !== ADDING_NOW ? <>{attachSay} Your message was not sent.</>
+    : <>{activeChat?.sendError ? activeChat.sendError + " " : ""}{unsent.added ? `Not sent yet${files.length ? ": what you added is in the box now" : ""}. Press Send.` : "Still adding a file or folder. Send again in a moment."}</>
   // When this window last sent (the Stop guard, STOP_GUARD): another chat opened starts clean.
   const sentAt = React.useRef<ReturnType<typeof stamp> | null>(null)
   React.useEffect(() => { setAttachSay(null); sentAt.current = null }, [activeId])
@@ -1451,10 +1464,12 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
     if (!old && addingRef.current.has(old) && movedRef.current.has(old)) return
     if (old) for (let p; (p = addingRef.current.get(old)); ) await p.catch(() => {})
     const to = boxAt(id)
+    boxMoving.current = true; setTimeout(() => { boxMoving.current = false }) // the store shows the chat in this same task
     draftsRef.current = moveBox(draftsRef.current, old, to)
     setDrafts((all) => moveBox(all, old, to))
     if (!pane) for (const k of [old, old + MINE]) if (!keptSeen.current?.some(([x]) => x === k)) goes(k, to)
     movedRef.current.set(old, id)
+    setUnsent((u) => (u?.box === old ? { ...u, box: to } : u))
   }
   React.useEffect(() => store.onReplaced?.(async (old: string, id: string) => {
     if (!pane) setSplit((s) => (s.id === old || s.next === old ? { ...s, id: old, next: id, key: s.key ?? s.id } : s)) // a replaced right-pane chat stays in the right pane
@@ -1738,7 +1753,8 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
   // One chat's picks attach one after another (the old screen's adding): a send waits for none of them, it is refused
   // while one reads, so no message leaves without the file just picked. true: every file attached.
   // A picker opened before its chat was replaced attaches to the chat that took its box.
-  const addingRef = React.useRef(new Map<string, Promise<boolean>>())
+  // Split view's panes share it, as they do the boxes: each hears of a replaced chat, and neither moves its box before its files are in.
+  const ownAdding = React.useRef(new Map<string, Promise<boolean>>()), addingRef = pane?.adding ?? ownAdding
   // Opening a chat again (an old one a lost delete left in the list) ends its hand-over: what is added there now stays there.
   React.useLayoutEffect(() => { movedRef.current.delete(activeId) }, [activeId])
   const addFiles = (picked: File[]): Promise<boolean> => !picked.length ? Promise.resolve(false) : queueAdd((id) => attachNow(id, picked))
@@ -1750,7 +1766,9 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
     const adding = addingRef.current
     const run = (adding.get(id) ?? Promise.resolve(true)).catch(() => true).then(() => job(id))
     adding.set(id, run)
-    run.finally(() => adding.get(id) === run && adding.delete(id)).catch(() => {})
+    const tell = () => setUnsent((u) => (u && u.added === isAdding(boxAt(u.box)) ? { ...u, added: !u.added } : u))
+    tell()
+    run.finally(() => { if (adding.get(id) === run) adding.delete(id); tell() }).catch(() => {})
     return run
   }
   // A file still being read when the first list opens a chat goes there too, as the words typed did.
@@ -1766,7 +1784,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
     }
     const now = () => draftsRef.current[boxAt(id)]?.files ?? [], why: string[] = [], kept: string[] = []
     say(null) // an older message is not about this pick
-    const slow = setTimeout(() => say("Adding…"), 300)
+    const slow = setTimeout(() => say(ADDING_NOW), 300)
     let reads = false // this browser made a picture of a HEIC in this pick, so the ones over the limit are refused unread
     for (const one of picked) {
       const over = reads && m.isHeic(one) && m.attachFull({ type: "image/jpeg" }, now())
@@ -2476,8 +2494,10 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
     const trimmed = text.trim()
     if (!trimmed && !quotes.length && !(isLive && files.length)) return
     // Also before a first chat is made for it. A file added with no chat open holds up only the chat its box went to.
+    // The same answer again keeps its state: a first send tries at every draw.
+    if (isLive && isAdding(activeId)) { setAttachSay(null); return setUnsent((u) => (u?.box === activeId && !u.added ? u : { box: activeId, added: false })) }
+    setUnsent((u) => (u && boxAt(u.box) !== activeId ? u : null))
     if (isLive && overLimit(files)) return setAttachSay(`Not sent: one message holds up to ${MAX_IMAGES} pictures, ${MAX_FILES} files and ${Math.round(MAX_SENT / 1048576)} MB. Take some out and press Send again.`)
-    if (isLive && [activeId, ""].some((id) => addingRef.current.has(id) && boxAt(id) === activeId)) return setAttachSay("Still adding a file or folder. Send again in a moment.")
     if (!activeChat) {
       // While the list loads the words stay in the box, for the chat that opens.
       if (!isLive || pane || !liveReady) return
@@ -2532,7 +2552,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
     const typed = draft.trimStart()
     if (!typed.startsWith(firstSend.words)) return drop("the words were changed before the chat was ready")
     if (handleSend(firstSend.words) !== true) return
-    setFirstSend(null)
+    setFirstSend(null); setAttachSay(attachSay)
     const rest = typed.slice(firstSend.words.length).trimStart()
     if (rest) setDraft(rest)
   })
@@ -3864,9 +3884,9 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
               {/* The live store's word, above the composer so it stays in view at any scroll: P9 not reached (what is
                   drawn stays), this chat still loading, Show earlier's read failed, a send, Stop or answer refused, or Sending….
                   A chat known to be empty has nothing to load, so its box in the middle stays put. */}
-              {(liveError || !listShown || activeChat?.loadError || (activeChat?.loading && !emptyChat) || activeChat?.earlierError || activeChat?.sendError || activeChat?.away || attachSay || firstSend || activeChat?.sending || activeChat?.stopping) && (
+              {(liveError || !listShown || activeChat?.loadError || (activeChat?.loading && !emptyChat) || activeChat?.earlierError || activeChat?.sendError || activeChat?.away || boxSays || firstSend || activeChat?.sending || activeChat?.stopping) && (
                 <div data-slot="live-status" role="status" className="text-center text-[12.5px] text-muted-foreground">
-                  {(activeChat?.away ? attachSay ?? activeChat.sendError ?? liveError ?? activeChat.away + (shownChat.words ? " Your message stays here until you open another chat." : "") : null) ?? liveError ?? (!listShown ? "Loading chats…" : null) ?? activeChat?.loadError ?? attachSay ?? (firstSend ? STARTING : null) ?? activeChat?.sendError ?? activeChat?.earlierError ?? (activeChat?.loading ? "Loading this chat…" : activeChat?.stopping ? "Stopping…" : `Sending…${activeChat?.sendShare != null ? ` ${activeChat.sendShare}%` : ""}`)}
+                  {(activeChat?.away ? boxSays ?? activeChat.sendError ?? liveError ?? activeChat.away + (shownChat.words ? " Your message stays here until you open another chat." : "") : null) ?? liveError ?? (!listShown ? "Loading chats…" : null) ?? activeChat?.loadError ?? boxSays ?? (firstSend ? STARTING : null) ?? activeChat?.sendError ?? activeChat?.earlierError ?? (activeChat?.loading ? "Loading this chat…" : activeChat?.stopping ? "Stopping…" : `Sending…${activeChat?.sendShare != null ? ` ${activeChat.sendShare}%` : ""}`)}
                 </div>
               )}
               {/* A send refused because the chat was handed off to Remote Control. Taking it back is a choice made on
@@ -4149,7 +4169,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
             stays put. In a short window this gives way first, so the greeting stays in sight. */}
         {boxMiddle && <div aria-hidden="true" className="shrink-[999] basis-2/5" />}
       </main>
-      {splitShown && splitStore && <NextApp key={split.key ?? split.id} pane={{ store: splitStore, clear: floatStack && hasRightPanel, drafts: [drafts, setDrafts] }} />}
+      {splitShown && splitStore && <NextApp key={split.key ?? split.id} pane={{ store: splitStore, clear: floatStack && hasRightPanel, drafts: [drafts, setDrafts], adding: addingRef }} />}
 
       {/* Desktop right-side floating glass overlay: sits above everything in main area */}
       {floatStack && hasRightPanel && (
@@ -4269,7 +4289,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
         {githubView}
         {replyFile && <React.Suspense fallback={null}><ReplyFile name={replyFile.name} line={replyFile.line} host={daemon?.remote} phone={isPhone} chat={replyFile.chat} home={replyFile.home} onClose={() => setReplyFile(null)} ask={askFromReply} /></React.Suspense>}
         {cmdsOpen && <React.Suspense fallback={null}><CommandListDialog open={cmdsOpen} setOpen={setCmdsOpen} from={{ cmds, snap, store, project: pickedProject(), chats, all: withPast, newChat: newAgentChat, openProject: openProjectPage, openChat: (id) => { store.setFocus("chat"); handleSelectThread(id) } }} /></React.Suspense>}
-        {updatesOpen && <React.Suspense fallback={null}><Updates close={() => setUpdatesOpen(false)} /></React.Suspense>}
+        {updatesOpen && <React.Suspense fallback={null}><Updates openLink={openLink} close={() => setUpdatesOpen(false)} /></React.Suspense>}
         {settingsUp && <React.Suspense fallback={null}><SettingsWindow lib={lib} closed={() => setSettingsUp(false)} skills={skillsApi} projects={snap.projects} machines={(snap as { machines?: import("./settings").SkillMachine[] }).machines} open={settingsOpen} close={() => { setSettingsOpen(false); setSettingsAt(null) }} at={settingsAt}
           runners={runners}
           reloadProfiles={() => (store as { reloadProfiles?: () => unknown }).reloadProfiles?.()}

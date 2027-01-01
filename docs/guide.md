@@ -385,7 +385,7 @@ Link two P9 machines and each one's chats and Asks show in the other's window. L
 **From a machine you have already, over SSH.** Nothing to press on the other one:
 
 1. Open Settings → Remote Connect → Your machines. Under **Link a machine** are your own computers on your tailnet; **Show older** adds those not seen for 30 days.
-2. Choose **Link** beside one. P9 logs in to it over SSH, turns on **Private https address** on both machines ([what it needs](#turn-on-phone-access)) and links them. The new machine is linked with your others too, named above the list. If no ssh key works there, it asks for your password once and does not keep it.
+2. Choose **Link** beside one. P9 logs in to it over SSH, turns on **Private https address** on both machines ([what it needs](#turn-on-phone-access)) and links them. The new machine is linked with your others too, named above the list. If no ssh key works there, it asks for your password once and does not keep it. If that machine takes only ssh keys and refuses yours, it asks for your user name there.
 3. If something is missing, P9 says what and on which machine. Do that, then choose **Check again**.
 
 - **No P9 there yet?** On Linux, Link installs it, running all the time (Always on). The first time takes a few minutes. On Windows, install it there first.
@@ -394,7 +394,7 @@ Link two P9 machines and each one's chats and Asks show in the other's window. L
 - **Windows** needs its OpenSSH Server turned on (Settings → System → Optional features; then in Services set **OpenSSH SSH Server** to Automatic and start it), and you log in as the user P9 runs as. P9 runs there only while that user is signed in to Windows. Without the SSH server, use a code.
 - **Not in the list?** Enter its name or full https address below the list. For a name (`my-server`), P9 shows the address it will link to first, for example `https://my-server.tail1234.ts.net`. When P9 there is not on the usual port, P9 looks for it on 8443 to 8450, 9443 and 10443; for any other, add the port: `my-server:9000`. (443 is the usual port, so `my-server:443` looks on the others too.) For a machine on your tailnet, P9 uses the private address reported by Tailscale.
 
-**With a code instead.** When P9 can't log in over SSH, it asks with a 6-digit code. If the SSH link stops unexpectedly, choose **Use a code instead**. The other machine needs its **Private https address** on first. On the other machine, switch its P9 window to **This computer** if it is showing a remote. Under **Waiting to link**, check the code matches and choose **Approve**. You can close this page first: P9 here finishes the link by itself, and shows the code again if you come back. **Cancel** beside the code ends it. The request lasts 10 minutes, or until P9 here restarts. To link both ways, this machine needs its Private https address on too; without it the other machine cannot reach back.
+**With a code instead.** When P9 can't log in over SSH, it asks with a 6-digit code. If it asks for your user name there instead, or the SSH link stops unexpectedly, choose **Use a code instead**. The other machine needs its **Private https address** on first. On the other machine, switch its P9 window to **This computer** if it is showing a remote. Under **Waiting to link**, check the code matches and choose **Approve**. You can close this page first: P9 here finishes the link by itself, and shows the code again if you come back. **Cancel** beside the code ends it. The request lasts 10 minutes, or until P9 here restarts. To link both ways, this machine needs its Private https address on too; without it the other machine cannot reach back.
 
 **From a phone.** The same page on a phone links the machine it is signed in to, always with a code: the list and linking over SSH are in the desktop app. A phone can approve a waiting request too.
 
@@ -411,7 +411,9 @@ Link two P9 machines and each one's chats and Asks show in the other's window. L
 - **A model or agent one machine doesn't have?** That machine keeps what it can use, and takes the shared setting once it has it.
 - **Turn it off** on any machine and it is off on all; each keeps the settings it has.
 
-**Update all your machines at once.** With machines linked, the Updates popover (the arrow at the bottom of the sidebar; on a phone, **Updates** at the bottom of the chats drawer) has one line for P9 and one for each agent program, and says how many machines need it. **Update** updates that one everywhere; **Update all** does every line.
+**Update all your machines at once.** With machines linked, the Updates popover (the arrow at the bottom of the sidebar; on a phone, **Updates** at the bottom of the chats drawer) has one line for P9 and one for each agent program, and says how many machines need it. **Update** updates that one everywhere; **Update all** does every line. The window that says an update is ready has it too: **Update all machines** updates P9 on all of them (agent programs stay as they are), **Only this one** just this machine.
+
+**What's new**, at the top of the popover, shows what changed in the version you have, at any time.
 
 - **P9** updates on one other machine first. When that one answers on the new version, the rest follow, and the machine you are on goes last. If the first one fails, no machine that this one can reach is touched and the popover says why. A machine this one has no address for updates on its own when it hears of the update.
 - **A machine that is off** updates when it is back. You don't press again.
@@ -573,7 +575,7 @@ For when P9 misbehaves. Each button is also in the command palette (Ctrl K).
 
 ### The installed app (Windows, AppImage)
 
-It checks P9's GitHub releases shortly after it starts and every 4 hours. It takes stable releases only, unless the [**Nightly builds**](#updates) switch is on. It downloads a newer one in the background and asks: **Update now** (closes P9, installs, opens it again) or **Later** (installs nothing; P9 asks again the next time it opens, and quitting never installs). Running agents carry on through the update. What it downloads and how that is checked: [SECURITY.md](../SECURITY.md) § Auto-update.
+It checks P9's GitHub releases shortly after it starts and every 4 hours. It takes stable releases only, unless the [**Nightly builds**](#updates) switch is on. It downloads a newer one in the background and asks: **Update now** (closes P9, installs, opens it again) or **Later** (installs nothing; P9 asks again the next time it opens, and quitting never installs). With linked machines it can [update all of them](#your-machines). Running agents carry on through the update. What it downloads and how that is checked: [SECURITY.md](../SECURITY.md) § Auto-update.
 
 ### A remote
 

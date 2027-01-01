@@ -39,13 +39,14 @@ export function createPhonePeerTransport({ primaryChat, machineId, baseUrl, fetc
   const inner = phoneChat({ baseUrl, fetch, csrf: () => csrf });
 
   return async (action, payload = {}) => {
-    // A reachability probe can use the existing cookie. Only a reachable peer that requests sign-in needs a pass.
+    // A reachability probe goes out without a token. Only a machine that answers it needs a pass: a 401, or a 403 to no token.
     const probe = action === 'machine' && payload && !Object.keys(payload).length;
     const failure = !csrf && !probe ? await ensurePass() : null;
-    const res = await inner(action, payload);
-    if (res?.status !== 401) return res;
-    csrf = '';
-    const authFailure = failure ?? await ensurePass();
+    const sent = csrf, res = await inner(action, payload);
+    if (res?.status !== 401 && (sent || res?.status !== 403)) return res;
+    // Another request can have got a pass while this one was out: that one is used.
+    if (csrf === sent) csrf = '';
+    const authFailure = failure ?? (csrf ? null : await ensurePass());
     return authFailure ?? inner(action, payload);
   };
 }

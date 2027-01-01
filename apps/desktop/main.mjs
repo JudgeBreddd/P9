@@ -29,7 +29,7 @@ import { WebSocket } from 'ws';
 import { windowMenu, windowsFullName } from './native.mjs';
 import { startEditorHost, stablePort, stopEditorHost, openInCode, hostWritable, installEditorHost, editorDownload, editorProblem, EDITOR_DIR, EDITOR_COMMIT, EDITOR_DOWNLOADS } from './editor-host.mjs';
 import { offReason, startUpdater, updateAction } from './updater.mjs';
-import { fleetAsk } from './fleet-ask.mjs';
+import { fleetAsk, readyAsk } from './fleet-ask.mjs';
 import { dropFailed, isMac, keepRunning, menuTemplate, previousVersion } from './mac.mjs';
 import { readState, writeState, begin, timedOut, healthy, quit, rolledBack, startHealthy, failedStart, launcherCommand, promoteLauncher, readRollback, markShown,
   rollbackLog, sanitize, reportLink, shareRoot, START_MS } from './rollback.mjs';
@@ -542,7 +542,7 @@ export async function createDesktop({ state, open } = {}) {
         healthy(start, version);
         writeState(startFile, start);
         updateLog('healthy start ' + version);
-        if (process.platform === 'darwin') dropFailed(share);
+        if (process.platform === 'darwin') dropFailed(share).then(left => left && updateLog('could not clear a rolled-back app: ' + left));
         return promoteLauncher(share).then(promoted => promoted && updateLog('launcher promoted'));
       }
       if (start.pending !== version) return; // quit first: not counted (timedOut checks the same)
@@ -1518,15 +1518,19 @@ export async function createDesktop({ state, open } = {}) {
     // One being asked about for all machines (fleetAsk) has its own question, and closes this one.
     ready: async ({ version: next, notes }) => {
       if (fleet?.busy()) return 'later';
-      // A Mac's window may be closed while P9 runs: the question waits until it is opened again.
-      if (mac && !window.isVisible()) await new Promise(resolve => window.once('show', resolve));
-      ownAsk = new AbortController();
-      return (await dialog.showMessageBox(window, { type: 'info', title: 'P9 is ready to update', signal: ownAsk.signal,
-      message: `P9 ${next} is ready to install.`,
-      detail: (notes.length ? 'What changes:\n' + notes.map(line => '• ' + line).join('\n') + '\n\n' : '')
-        + 'Update now closes P9, installs the update and opens P9 again by itself. Later asks again the next time you open P9.'
-        + ' Your workspace, chats and settings stay.',
-      buttons: ['Update now', 'Later'], defaultId: 0, cancelId: 1, noLink: true })).response === 0 ? 'now' : 'later';
+      // A Mac's window may be closed while P9 runs: the question waits until it is opened again. Before the daemon is asked, so
+      // its answer is not an old one, and before each dialog.
+      const seen = async () => { if (mac && !window.isVisible()) await new Promise(resolve => window.once('show', resolve)); };
+      await seen();
+      const { signal } = ownAsk = new AbortController();
+      // This computer's own daemon, also while the window shows a remote. It may ask GitHub first, hence the longer wait.
+      return readyAsk({ next, notes, version, away: Boolean(serverHost), agree: v => fleet?.agree(v),
+        call: product => localState ? daemonRequest(localState, product ? 'POST' : 'GET', '/machines/updates', product && { product }, undefined, 30000).catch(() => null) : null,
+        show: async options => {
+          await seen();
+          // The question for all machines came meanwhile: it is asked there, not here too.
+          return fleet?.busy() ? options.cancelId : (await dialog.showMessageBox(window, { ...options, signal })).response;
+        } });
     } });
   ipcMain.handle('p9:updates', async (event, ...args) => {
     const action = updateAction(args);

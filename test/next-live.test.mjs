@@ -265,6 +265,7 @@ test('live card: the plan lines stay through a failed or empty read, a hidden wi
 test('live card: a phone\'s plan read that never answers is given up: the lines stay and the next read comes', async (t) => {
   const tick = () => new Promise(r => setTimeout(r, 0)), limits = { claude: { fiveHour: { usedPercent: 40, resetsAt: Date.now() + 9e6 } }, signedOut: [] };
   const giveUp = new AbortController(), waits = []; let hang = false, reads = 0;
+  sessionStorage.setItem('p9-csrf', 'token'); t.after(() => sessionStorage.removeItem('p9-csrf'));
   t.mock.method(AbortSignal, 'timeout', ms => { waits.push(ms); return giveUp.signal; });
   t.mock.method(globalThis, 'fetch', async (url, { signal }) => {
     assert.equal(url, '/usage'); reads++;
@@ -2933,6 +2934,7 @@ test('/next: GitHub checkout links and unlinks from a project page', { timeout: 
     const project = { id: '11111111-1111-4111-8111-111111111111', name: 'Card shop', work: { kind: 'linked', folder: 'projects/card-shop' }, found: true, ...(phone && { github }) };
     const list = LIST.map(c => c.project === 'p1' ? { ...c, project: project.id } : c);
     if (phone) {
+      await page.addInitScript(() => { try { sessionStorage.setItem('p9-csrf', 'token'); } catch {} });
       await page.route('**/next/', async (route) => {
         const response = await route.fetch();
         await route.fulfill({ response, body: (await response.text()).replace('</head>', '<meta name="p9-remote"></head>') });
@@ -5412,6 +5414,84 @@ test('live store: a taken send ends only the notices it went without, not the sa
   assert.equal(await sent, null);
   assert.equal(sends(b)[0].config, undefined);
   assert.equal(note(), lost, 'the send ends the notice it went without, not the second drop');
+});
+
+// Two chats on one agent, both read once, whose first reports its mode, model and effort; the page's own controls, and what a Send carried.
+async function pickPage(t, extra = [], phone = false, modes = ['Manual', 'Plan', 'Auto']) {
+  if (phone) {
+    const kept = (o) => ({ getItem: k => o[k] ?? null, setItem: (k, v) => { o[k] = String(v); }, removeItem: k => { delete o[k]; }, key: i => Object.keys(o)[i] ?? null, get length() { return Object.keys(o).length; } });
+    const as = { sessionStorage: kept({}), localStorage: kept({}), document: { hidden: false, visibilityState: 'visible', hasFocus: () => true, addEventListener() {}, removeEventListener() {}, querySelector: q => q.includes('p9-remote') ? {} : null } };
+    const was = Object.keys(as).map(k => [k, Object.getOwnPropertyDescriptor(globalThis, k)]);
+    for (const [k, value] of Object.entries(as)) Object.defineProperty(globalThis, k, { configurable: true, writable: true, value });
+    t.after(() => { for (const [k, d] of was) if (d) Object.defineProperty(globalThis, k, d); else delete globalThis[k]; });
+  }
+  const o = (...v) => v.map(x => ({ value: x, name: x })), agent = 'gap-' + t.name.replace(/\W+/g, '').slice(-24).toLowerCase(), X = 'chat-gap-1', Y = 'chat-gap-2';
+  const list = [{ id: X, provider: agent, title: 'One', folder: '/w', created: T0, used: T0 + 9000, state: 'idle' }, { id: Y, provider: agent, title: 'Two', folder: '/w', created: T0, used: T0, state: 'idle' }];
+  const on = (n, id, model, effort, efforts = o('low', 'high')) => ev(n, id, 'config', { model: { current: model, options: o('quick', 'deep', 'plain') }, pickers: effort ? [{ id: 'effort', name: 'Effort', category: 'thought_level', current: effort, options: efforts }] : [] });
+  const history = [ev(1, X, 'user', { text: 'one' }), ev(2, X, 'mode', { name: 'Manual' }), on(3, X, 'quick', 'low'), ev(4, X, 'turn-end', { stopReason: 'end_turn' }), ...extra.map(f => f(Y, on))];
+  const b = bridge({ list, history, act: a => a === 'agents' ? { status: 200, body: { agents: [{ id: agent, name: 'Gap', modes: modes.map(value => ({ value, name: value })) }] } } : a === 'prompt' ? { status: 202, body: {} } : null }), gate = {};
+  const hold = k => { let go; gate[k] = new Promise(res => { go = () => { gate[k] = null; res(); }; }); t.after(go); return go; };
+  const call = async (a, body) => {
+    if (a === 'events' && body.only?.length) await gate.read;
+    if (a !== 'events' || !body.only?.length) return b.bridge(a, body);
+    // A phone reads its open chat beside the list, up to the newest (no until), and then what came after that read.
+    const to = body.until ?? Math.max(8, ...history.map(e => e.cursor));
+    return { status: 200, body: { cursor: to, events: history.filter(e => body.only.includes(e.conversation) && e.cursor > (body.after ?? 0) && e.cursor <= to) } };
+  };
+  const store = createLiveStore(createSeededFakeStore(), call, 5000).start(); t.after(() => { store.stop(); b.push(); });
+  // Read: its messages are there and nothing is on its way (a phone shows the saved ones first, so a moment is left for the read).
+  const isRead = async id => { await until(store, s => s.activeChatId === id && s.chats.find(c => c.id === id)?.loading === false && s.chats.find(c => c.id === id).messages.length); if (phone) await new Promise(res => setTimeout(res, 100)); };
+  const shown = id => { store.selectChat(id); return isRead(id); };
+  await until(store, s => s.chats.length === 2 && s.agents.length); await shown(X); await until(store, s => s.modelConfig.permission === 'Manual' && s.modelConfig.effort === 'low');
+  const pick = (p) => { store.setModelConfig(p); if (store.getState().modeAsk) store.answerMode('yes'); };
+  const menu = () => { const { permission, modelId, effort } = store.getState().modelConfig; return [permission, modelId, effort]; };
+  // The page wakes: it reads its chats again (a phone shows its saved messages meanwhile), and what happened in the gap is in the history only.
+  const wake = async (...e) => { history.push(...e); await store.reload(); await isRead(store.getState().activeChatId); };
+  const next = async () => { assert.equal(await store.sendMessage(X, 'next'), null); const { mode, model, config } = sends(b).at(-1); return [mode, model, config?.effort]; };
+  return { X, Y, on, o, b, store, hold, shown, pick, menu, wake, next, note: () => store.getState().modelMenu.note };
+}
+
+test('live store: a model and effort picked while a phone reads the chat stay, also the ones it was on before another device changed them', async (t) => {
+  const { X, on, hold, pick, menu, wake, next } = await pickPage(t, [], true);
+  const go = hold('read'), back = wake(on(20, X, 'deep', 'high'));
+  await new Promise(res => setTimeout(res, 50));
+  assert.deepEqual(menu(), ['', '', ''], 'which one it is on is not known yet');
+  pick({ modelId: 'quick' }); pick({ effort: 'low' }); go(); await back;
+  assert.deepEqual([menu(), await next()], [['Manual', 'quick', 'low'], ['Manual', 'quick', 'low']]);
+});
+
+test('live store: a mode picked while a phone reads a chat whose Plan is a setting turns that Plan off, a plain message leaves it, and Plan is sent as Plan', async (t) => {
+  const { X, b, hold, pick, wake, next } = await pickPage(t, [], true, ['Manual', 'Auto']);
+  const plan = n => ev(n, X, 'config', { model: { current: 'quick', options: [{ value: 'quick', name: 'quick' }] }, pickers: [{ id: 'collab', name: 'Collaboration', category: 'collaboration_mode', current: 'plan', options: [{ value: 'default', name: 'Default' }, { value: 'plan', name: 'Plan' }] }] });
+  await wake(plan(20));
+  const sent = [];
+  for (const [i, permission] of [null, 'Plan', 'Auto'].entries()) {
+    const go = hold('read'), back = wake(plan(21 + i));
+    await new Promise(res => setTimeout(res, 50));
+    if (permission) pick({ permission });
+    const [mode] = await next(); sent.push([mode, sends(b).at(-1).config?.collab]); go(); await back;
+  }
+  assert.deepEqual(sent, [[undefined, undefined], [undefined, 'plan'], ['Auto', 'default']]);
+});
+
+test('live store: an effort the chat\'s own model offers is not dropped by another chat\'s list when the chats are read again', async (t) => {
+  const { X, Y, on, store, shown, pick, menu, wake, next, note } = await pickPage(t, [(Y, on) => on(5, Y, 'plain'), (Y) => ev(6, Y, 'user', { text: 'two' })]);
+  pick({ effort: 'high' });
+  await shown(Y); await wake();
+  const said = () => store.getState().chats.find(c => c.id === X).pickNote;
+  assert.equal(said() ?? null, null, 'not said of a chat not read yet');
+  await shown(X);
+  assert.deepEqual([menu()[2], said() ?? null, note()], ['high', null, 'high pending: it applies with your next message.']);
+  assert.deepEqual(await next(), ['Manual', undefined, 'high']);
+});
+
+test('live store: an effort the chat\'s own model stopped offering while the page heard nothing is still said', async (t) => {
+  const { X, on, o, store, pick, menu, wake, next } = await pickPage(t);
+  pick({ effort: 'high' });
+  await wake(on(20, X, 'quick', 'low', o('low')));
+  assert.equal(menu()[2], 'low');
+  assert.equal(store.getState().chats.find(c => c.id === X).pickNote, 'No longer offered: high. Your next message goes without it; pick again.');
+  assert.deepEqual(await next(), ['Manual', undefined, undefined]);
 });
 
 // The Permission control is the chat's live mode (PR 4a2): the agent's modes from GET /agents, the chat's own from its
