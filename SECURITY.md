@@ -2554,8 +2554,8 @@ in P9's own window on that Windows computer, it shows as a dotted grey link, kno
 - What the path leads to is checked again after the look: P9's own folders, by their usual path, and locked names are refused. A
   share of this same computer can still lead to them.
 - The daemon takes a yes only from the window's own session, with the same path the question showed, and only while the chat is
-  Unrestricted. A phone and a linked machine get no such link and cannot send a yes. A window on a remote gets no such link, and
-  P9's own page never sends a yes from one.
+  Unrestricted. A phone and a linked machine get no such link and cannot send a yes. Once P9's page knows it is on a remote (its
+  first status answer), it shows no such link there and sends no yes.
 - A file tab opened through this question waits for your press when the window loads again. Text you typed in it stays. One opened
   through a drive letter opens by itself, as any other file.
 - What it does not stop: after the yes the other computer decides what the path leads to, and an agent's own commands can reach any
