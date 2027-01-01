@@ -433,7 +433,7 @@ enrollment mutation; a missing or different Origin is 403.
   (existing sessions keep working; `pnpm teh devices` lists the failures). At most
   256 login challenges are outstanding; hitting that cap is audited too, so a flood of
   login starts shows on the desktop. Every auth event goes to the ledger's `audit`
-  table and stderr as `P9_AUTH`; unauthenticated noise (unknown enrollment ids, enrollment
+  table and stderr as `P9_AUTH`; unauthenticated noise (unknown enrollment ids, wrong join secrets, enrollment
   floods) is audited at most 10 times per window. The window lives in memory only: a daemon restart
   clears it, so an attacker who can also restart the daemon gets a fresh 10 tries (restarting it already
   needs your account).

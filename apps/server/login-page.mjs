@@ -80,13 +80,13 @@ document.getElementById('enroll').onclick = async () => {
 async function enroll() {
   // Only this page can finish what it asks for: P9 gets the secret's hash now, and the secret with the next steps.
   const secret = text(crypto.getRandomValues(new Uint8Array(32)));
-  const hash = [...new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(secret)))].map((b) => b.toString(16).padStart(2, '0')).join('');
+  const hash = text(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(secret)));
   const asked = await post('/auth/enroll', { name: document.getElementById('name').value.trim(), hash });
   if (asked.status !== 201) return status('Refused (' + (asked.body.error ?? asked.status) + ')');
   document.getElementById('code').textContent = asked.body.code;
   status('Approve this code on the computer or on a phone already signed in, then come back here.');
   for (let i = 0; i < 300; i++) {
-    const start = await post('/auth/enroll/' + asked.body.enrollment + '/options', { secret });
+    const start = await post('/auth/enroll/' + asked.body.enrollment + '/options', { secret }).catch(() => ({})); // no answer, like a phone just awake: asked again
     if (start.status === 200) {
       const options = start.body.options;
       const credential = await navigator.credentials.create({ publicKey: { ...options, challenge: bytes(options.challenge),

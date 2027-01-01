@@ -33,7 +33,6 @@ export function createAuth({ ledger, rpID, legacyRpID = null, origin, now = Date
     CREATE TABLE IF NOT EXISTS sessions (hash TEXT PRIMARY KEY, device TEXT NOT NULL, csrf TEXT NOT NULL, expires INTEGER NOT NULL);
     CREATE TABLE IF NOT EXISTS enrollments (id TEXT PRIMARY KEY, name TEXT NOT NULL, code TEXT NOT NULL, state TEXT NOT NULL,
       challenge TEXT, user TEXT NOT NULL, created INTEGER NOT NULL, approved INTEGER);
-    CREATE TABLE IF NOT EXISTS enrollment_secrets (id TEXT PRIMARY KEY, hash TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS device_meta (device TEXT PRIMARY KEY, rp_id TEXT, via TEXT, updated INTEGER);
     CREATE TABLE IF NOT EXISTS audit (at INTEGER NOT NULL, event TEXT NOT NULL, device TEXT, detail TEXT);`);
   // A session made before 0.1.6 has no login time; it counts from 12 h before its end.
@@ -45,11 +44,13 @@ export function createAuth({ ledger, rpID, legacyRpID = null, origin, now = Date
         via = COALESCE(excluded.via, device_meta.via),
         updated = COALESCE(excluded.updated, device_meta.updated)`).run(device, rpId ?? null, via ?? null, updated ?? null);
   };
-  // Only the page that asked to join finishes it: it gave its secret's hash with the ask. In a table of its own, since an older
-  // P9 inserts into enrollments with no column names. No hash: a login page from before this, which the id alone finishes.
-  const ownAsk = (id, secret) => {
-    const kept = db.prepare('SELECT hash FROM enrollment_secrets WHERE id = ?').get(String(id))?.hash;
-    return !kept || (typeof secret === 'string' && hash(secret) === kept);
+  // Only the page that asked to join finishes it: its secret's hash (43 characters) is the request's user, which is otherwise a
+  // random id (36) and only the passkey's user handle. No column of its own, since an older P9 inserts here with no column
+  // names. No hash: a login page from before this, which the request's id alone finishes.
+  const ownAsk = (row, secret) => {
+    if (row.user.length !== 43 || (typeof secret === 'string' && createHash('sha256').update(secret).digest('base64url') === row.user)) return true;
+    quiet('enroll-wrong-secret', row.id);
+    return false;
   };
   const getMeta = (device) => db.prepare('SELECT rp_id, via, updated FROM device_meta WHERE device = ?').get(device) ?? {};
 
@@ -118,16 +119,14 @@ export function createAuth({ ledger, rpID, legacyRpID = null, origin, now = Date
     request(body) {
       if (limited()) return { status: 429, error: 'rate-limited' };
       if (!body || typeof body.name !== 'string' || !NAME.test(body.name)
-        || Object.keys(body).some((key) => !['name', 'hash'].includes(key)) || (Object.hasOwn(body, 'hash') && !(typeof body.hash === 'string' && /^[0-9a-f]{64}$/.test(body.hash)))) return { status: 400, error: 'request-refused' };
+        || Object.keys(body).some((key) => !['name', 'hash'].includes(key)) || (Object.hasOwn(body, 'hash') && !(typeof body.hash === 'string' && /^[\w-]{43}$/.test(body.hash)))) return { status: 400, error: 'request-refused' };
       expire();
       if (db.prepare("SELECT COUNT(*) AS n FROM enrollments WHERE state = 'pending'").get().n >= MAX_PENDING) {
         quiet('enroll-flood');
         return { status: 429, error: 'too-many-pending' };
       }
       const id = randomUUID(), code = String(randomInt(0, 1e6)).padStart(6, '0');
-      // The hash first: a P9 that stops in between leaves no request that the id alone finishes.
-      if (body.hash) db.prepare('INSERT INTO enrollment_secrets VALUES (?, ?)').run(id, body.hash);
-      db.prepare("INSERT INTO enrollments VALUES (?, ?, ?, 'pending', NULL, ?, ?, NULL)").run(id, body.name, code, randomUUID(), now());
+      db.prepare("INSERT INTO enrollments VALUES (?, ?, ?, 'pending', NULL, ?, ?, NULL)").run(id, body.name, code, body.hash ?? randomUUID(), now());
       audit('enroll-requested', null, id);
       return { status: 201, enrollment: id, code };
     },
@@ -147,10 +146,9 @@ export function createAuth({ ledger, rpID, legacyRpID = null, origin, now = Date
     async enrollOptions(id, body) {
       if (limited()) return { status: 429, error: 'rate-limited' };
       expire();
-      // Refused as one not approved yet, and the request stays as it is: nobody else can use it up or cancel it.
-      if (!ownAsk(id, body?.secret)) { quiet('enroll-wrong-secret', String(id).slice(0, 64)); return { status: 403, error: 'approval-required' }; }
       const row = db.prepare("SELECT * FROM enrollments WHERE id = ? AND state = 'approved' AND challenge IS NULL").get(String(id));
-      if (!row) return { status: 403, error: 'approval-required' };
+      // A wrong secret is answered as one not approved yet, and the request stays as it is: nobody else uses it up or cancels it.
+      if (!row || !ownAsk(row, body?.secret)) return { status: 403, error: 'approval-required' };
       const options = await generateRegistrationOptions({ rpName: 'P9', rpID, userName: row.name,
         userID: Buffer.from(row.user), attestationType: 'none',
         authenticatorSelection: { residentKey: 'required', userVerification: 'required' } });
@@ -162,9 +160,9 @@ export function createAuth({ ledger, rpID, legacyRpID = null, origin, now = Date
       if (limited()) return { status: 429, error: 'rate-limited' };
       expire();
       const { secret, ...response } = body ?? {};
-      if (!ownAsk(id, secret)) { quiet('enroll-wrong-secret', String(id).slice(0, 64)); return { status: 403, error: 'approval-required' }; }
       const row = db.prepare("SELECT * FROM enrollments WHERE id = ? AND state = 'approved' AND challenge IS NOT NULL").get(String(id));
       if (!row) { quiet('enroll-refused-unapproved', String(id).slice(0, 64)); return { status: 403, error: 'approval-required' }; }
+      if (!ownAsk(row, secret)) return { status: 403, error: 'approval-required' };
       // One attempt per approval: a failed or replayed registration burns it, and a new one needs approving again.
       // 'verifying' while the check awaits, so a refuse or reset meanwhile cancels it.
       db.prepare("UPDATE enrollments SET state = 'verifying' WHERE id = ?").run(id);
