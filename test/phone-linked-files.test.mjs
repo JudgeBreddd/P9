@@ -97,7 +97,7 @@ test('a phone\'s link opens a file outside the workspace in any chat mode, to re
   // The usual places of sign-ins and keys, by name anywhere on the path, so a copy in a backup counts; what lies beside them opens.
   const put = async (name) => { await mkdir(path.dirname(at(name)), { recursive: true }); await writeFile(at(name), 'made-up'); return read(at(name)); };
   for (const name of ['backup/.ssh/id_made_up', 'b/.gnupg/x.txt', 'b/.aws/credentials', 'b/.azure/msal.json', 'b/.kube/config', 'b/.password-store/a.txt', 'b/.config/gh/hosts.yml', 'b/.config/gcloud/a.json', 'b/.config/rclone/rclone.conf', 'b/.config/op/config',
-    'b/.docker/config.json', 'b/.config/git/credentials', 'b/.netrc', 'b/_netrc', 'b/.git-credentials', 'b/.npmrc', 'b/.pypirc', 'b/.pgpass', 'b/.my.cnf', 'b/.vault-token', 'b/.claude.json', 'b/id_rsa', 'b/id_dsa', 'b/id_ecdsa', 'b/ID_ED25519',
+    'b/.docker/config.json', 'b/.config/git/credentials', 'b/.netrc', 'b/_netrc', 'b/.git-credentials', 'b/.npmrc', 'b/.pypirc', 'b/.pgpass', 'b/.my.cnf', 'b/.vault-token', 'b/.claude.json', 'b/.claude/.credentials.json', 'b/.codex/auth.json', 'b/id_rsa', 'b/id_dsa', 'b/id_ecdsa', 'b/ID_ED25519',
     'b/a.pem', 'b/a.key', 'b/a.p12', 'b/a.pfx', 'b/a.ppk', 'b/a.jks', 'b/a.keystore', 'b/a.kdbx']) { const got = await put(name); assert.deepEqual([got.status, got.body.error], [403, 'sign-in-file'], name); }
   for (const name of ['app/.docker/Dockerfile', 'app/.docker/compose.yml', 'app/config.json', 'app/.config/git/config', 'app/id_rsa.pub', 'app/keys.txt', 'app/gh/hosts.yml']) assert.equal((await put(name)).status, 200, name);
 

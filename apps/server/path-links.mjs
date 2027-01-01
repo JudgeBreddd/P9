@@ -31,7 +31,7 @@ const outOfReach = (real, folders) => !inReach(real, folders) ? 'network-path' :
 // The usual places of sign-ins and keys, by name anywhere on the path, so a copy in a backup counts too. Of .docker only its
 // sign-in file: a repo often keeps its Dockerfiles in a folder of that name.
 const SIGN_IN = [/\/(?:\.(?:ssh|gnupg|aws|azure|kube|password-store)|\.config\/(?:gh|gcloud|rclone|op))(?:\/|$)/i,
-  /\/(?:\.docker\/config\.json|\.config\/git\/credentials|[._]netrc|\.git-credentials|\.npmrc|\.pypirc|\.pgpass|\.my\.cnf|\.vault-token|\.claude\.json|id_(?:rsa|dsa|ecdsa|ed25519))$/i,
+  /\/(?:\.docker\/config\.json|\.config\/git\/credentials|[._]netrc|\.git-credentials|\.npmrc|\.pypirc|\.pgpass|\.my\.cnf|\.vault-token|\.claude\.json|\.claude\/\.credentials\.json|\.codex\/auth\.json|id_(?:rsa|dsa|ecdsa|ed25519))$/i,
   /^\/etc\/shadow$/, /\.(?:pem|key|p12|pfx|ppk|jks|keystore|kdbx)$/i];
 // Why a signed-in phone may not open the file at this real path, or null: over what the desktop refuses. folders: the chat's (linkFolders).
 export const phoneRefusal = (real, folders) => outOfReach(real, folders) ?? (SIGN_IN.some((name) => name.test(real.replaceAll(path.sep, '/')))

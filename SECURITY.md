@@ -2558,7 +2558,7 @@ What a click opens, by kind (F10 b reopened, 2026-12-06):
     names anywhere on the path, and, outside the workspace, the usual places where programs keep sign-ins and keys, these also
     with File protection off: `credentialPaths` (the agents' and git's saved sign-ins, browser profiles, key stores) and, by name
     anywhere on the path, folders such as `.ssh`, `.gnupg`, `.aws`, `.kube` and `.config/gh`, files such as `.docker/config.json`,
-    `.netrc`, `.npmrc` and `id_rsa`, and names ending in `.pem`, `.key`, `.p12`, `.kdbx` and the like (`phoneRefusal`). P9 goes by a
+    `.claude/.credentials.json`, `.codex/auth.json`, `.netrc`, `.npmrc` and `id_rsa`, and names ending in `.pem`, `.key`, `.p12`, `.kdbx` and the like (`phoneRefusal`). P9 goes by a
     file's name and place, not by what is in it, so a password written in an ordinary file does open, and a public certificate
     stays closed. The chat's and the project's own files go by File protection's names. The phone also gets nothing under `/proc`, `/sys` and `/dev`, and on Windows no device
     path, and a network path (`\\server\share`) only inside a folder the chat already uses, as on the desktop (`inReach`): another one is refused
