@@ -157,6 +157,23 @@ test('two windows on one run both work, and closing one leaves the other; a lock
   assert.equal(await a.page.evaluate(() => window.sockets.length), before, 'an ended run was opened again');
 });
 
+test('the phone listener: the cookie alone opens no run; its session\'s token beside it does', only, async (t) => {
+  const peer = await asking(t, 'own'), { session } = await signedIn(t, peer, 'browser');
+  const out = await peer.desk(`/chat/${peer.chat}/macros/${peer.macro}/output`, 'POST', {}, { 'x-p9-op': randomUUID() });
+  const open = (names) => new Promise((resolve, reject) => {
+    const ws = new WebSocket('ws://127.0.0.1:' + peer.port + '/terminals/' + out.body.terminal + '/socket', names, { headers: { host: peer.host, origin: peer.origin, cookie: 'p9s=' + session.token } });
+    ws.text = ''; ws.on('message', (data, binary) => { if (binary) ws.text += data; });
+    ws.once('open', () => resolve({ status: 101, ws })); ws.once('unexpected-response', (request, answer) => { resolve({ status: answer.statusCode }); request.destroy(); }); ws.once('error', reject);
+  });
+  for (const names of [[], ['p9'], ['p9', 'p9.' + 'x'.repeat(43)]]) assert.equal((await open(names)).status, 403, names.join());
+  assert.deepEqual(await peer.clients(), [], 'a refused socket left a client on the run');
+  const { status, ws } = await open(['p9', 'p9.' + session.csrf]);
+  assert.deepEqual([status, ws.protocol], [101, 'p9']);
+  await until(() => ws.text.includes('Answer:'), 'the prompt');
+  ws.close();
+  await until(async () => !(await peer.clients()).length, 'no client after a close');
+});
+
 test('the local listener: Output opens the run itself, its answer goes back, and a viewer that stops answering is let go', only, async (t) => {
   const peer = await asking(t, 'own');
   const out = await peer.desk(`/chat/${peer.chat}/macros/${peer.macro}/output`, 'POST', {}, { 'x-p9-op': randomUUID() });
