@@ -17,8 +17,7 @@ const sw = () => { try { return new URL(navigator.serviceWorker?.controller?.scr
 const queued = (): Report[] => { try { const all = JSON.parse(localStorage.getItem(KEY) ?? '[]'); return Array.isArray(all) ? all : []; } catch { return []; } };
 const keep = (all: Report[]) => { try { if (all.length) localStorage.setItem(KEY, JSON.stringify(all.slice(-MAX))); else localStorage.removeItem(KEY); } catch {} };
 const csrf = () => {
-  const tab = sessionStorage.getItem('p9-csrf'); if (tab) return tab;
-  try { return JSON.parse(localStorage.getItem('p9-csrf') ?? 'null')?.token ?? null; } catch { return null; }
+  try { return JSON.parse(localStorage.getItem('p9-csrf') ?? 'null').token; } catch { return sessionStorage.getItem('p9-csrf'); }
 };
 let sending = false, retry: ReturnType<typeof setTimeout> | 0 = 0, wait = 2000;
 // No answer: try the same stored report again later. No answer leaves delivery unknown: usually the send never left,

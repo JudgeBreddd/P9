@@ -88,6 +88,8 @@ test('O128: the phone sends the structure of its uncaught errors, rejections and
   assert.doesNotMatch(journal, SECRET, 'no worker message text in the journal');
 
   // 2. Offline: the report waits on the phone as structure only, then goes once it is back online.
+  // The tab holds the token of an older sign-in: the one kept at the last sign-in goes first.
+  await phone.page.evaluate(() => { const real = Storage.prototype.getItem; Storage.prototype.getItem = function (key) { return this === sessionStorage && key === 'p9-csrf' ? 'an-older-sign-in' : real.call(this, key); }; });
   await phone.setOffline(true);
   await phone.page.evaluate(() => { setTimeout(() => { const e = new Error('o128 private draft words offline'); e.name = 'OfflineCheck'; throw e; }); });
   await phone.page.waitForTimeout(1500);

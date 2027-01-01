@@ -111,7 +111,7 @@ test('phoneRequest clears phone cache on 423 locked and loginScript clears it on
     writePhoneCache({ active: 'c1', conversations: [{ id: 'c1', provider: 'claude', title: 'A', state: 'idle', created: 1 }], tails: {} });
     assert.ok(readPhoneCache() !== null);
     const res = await phoneRequest('GET', '/chat', undefined, {
-      fetch: async () => new Response(JSON.stringify({ error: 'locked' }), { status: 423, headers: { 'content-type': 'application/json' } }),
+      csrf: () => 'tok', fetch: async () => new Response(JSON.stringify({ error: 'locked' }), { status: 423, headers: { 'content-type': 'application/json' } }),
     });
     assert.equal(res.status, 423);
     assert.equal(readPhoneCache(), null, '423 locked must clear phone cache');
@@ -132,7 +132,7 @@ test('remoteApp gzips large JSON and /_astro/* assets and returns ordered cursor
   const http = await import('node:http');
   const origin = new URL(server.origin);
   const get = (pathname) => new Promise((resolve, reject) => {
-    const req = http.request({ host: '127.0.0.1', port: Number(origin.port), path: pathname, headers: { cookie: 'p9s=' + session.token, 'accept-encoding': 'gzip', host: origin.host } }, (res) => {
+    const req = http.request({ host: '127.0.0.1', port: Number(origin.port), path: pathname, headers: { cookie: 'p9s=' + session.token, 'x-p9-csrf': session.csrf, 'accept-encoding': 'gzip', host: origin.host } }, (res) => {
       const chunks = [];
       res.on('data', (c) => chunks.push(c));
       res.on('end', () => resolve({ status: res.statusCode, headers: res.headers, buf: Buffer.concat(chunks) }));

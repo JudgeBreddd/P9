@@ -332,11 +332,18 @@ enrollment mutation; a missing or different Origin is 403.
   refusal or reset that lands while a registration is being checked cancels it.
 - **Sessions.** A login or enrollment issues a 12 h session: an `HttpOnly; Secure;
   SameSite=Strict` cookie `p9s` plus a CSRF token in the response body, which every
-  mutation must send as `x-p9-csrf`. A browser cannot set headers on a WebSocket, so the
-  terminal socket upgrade instead needs the cookie plus an Origin exactly equal to the
-  remote origin; any other or missing Origin is 403. The ledger stores only the cookie's
+  request must send as `x-p9-csrf`, a read too. The exception is what a browser loads by itself: `/next/`, its files
+  under `/_astro/` and `/frame/`, the service worker, the manifest and the icons, none of which holds more
+  of yours than the machine's name. A read with no token is 403 and says to open P9 again (a page from before this rule); one with another
+  session's token is 401, so the page signs in again. The session a linked machine's desktop app holds may read
+  without it: an older app sends none, and that cookie is in no browser. A browser cannot set
+  headers on a WebSocket, so the terminal socket upgrade instead needs the cookie, an Origin
+  exactly equal to the remote origin, and the same token among the socket's subprotocols
+  (`p9.<token>`, offered after `p9`). A missing or other Origin or token is 403. The daemon
+  answers with `p9` only, and writes the token to no log. The ledger stores only the cookie's
   SHA-256. A new
-  login rotates: the device's earlier sessions are deleted and its sockets closed.
+  login adds a session for that browser and the device's other browsers stay signed in; past the most a device may have,
+  the oldest goes. A login that unlocks a locked device deletes its earlier sessions and closes its sockets.
 - **Lock, revoke, reset.** Lock (the desktop, a signed-in phone, or the device itself with `POST /lock`) gives
   423 on every route until that device's own passkey logs in again; unlocking one device
   never unlocks another. Revoke is final: the session and passkey stop working and the way
@@ -608,7 +615,8 @@ enrollment mutation; a missing or different Origin is 403.
 - **Passes.** A machine with a live session for a device (or its own owner-only desktop socket) may ask a linked machine
   for a pass: single use, 2 minutes, bound to that device or link, refused when the receiving machine has the device
   locked or revoked. Redeeming `POST /auth/pass` gives the receiving machine's own 12 h session, capped at the first
-  session's login + 7 days, and raw passes are never written to the operations ledger. CORS with credentials and CSP
+  session's login + 7 days. A browser already signed in there with a device session keeps it: the pass is checked and
+  spent all the same, and the answer is that session's token with no new cookie. Raw passes are never written to the operations ledger. CORS with credentials and CSP
   `connect-src` are allowed only for active linked machines' exact origins.
 - **Revoke reaches every linked machine** at once; a machine that was off takes it at its next link contact, and
   revoked always wins. Remove the device from Tailscale too: that cuts it off from every machine at once.
@@ -640,7 +648,7 @@ enrollment mutation; a missing or different Origin is 403.
 - **A phone's /next.** The remote listener serves `/next/` (the desktop's new chat screen) to a signed-in phone, behind
   the same session, Host and Origin checks as `/phone/`; with no session a browser is sent to `/login`. The page is the
   desktop's own build with one `<meta name="p9-remote">` added, under the phone's CSP (`script-src 'self'`, no inline
-  script). Its chats call the routes the phone page already may, with the cookie, `x-p9-csrf` and an `x-p9-op` on every
+  script). Its chats call the routes the phone page already may, with the cookie and `x-p9-csrf`, and an `x-p9-op` on every
   write; it limits itself to `/next`'s actions, but that list is for tidiness, not a boundary: the daemon checks each
   request as it checks the phone page's, and refuses a phone the desktop-only routes itself. The one way it adds to start a program is Files' Run (Run a file, below).
 - **Phone errors in the server's log (threat model row O128).** The phone sends the shape of its own errors to the

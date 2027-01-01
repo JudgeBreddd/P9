@@ -11,7 +11,7 @@ import { cn } from "@/lib/utils"
 import { esc } from "../helpers.mjs"
 import { limitLines, paceRow, planWindows, profileLines } from "../helpers-later.mjs"
 import { WIZ_ERR, TOO_OLD, TOO_OLD_FIX } from "../wiz-err.mjs"
-import { phoneRequest, toLogin } from "./phone-chat.mjs"
+import { phoneRequest } from "./phone-chat.mjs"
 import { loadSetup, setupStore } from "./setup-open"
 import { AgentSignIn, type Login, type SignAct, type SignInAgent } from "./agent-sign-in"
 
@@ -26,13 +26,7 @@ function usageApi(): Api | null {
   const p9 = (window as { p9?: { usage?: () => Promise<Answer>; usageTurns?: (days: number) => Promise<Answer> } }).p9
   if (p9?.usage) return { usage: p9.usage, turns: p9.usageTurns ?? null }
   if (!document.querySelector('meta[name="p9-remote"]')) return null
-  // A body that is not JSON (cut short) reads as {}, which the page treats as a failed read.
-  const get = (path: string) => fetch(path, { cache: "no-store" })
-    .then(async (r) => {
-      if (r.status === 401) toLogin() // keeps unsaved drafts first
-      return { status: r.status, body: await r.json().catch(() => ({})) }
-    }, () => ({ status: 503, body: {} }))
-  return { usage: () => get("/usage"), turns: (days) => get("/usage/turns?days=" + days) }
+  return { usage: () => phoneRequest("GET", "/usage"), turns: (days) => phoneRequest("GET", "/usage/turns?days=" + days) }
 }
 
 // Each agent's sign-in, read with the limits it affects. The desktop asks main (p9.agentLogin, which holds the vendor's
