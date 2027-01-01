@@ -70,7 +70,8 @@ test('draft cleanup failure after synced replacement reports saved with retained
   const child = spawnSync(process.execPath, ['test/save-worker.mjs', workspace, recovery, 'cleanup-unlink'], { cwd: root, encoding: 'utf8', timeout: 30_000 });
   assert.equal(child.status, 0, child.stderr);
   const result = JSON.parse(child.stdout);
-  assert.deepEqual(child.stderr.trim().split('\n').filter(Boolean).map((line) => JSON.parse(line)), [{ event: 'P9_DRAFT_RETAINED' }]);
+  // On a slow machine P9 also notes that the save took long.
+  assert.deepEqual(child.stderr.trim().split('\n').filter(Boolean).map((line) => JSON.parse(line)).filter(({ event }) => event !== 'P9_SLOW_REQUEST'), [{ event: 'P9_DRAFT_RETAINED' }]);
   assert.equal(result.kind, 'saved');
   assert.equal(result.hash, hash('user draft'));
   assert.equal(result.draftRetained, true);
