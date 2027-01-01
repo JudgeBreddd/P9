@@ -169,30 +169,40 @@ function OwnList() {
 }
 
 // Anchored on the footer's Updates button (the phone drawer's too); a click on that button toggles it.
-export default function Updates({ close }: { close: () => void }) {
+export default function Updates({ openLink, close }: { openLink: (href: string) => void; close: () => void }) {
+  const [news, setNews] = React.useState<News | null>(null)
   const [anchor] = React.useState(() => document.querySelector('[data-slot="sidebar-footer-updates"]'))
+  // The notes ship with the page, so they are this version's and need no internet. A copy run from source (-beta.0) has no release of its own.
+  const read = () => import("../whats-new.mjs").then(({ WHATS_NEW: { version, changes } }) => setNews({ version, changes, link: version.endsWith("-beta.0") ? RELEASES : `${RELEASES}/tag/v${version}` }), () => setNews({ link: RELEASES, changes: [] }))
+  if (news) return <WhatsNew news={news} openLink={openLink} close={() => setNews(null)} />
   return (
     <Popover open onOpenChange={(o, d) => { if (!o && !(d?.event?.target instanceof Node && anchor?.contains(d.event.target))) close() }}>
       <PopoverContent anchor={anchor} side="top" align="start" data-slot="updates" className="max-h-[calc(100dvh-6rem)] w-[min(24rem,calc(100vw-1rem))] overflow-y-auto">
-        <PopoverTitle>Updates</PopoverTitle>
+        <div className="flex items-baseline justify-between gap-3">
+          <PopoverTitle>Updates</PopoverTitle>
+          <Button variant="link" className="h-auto p-0 text-xs" onClick={read}>What's new</Button>
+        </div>
         <UpdatesList />
       </PopoverContent>
     </Popover>
   )
 }
 
-export type News = { version: string; from: string | null; link: string; ping?: boolean; changes: string[] }
+const RELEASES = "https://github.com/JudgeBreddd/P9/releases"
+// from: the version before, only right after an update. version: missing when the notes could not be read.
+export type News = { version?: string; from?: string | null; link: string; ping?: boolean; changes: string[] }
 
-// What's new, once after an update (NextApp mounts it while there is news). ping: the usage ping, asked here once and
-// ticked; closing keeps it on.
+// What's new: once after an update (NextApp mounts it while there is news), and from the Updates popover at any time.
+// ping: the usage ping, asked here once and ticked; closing keeps it on.
 export function WhatsNew({ news, openLink, close }: { news: News; openLink: (href: string) => void; close: () => void }) {
-  const [ping, setPing] = React.useState(true)
+  const [ping, setPing] = React.useState(true), updated = news.from !== undefined
   return (
     <Dialog open onOpenChange={(open) => { if (!open) close() }}>
       <DialogContent data-slot="whats-new" showCloseButton={false} className="flex max-h-[calc(100dvh-2rem)] flex-col sm:max-w-md">
-        <DialogTitle>Updated to {news.version}</DialogTitle>
+        <DialogTitle>{updated ? "Updated to" : "What's new in"} {news.version ?? "P9"}</DialogTitle>
         <DialogDescription render={<div />} className="min-h-0 overflow-y-auto text-sm text-foreground">
-          <p>P9 went from {news.from || "an earlier version"} to {news.version}.{news.changes.length ? " What changed:" : ""}</p>
+          {updated ? <p>P9 went from {news.from || "an earlier version"} to {news.version}.{news.changes.length ? " What changed:" : ""}</p>
+            : !news.changes.length && <p>{news.version ? "This version has no notes." : "The notes could not be read."}</p>}
           {news.changes.length > 0 && <ul className="mt-2 list-disc space-y-1 pl-5">{news.changes.map((c, i) => <li key={i}>{c}</li>)}</ul>}
         </DialogDescription>
         {news.ping && <p data-slot="ping-ask" className="text-sm">The usage ping is on. Untick it to turn it off; Settings → Privacy changes it later.{" "}

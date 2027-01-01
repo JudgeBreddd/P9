@@ -3,7 +3,9 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { DatabaseSync } from 'node:sqlite';
-import { createFleetUpdate } from '../apps/server/fleet-update.mjs';
+import { createFleetUpdate, LIMIT } from '../apps/server/fleet-update.mjs';
+import { BUILD_MS, TURN_LIMIT_MS } from '../apps/server/update.mjs';
+import { DOWNLOAD_MS } from '../apps/server/windows-update.mjs';
 
 // time.newest: a release that came out since.
 const NEW = { stable: '0.3.0', nightly: '0.4.0-beta.1' };
@@ -33,6 +35,8 @@ function fleet(specs, time = { now: 1_000_000 }) {
     m.sync = async () => { for (const [k, o] of Object.entries(all)) if (k !== id && m.on && o.on && !o.old && !m.old) { o.update.receive(structuredClone(m.update.send()), id); m.update.receive(structuredClone(o.update.send()), k); } };
     // The engine's end: the new version answers, on the same database, or it says how it ended.
     m.finish = () => { if (m.fails) { m.doing.state = { state: m.fails, error: 'not-healthy' }; return; } m.version = m.doing.version; m.doing = null; make(id); };
+    // P9 there starts again: an update that was under way is gone.
+    m.restart = () => { m.doing = null; make(id); };
     make(id);
   }
   const settle = async (rounds = 6) => { for (let i = 0; i < rounds; i++) { time.now += 1500; for (const m of Object.values(all)) if (m.on) { const done = m.update.tick(); if (!m.gate) await done; } } };
@@ -256,7 +260,7 @@ const stuckIn = (m, id) => m.update.view().machines.find((x) => x.id === id).pro
 test('a first machine that does not finish is passed over after its limit; the others and this one update, and it is named', async () => {
   const f = fleet({ a: {}, b: {}, c: {} }), { a, b, c } = f.all;
   await a.update.start('p9'); await f.settle(); assert.deepEqual(f.log, ['b 0.3.0']);
-  await wait(f, 28); assert.equal(c.starts, 0, 'a build has half an hour'); assert.equal(stuckIn(a, 'b'), false);
+  await wait(f, 58); assert.equal(c.starts, 0, 'a build has an hour'); assert.equal(stuckIn(a, 'b'), false);
   await wait(f, 4); assert.equal(c.starts, 1); assert.equal(stuckIn(a, 'b'), true);
   c.finish(); await f.settle(); assert.equal(a.starts, 1, 'it is not waited for among the rest either'); a.finish(); await f.settle();
   assert.equal(a.update.view().press.phase, 'done');
@@ -298,7 +302,7 @@ test('a machine passed over does not install on its own later: it waits for the 
 test('one that was already building when it was passed over is told not to go on once the release proved bad', async () => {
   const f = fleet({ a: {}, b: {}, c: { fails: 'rolled-back' } }), { a, b, c } = f.all;
   await a.update.start('p9'); await f.settle(); assert.equal(await b.wanted(), true);
-  await wait(f, 32); assert.equal(c.starts, 1);
+  await wait(f, 62); assert.equal(c.starts, 1);
   a.on = false; f.time.now += MIN; assert.equal(await b.wanted(), true, 'with no answer from the pressed machine it goes on, as before');
   a.on = true; c.finish(); await wait(f, 4); assert.equal(await b.wanted(), false); assert.equal(stateOf(b, 'b'), 'skipped');
   a.on = false; f.time.now += MIN; assert.equal(await b.wanted(), false, 'it was told already');
@@ -309,9 +313,42 @@ test('a newer release replaces a press that hangs; a machine just then building 
     const f = fleet({ a: {}, b: {}, c: {} }), { a, b, c } = f.all;
     await a.update.start('p9'); await f.settle(); b.doing.state = { state };
     f.time.newest = { stable: '0.3.1', nightly: null }; await a.update.start('p9'); await f.settle();
-    assert.equal(b.starts, 1, 'not started twice'); assert.equal(stateOf(b, 'b'), state);
+    assert.equal(b.starts, 1, 'not started twice'); assert.equal(stateOf(b, 'b'), state); assert.equal(await b.wanted(), false, 'a build for the old one does not go on to install');
     b.finish(); await f.settle(); assert.deepEqual([b.version, b.starts], ['0.3.0', 2]); assert.equal(c.starts, 0);
     b.finish(); await f.settle(); c.finish(); await f.settle(); a.finish(); await f.settle();
     assert.deepEqual([a.version, b.version, c.version, a.update.view().press.phase], ['0.3.1', '0.3.1', '0.3.1', 'done']);
   }
+});
+
+test('each limit is longer than the time the work itself may take', () => {
+  assert.ok(LIMIT.downloading > DOWNLOAD_MS); assert.ok(LIMIT.building >= 3 * BUILD_MS); assert.ok(LIMIT['waiting-turns'] > TURN_LIMIT_MS);
+});
+
+test('the pressed machine over its own limit is named, and still updates after a restart or once GitHub answers', async () => {
+  const f = fleet({ a: {} }), { a } = f.all;
+  await a.update.start('p9'); await f.settle(); assert.equal(a.starts, 1); await wait(f, 70); assert.equal(stuckIn(a, 'a'), true);
+  a.restart(); await wait(f, 5); assert.equal(a.starts, 2); a.finish(); await f.settle(); assert.equal(a.version, '0.3.0');
+  const g = fleet({ a: {} }); g.time.offline = true; await g.all.a.update.start('p9'); await wait(g, 14); assert.equal(stuckIn(g.all.a, 'a'), true);
+  g.time.offline = false; await wait(g, 3); assert.equal(g.all.a.starts, 1);
+});
+
+test('a third machine that hears the pressed one before its own turn does not call it stuck', async () => {
+  const f = fleet({ a: {}, b: {}, c: {} }), { a, b, c } = f.all;
+  await a.update.start('p9'); await f.settle(); b.doing.state = { state: 'waiting-turns', turns: 1 };
+  for (let i = 0; i < 15; i++) { await wait(f, 1); await a.sync(); } assert.equal(stuckIn(c, 'a'), false);
+});
+
+test('Update all while P9 is under way for the same version leaves that press as it is; a newer one replaces it', async () => {
+  const f = fleet({ a: {}, b: {}, c: {} }), { a, b } = f.all, press = () => a.db.prepare("SELECT at FROM fleet_updates WHERE product = 'p9'").get().at;
+  await a.update.start('p9'); await f.settle(); b.finish(); await f.settle(); const at = press();
+  await a.update.start('all'); await f.settle(); assert.equal(press(), at); assert.equal(a.update.view().press.phase, 'rest'); assert.equal(a.programs.claude, '2.1.0');
+  f.time.newest = { stable: '0.3.1', nightly: null }; await a.update.start('all'); assert.notEqual(press(), at);
+});
+
+test('an update made ready does not wait for ever for a pressed machine that hangs itself', async (t) => {
+  const f = fleet({ a: {}, b: {}, c: {} }), { a, b, c } = f.all;
+  await a.update.start('p9'); await f.settle(); await wait(f, 62); assert.equal(c.starts, 1);
+  t.mock.timers.enable({ apis: ['setTimeout'] }); let said; void b.wanted().then((v) => { said = v; });
+  const round = async (minutes) => { f.time.now += minutes * MIN; for (let i = 0; i < 20; i++) await new Promise(setImmediate); t.mock.timers.tick(10_000); for (let i = 0; i < 20; i++) await new Promise(setImmediate); };
+  await round(0); await round(100); assert.equal(said, undefined, 'another is first'); await round(31); await round(0); assert.equal(said, false);
 });

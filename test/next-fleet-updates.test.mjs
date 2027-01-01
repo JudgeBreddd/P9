@@ -70,11 +70,13 @@ test('nothing to do shows no machines; a machine that was off when Update was pr
   assert.equal(line({ ...beta, newest: { stable: NEW, nightly: '0.2.2-beta.1' } }).note, 'P9 0.2.2-beta.1 is out. 1 machine needs it.');
 });
 
+const SLOW = view([at('waiting', { stuck: true }), at('downloading', { stuck: true }), at('building', { stuck: true }), at('skipped', { error: 'press-stopped' })], { press: { phase: 'done', first: 'm1' } });
 test('a machine that does not finish is named, and a newer release can be pressed during an update', () => {
   const v = view([at('current'), at('waiting', { stuck: true }), at('current')], { press: { phase: 'done', first: 'm2' } });
   assert.deepEqual(texts(v), ['Up to date', 'Does not finish. Restart P9 on that machine.', 'Up to date']);
   assert.deepEqual([line(v).bad, line(v).busy, line(v).action, line(v).rows[1].tone], [false, false, 'Update', 'bad']);
-  assert.equal(texts(view([at('downloading', { stuck: true }), waits], { press: going }))[0], 'Does not finish. Restart P9.');
+  assert.deepEqual(texts(SLOW), ['Does not finish. Restart P9.', 'Does not finish. Still downloading.', 'Does not finish. Still building.', 'Skipped: that update was stopped, or a newer one took its place']);
+  assert.deepEqual(texts(view([at('current'), at('restarting', { stuck: true }), at('waiting-turns', { stuck: true, turns: 1 })], { press: going })).slice(1), ['Does not finish. Restart P9 on that machine.', 'Does not finish. Still waiting for 1 chat.']);
   const old = view([at('waiting'), at('building')], { press: going }); assert.deepEqual([line(old).locked, line(old).action], [true, 'Updating…']);
   const newer = view([at('waiting'), at('building')], { press: going, approved: { p9: { stable: '0.2.0-beta.9', nightly: null, at: 1 } } });
   assert.deepEqual([line(newer).busy, line(newer).locked, line(newer).action], [true, false, 'Update']);
@@ -94,10 +96,34 @@ const PICTURES = [
   ['failed', view([at('current'), at('failed', { error: 'build-failed' }), at('rolled-back', { error: 'swap-failed' }), at('skipped', { error: 'local-changes' })], { press: { phase: 'done', first: 'm1' } })],
   ['stuck', view([at('waiting'), at('current'), at('waiting', { stuck: true }), at('current')], { press: going })],
   ['newer', view([at('waiting'), at('current'), at('waiting', { stuck: true })], { press: going, approved: { p9: { stable: '0.2.0-beta.9', nightly: null, at: 1 } } })],
+  ['slow', SLOW],
   ['stopped', view([waits, waits, waits, null], { press: { phase: 'stopped', first: 'm1', error: 'no-answer' } })],
   ['current', view([at('current'), at('current'), at('current')])],
   ['nofile', view([waits, at('current'), noFile('mac-x64', true), noFile()])],
 ];
+// What's new, from the popover's title line: this version's notes, whole, with the way back to the popover.
+async function readNotes(page, pop, name) {
+  const { WHATS_NEW } = await import('../apps/web/src/whats-new.mjs'), notes = page.locator('[data-slot="whats-new"]'), button = pop.getByRole('button', { name: "What's new", exact: true });
+  const [title, small] = await Promise.all([pop.locator('[data-slot="popover-title"]').boundingBox(), button.boundingBox()]);
+  assert.ok(small.y >= title.y - 1 && small.y + small.height <= title.y + title.height + 1, 'inside the title line: ' + JSON.stringify([title, small]));
+  await button.click();
+  await notes.getByRole('heading', { name: "What's new in " + WHATS_NEW.version, exact: true }).waitFor();
+  assert.deepEqual(await notes.locator('li').allTextContents(), WHATS_NEW.changes);
+  assert.equal(await notes.locator('[data-slot="ping-ask"]').count(), 0);
+  await notes.evaluate((e) => Promise.all(e.getAnimations().map((a) => a.finished.catch(() => {}))));
+  const box = await notes.boundingBox(), { width, height } = page.viewportSize();
+  assert.ok(box.x >= 0 && box.y >= 0 && box.x + box.width <= width && box.y + box.height <= height, JSON.stringify(box));
+  if (!process.env.GITHUB_ACTIONS) console.log(`P9_SHOT notes-${name} ` + (await page.screenshot({ type: 'png' })).toString('base64'));
+  await notes.getByRole('button', { name: 'Close', exact: true }).click();
+  await notes.waitFor({ state: 'detached' }); await pop.waitFor();
+  return { notes, button };
+}
+// It follows a new window size a moment later: a click before that can miss.
+const still = (pop) => pop.evaluate((e) => new Promise((done) => {
+  let was = '', same = 0;
+  const look = () => { const { x, y, width, height } = e.getBoundingClientRect(), is = [x, y, width, height, e.getAnimations().length].join(); same = is === was ? same + 1 : 0; was = is; if (same < 15) requestAnimationFrame(look); else done(); };
+  look();
+}));
 async function pictures(page, pop, name, set) {
   for (const [what, v] of PICTURES) {
     await set(v);
@@ -119,7 +145,7 @@ test('the desktop\'s Updates popover: one press for all machines, Try again, and
   const pressed = [];
   await page.exposeFunction('__fleet', (product) => { if (!product) return { status: 200, body: now }; pressed.push(product); return answer; });
   await page.addInitScript(() => {
-    window.p9 = { version: '0.2.0', updates: async () => ({ state: 'idle' }), server: async () => ({ host: null, connected: false, hosts: [], remotes: [], keep: {}, noKey: [], self: 'here', names: {} }),
+    window.p9 = { openLink: async (href) => { window.__opened = href; }, version: '0.2.0', updates: async () => ({ state: 'idle' }), server: async () => ({ host: null, connected: false, hosts: [], remotes: [], keep: {}, noKey: [], self: 'here', names: {} }),
       chat: async (action, body) => (action === 'fleetUpdates' ? window.__fleet(body?.product) : action === 'programs' ? { status: 200, body: { programs: [] } } : { status: 503, body: { error: 'daemon-unavailable' } }) };
   });
   await page.goto(`http://127.0.0.1:${server.address().port}/next/`);
@@ -140,20 +166,34 @@ test('the desktop\'s Updates popover: one press for all machines, Try again, and
   await reopen();
   await pop.getByRole('button', { name: 'Try again', exact: true }).first().click();
   assert.deepEqual(pressed, ['p9']);
+  const { notes, button: news } = await readNotes(page, pop, 'desktop');
+  await news.click(); await notes.waitFor(); await page.keyboard.press('Escape'); await notes.waitFor({ state: 'detached' }); await pop.waitFor();
+  await news.click(); await notes.getByRole('button', { name: 'Full list of changes' }).click();
+  assert.equal(await page.evaluate(() => window.__opened), 'https://github.com/JudgeBreddd/P9/releases', 'a copy run from source has no release of its own');
+  await notes.getByRole('button', { name: 'Close', exact: true }).click();
   await pictures(page, pop, 'desktop', async (v) => { now = v; await reopen(); });
   // More rows than the window is high: the list stays inside it and scrolls, Update all included.
-  await page.setViewportSize({ width: 1440, height: 420 });
+  await page.setViewportSize({ width: 1440, height: 420 }); await still(pop);
   now = PICTURES[0][1]; await reopen();
-  await pop.evaluate((e) => Promise.all(e.getAnimations().map((a) => a.finished.catch(() => {})))); // it grows in: measured once it stands still
+  await still(pop);
   const box = await pop.boundingBox();
   assert.ok(box.y >= 0 && box.y + box.height <= 420, JSON.stringify(box));
   assert.ok(await pop.evaluate((e) => e.scrollHeight > e.clientHeight), 'it scrolls');
   for (const name of ['Update Antigravity', 'Update all']) { const b = pop.getByRole('button', { name, exact: true }); if (await b.count()) { await b.scrollIntoViewIfNeeded(); await b.click({ trial: true }); } }
-  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.setViewportSize({ width: 1440, height: 900 }); await still(pop);
   now = { ...view([waits]) };
   await reopen();
   await pop.getByRole('button', { name: 'Check now', exact: true }).waitFor();
   assert.equal(await pop.locator('[data-slot="fleet-product"]').count(), 0, 'one machine: its own rows');
+  // A version with no notes, and notes that do not load: a few words, and the link stays.
+  for (const [answer, says] of [[{ contentType: 'text/javascript', body: 'export const WHATS_NEW = { version: "9.9.9", changes: [] };' }, 'This version has no notes.'], [null, 'The notes could not be read.']]) {
+    await page.route(/whats-new[^/]*\.js/, (r) => (answer ? r.fulfill(answer) : r.abort()));
+    await page.reload(); await button.click(); await news.click();
+    await notes.getByText(says, { exact: true }).waitFor();
+    await notes.getByRole('button', { name: 'Full list of changes' }).click();
+    assert.equal(await page.evaluate(() => window.__opened), 'https://github.com/JudgeBreddd/P9/releases' + (answer ? '/tag/v9.9.9' : ''));
+    await page.unroute(/whats-new[^/]*\.js/);
+  }
   assert.deepEqual(errors, []);
 });
 
@@ -175,6 +215,7 @@ test('a signed-in phone has the same list, from its real daemon, and loads again
   await open();
   await pop.getByText('Update works on all your linked machines.', { exact: false }).waitFor({ timeout: 20000 });
   assert.deepEqual((await (await said).json()).machines.map((m) => m.name ?? null), [null, 'Studio Rig']);
+  await readNotes(page, pop, 'phone');
   await pictures(page, pop, 'phone', async (v) => { now = v; await page.reload(); await open(); });
   now = view([waits, at('current')]);
   await page.reload(); await open(); await pop.getByText('1 machine needs it', { exact: false }).waitFor();
