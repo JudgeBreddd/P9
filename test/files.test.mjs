@@ -5,7 +5,7 @@ import { realpathSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { once } from 'node:events';
-import { readFile, guardedSave, createFile, hash, quietFfi, guardFolders, desktopFolders, listDirectory, createDirectory, renameFile, moveFile, moveRace } from '../packages/files/index.mjs';
+import { isGuarded, readFile, guardedSave, createFile, hash, quietFfi, guardFolders, desktopFolders, listDirectory, createDirectory, renameFile, moveFile, moveRace } from '../packages/files/index.mjs';
 import { archiveWords } from '../apps/web/src/k9/folder-archive.mjs';
 import { open } from 'node:fs/promises';
 import { fixture, externalEdit, daemon, authenticated, http } from './helpers.mjs';
@@ -366,6 +366,13 @@ test('L3: guarded folders hold through a symlink, for a file, and under both con
 });
 // v0.1.6 U1/U5 (threat model rows 34, 41): Unrestricted mode lets a root hold P9's own folders (home, a drive root). Saves
 // outside them work (the draft still goes to recovery); nothing reads, lists, saves, creates or renames inside one.
+test('a Mac path is compared by its usual spelling', () => {
+  const state = '/made-up/state', mac = (full) => isGuarded(full, 'darwin'); guardFolders(state);
+  for (const full of ['', '/a.txt', '/']) for (const disk of ['', '/System/Volumes/Data', '/system/volumes/DATA']) assert.ok(mac(disk + state + full), disk + state + full);
+  for (const full of ['/System/Volumes/Data', '/System/Volumes/Data/', '/System/Volumes/Data/made-up', '/System/Volumes/Database' + state, '/x/System/Volumes/Data' + state, '/System/Volumes/Data' + state + '2']) assert.ok(!mac(full), full);
+  assert.ok(!isGuarded('/System/Volumes/Data' + state, 'linux'), 'an ordinary folder on another system');
+});
+
 test('U5: a root holding P9\'s own folders reaches everything but them; a save into the recovery folder is refused', async () => {
   const { directory, recovery: made } = await fixture();
   const root = await realpath(directory), recovery = await realpath(made), state = path.join(root, 'state');

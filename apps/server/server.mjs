@@ -713,7 +713,7 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
     if (!await phoneReach(input.path)) return c.json({ error: 'network-path' }, 403);
     const target = await devCheck(input.path);
     if (target.error) return reply(c, target);
-    const why = phoneRefusal(target.root, await phoneFolders(target.root)); if (why) return c.json({ error: why }, 403);
+    const why = !target.privateRoot && isGuarded(target.root) ? 'private-folder' : phoneRefusal(target.root, await phoneFolders(target.root)); if (why) return c.json({ error: why }, 403);
     stillAuthorized();
     if (preview) return c.json(previewRoot(device, target));
     if (!confirmRoot(device, input, target) && !(fields === 'path' && rememberedRoot(device, target))) return c.json({ error: 'folder-confirmation-required' }, 409);
