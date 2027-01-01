@@ -326,6 +326,8 @@ Data tiles and cards run their scripts on this computer, at most every 30 s whil
 
 The terminal at the bottom of the window is a real shell, kept by the daemon, so it keeps running when you close the window. The phone can open the same terminals.
 
+Its bar lists the running terminals: pick one, start a new one (+) or stop the one shown. Hiding the terminal stops nothing, and a short notice says what still runs.
+
 Settings → General → **Show the shell's welcome message in terminals** (on by default). Off: new terminals get `P9_NO_GREETING=1` for your shell config to read, and fish starts with its greeting emptied (that hides a logo or `fastfetch`). PowerShell always starts without its logo. Terminals already open keep theirs.
 
 ## Pets
