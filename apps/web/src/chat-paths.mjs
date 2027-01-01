@@ -14,7 +14,8 @@ const pathSpan = w => { const m = /^(\(?)(.*?)([.,;:!?)]*)$/.exec(w); return pat
 // ponytail: plain text is matched per text piece, and marked cuts a piece at _ and ~, so an unquoted path with either is
 // missed; one in backticks is always seen.
 const pathText = t => t.tokens ? false : t.escaped ? t.text : t.text.split(/(\s+)/).map((w, i) => i % 2 ? w : pathSpan(w)).join('');
-const pathCode = t => pathLike(t.text) ? `<code data-path="${esc(t.text)}">${esc(t.text)}</code>` : false;
+// On another computer (two backslashes first) a folder's name often has a space, and the backticks say where the path ends.
+const pathCode = t => pathLike(/^\\\\\S/.test(t.text) ? t.text.replace(/ /g, '_') : t.text) ? `<code data-path="${esc(t.text)}">${esc(t.text)}</code>` : false;
 // A markdown link that is not a web address (helpers.mjs's textLink, the fallback, until this file loads): dead text with its target as a
 // title, and when the target is a path (file:// too) marked like the rest, so a found one is a link. Any other scheme
 // (javascript:, mailto:...) stays dead; one letter before the colon is a Windows drive.
@@ -40,14 +41,15 @@ export function pathLinks(html, chat) {
   const seen = pathSeen.get(chat) || pathSeen.set(chat, new Map()).get(chat), want = new Set();
   const out = html.replace(/ data-path="([^"]*)"/g, (m, v) => { const t = unesc(v), got = seen.get(t);
     if (got === undefined && want.size < 100) want.add(t);
-    return got ? m + ` data-path-link data-path-chat="${esc(chat)}" role="link" tabindex="0" title="Open ${v}"` : m; });
+    // ask: on another computer, which P9 has not looked at; the click asks the user first (files.tsx openReplyPath).
+    return got ? m + ` data-path-link data-path-chat="${esc(chat)}" role="link" tabindex="0" title="${got.type === 'ask' ? esc('On \\\\' + got.server + '. P9 has not looked at it.') + '" data-path-ask="' : 'Open ' + v}"` : m; });
   if (want.size) {
     const list = [...want]; list.forEach(t => seen.set(t, null));
     Promise.resolve(pathAsk.ask(chat, list)).catch(() => null).then(found => {
       // No answer: asked again on a later draw, half a minute on (not on every streamed token).
       if (!Array.isArray(found)) return setTimeout(() => list.forEach(t => seen.get(t) === null && seen.delete(t)), 30000);
       const by = new Map(found.map(f => [f.text, f]));
-      list.forEach(t => seen.set(t, by.has(t) && pathAsk.usable(by.get(t)) ? by.get(t) : false));
+      list.forEach(t => seen.set(t, by.has(t) && pathAsk.usable(by.get(t), chat) ? by.get(t) : false));
       if (found.length) { pathsVersion++; pathAsk.redraw(chat); }
     });
   }
@@ -76,16 +78,18 @@ export function openFilesAt(outer, folder) {
 export async function askAgain(id, text) {
   const was = pathFound(id, text), now = await pathAsk.ask(id, [text]).catch(() => null), f = now?.[0];
   if (!now) return null;
-  return f && pathAsk.usable(f) && f.type === was?.type ? f : (pathGone(id, text), 'gone');
+  return f && pathAsk.usable(f, id) && f.type === was?.type ? f : (pathGone(id, text), 'gone');
 }
+// A path on another computer, looked at after the user's yes to that path (look): the found entry, or null.
+export const lookAt = (id, text, look) => pathAsk.ask(id, [text], look).then(r => r?.[0] ?? null, () => null);
 export const missWords = (text, miss, where) => miss ? text + (where ? ' is not on ' + where + ' any more.' : ' is not there any more.') : (where || 'P9') + ' did not answer, so ' + text + ' did not open.';
 // A pdf or any other kind, sent to main (p9:open-found); both screens. Null once it opened, else the toast's words.
 // toast: a big file on a remote's server is copied here first, so say so when it takes a while, and nobody clicks again.
 // Only on a remote (main's p9:server names a host), asked once the open is slow: a slow open here copies nothing.
-export async function openFound(id, text, toast) {
+export async function openFound(id, text, toast, look) {
   let done = false;
   const slow = setTimeout(() => window.p9.server?.().then(s => !done && s?.host && toast({ kind: 'chat', txt: text + ' is opening: a file on the server is copied here first.', level: 'ok' }, true), () => {}), 1500);
-  const r = await window.p9.openFound(id, text).catch(() => null);
+  const r = await window.p9.openFound(id, text, look).catch(() => null);
   done = true; clearTimeout(slow);
   return r?.opened ? null : text + (r?.why === 'no-app' ? ' has no app on this computer to open it.'
     : r?.why === 'program' ? ' did not open: P9 never runs a program from a link.' : ' did not open.');

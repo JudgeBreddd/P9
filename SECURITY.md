@@ -2541,6 +2541,26 @@ on), in the chat's In P9 project files, or, for a desktop chat whose provider ce
 (state, recovery, ownership) are never answered, in any mode. A click asks again, so a file moved or a mode changed since
 is not opened. Opening is reading: text, code and scripts open in the editor and never run.
 
+**A file on another computer (Windows).** A network path (`\\server\share\x.txt`) outside the folders the chat already uses is never
+looked at on its own: P9 does not go to another computer because an agent wrote its name. In an Unrestricted chat,
+in P9's own window on that Windows computer, it shows as a dotted grey link, known by its words alone.
+
+- The click asks first, with the whole path and the computer's name. After your yes, P9 looks at that one path and opens it by the
+  rules below. The yes is kept in the window's memory for that chat and that computer, until the window loads again. A computer
+  written in another way (a number, a port) is another computer.
+- No link for a path with a `..` part, a locked name, a hidden or odd character that could make it read as another path, the long
+  form (`\\?\UNC\...`) or a whole share. A computer's name with anything but plain letters, digits, `.`, `-` and `_`
+  gets none either, apart from `wsl$` and a port or `SSL` after an `@`.
+- What the path leads to is checked again after the look: P9's own folders, by their usual path, and locked names are refused. A
+  share of this same computer can still lead to them.
+- The daemon takes a yes only from the window's own session, with the same path the question showed, and only while the chat is
+  Unrestricted. A phone and a linked machine get no such link and cannot send a yes. Once P9's page knows it is on a remote (its
+  first status answer), it shows no such link there and sends no yes.
+- A file tab opened through this question waits for your press when the window loads again. Text you typed in it stays. One opened
+  through a drive letter opens by itself, as any other file.
+- What it does not stop: after the yes the other computer decides what the path leads to, and an agent's own commands can reach any
+  computer you can. A drive letter is not asked about, wherever it leads.
+
 What a click opens, by kind (F10 b reopened, 2026-12-06):
 
 - Only listed document and media kinds (docx, xlsx, pptx, OpenDocument, rtf, epub, common audio and video, fonts and
@@ -2581,7 +2601,7 @@ What a click opens, by kind (F10 b reopened, 2026-12-06):
     `.claude/.credentials.json`, `.codex/auth.json`, `.netrc`, `.npmrc` and `id_rsa`, and names ending in `.pem`, `.key`, `.p12`, `.kdbx` and the like (`phoneRefusal`). P9 goes by a
     file's name and place, not by what is in it, so a password written in an ordinary file does open, and a public certificate
     stays closed. The chat's and the project's own files go by File protection's names. The phone also gets nothing under `/proc`, `/sys` and `/dev`, and on Windows no device
-    path, and a network path (`\\server\share`) only inside a folder the chat already uses, as on the desktop (`inReach`): another one is refused
+    path, and a network path (`\\server\share`) only inside a folder the chat already uses (`inReach`), with no question to open another: another one is refused
     from its words before the disk is asked. A drive with a letter opens unless its real path is on a share outside those folders; a home folder on a mapped drive counts as outside.
   - *How it is opened.* Outside the workspace each folder on the way is opened inside the one before, no link is followed, and only a
     regular file with one name on the disk opens, without waiting on a pipe. A file swapped for a link after the check is

@@ -1071,7 +1071,7 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
   });
   api.get('/chat/:id/notes', (c) => reply(c, chat.workerNotes(c.req.param('id'))));
   api.get('/chat/:id/folder', async (c) => reply(c, await chat.folder(c.req.param('id'))));
-  api.post('/chat/:id/paths', async (c) => { const body = await c.req.json().catch(() => null); return reply(c, await chat.paths(c.req.param('id'), body?.paths, isPhone(c))); });
+  api.post('/chat/:id/paths', async (c) => { const body = await c.req.json().catch(() => null); return reply(c, await chat.paths(c.req.param('id'), body?.paths, { asks: !c.get('device'), look: body?.look, phone: isPhone(c) })); });
   // A linked pdf or document in pieces: desktop main copies it to its own machine and opens it there; a phone builds the file
   // from them and opens or shares it itself (files.tsx openReplyPath). A signed-in phone gets one from anywhere, another machine's window workspace files only (chat.foundPiece).
   api.post('/chat/:id/found-piece', async (c) => {

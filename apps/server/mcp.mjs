@@ -15,7 +15,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { authority, stillAuthorized } from './authority.mjs';
 import path from 'node:path';
-import { inReach } from './path-links.mjs';
+import { climbs, inReach } from './path-links.mjs';
 import { readFile, guardedSave, createFile, isGuarded, lockedName } from '../../packages/files/index.mjs';
 import { parseSettings, parseRegistry, parseSpace, combine, argvFor, argRefusal, stripBom, rootRefused, wideFolder, withIds, dropRetired, spaceAt, draftAt, spaceFile, fileId } from './mission.mjs';
 import { problem, unknownFields, jsonSchema, describeMission, sectionId, SCHEMAS, RECORD, PAGE, SECTION, WIDGETS, PLACES, SPACE_FILE, CARD_BYTES, ID, SPACES_DIR, SPACE_NAME_RULE, spaceName, BOARD, BOARD_KEYS, BOARD_SECTION, BOARD_VIEWS, boardProblem, boardNameKey, activeOnly, pickedText, COMMUNITY } from './mission-fields.mjs';
@@ -769,7 +769,7 @@ export function createMcp({ workspace, recovery, state, settingsFile, settings: 
   const looked = new Map(); // a yes to a look, kept 10 minutes: a call its agent gave up on is not asked about the look again
   const askFirst = async (conversation, folder, scope, signal, there) => {
     if ((!there && inReach(folder, [workspace, chat.info(conversation)?.folder])) || (scope && tier() === 3 && chat.folderNamed(conversation, scope, folder))) return true;
-    if (folder.split(/[\\/]/).some((part) => /^\.\.[. ]*$/.test(part))) throw Object.assign(new Error('request-refused'), { code: 'request-refused', detail: 'folder: write it without .., so the user sees where it leads.' });
+    if (climbs(folder)) throw Object.assign(new Error('request-refused'), { code: 'request-refused', detail: 'folder: write it without .., so the user sees where it leads.' });
     const key = JSON.stringify([conversation, scope, there, folder]), now = Date.now();
     for (const [k, until] of looked) if (until < now) looked.delete(k);
     if (looked.has(key)) return true;

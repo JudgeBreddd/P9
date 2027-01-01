@@ -12,7 +12,7 @@ registerHooks({ resolve(specifier, context, next) {
   return specifier === 'node:path' && /\/apps\/server\/(path-links|link-chats)\.mjs$/.test(context.parentURL ?? '')
     ? { url: 'data:text/javascript,' + encodeURIComponent('import p from "node:path"; export default p.win32;'), shortCircuit: true } : next(specifier, context);
 } });
-const { inReach } = await import('../apps/server/path-links.mjs');
+const { climbs, inReach } = await import('../apps/server/path-links.mjs');
 const { createLinkChats } = await import('../apps/server/link-chats.mjs');
 
 const win = path.win32, SHARE = '\\\\server\\share\\x', LOCAL = 'D:\\far\\x', NO = 'not-allowed';
@@ -42,7 +42,7 @@ function world({ yes = [], real = {}, folder = 'app', tier = 3, workspace = 'C:\
   };
   const given = { chat, path: win, randomUUID, quote: (x) => JSON.stringify(x), string: (v, max = 4000) => typeof v === 'string' && v.length <= max, tier: () => tier, stillAuthorized: () => {},
     allowed: async (_id, request, _signal, minimum = 4) => tier > 0 && (tier >= minimum || ask(request)), realpath: async (p) => look(p), stat: async (p) => { look(p); return { isDirectory: () => true, dev: 1n, ino: 2n }; },
-    workspace, recovery: 'C:\\r', state: 'C:\\s', isGuarded: () => false, lockedName: () => false, rootRefused: async () => false, wideFolder: async () => false, inReach };
+    workspace, recovery: 'C:\\r', state: 'C:\\s', isGuarded: () => false, lockedName: () => false, rootRefused: async () => false, wideFolder: async () => false, climbs, inReach };
   given.askFirst = run(cut('mcp.mjs', 'const looked = new Map();', '\n  };\n') + 'return askFirst;', given);
   return { steps, added, given, chat, kinds: () => steps.map((s) => (s.startsWith('ask P9: look at') ? 'may I' : s.split(' ')[0])).filter((s, i, all) => s !== all[i - 1]) };
 }
