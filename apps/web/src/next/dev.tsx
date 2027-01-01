@@ -189,7 +189,7 @@ export function DevFocus({ chat, setChat, left, setLeft, clear, term, setTerm }:
     hadTerm.current = term
     if (!hidden) return
     let live = true
-    const gone = setTimeout(() => setStays(""), 6000)
+    const gone = setTimeout(() => { live = false; setStays("") }, 6000) // a list that answers later is not said
     void stillRunning().then((txt) => { if (live) setStays(txt) }, () => {})
     return () => { live = false; clearTimeout(gone) }
   }, [term])
@@ -261,8 +261,8 @@ export const sayRunning = async (open: () => void) => {
   notices.forget(HIDDEN)
   if (txt && !document.querySelector(`[data-slot="dev-terminal"] [aria-label="${PICKER}"]`)) say({ kind: "terminal", txt, key: HIDDEN }, true, open)
 }
-// target: a terminal to open on (a macro run's Output) instead of the newest running one; the view is that one's alone, so it
-// has no picker, New or Stop.
+// target: a terminal to open on (a macro run's Output) instead of the one last shown (a phone: the newest); the view is
+// that one's alone, so it has no picker, New or Stop.
 // inDialog: F6 takes the focus out to its X, since the terminal keeps Escape (Claude Code's interrupt) and Tab.
 // run: a file's run terminal (the file editor): its own buttons in place of the picker, New and Stop; ended: it was stopped;
 // pressed: opened by a press, so it takes the cursor (a file opened with its program going keeps it).
@@ -336,7 +336,10 @@ export function TerminalDrawer({ onHide, target, inDialog, run, float, onFloat }
       // Stop ends the open terminal, and the desktop asks first; the next running shell opens, as on the old phone page, or none is left open.
       const stop = async () => {
         const id = current
-        if (!id || (!phone && !confirm("Stop this terminal? Whatever runs in it ends."))) return
+        if (!id) return
+        const yes = phone || confirm("Stop this terminal? Whatever runs in it ends.")
+        if (!phone) t.focus() // off the button, where a typed space or Enter would stop a terminal again
+        if (!yes) return
         const r = await ask("stop", { id })
         if (r.status !== 200) return t.show("Stop failed: " + String(r.body.error ?? r.body.result ?? r.status), t.open)
         all = all.filter((x) => x.id !== id)
@@ -390,7 +393,7 @@ export function TerminalDrawer({ onHide, target, inDialog, run, float, onFloat }
             <DropdownMenuTrigger render={<Button type="button" variant="ghost" size="xs" aria-label={PICKER} disabled={!running.length} className="-ml-2 shrink-0 font-medium text-foreground" />}>
               {here ? <span className="flex">{!here.file && <span className="whitespace-pre @max-sm/bar:hidden">Terminal · </span>}<span className="max-w-24 truncate @max-sm/bar:max-w-12 @sm/bar:max-w-48">{here.name}</span></span> : "Terminal"}<ChevronDownIcon className="size-3.5 text-muted-foreground" />
             </DropdownMenuTrigger>
-            <DropdownMenuContent align="start" data-slot="terminal-picker" finalFocus={phone ? undefined : () => screen.current?.querySelector("textarea") ?? true} className="max-h-72 min-w-44 overflow-y-auto">
+            <DropdownMenuContent align="start" data-slot="terminal-picker" finalFocus={phone ? undefined : () => screen.current?.querySelector("textarea") ?? true} className="max-h-72 w-max max-w-[min(24rem,var(--available-width))] min-w-44 overflow-y-auto">
               <DropdownMenuRadioGroup value={at} onValueChange={(v) => { if (v !== at) term.current?.attach(v as string) }}>
                 {running.map((x) => <DropdownMenuRadioItem key={x.id} value={x.id} closeOnClick className="wrap-anywhere">{x.long}</DropdownMenuRadioItem>)}
               </DropdownMenuRadioGroup>

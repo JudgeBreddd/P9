@@ -1331,7 +1331,7 @@ test('/next: Dev Focus lays the editor view over its area, steps aside under a d
       onFocus: (cb) => { window.focusKey = cb; },
       onToChat: (cb) => { window.toChat = cb; },
       openLink: async () => true,
-      terminal: async (action) => { window.term.push(action); return action === 'list' ? { status: 200, body: { terminals: window.shells ?? [{ id: 'old', state: 'exited' }] } } : { status: 201, body: { terminal: 'tm1' } }; },
+      terminal: async (action) => { window.term.push(action); await window.slow; return action === 'list' ? { status: 200, body: { terminals: window.shells ?? [{ id: 'old', state: 'exited' }] } } : { status: 201, body: { terminal: 'tm1' } }; },
       terminalOpen: async (id) => { window.term.push('open ' + id); setTimeout(() => { window.relay('s1', { open: true }); window.relay('s1', { text: '{"lease":"0123456789abcdef"}' }); }, 50); return 's1'; },
       terminalSend: () => {}, terminalClose: (serial) => window.term.push('close ' + serial),
       onTerminal: (cb) => { window.relay = cb; },
@@ -1583,6 +1583,15 @@ test('/next: Dev Focus lays the editor view over its area, steps aside under a d
   await pane.getByRole('button', { name: 'Open the terminal' }).click();
   await page.locator('[data-slot="dev-terminal-state"]', { hasText: 'Connected' }).waitFor();
   assert.equal(await left.innerText(), '', 'open again, the header says nothing');
+  // A list that answers after the line's 6 seconds is not said: nothing would take it away.
+  await page.evaluate(() => { window.slow = new Promise((r) => { window.answerNow = r; }); });
+  await pane.getByRole('button', { name: 'Hide the terminal' }).click();
+  await page.waitForTimeout(6500);
+  await page.evaluate(() => { window.slow = undefined; window.answerNow(); });
+  await page.waitForTimeout(500);
+  assert.equal(await left.innerText(), '', 'a late list is not said');
+  await pane.getByRole('button', { name: 'Terminal', exact: true }).click();
+  await page.locator('[data-slot="dev-terminal-state"]', { hasText: 'Connected' }).waitFor();
   await page.evaluate(() => { window.shells = undefined; });
   // Ctrl or Alt 1 typed inside the editor comes back as a focus: Chat, and the view goes.
   await page.evaluate(() => window.focusKey('chat'));

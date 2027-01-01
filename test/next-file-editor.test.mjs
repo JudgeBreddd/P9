@@ -50,7 +50,7 @@ async function open(t, { width = 1440, height = 900, touch = false, dark = true 
       },
       // The desktop's terminal relay: a run's terminal opens and says which one it is. list: a plain shell, and big.py's run from before.
       terminal: async (action, body) => {
-        if (action === 'list') return window.listFails ? { status: 503, body: {} } : { status: 200, body: { terminals: [{ id: 'old', state: 'stopped', file: 'small.py' }, { id: 'mine', state: window.mineEnded ? 'stopped' : 'running', created: Date.now() }, { id: 'live', state: 'running', file: 'big.py', created: Date.now() }] } };
+        if (action === 'list') return window.listFails ? { status: 503, body: {} } : { status: 200, body: { terminals: [{ id: 'old', state: 'stopped', file: 'small.py' }, { id: 'mine', state: window.mineEnded ? 'stopped' : 'running', created: Date.now() }, { id: 'live', state: 'running', file: window.longRun ?? 'big.py', created: Date.now() }] } };
         window.term.push(action + ' ' + body?.id); return { status: 200, body: { result: 'stopped' } }; },
       terminalOpen: async (id) => { const s = 's' + id; window.term.push('open ' + id); setTimeout(() => { window.relay(s, { open: true }); window.relay(s, { text: '{"lease":"0123456789abcdef"}' }); window.relay(s, { bytes: new TextEncoder().encode('output of ' + id + '\r\n').buffer }); }, 50); return s; },
       terminalSend: () => {}, terminalClose: () => {}, onTerminal: (cb) => { window.relay = cb; },
@@ -476,8 +476,13 @@ test('/next Files editor: Run saves first, runs nothing after a save that failed
   await page.waitForFunction(() => window.term.includes('open mine'), null, { timeout: 15000 });
   // Its picker names a file's run by the file. A list that fails leaves the rows as they were.
   const dock = page.locator('[data-slot="dev-terminal"]').filter({ has: page.getByRole('button', { name: 'Choose terminal' }) }), picker = page.locator('[data-slot="terminal-picker"]');
-  const rows = async () => { await dock.getByRole('button', { name: 'Choose terminal' }).click(); await picker.waitFor(); await page.waitForTimeout(200); const r = await picker.getByRole('menuitemradio').allInnerTexts(); await page.keyboard.press('Escape'); await picker.waitFor({ state: 'detached' }); return r.map((x) => x.replace(/[\d:]+$/, '').trim()); };
+  let tall; // the rows' heights: one line each
+  const rows = async (name) => { await dock.getByRole('button', { name: 'Choose terminal' }).click(); await picker.waitFor(); await page.waitForTimeout(200); const r = await picker.getByRole('menuitemradio').allInnerTexts(); tall = await picker.getByRole('menuitemradio').evaluateAll((xs) => xs.map((x) => x.offsetHeight)); if (name) await shot(name); await page.keyboard.press('Escape'); await picker.waitFor({ state: 'detached' }); return r.map((x) => x.replace(/[\d:]+$/, '').trim()); };
   assert.deepEqual(await rows(), ['big.py ·', 'Terminal ·']);
+  await answer('longRun', 'build-the-weekly-report.py');
+  assert.deepEqual(await rows('terminal-picker-long'), ['build-the-weekly-report.py ·', 'Terminal ·']);
+  assert.equal(tall[0], tall[1], "a long file's name stays on one line: " + tall);
+  await answer('longRun', undefined); await rows();
   await answer('listFails', true);
   assert.deepEqual(await rows(), ['big.py ·', 'Terminal ·'], 'a failed list keeps the rows');
   await answer('listFails', false);

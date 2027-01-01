@@ -355,6 +355,9 @@ test('/next desktop: a hidden terminal is said to still run, and the bar picks, 
   await button('Stop terminal').dblclick(); await sleep(500);
   assert.deepEqual(asked, Array(2).fill('Stop this terminal? Whatever runs in it ends.'));
   assert.equal((await running()).length, 2, 'a dismissed question stops nothing');
+  // What is typed next goes to the terminal, not to the Stop button, which a space or Enter would press.
+  await page.keyboard.type('echo after-4""2'); await page.keyboard.press('Enter'); await shows('after-42');
+  assert.equal(asked.length, 2, 'typing after the question asks nothing');
   await button('Stop terminal').hover();
   await shot('terminal-stop-hover');
   await button('Stop terminal').click();
@@ -362,13 +365,20 @@ test('/next desktop: a hidden terminal is said to still run, and the bar picks, 
   assert.deepEqual(await running(), [second]);
   const left = sessions();
   assert.ok(left.some((s) => s.includes(second)) && !left.some((s) => s.includes(first)), 'tmux: ' + left);
+  await page.waitForFunction(() => !/after-42/.test(document.querySelector('[data-slot="dev-terminal-screen"] .xterm-rows')?.textContent ?? 'after-42'), null, { timeout: 10000 });
   await connected();
+  await page.keyboard.type('echo next-4""2'); await page.keyboard.press('Enter'); await shows('next-42');
+  assert.equal(asked.length, 3, 'typing after a yes asks nothing');
   await choose.click(); await picker.waitFor();
   assert.equal(await picker.getByRole('menuitemradio').count(), 1, 'the stopped terminal left the picker');
   await page.keyboard.press('Escape'); await picker.waitFor({ state: 'detached' });
   // The last one stopped: nothing runs, so hiding says nothing. Every control still fits beside Refresh.
   await button('Stop terminal').click();
   await dock.getByText('No terminal open', { exact: true }).waitFor({ timeout: 10000 });
+  // With none left, keys go nowhere: no question, and no terminal is made.
+  await page.keyboard.type('a b'); await page.keyboard.press('Enter'); await sleep(500);
+  assert.equal(asked.length, 4); assert.deepEqual(await running(), []);
+  assert.ok(await dock.getByText('No terminal open', { exact: true }).isVisible());
   assert.ok(await button('Stop terminal').isDisabled() && await choose.isDisabled());
   await button('Float the terminal').click();
   await dock.evaluate((el) => { el.style.width = getComputedStyle(el).minWidth; });
