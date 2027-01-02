@@ -3,6 +3,7 @@
 // the folder picker is open, and a turn that ends with the window in the background (one notice, none on a replay).
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';
 import os from 'node:os';
@@ -286,6 +287,110 @@ test('/next desktop: the terminal is one of P9\'s own tmux shells through the de
   await state.filter({ hasText: /^Connected$/ }).waitFor({ timeout: 15000 });
   assert.deepEqual((await call(instance, '/terminals')).terminals.map((x) => x.state).sort(), ['running', 'stopped'], 'Refresh started a second shell after exit');
   console.log('PASS /next terminal: one shell on open, keys run, reopen keeps it, bad ID refused, exit then Refresh starts another');
+});
+
+test('/next desktop: a hidden terminal is said to still run, and the bar picks, makes and stops terminals, floating and docked', { skip: process.platform === 'win32' ? 'tmux' : false, timeout: 120000 }, async (t) => {
+  const socket = 'p9t-' + randomUUID().slice(0, 8);
+  const instance = await daemon(t, undefined, false, async () => ({ args: ['--tmux-socket', socket] }));
+  t.after(() => call(instance, '/stop-all', 'POST').catch(() => {}));
+  const { page, shot } = await open(t, instance);
+  const dock = page.locator('[data-slot="dev-terminal"]'), picker = page.locator('[data-slot="terminal-picker"]');
+  const choose = dock.getByRole('button', { name: 'Choose terminal' }), button = (name) => dock.getByRole('button', { name, exact: true });
+  const toggle = page.locator('[data-slot="sidebar-footer"], [data-sidebar="footer"]').getByRole('button', { name: 'Terminal' });
+  const connected = () => dock.locator('[data-slot="dev-terminal-state"]', { hasText: /^Connected$/ }).waitFor({ timeout: 15000 });
+  const shows = (w) => page.waitForFunction((want) => document.querySelector('[data-slot="dev-terminal-screen"] .xterm-rows')?.textContent.includes(want), w, { timeout: 10000 });
+  const running = async () => (await call(instance, '/terminals')).terminals.filter((x) => x.state === 'running').map((x) => x.id);
+  const sessions = () => execFileSync('tmux', ['-L', socket, 'list-sessions', '-F', '#{session_name}'], { encoding: 'utf8' }).trim().split('\n');
+  const notice = (text) => page.locator('[data-slot="toast"]', { hasText: text });
+  const hide = async () => { await button('Hide the terminal').click(); await dock.waitFor({ state: 'detached' }); };
+  await toggle.click(); await connected();
+  await page.locator('[data-slot="dev-terminal-screen"]').click();
+  await page.keyboard.type('echo first-4""2'); await page.keyboard.press('Enter'); await shows('first-42');
+  const [first] = await running();
+  // Stop is red before the pointer reaches it.
+  const colour = (el) => getComputedStyle(el).color;
+  assert.equal(await button('Stop terminal').evaluate(colour), await page.evaluate(() => { const s = document.createElement('i'); s.style.color = 'var(--destructive)'; document.querySelector('[data-slot="dev-terminal"]').append(s); const c = getComputedStyle(s).color; s.remove(); return c; }));
+  await hide();
+  await notice('Terminal still running').waitFor({ timeout: 5000 });
+  assert.equal(await notice('Terminal still running').locator('[data-slot="toast-description"]').count(), 0, 'the notice is one line');
+  await shot('terminal-hidden-one');
+  await toggle.click(); await connected();
+  await notice('still running').waitFor({ state: 'detached', timeout: 5000 });
+  await button('New terminal').click();
+  await page.waitForFunction(() => !/first-42/.test(document.querySelector('[data-slot="dev-terminal-screen"] .xterm-rows')?.textContent ?? 'first-42'), null, { timeout: 10000 });
+  await connected();
+  const second = (await running()).find((id) => id !== first);
+  assert.ok(second, 'New made a second terminal');
+  await hide();
+  await notice('2 terminals still running').waitFor({ timeout: 5000 });
+  await shot('terminal-hidden-two');
+
+  // The notice's Open brings it back: both are in the picker. The older one is picked from the floating bar, whose drag leaves the menu alone.
+  await notice('2 terminals still running').getByRole('button', { name: 'Open', exact: true }).click(); await connected();
+  assert.equal(await dock.getAttribute('data-float'), 'true');
+  await choose.click(); await picker.waitFor();
+  assert.equal(await picker.getByRole('menuitemradio').count(), 2, 'both terminals are in the picker');
+  await shot('terminal-float-picker');
+  const at = await dock.boundingBox();
+  await picker.getByRole('menuitemradio', { checked: false }).click();
+  await picker.waitFor({ state: 'detached' });
+  await connected(); await shows('first-42');
+  assert.deepEqual(await dock.boundingBox(), at, 'picking did not move the floating terminal');
+  await page.keyboard.type('echo typed-4""2'); await page.keyboard.press('Enter'); await shows('typed-42'); // the keys go to the picked one
+  // Hidden with the older one shown, Open and the footer's Terminal both bring back that one, not the newest.
+  await hide(); await notice('2 terminals still running').getByRole('button', { name: 'Open', exact: true }).click(); await connected(); await shows('typed-42');
+  await hide(); await toggle.click(); await connected(); await shows('typed-42');
+  // Every control is inside the floating terminal at its smallest width, Connected and not.
+  await dock.evaluate((el) => { el.style.width = getComputedStyle(el).minWidth; });
+  const fits = () => dock.evaluate((d) => { const r = d.getBoundingClientRect(); return [...d.querySelectorAll('button')].filter((b) => { const x = b.getBoundingClientRect(); return x.left < r.left || x.right > r.right; }).map((b) => b.ariaLabel || b.textContent); });
+  assert.deepEqual(await fits(), []);
+  assert.ok(await dock.locator('[data-slot="dev-terminal-state"]').evaluate((e) => e.scrollWidth <= e.clientWidth), 'Connected is whole');
+  await shot('terminal-float-narrow');
+
+  // Docked: the same picker; Stop asks, then ends the one shown, in the list and in tmux, and the other opens.
+  await button('Dock the terminal').click();
+  await page.waitForFunction(() => !document.querySelector('[data-slot="dev-terminal"]')?.dataset.float);
+  await choose.click(); await picker.waitFor();
+  await shot('terminal-dock-picker');
+  await page.keyboard.press('Escape'); await picker.waitFor({ state: 'detached' });
+  const asked = [], yes = [false, false, true, true];
+  page.on('dialog', (d) => { asked.push(d.message()); void (yes.shift() ? d.accept() : d.dismiss()); });
+  // Pressed twice and dismissed: both still run.
+  await button('Stop terminal').dblclick(); await sleep(500);
+  assert.deepEqual(asked, Array(2).fill('Stop this terminal? Whatever runs in it ends.'));
+  assert.equal((await running()).length, 2, 'a dismissed question stops nothing');
+  // What is typed next goes to the terminal, not to the Stop button, which a space or Enter would press.
+  await page.keyboard.type('echo after-4""2'); await page.keyboard.press('Enter'); await shows('after-42');
+  assert.equal(asked.length, 2, 'typing after the question asks nothing');
+  await button('Stop terminal').hover();
+  await shot('terminal-stop-hover');
+  await button('Stop terminal').click();
+  for (let i = 0; i < 100 && (await running()).includes(first); i++) await sleep(100);
+  assert.deepEqual(await running(), [second]);
+  const left = sessions();
+  assert.ok(left.some((s) => s.includes(second)) && !left.some((s) => s.includes(first)), 'tmux: ' + left);
+  await page.waitForFunction(() => !/after-42/.test(document.querySelector('[data-slot="dev-terminal-screen"] .xterm-rows')?.textContent ?? 'after-42'), null, { timeout: 10000 });
+  await connected();
+  await page.keyboard.type('echo next-4""2'); await page.keyboard.press('Enter'); await shows('next-42');
+  assert.equal(asked.length, 3, 'typing after a yes asks nothing');
+  await choose.click(); await picker.waitFor();
+  assert.equal(await picker.getByRole('menuitemradio').count(), 1, 'the stopped terminal left the picker');
+  await page.keyboard.press('Escape'); await picker.waitFor({ state: 'detached' });
+  // The last one stopped: nothing runs, so hiding says nothing. Every control still fits beside Refresh.
+  await button('Stop terminal').click();
+  await dock.getByText('No terminal open', { exact: true }).waitFor({ timeout: 10000 });
+  // With none left, keys go nowhere: no question, and no terminal is made.
+  await page.keyboard.type('a b'); await page.keyboard.press('Enter'); await sleep(500);
+  assert.equal(asked.length, 4); assert.deepEqual(await running(), []);
+  assert.ok(await dock.getByText('No terminal open', { exact: true }).isVisible());
+  assert.ok(await button('Stop terminal').isDisabled() && await choose.isDisabled());
+  await button('Float the terminal').click();
+  await dock.evaluate((el) => { el.style.width = getComputedStyle(el).minWidth; });
+  await button('Refresh').waitFor();
+  assert.deepEqual(await fits(), []);
+  assert.equal(await dock.locator('[data-slot="dev-terminal-state"]').getAttribute('title'), 'No terminal open', 'the cut text is whole in its title');
+  await hide(); await sleep(1000);
+  assert.equal(await notice('still running').count(), 0, 'nothing runs, so nothing is said');
 });
 
 test('/next desktop: with no terminal backend the terminal says so with the reason, and Refresh says the same', { timeout: 120000 }, async (t) => {

@@ -15,7 +15,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { authority, stillAuthorized } from './authority.mjs';
 import path from 'node:path';
-import { climbs, inReach } from './path-links.mjs';
+import { checkLinks, climbs, inReach } from './path-links.mjs';
 import { readFile, guardedSave, createFile, isGuarded, lockedName } from '../../packages/files/index.mjs';
 import { parseSettings, parseRegistry, parseSpace, combine, argvFor, argRefusal, stripBom, rootRefused, wideFolder, withIds, dropRetired, spaceAt, draftAt, spaceFile, fileId } from './mission.mjs';
 import { problem, unknownFields, jsonSchema, describeMission, sectionId, SCHEMAS, RECORD, PAGE, SECTION, WIDGETS, PLACES, SPACE_FILE, CARD_BYTES, ID, SPACES_DIR, SPACE_NAME_RULE, spaceName, BOARD, BOARD_KEYS, BOARD_SECTION, BOARD_VIEWS, boardProblem, boardNameKey, activeOnly, pickedText, COMMUNITY } from './mission-fields.mjs';
@@ -764,19 +764,24 @@ export function createMcp({ workspace, recovery, state, settingsFile, settings: 
     if (chat.front?.(conversation) && !['running', 'turn'].includes(chat.info(conversation)?.state)) throw Object.assign(new Error('front-stopped'), { code: 'front-stopped', detail: FRONT_NAME + ' is stopped, so the user cannot be asked here: ask_user instead.' });
     return await chat.approve(conversation, request, signal) && !signal?.aborted;
   };
-  // A folder an agent names on another computer: the user is asked with the path as written before P9 looks at it. Not for one
-  // inside the workspace or the chat's own folder, nor in Auto for one saved for the same use (scope). there: the linked machine it is seen from.
+  // A folder an agent names on another computer, or one a link on this one leads to: the user is asked with that path before P9
+  // looks at it. Not for one inside the workspace or the chat's own folder, nor in Auto for one saved for the same use (scope).
+  // there: the linked machine it is seen from. Gives the path to use, false for a no, or null for one that cannot be looked at.
   const looked = new Map(); // a yes to a look, kept 10 minutes: a call its agent gave up on is not asked about the look again
   const askFirst = async (conversation, folder, scope, signal, there) => {
-    if ((!there && inReach(folder, [workspace, chat.info(conversation)?.folder])) || (scope && tier() === 3 && chat.folderNamed(conversation, scope, folder))) return true;
+    const own = [workspace, chat.info(conversation)?.folder];
+    if (!there && inReach(folder, own)) {
+      try { await checkLinks(folder, own); return folder; } catch (error) { if (!error.away) return null; folder = error.away; }
+    }
+    if (scope && tier() === 3 && chat.folderNamed(conversation, scope, folder)) return folder;
     if (climbs(folder)) throw Object.assign(new Error('request-refused'), { code: 'request-refused', detail: 'folder: write it without .., so the user sees where it leads.' });
     const key = JSON.stringify([conversation, scope, there, folder]), now = Date.now();
     for (const [k, until] of looked) if (until < now) looked.delete(k);
-    if (looked.has(key)) return true;
-    const yes = await allowed(conversation, { toolCallId: 'p9-mcp-' + randomUUID(), kind: 'read', title: 'P9: look at the folder ' + quote(folder) + ' on another computer? '
+    if (looked.has(key)) return folder;
+    const yes = await allowed(conversation, { toolCallId: 'p9-mcp-' + randomUUID(), kind: 'read', title: 'P9: look at the folder ' + quote(folder) + ' on another computer? The agent may have named it through a folder link. '
       + (there ? 'The linked machine ' + quote(there) + ' connects to it with the Windows account P9 uses there.' : 'This computer connects to it with your Windows account.') + ' Nothing is added or started yet.' }, signal);
     if (yes && tier() < 4) looked.set(key, Date.now() + 600_000);
-    return yes;
+    return yes ? folder : false;
   };
   async function runScript(conversation, { id, args }, signal) {
     const calledAt = Date.now(); // the ask and the run share one wait, under the agent's 60 s call limit
@@ -812,7 +817,10 @@ export function createMcp({ workspace, recovery, state, settingsFile, settings: 
       return { error: 'request-refused', reason: 'name: 1 to 64 of a-z 0-9 -; folder: an absolute path' };
     }
     if (!settingsFile || !changeSettings) return { error: 'settings-missing' };
-    if (!await askFirst(conversation, folder, 'notes:' + name, signal)) return { error: 'not-allowed', detail: 'The user did not allow it.' };
+    const at = await askFirst(conversation, folder, 'notes:' + name, signal);
+    if (at === null) return { error: 'folder-not-found', folder };
+    if (!at) return { error: 'not-allowed', detail: 'The user did not allow it.' };
+    folder = at;
     const real = await realpath(folder).catch(() => null);
     if (!real) return { error: 'folder-not-found', folder };
     if (isGuarded(real) || await rootRefused(real, { workspace, recovery, also: state ? [state] : [], loose: true }))
@@ -858,7 +866,10 @@ export function createMcp({ workspace, recovery, state, settingsFile, settings: 
     if (!string(folder, 4096) || folder.includes('\0') || !path.isAbsolute(folder)) return { error: 'request-refused', reason: 'folder: an absolute path to a folder holding SKILL.md, or to one .md file' };
     const id = chat.info(conversation)?.project, project = id && await chat.projects.record(id);
     if (!project) return { error: 'no-project', detail: 'This chat is not in a project. Skills are added to a project; ask the user to move this chat into one.' };
-    if (!await askFirst(conversation, folder, null, signal)) return { error: 'not-allowed', detail: 'The user did not allow it.' };
+    const at = await askFirst(conversation, folder, null, signal);
+    if (at === null) return { error: 'skill-not-found', reason: 'a folder holding SKILL.md, or one .md file' };
+    if (!at) return { error: 'not-allowed', detail: 'The user did not allow it.' };
+    folder = at;
     // File protection's locked names and P9's own folders hold for an agent's source too, not only for the files under it,
     // so its ask cannot show what is in _private, .git, secrets or P9's state. The resolved path is what is copied. The
     // desktop's own Add skill is the user's pick and is not limited.

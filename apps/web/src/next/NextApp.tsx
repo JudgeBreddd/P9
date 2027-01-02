@@ -643,7 +643,9 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
   // until it is docked (Dev docks it only). A browser has no terminal, so its footer Terminal stays the page that says so.
   const termHere = !isPhone && !pane && !!(window as { p9?: { terminalOpen?: unknown } }).p9?.terminalOpen
   const [term, setTerm] = React.useState<Record<string, boolean>>({}), [termDocked, setTermDocked] = React.useState<Record<string, boolean>>({})
-  const toggleTerm = () => { const f = termFocus(storeRef.current.getState().focus); setTerm((t) => ({ ...t, [f]: !t[f] })) }
+  const termNow = React.useRef(term); termNow.current = term // for the shortcut, which holds an older toggleTerm
+  const showTerm = (f: string, on: boolean) => { setTerm((t) => ({ ...t, [f]: on })); if (!on && f !== "dev") void import("./dev").then((m) => m.sayRunning(() => showTerm(termFocus(storeRef.current.getState().focus), true))).catch(() => {}) }
+  const toggleTerm = () => { const f = termFocus(storeRef.current.getState().focus); showTerm(f, !termNow.current[f]) }
   const usageNames = React.useMemo(() => ({ claude: "Claude", codex: "Codex", ...Object.fromEntries((snap.agents as ModelAgent[]).map((a) => [a.id, a.name])) }), [snap.agents])
   const [sprintScripts, setSprintScripts] = React.useState<{ project: string; lead: string | null } | null>(null)
   // The sprint whose Setup (prep: not started yet; setup: a started one's, opened from its page) or page shows in the
@@ -902,7 +904,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
   // kind comes over and opens, shares or downloads there (files.tsx openHere).
   const [replyFile, setReplyFile] = React.useState<{ name: string; line?: number; chat: string; home: { on: string; name?: string } } | null>(null)
   const [shareAsk, setShareAsk] = React.useState<import("./files").ShareQuestion | null>(null)
-  const [filesAt, setFilesAt] = React.useState<{ dir: string; n: number } | null>(null)
+  const [filesAt, setFilesAt] = React.useState<{ dir: string; n: number; outside?: boolean } | null>(null)
   // Browse files: Files focuses its own search box (its code may still be loading when asked).
   const [findFiles, setFindFiles] = React.useState(false)
   // Files closed: opened again by its button, it is at its own scope, not the last linked folder.
@@ -914,7 +916,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
     type Now = { chats: { id: string; projectId?: string }[]; machines?: unknown[] }
     const homeOf = (chat: string) => () => { const s = store.getState() as Now; return fileHome(s.chats.find((c) => c.id === chat), s.machines) }
     Object.assign(pathAsk, { ask: paths, redraw: sawPaths,
-      usable: (f: { type?: string; rel?: unknown; real?: unknown; project?: unknown; view?: unknown }, chat: string) => f.type === "dir" ? typeof f.rel === "string" && !f.project
+      usable: (f: { type?: string; rel?: unknown; real?: unknown; project?: unknown; view?: unknown }, chat: string) => f.type === "dir" ? typeof f.rel === "string" ? !f.project : isPhone && typeof f.real === "string"
         : ["pdf", "other"].includes(f.type ?? "") ? main ? typeof f.rel === "string" || typeof f.real === "string" : f.view === true || typeof f.rel === "string" && !f.project
         // On another computer: only in the window of the computer that would go there, for a chat of its own.
         : f.type === "ask" ? main && !loadedFrom.current && homeOf(chat)()?.on === ""
@@ -929,7 +931,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
         if (!("dir" in open)) { if (!openSide(fileTab(open.name, open.line, open.home, open.share) as SideTab, false, chat)) setReplyFile({ ...open, chat }); return }
         // The cards open too, as the paperclip's Files does: below 1400 px they start closed, and Files would not show.
         if (!isPhone) return showTree(open.dir)
-        setFilesAt((was) => ({ dir: open.dir, n: (was?.n ?? 0) + 1 })); setPage("files")
+        setFilesAt((was) => ({ dir: open.dir, n: (was?.n ?? 0) + 1, outside: open.outside })); setPage("files")
       })
     }
     document.addEventListener("click", go); document.addEventListener("keydown", go)
@@ -1458,7 +1460,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
   React.useEffect(() => pane ? undefined : (store as { onPickRemote?: (fn: (title?: string, verb?: string, authorize?: import("./remote-folders").FolderAuthorize, exact?: string, note?: string) => Promise<string | undefined>) => () => void }).onPickRemote?.((title, verb, authorize, exact, note) => new Promise((done) => setServerFolders({
     // A phone asks its own listener's routes, the ones the window's bridge asks for it.
     ask: (kind, path) => isPhone ? phoneRequest("GET", `/files/${kind}?` + new URLSearchParams({ path })) : (window as any).p9.mission(kind, { path }),
-    title: title ?? (isPhone ? "Start chat in" : undefined), verb, authorize, exact, note, workspaceRelative: true,
+    tap: isPhone, title: title ?? (isPhone ? "Start chat in" : undefined), verb, authorize, exact, note, workspaceRelative: true,
     done: (f) => { setServerFolders(null); done(f) },
   }))), [store])
   const counted = React.useRef(new Map<string, { st: import("./library-rows").LibStore; line: string }[]>())
@@ -3259,7 +3261,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
       {dev && (
         <React.Suspense fallback={null}>
           <DevFocus chat={devChat} setChat={setDevChat} left={devLeft} setLeft={setDevLeft} clear={floatStack && hasRightPanel ? 300 : 0}
-            term={!!term.dev} setTerm={(on) => setTerm((t) => ({ ...t, dev: on }))} />
+            term={!!term.dev} setTerm={(on) => showTerm("dev", on)} />
         </React.Suspense>
       )}
       {deskBento && (

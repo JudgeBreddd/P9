@@ -237,14 +237,19 @@ export function createTerminal({ screen, state, connect, ask, open = null, one =
 // The newest running shell, or a new one, through a bridge's terminal(action) call (the desktop's p9.terminal). A file's
 // run (file) is skipped: its file shows it. Answers
 // { id }; { tmux: true } with no tmux; { unavailable: reason } with no terminal backend here; else { say } for the toolbar.
-export async function pickShell(ask) {
+// last: the terminal last shown, which opens again while it still runs; else the newest shell.
+export async function pickShell(ask, last) {
   const list = await ask('list').catch(() => null);
   if (list?.body?.error === 'tmux-not-found') return { tmux: true };
   if (list?.body?.error === 'terminal-unavailable') return { unavailable: list.body.reason };
   if (list?.status !== 200) return { say: 'Terminals are unavailable' };
-  const id = list.body.terminals.filter((x) => x.state === 'running' && !x.file).at(-1)?.id;
+  const all = runningIn(list), id = (all.find((x) => x.id === last) ?? all.find(isShell))?.id;
   return id ? { id } : makeShell(ask);
 }
+// A list answer's running terminals, newest first; null when there was no answer.
+export const runningIn = (r) => r?.status === 200 ? r.body.terminals.filter((x) => x.state === 'running').reverse() : null;
+// A shell of the user's own. A file's run is not: the file shows it.
+export const isShell = (x) => !x.file;
 // A new shell, answered the way pickShell answers (the phone's New).
 export async function makeShell(ask) {
   const made = await ask('create').catch(() => null);
@@ -253,12 +258,15 @@ export async function makeShell(ask) {
   return { id: made.body.terminal };
 }
 
-// A phone's names for a running terminal: the bar's (24-hour today, cut at 390 wide with AM/PM; the date before) and the
+// A running terminal's names: the bar's after "Terminal · " (24-hour today, cut at 390 wide with AM/PM; the date before) and the
 // picker's, in the same 24-hour time with seconds (and the date before today), so two terminals made in the same minute read apart.
-export function terminalNames(created) {
+// A file's run goes by the file's name.
+/** @param {{ created: number, file?: string }} row */
+export function terminalNames({ created, file }) {
   const at = new Date(Number(created)), today = at.toDateString() === new Date().toDateString();
   const time = (second) => at.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', ...second, hourCycle: 'h23' }), day = at.toLocaleDateString([], { month: 'short', day: 'numeric' });
-  return { short: 'Terminal · ' + (today ? time() : day), long: 'Terminal · ' + (today ? '' : day + ', ') + time({ second: '2-digit' }) };
+  const ran = file?.split(/[\\/]/).pop();
+  return { name: ran ?? (today ? time() : day), long: (ran ?? 'Terminal') + ' · ' + (today ? '' : day + ', ') + time({ second: '2-digit' }) };
 }
 // A phone's Paste: reads the clipboard on this tap only (threat model row 19) and sends it under the tap's lease (at). The
 // browser may ask first; past 4 s the daemon could drop it as late (5 s lease), so it asks for another tap instead. Answers

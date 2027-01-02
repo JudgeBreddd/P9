@@ -872,7 +872,8 @@ draws the chat neither asks the question nor sees how it was answered; it gets t
   - A yes to the look is kept for 10 minutes, in memory, in Manual too: the same chat, use, machine and path is not asked about the look again, and the
     usual question still comes. A no is not kept, and a restart forgets it.
   - A network path with a `..` part is refused, unless it stays in the workspace or the chat's own folder, so the path asked about is the path used.
-  - Drive letters and folders on this computer are not asked about first, wherever they lead.
+  - A folder link on this computer that leads to another one is asked about in the same way, by the path it leads to, and that path is used. When
+    the look at a part of the path fails, the path is refused. Drive letters are not asked about first, wherever they lead.
 - **What it does not stop.** It decides where P9 starts a chat. P9's own file links still open workspace files only. An agent runs as you, so a command it runs can already
   reach any folder you can, and a program running as you can reach the daemon as the window does (the same limit as
   Open Folder, below).
@@ -909,7 +910,14 @@ daemon, before it is read: nothing prunes `replaced/`, so each copy stays that s
 The `/next` Files panel's New file, New folder, Rename and Delete use the same three routes and nothing else: on the
 desktop through main, which lets each one through only in its own shape (a path, a new name, a 64-character hash); on
 a paired phone's Files view behind the phone's session and CSRF check. These routes used to be desktop-only. A phone's
-request acts in the workspace, or in the phone's own outside folder when one is open, never in Dev Focus's folder. A
+request acts in the workspace, or in the phone's own outside folder when one is open, never in Dev Focus's folder. In that
+outside folder the phone neither opens nor changes P9's own files, the usual sign-in and key files (the list in § File paths in chat, `phoneRefusal`) or
+anything under `/proc`, `/sys` and `/dev`. It moves or deletes no whole folder that is one of those places or holds one of `credentialPaths`, and none named
+`.docker`, `.config` or `.config/git`, whatever is in it: these go by name, and the terminal can move them. Another folder with such a file deeper down, a
+project with its own `.pem` or `.ssh`, is moved or deleted as a whole; the file stays closed where it goes.
+The picker's yes is its button beside the folder's full path, and a typed path that goes through a link first shows the real one; a whole drive, the home folder and the like ask again in red each time.
+The daemon forgets the open folder when it restarts or the phone is locked. The phone keeps the last few folders' paths in its own storage, and
+opens the last one again after the sign-in only if its owner said yes to that same folder before (`folder-consent`, which the daemon checks). A
 new file is made empty and create-only. The panel checks a typed name before sending it (one name, no `/`, `\`, `.` or
 `..`), and the route checks it again. Delete asks first and sends the hash of the bytes it reads at that moment. A
 project's own files offer none of these actions.
@@ -1720,6 +1728,7 @@ An agent can start a worker on a linked machine by the machine's name, and read,
 - **A folder on another computer (Windows).** The worker's machine looks at a folder named by a network path only after the parent's machine
   asked its user, with the path as the agent wrote it. Bypass there does not ask. A yes Auto saved there, or one given there in the last 10 minutes,
   is not asked again. The parent's daemon says that this was done, never the agent's arguments.
+  - A folder link there that leads to another computer is asked about by the path it leads to.
   - That is the other daemon's word, as the tier is. What bounds a linked machine that was taken over is the level: Read only names no folder
     here at all.
 - **Approvals.** A worker's approval is answered by the user on the worker's machine. At Full the parent's agent may pass on an answer,
@@ -2551,6 +2560,8 @@ in P9's own window on that Windows computer, it shows as a dotted grey link, kno
 - The click asks first, with the whole path and the computer's name. After your yes, P9 looks at that one path and opens it by the
   rules below. The yes is kept in the window's memory for that chat and that computer, until the window loads again. A computer
   written in another way (a number, a port) is another computer.
+- A folder link on this computer that leads to another one is treated the same way: the question shows the path it leads to. A
+  picture an agent opens through such a link is not shown in the chat.
 - No link for a path with a `..` part, a locked name, a hidden or odd character that could make it read as another path, the long
   form (`\\?\UNC\...`) or a whole share. A computer's name with anything but plain letters, digits, `.`, `-` and `_`
   gets none either, apart from `wsl$` and a port or `SSL` after an `@`.
@@ -2729,7 +2740,7 @@ change carries its operation id. Deleting a chat (from its menu) removes its row
 memory and telemetry databases recorded from it, and its photos no other chat uses. What it already spent (tokens and
 cost) stays in the usage totals, carried on the ledger's `deleted` event, so the totals are the same after a restart.
 
-**Chat starting folder (row 24).** An empty chat shows its full starting path. The desktop and an authenticated phone may read any chat's path by chat ID. The authenticated folder picker lists directory names across the host, skipping P9's private folders and hiding credential directories. Browsing grants no file access. The owner on desktop or a signed-in phone can approve an exact outside folder as the chat's start (§ A chat's folder outside the workspace). The daemon validates the selected folder again. A deletion keeps anonymous cursor placeholders with no chat ID, message or timestamp so other devices do not mistake it for missing history; the cursor numbers remain in the ledger. Changing the folder replaces the chat only if it has never been sent a message; a race with Send keeps the original chat. Project chats cannot change their folder this way. Revealing a path may reveal user and project names to a signed-in phone.
+**Chat starting folder (row 24).** An empty chat shows its full starting path. The desktop and an authenticated phone may read any chat's path by chat ID. The authenticated folder picker lists directory names across the host, skipping P9's private folders and hiding credential directories. In Files > Change folder a signed-in phone (`for=files`) sees those listed as closed, by name and with the reason, and also gets the home folder, the mounted drives and, for a path that is not there, the nearest folder that is. Change folder on a phone checks a network path for the list, the folder it opens and each file action there: it is refused from its words before the disk is asked, or by its real path, unless it is in the workspace, the home folder or a share Windows has mapped to a letter (`mapped-drives.mjs`; a share of this computer, or of a name that cannot be looked up, does not count, so a letter for a WebDAV address, a share some virtual machine or sync programs make, or one made with `subst` for a share stays closed on the phone, and a drive whose computer is off may too). On a Mac, `/System/Volumes/Data` is the disk's second name, and a folder of P9's own counts as the same folder under it (`isGuarded`). Browsing grants no file access. The owner on desktop or a signed-in phone can approve an exact outside folder as the chat's start (§ A chat's folder outside the workspace). The daemon validates the selected folder again. A deletion keeps anonymous cursor placeholders with no chat ID, message or timestamp so other devices do not mistake it for missing history; the cursor numbers remain in the ledger. Changing the folder replaces the chat only if it has never been sent a message; a race with Send keeps the original chat. Project chats cannot change their folder this way. Revealing a path may reveal user and project names to a signed-in phone.
 
 Switching an empty chat's agent (the Agent pill) makes a new chat on the other agent, in the same folder or project, and
 deletes the old one with `{ "empty": true }` (threat model row O29). With it, the daemon deletes only a chat never sent

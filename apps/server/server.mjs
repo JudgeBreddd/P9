@@ -12,12 +12,13 @@ import { bodyLimit } from 'hono/body-limit';
 import { getRequestListener } from '@hono/node-server';
 import { WebSocketServer } from 'ws';
 import { ORIGIN, MAX_BYTES, PUBLIC_ROUTES, FRAME_CSP, parseSave, SIGN_IN_ORIGINS, DEVICE_CODE, signInUrl, LINK_PREVIEW_ROUTE } from '../../packages/protocol/index.mjs';
-import { inReach, phoneRefusal } from './path-links.mjs';
-import { readFile as readWorkspaceFile, readImage as readWorkspaceImage, listDirectory, guardedSave, createFile, createDirectory, moveFile, removeFile, openTrash, intoTrash, setProtection, protection, guardFolders, isGuarded, holdsWorkspace, lockedName, HEAVY, WALK_SKIP } from '../../packages/files/index.mjs';
+import { inReach, networkPath, phoneRefusal } from './path-links.mjs';
+import { mappedShares } from './mapped-drives.mjs';
+import { credentialPaths, readFile as readWorkspaceFile, readImage as readWorkspaceImage, listDirectory, guardedSave, createFile, createDirectory, moveFile, removeFile, openTrash, intoTrash, setProtection, protection, guardFolders, isGuarded, holdsWorkspace, lockedName, HEAVY, WALK_SKIP } from '../../packages/files/index.mjs';
 import { createXfer } from './xfer.mjs';
 import { createUpdate, toolPath } from './update.mjs';
 import { childEnv, TOOL_NAMES } from './child-env.mjs';
-import { createMission, ATTACH_LIMIT, parseSettings, rootRefused, wideFolder, wideFolderKind, inside, draftAt, stripBom } from './mission.mjs';
+import { createMission, ATTACH_LIMIT, parseSettings, rootRefused, wideFolder, wideFolderKind, mountedDrives, nearestFolder, inside, draftAt, stripBom } from './mission.mjs';
 import { SETTINGS, SPACES_DIR, activeOnly, pickedText } from './mission-fields.mjs';
 import { openLedger, operations } from './ledger.mjs';
 import { createAnymouse } from './anymouse.mjs';
@@ -533,9 +534,25 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
     return body.root === devRoot.root ? rooted(devRoot) : rootChanged;
   };
   const phoneRoots = new Map();
-  const phoneTarget = (c, root) => {
+  // Files > Change folder on a phone names no chat, so the folders in use are the workspace, the home folder and the mapped drives.
+  const phoneFolders = async (file) => networkPath(file) ? [await realpath(workspace), workspace, os.homedir(), ...await mappedShares(file)] : [];
+  // A network path outside those is refused from its words, before the disk is asked: asking would contact the other computer.
+  const phoneReach = async (file) => inReach(file, await phoneFolders(file));
+  // asked: the request's path and to, names in that folder; folder: they name whole folders. One closed to a phone (phoneRefusal) is refused here, for every action.
+  const phoneTarget = async (c, root, asked) => {
     const own = phoneRoots.get(c.get('device'));
-    return root === undefined ? { root: workspace } : !own ? { status: 409, error: 'dev-root-unset' } : root === own.root ? rooted(own) : rootChanged;
+    if (root === undefined) return { root: workspace };
+    if (!own) return { status: 409, error: 'dev-root-unset' };
+    if (root !== own.root) return rootChanged;
+    for (const name of [asked?.path ?? '', asked?.to]) if (typeof name === 'string' && !name.includes('\0')) {
+      const full = path.resolve(own.root, name);
+      if (!await phoneReach(full)) return { status: 403, error: 'network-path' };
+      // The real spelling, on a disk that takes any case; a name not there yet goes by its folder's.
+      const real = await realpath(full).catch(() => realpath(path.dirname(full)).then((dir) => path.join(dir, path.basename(full)), () => full));
+      const why = phoneRefusal(real, await phoneFolders(real), asked?.folder === true);
+      if (why) return { status: 403, error: why };
+    }
+    return rooted(own);
   };
   // A preview can be confirmed once, by the same owner surface, for the directory identity it showed.
   const rootPreviews = new Map();
@@ -631,7 +648,7 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
       if (c.get('device') && !got?.privateRoot) return { status: 404, error: 'not-found' };
       return got ?? { status: 404, error: 'unknown-project' };
     }
-    return c.get('device') ? phoneTarget(c, c.req.query('root')) : { root: workspace };
+    return c.get('device') ? phoneTarget(c, c.req.query('root'), c.req.query()) : { root: workspace };
   };
   api.get('/files', async (c) => { const target = await readTarget(c); if (target.error) return reply(c, target);
     try { const got = await readWorkspaceFile(target.root, target.file ?? c.req.query('path'), { privateRoot: target.privateRoot, opened: target.opened, workspace, wide: target.wide }); stillAuthorized(); return c.json(got); }
@@ -662,17 +679,23 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
   // U4 on a remote (a picker that steps in and out of folders): in Unrestricted mode the
   // desktop's New chat picker walks the whole computer, folders only, from an absolute path ('': the workspace). Links are
   // not listed; the chat's own start check (chat.mjs folderCheck) still decides. Off: refused.
+  // for=files, a phone's Change folder: also its shortcuts (home, mounted drives), and a folder closed to it is listed with why.
   api.get('/files/folders', async (c) => {
-    const asked = c.req.query('path') || workspace;
+    const browse = isPhone(c) && c.req.query('for') === 'files', places = browse ? credentialPaths() : [];
+    const asked = (c.req.query('path') || workspace).replace(/^~(?=[\\/]|$)/, () => os.homedir());
     if (!path.isAbsolute(asked) || asked.length > 4096 || asked.includes('\0')) return c.json({ error: 'request-refused' }, 400);
-    let at; try { at = await realpath(asked); } catch { return c.json({ error: 'not-found' }, 404); }
+    if (browse && !await phoneReach(asked)) return c.json({ error: 'network-path' }, 403);
+    let at; try { at = await realpath(asked); } catch { return c.json({ error: 'not-found', ...(browse && { nearest: await nearestFolder(asked) }) }, 404); }
+    const folders = browse ? await phoneFolders(at) : [];
+    const closed = (full) => (isGuarded(full) ? 'private-folder' : browse && phoneRefusal(full, folders, false, places)) || null;
     // Review 3 L8: P9's own folders (U5) are neither walked nor listed; a chat cannot start in one either (folderCheck).
-    if (isGuarded(at)) return c.json({ error: 'private-folder' }, 403);
-    const entries = await listDirectory(at, '', { wide: true, workspace, opened: true }).catch(() => null);
+    if (closed(at)) return c.json({ error: closed(at) }, 403);
+    const entries = await listDirectory(at, '', { wide: true, workspace, opened: true, ...(browse && { credentials: [] }) }).catch(() => null);
     if (!entries) return c.json({ error: 'not-readable' }, 403);
     const parent = path.dirname(at);
-    return c.json({ path: at, workspace: await realpath(workspace), parent: parent === at ? null : parent,
-      dirs: entries.filter((e) => e.dir && !isGuarded(path.join(at, e.name))).map((e) => e.name).sort().map((name) => ({ name, path: path.join(at, name) })) });
+    const dirs = entries.filter((e) => e.dir).map((e) => e.name).sort().map((name) => { const full = path.join(at, name), why = closed(full); return { name, path: full, ...(why && { closed: why }) }; });
+    return c.json({ path: at, workspace: await realpath(workspace), parent: parent === at ? null : parent, ...(browse && { home: os.homedir(), drives: await mountedDrives() }),
+      dirs: browse ? dirs : dirs.filter((dir) => !dir.closed) });
   });
   api.get('/files/root', (c) => (c.get('device') ? c.json({ root: phoneRoots.get(c.get('device'))?.root ?? null }) : c.json({ error: 'not-found' }, 404)));
   api.post('/files/root', async (c) => {
@@ -687,8 +710,10 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
     const preview = fields === 'check,path' && input.check === true;
     if ((!preview && fields !== 'grant,path' && fields !== 'path') || typeof input?.path !== 'string' || !path.isAbsolute(input.path))
       return c.json({ error: 'request-refused' }, 400);
+    if (!await phoneReach(input.path)) return c.json({ error: 'network-path' }, 403);
     const target = await devCheck(input.path);
     if (target.error) return reply(c, target);
+    const why = !target.privateRoot && isGuarded(target.root) ? 'private-folder' : phoneRefusal(target.root, await phoneFolders(target.root)); if (why) return c.json({ error: why }, 403);
     stillAuthorized();
     if (preview) return c.json(previewRoot(device, target));
     if (!confirmRoot(device, input, target) && !(fields === 'path' && rememberedRoot(device, target))) return c.json({ error: 'folder-confirmation-required' }, 409);
@@ -710,7 +735,7 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
         if (!valid()) throw new Error('session-ended');
       } };
     }
-    const target = await (c.get('device') ? phoneTarget(c, dev ? body.root : undefined) : devTarget(body));
+    const target = await (c.get('device') ? phoneTarget(c, dev ? body.root : undefined, body) : devTarget(body));
     return { target, dev, outside: false, input: withoutRoot(body) };
   };
   const fileRuns = fileRunRoutes({ api, json, reply, db: ledger.db, workspace, terminals, writeTarget, readOnly: (file) => readOnly(file), platform: terminalPlatform });
@@ -748,7 +773,7 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
   // New files and folders, rename and delete (threat model row 4, amended for the phone's Files view): Dev Focus's editor and
   // the /next Files panel on the desktop and a paired phone, behind the phone's session and CSRF token. A root names the
   // desktop's Dev Focus folder (devTarget) or the phone's own outside folder (phoneTarget), as for a save.
-  const fileTarget = (c, body) => (c.get('device') ? phoneTarget(c, body && typeof body === 'object' && Object.hasOwn(body, 'root') ? body.root : undefined) : devTarget(body));
+  const fileTarget = (c, body) => (c.get('device') ? phoneTarget(c, body && typeof body === 'object' && Object.hasOwn(body, 'root') ? body.root : undefined, body) : devTarget(body));
   // Create-only through packages/files, so it never replaces a file.
   api.post('/files', async (c) => {
     if (c.req.header('content-type') !== 'application/json') return c.json({ error: 'json-required' }, 415);

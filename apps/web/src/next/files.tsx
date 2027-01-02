@@ -9,7 +9,7 @@ import { ChevronDownIcon, ChevronRightIcon, CornerLeftUpIcon, FileDiffIcon, File
 import { Button } from "@/components/ui/button"
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogTitle } from "@/components/ui/dialog"
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
-import { deletedWords, explorerName, explorerWords, wideFolderWarning } from "../../../desktop/dev-folder.mjs"
+import { deletedWords, explorerName, explorerWords } from "../../../desktop/dev-folder.mjs"
 import { runsWith } from "../../../../packages/protocol/index.mjs"
 import { Input } from "@/components/ui/input"
 import { Panel, PanelRow } from "@/components/ui/panel"
@@ -20,10 +20,13 @@ import { codeLanguage } from "@/lib/code-languages"
 import { CodeView } from "@/components/ui/code-view"
 import { cn } from "@/lib/utils"
 import { lazy } from "./lazy"
+import type { FolderPick } from "./remote-folders"
 import { useBack } from "./new-build"
 import { subscribeCatalog, type MachineCatalog } from "./machines.mjs"
 import { draftAt, panelTabs } from "./panel-tabs.mjs"
 import { beforeLogin, phoneRequest, shownChat } from "./phone-chat.mjs"
+import { ORDER } from "./macro-form"
+import { seen } from "../schedule-rules.mjs"
 import { say } from "./say"
 import { useInTab, useKept, View, ViewContent, ViewDescription, ViewTitle } from "./view-frame"
 import { toast } from "@/components/ui/toast"
@@ -752,7 +755,7 @@ export function ShareAsk({ path, server, done }: ShareQuestion) {
       <DialogContent data-slot="share-ask" showCloseButton={false} className="sm:max-w-md">
         <DialogTitle>Open this file from another computer?</DialogTitle>
         <DialogDescription className="break-all whitespace-pre-wrap font-mono text-[12.5px] text-foreground">{path}</DialogDescription>
-        <p className="text-xs text-muted-foreground">An agent wrote this path. Open it only if you know the computer “{server}”: Windows signs in there with your account. After Open, P9 does not ask again about it in this chat until the window reloads.</p>
+        <p className="text-xs text-muted-foreground">An agent’s reply leads to this path, maybe through a folder link on this computer. Open it only if you know the computer “{server}”: Windows signs in there with your account. After Open, P9 does not ask again about it in this chat until the window reloads.</p>
         <DialogFooter>
           <Button variant="outline" autoFocus onClick={() => done(false)}>Cancel</Button>
           <Button onClick={() => done(true)}>Open</Button>
@@ -816,7 +819,7 @@ async function hand(file: File, pdf: boolean): Promise<boolean> {
   setTimeout(() => URL.revokeObjectURL(a.href), 60_000)
   return false
 }
-export async function openReplyPath(chat: string, text: string, project: string | null | undefined, phone: boolean, homeNow: () => Home | null, askShare: (q: Omit<ShareQuestion, "done">) => Promise<boolean>): Promise<{ name: string; line?: number; home: Home; share?: boolean } | { dir: string } | null> {
+export async function openReplyPath(chat: string, text: string, project: string | null | undefined, phone: boolean, homeNow: () => Home | null, askShare: (q: Omit<ShareQuestion, "done">) => Promise<boolean>): Promise<{ name: string; line?: number; home: Home; share?: boolean } | { dir: string; outside?: boolean } | null> {
   const home = homeNow()
   const { askAgain, lookAt, missWords, openFound } = await import("../chat-paths.mjs")
   // Which machine the chat is on is not known: another one's file of that name is not opened instead.
@@ -839,12 +842,13 @@ export async function openReplyPath(chat: string, text: string, project: string 
   const words = ["text", "image", "svg"].includes(f.type), away = f.rel === undefined || !!f.project || !!f.chat
   if (phone && f.type !== "dir" && away && !f.view)
     return say({ kind: "chat", txt: text + " did not open: P9 on " + (home.name || "this machine") + " needs an update before it opens this file on a phone.", level: "warn" }, true), null
+  if (home.on && phone && f.type === "dir") return say({ kind: "chat", txt: text + " is a folder on " + home.name + ". Files shows only the machine this phone is signed in to.", level: "warn" }, true), null
   // On a linked machine: its workspace's text and pictures open here, and on a phone every linked file, by its rules.
   if (home.on && !(phone && f.type !== "dir")) {
     if (words && !away) return { name: f.rel!, line: f.line, home }
     return say({ kind: "chat", txt: text + " is on " + home.name + "; only text files and pictures in its workspace open from here.", level: "warn" }, true), null
   }
-  if (f.type === "dir") return f.rel === undefined ? (say({ kind: "chat", txt: text + " is a folder outside the workspace; only its files open from here.", level: "warn" }, true), null) : { dir: f.rel }
+  if (f.type === "dir") return f.rel !== undefined ? { dir: f.rel } : phone ? { dir: f.real!, outside: true } : (say({ kind: "chat", txt: text + " is a folder outside the workspace; only its files open from here.", level: "warn" }, true), null)
   // No main (the phone, a browser): the file comes here in pieces and opens here.
   if ((f.type === "pdf" || f.type === "other") && !(window as { p9?: { openFound?: unknown } }).p9?.openFound) {
     const why = await openHere(chat, text, f.type === "pdf", home.on)
@@ -874,7 +878,8 @@ const readScope = (): Scope => localStorage.getItem(SCOPE_KEY) === "workspace" ?
 // openAt: a workspace folder linked in a reply, shown open on the Workspace scope; n tells a second click on it from the first.
 // send: Send files (the local desktop window only; move.tsx asks and sends): whether a send ran, null when its code did not
 // load; last: the remote it goes to.
-export type OpenAt = { dir: string; n: number }
+// outside: a folder outside the workspace, by its full path (a phone's link).
+export type OpenAt = { dir: string; n: number; outside?: boolean }
 // Browse files asks once: the search box takes focus when the ask arrives or when Files mounts with it, then clears it.
 function useFind(find?: boolean, found?: () => void) {
   const ref = React.useRef<HTMLInputElement>(null)
@@ -966,7 +971,7 @@ export function phoneFiles(place: string | null, onLost: () => void, net?: Net, 
   }
   return {
     place: place ?? "",
-    list: async (dir) => { const r = await get("/files/list", dir); return r.status === 200 ? { entries: [...(r.body?.entries as Entry[])].sort((a, b) => Number(b.dir) - Number(a.dir)) } : { error: why(r) } },
+    list: async (dir) => { const r = await get("/files/list", dir); return r.status === 200 ? { entries: [...(r.body?.entries as Entry[])].sort((a, b) => Number(b.dir) - Number(a.dir)) } : { error: ["sign-in-file", "network-path"].includes(why(r)) ? explorerWords(why(r)) : why(r) } },
     read: async (name) => textOf(await get("/files", name)),
     image: async (name) => imageOf(await get("/files/image", name)),
     save: async (path, hash, content) => {
@@ -1009,9 +1014,16 @@ export function phoneFiles(place: string | null, onLost: () => void, net?: Net, 
 
 // The IDs of saves still unsure, by what they carry (phoneFiles save). ponytail: kept until answered or the page goes.
 const unsureSaves = new Map<string, string>()
+const RemoteFolders = lazy(() => import("./remote-folders"))
 
+// The outside folder open last and the last few, kept on this phone only: P9 forgets which is open when it restarts or the phone locks.
+const PLACES = "p9-files-folders"
+const places = (): { last: string | null; recent: string[] } => { try { const p = JSON.parse(localStorage.getItem(PLACES) ?? "null"); return { last: typeof p?.last === "string" ? p.last : null, recent: Array.isArray(p?.recent) ? p.recent.filter((x: unknown) => typeof x === "string") : [] } } catch { return { last: null, recent: [] } } }
+const keepPlaces = (p: { last: string | null; recent: string[] }) => { try { localStorage.setItem(PLACES, JSON.stringify(p)) } catch { /* storage off */ } }
+let linkSeen: OpenAt | null = null // a folder link opens once, not again each time Files comes back
+const folderWhy = (code: unknown) => FOLDER_REFUSED[code as string] ?? "Try picking the folder again."
 // The old phone page's words for a refused folder.
-const FOLDER_REFUSED: Record<string, string> = { "root-not-found": "No folder there.", "root-refused": "P9 keeps that folder private. Choose a project folder.", "inside-workspace": "That folder is in the workspace: open it from the list.", "request-refused": "Type the full path, starting with /." }
+const FOLDER_REFUSED: Record<string, string> = { "root-not-found": "No folder there.", "not-found": "No folder there.", "private-folder": "P9 keeps that folder private.", "not-readable": "P9 cannot open that: it is a file, or P9 may not read it.", "root-refused": "P9 keeps that folder private. Choose a project folder.", "sign-in-file": "P9 keeps the usual sign-in and key files closed on the phone.", "system-file": "The phone does not open the system's own folders (/proc, /sys, /dev).", "network-path": "The phone opens a network folder only in the workspace, your home folder or a mapped drive whose computer can be found.", "inside-workspace": "That folder is in the workspace: open it from the list.", "request-refused": "Type the full path, starting with /." }
 
 // The phone's Files tab: the workspace (or the outside folder it was changed to), search, the tree, and the editor. The
 // daemon keeps the phone's folder until it restarts, so it is read first; then the drafts kept through a sign-in come back,
@@ -1025,19 +1037,26 @@ export function PhoneFiles({ net, openAt, find, found, ask, changes }: { net?: N
   React.useEffect(() => { recount.current?.() }, [changes?.chatId])
   const findRef = useFind(find, found)
   const [place, setPlace] = React.useState<string | null | undefined>(undefined)
-  const [shown, show] = useShown(openAt)
+  const [shown, show] = useShown(openAt?.outside ? null : openAt)
   const [query, setQuery] = React.useState("")
   React.useEffect(() => { if (shown) setQuery("") }, [shown]) // a search would hide the folder's files
   const [openName, setOpenName] = useBack<string | null>("files-open", null)
   const [far, setFar] = React.useState<{ name: string; chat: string; home: Home } | null>(null) // a linked machine's file, open when the sign-in ended
-  const [asking, setAsking] = React.useState(false)
-  const [typed, setTyped] = React.useState("")
-  const [folderPreview, setFolderPreview] = React.useState<{ root: string; grant: string; wide: boolean; wideKind?: string | null; machine: string } | null>(null)
-  const [note, setNote] = React.useState("")
+  const [pick, setPick] = React.useState<FolderPick | null>(null)
+  const root = (body: Record<string, unknown>) => phoneRequest("POST", "/files/root", body, net)
+  const allow = async (path: string, grant?: string) => { const r = await root({ path, ...(grant ? { grant } : { check: true }) }), b = r.body ?? {}
+    return { status: r.status, body: r.status === 200 ? { folder: b.root as string, token: b.grant as string, machine: b.machine as string, wide: b.wide as boolean, wideKind: b.wideKind as string | null } : { why: folderWhy(b.error) } } }
+  // The daemon opens a folder said yes to before with no question; null when it was not, or it is not to be opened.
+  const again = async (path: string) => { const r = await root({ path }); return r.status === 200 ? r.body.root as string : null }
+  // The last one, as Files opens. Its drive may hang: after 5 seconds the page goes on and forgets it, as each try holds one of the daemon's few file workers.
+  const reopen = (last: string) => new Promise<string | null>((ok) => {
+    const late = setTimeout(() => { keepPlaces({ ...places(), last: null }); ok(null) }, 5000)
+    void again(last).then((at) => { clearTimeout(late); ok(at) })
+  })
   React.useEffect(() => {
-    void phoneRequest("GET", "/files/root", undefined, net).then((r) => {
+    void phoneRequest("GET", "/files/root", undefined, net).then(async (r) => {
       if (r.status === 401) return // on the way to /login: leave the kept drafts for after it
-      const at = r.status === 200 && typeof r.body?.root === "string" && !openAt ? r.body.root : null, had = new Set(docs.keys()), open = takeKept()
+      const at = r.status !== 200 || (openAt && !openAt.outside) ? null : typeof r.body?.root === "string" ? r.body.root : places().last ? await reopen(places().last!) : null, had = new Set(docs.keys()), open = takeKept()
       setPlace(at)
       if (open?.startsWith((at ?? "") + "\0")) setOpenName(open.slice((at ?? "").length + 1))
       const left = []
@@ -1051,28 +1070,35 @@ export function PhoneFiles({ net, openAt, find, found, ask, changes }: { net?: N
   }, [net])
   const lost = React.useCallback(() => { setPlace(null); setOpenName(null); say({ kind: "files", txt: "Outside folder closed: back in the workspace.", level: "warn" }, true) }, [])
   const files = React.useMemo(() => place === undefined ? null : phoneFiles(place, lost, net, () => recount.current?.()), [place, lost, net])
-  const change = async (path: string | null, grant?: string): Promise<void> => {
-    const preview = path !== null && !grant
-    const r = await phoneRequest("POST", "/files/root", { path, ...(preview ? { check: true } : grant ? { grant } : {}) }, net)
-    if (r.status !== 200) { setFolderPreview(null); setNote(FOLDER_REFUSED[r.body?.error ?? ""] ?? "Try picking the folder again."); return }
-    if (preview) {
-      if (r.body?.remembered && typeof r.body.root === "string" && typeof r.body.grant === "string") return change(r.body.root, r.body.grant)
-      setFolderPreview(r.body); return
-    }
-    setFolderPreview(null); setPlace(typeof r.body?.root === "string" ? r.body.root : null); setOpenName(null); setAsking(false)
-  }
-  const warning = folderPreview?.wide && wideFolderWarning(folderPreview.root, folderPreview.machine, folderPreview.wideKind, false)
-  const label = place ? place.split("/").filter(Boolean).pop() || place : "Workspace"
+  const opened = (path: string) => { keepPlaces({ last: path, recent: [path, ...places().recent.filter((p) => p !== path)].slice(0, 4) }); setPlace(path); setOpenName(null) }
+  const back = async (dir = "") => { await root({ path: null }); keepPlaces({ last: null, recent: places().recent }); setPlace(null); setOpenName(null); if (dir) show(dir) }
+  // Shows the picker, or only its yes for one folder (a link's).
+  const choose = (exact?: string, on?: string) => setPick({
+    tap: true, title: exact ? "Open this folder" + (on ? " on " + on : "") + "?" : "Open a folder", verb: exact ? "Open folder" : "Opens", exact, workspaceRelative: true, authorize: allow,
+    browse: { start: "~", recent: places().recent, why: folderWhy },
+    ask: (kind, path) => phoneRequest("GET", "/files/" + kind + "?" + new URLSearchParams({ path, for: "files" }), undefined, net),
+    done: (f) => { setPick(null); if (f !== undefined) { if (/^(?:\/|\\|[a-z]:)/i.test(f)) opened(f); else void back(f) } },
+  })
+  React.useEffect(() => {
+    if (!openAt?.outside || place === undefined || linkSeen === openAt) return
+    linkSeen = openAt
+    void again(openAt.dir).then(async (at) => {
+      if (at) return opened(at)
+      const shows = await allow(openAt.dir)
+      if (shows.status !== 200) return say({ kind: "files", txt: openAt.dir + " did not open: " + shows.body.why, level: "warn" }, true)
+      choose(shows.body.folder, shows.body.machine)
+    })
+  }, [openAt, place === undefined]) // eslint-disable-line react-hooks/exhaustive-deps
   return (
     <div data-slot="footer-page" data-page="files" className="mt-6 flex flex-col gap-2 rounded-2xl border border-border bg-panel p-4">
-      <div className="flex items-center justify-between gap-2">
-        <div className="min-w-0">
-          <div className="text-sm font-medium text-foreground">Files</div>
-          <p data-slot="files-where" className="truncate font-mono text-xs text-muted-foreground" title={place ?? ""}>{label}</p>
+      <div className="flex flex-wrap items-center justify-between gap-x-2">
+        <div className="text-sm font-medium text-foreground">Files</div>
+        <div className="flex shrink-0 gap-1">
+          {place && <Button type="button" variant="ghost" size="xs" onClick={() => void back()}>Back to workspace</Button>}
+          <Button type="button" variant="ghost" size="xs" disabled={place === undefined} onClick={() => choose()}><FolderOpenIcon />Change folder</Button>
         </div>
-        <Button type="button" variant="ghost" size="xs" disabled={place === undefined}
-          onClick={() => { setTyped(place ?? ""); setNote(""); setAsking(true) }}><FolderOpenIcon />Change folder</Button>
       </div>
+      <p data-slot="files-where" className={"font-mono text-xs wrap-anywhere text-muted-foreground " + ORDER}>{seen(place || "Workspace")}</p>
       {changes && changed > 0 && (
         <Button type="button" variant="outline" size="sm" data-slot="files-changes" className="justify-start" onClick={() => { changes.refresh(); setReviewing(changes.chatId) }}>
           <FileDiffIcon /><span className="min-w-0 truncate">{changed} changed {changed === 1 ? "file" : "files"} in {changes.title}</span>
@@ -1084,31 +1110,7 @@ export function PhoneFiles({ net, openAt, find, found, ask, changes }: { net?: N
         : <p className="text-xs text-muted-foreground">Loading…</p>}
       {files && <FileEditor files={files} name={openName} onClose={() => setOpenName(null)} readMd ask={ask} />}
       {far && <ReplyFile {...far} phone onClose={() => setFar(null)} ask={ask} />}
-      <Dialog open={asking} onOpenChange={(open) => { setAsking(open); if (!open) setFolderPreview(null) }}>
-        <DialogContent data-slot="files-folder" className={folderPreview?.wide ? "sm:max-w-md border-2! border-destructive" : "sm:max-w-md"}>
-          {folderPreview ? <>
-            <DialogTitle className={warning ? "wrap-anywhere text-destructive" : "wrap-anywhere"}>{warning ? warning.title : `Open ${folderPreview.root} on ${folderPreview.machine}?`}</DialogTitle>
-            <DialogDescription className="whitespace-pre-line">{warning ? [warning.body, warning.volume].filter(Boolean).join("\n\n") : "This folder is outside the workspace."}</DialogDescription>
-            <DialogFooter>
-              <Button variant="outline" autoFocus onClick={() => { setFolderPreview(null); setAsking(false) }}>Cancel</Button>
-              {warning && <Button variant="outline" onClick={() => setFolderPreview(null)}>Choose a folder instead</Button>}
-              <Button variant={warning ? "destructive" : "default"} className="h-auto min-h-8 whitespace-normal wrap-anywhere" onClick={() => void change(folderPreview.root, folderPreview.grant)}>{warning ? warning.open : "Open folder"}</Button>
-            </DialogFooter>
-          </> : <>
-          <DialogTitle>Folder</DialogTitle>
-          <form className="flex flex-col gap-2" onSubmit={(e) => { e.preventDefault(); void change(typed.trim() || null) }}>
-            <label htmlFor="files-folder-path" className="text-xs text-muted-foreground">A folder on the computer P9 runs on, by its full path</label>
-            <Input id="files-folder-path" value={typed} onChange={(e) => setTyped(e.target.value)} autoComplete="off" autoCapitalize="off" spellCheck={false}
-              placeholder="/srv/projects/site" className="font-mono text-sm" />
-            <DialogDescription role="status">{note || (place ? "Working in " + place : "Working in the workspace")}</DialogDescription>
-            <DialogFooter>
-              {place && <Button type="button" variant="outline" onClick={() => void change(null)}>Back to workspace</Button>}
-              <Button type="submit">Open folder</Button>
-            </DialogFooter>
-          </form>
-          </>}
-        </DialogContent>
-      </Dialog>
+      {pick && <React.Suspense fallback={null}><RemoteFolders pick={pick} /></React.Suspense>}
     </div>
   )
 }

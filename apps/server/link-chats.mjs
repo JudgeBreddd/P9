@@ -10,7 +10,7 @@ import path from 'node:path';
 import { FRONT_NAME } from './agents.mjs';
 import { LINK_ROUNDS } from './links.mjs';
 import { quote } from './macro-tools.mjs';
-import { networkPath } from './path-links.mjs';
+import { checkLinks, networkPath } from './path-links.mjs';
 
 const ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const HOLD_MS = 8000; // how long one call is held, under the link's 10 s
@@ -138,8 +138,8 @@ export function createLinkChats({ db, chat, links, d }) {
   }
 
   const approvedFolders = new Map();
-  // A folder on another computer is looked at only once the parent's daemon says its user was asked, or for openHere's own look,
-  // when it is the folder that user agreed to (known).
+  // A folder on another computer, named or reached by a link here, is looked at only once the parent's daemon says its user was
+  // asked about that path, or for openHere's own look, when it is the folder that user agreed to (known).
   async function workerFolder(peer, folder, asked, known) {
     const level = links.levelOf(peer.machine_id);
     if (!level || level === 'read') return { error: 'link-read-only' };
@@ -147,9 +147,12 @@ export function createLinkChats({ db, chat, links, d }) {
     if (!str(folder, 4096) || folder.includes('\0')) return { error: 'request-refused' };
     const name = path.isAbsolute(folder) ? chat.workspaceFolderName(folder) : folder;
     if (!path.isAbsolute(name)) return { folder: name };
-    if (networkPath(name) && !asked && known !== path.resolve(name))
-      return { error: 'folder-ask-first', detail: 'That folder is on another computer, so the user is asked first. Update P9 on the machine that starts the worker.' };
-    const target = await chat.outsideFolder(name);
+    let at = name;
+    if (!networkPath(name)) try { await checkLinks(name, []); } catch (error) { at = error.away; }
+    if (!at) return { error: 'folder-refused', detail: 'Choose an existing folder.' };
+    if (networkPath(at) && !(asked && at === name) && known !== path.resolve(at))
+      return { error: 'folder-ask-first', folder: at, detail: 'That folder is on another computer, so the user is asked first. Update P9 on the machine that starts the worker.' };
+    const target = await chat.outsideFolder(at);
     return target ? { folder: target.folder, outside: target } : { error: 'folder-refused', detail: 'Choose an existing folder outside P9’s private data.' };
   }
 
@@ -461,12 +464,15 @@ export function createLinkChats({ db, chat, links, d }) {
     if (there.level === 'read') return said(machine, { error: 'link-read-only' });
     if (there.lock) return { ...locked, machine: name };
     if (there.chatSafety !== 1) return said(machine, { error: 'machine-too-old' });
-    const look = (asked) => links.chats(machine, { op: 'worker-folder', folder: args.folder, asked });
+    let folder = args.folder;
+    const look = (asked) => links.chats(machine, { op: 'worker-folder', folder, asked });
     let target = args.folder === undefined ? null : await look(false);
     if (target?.error === 'folder-ask-first') {
       const shut = d.farRefusal(caller, true);
       if (shut) return shut;
-      if (!await d.askFirst(caller, args.folder, 'worker:' + machine, signal, name)) return { error: 'not-allowed', detail: 'The user did not allow it.' };
+      // Where a link there leads; a P9 without this check names none.
+      if (str(target.folder, 4096) && !target.folder.includes('\0')) folder = target.folder;
+      if (!await d.askFirst(caller, folder, 'worker:' + machine, signal, name)) return { error: 'not-allowed', detail: 'The user did not allow it.' };
       if (signal?.aborted || stops.get(caller) !== stop) return { error: 'cancelled' };
       target = await look(true);
     }

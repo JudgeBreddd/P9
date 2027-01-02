@@ -9,6 +9,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { _electron, chromium } from '@playwright/test';
 import { chatRoutes, NEXT_ACTIONS } from '../apps/desktop/chat-routes.mjs';
 import { createPeerChat } from '../apps/desktop/peer-chat.mjs';
+import { explorerWords } from '../apps/desktop/dev-folder.mjs';
 import { openWords, saveWords } from '../apps/web/src/helpers-later.mjs';
 import { createMultiStore } from '../apps/web/src/next/multi-store.mjs';
 import { fileHome, fileTab } from '../apps/web/src/next/panel-tabs.mjs';
@@ -353,6 +354,7 @@ test('why a file did not open names the machine, and a storage fault still reads
   assert.equal(saveWords({ status: 503, body: { kind: 'failed', code: 'EBUSY' } }), 'it is open in another program, or you may not change it (EBUSY)');
   for (const code of ['EIO', 'EACCES']) assert.match(saveWords({ status: 500, body: { kind: 'failed', reason: 'durability-uncertain', code } }), /may or may not have saved; try again \(durability-uncertain\)/);
   assert.equal(openWords('constructor'), 'Not readable: constructor');
+  for (const words of [openWords('network-path'), saveWords({ status: 403, body: { error: 'network-path' } }), explorerWords('network-path')]) assert.match(words, /a mapped drive whose computer can be found/);
 });
 
 test('a linked machine takes the window\'s session for a workspace file, and nothing past its own rules', { timeout: 90000 }, async (t) => {
