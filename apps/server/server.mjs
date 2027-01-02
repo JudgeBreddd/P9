@@ -12,7 +12,7 @@ import { bodyLimit } from 'hono/body-limit';
 import { getRequestListener } from '@hono/node-server';
 import { WebSocketServer } from 'ws';
 import { ORIGIN, MAX_BYTES, PUBLIC_ROUTES, FRAME_CSP, parseSave, SIGN_IN_ORIGINS, DEVICE_CODE, signInUrl, LINK_PREVIEW_ROUTE } from '../../packages/protocol/index.mjs';
-import { inReach, networkPath, phoneRefusal } from './path-links.mjs';
+import { checkNamed, inReach, networkPath, phoneRefusal, withMapped } from './path-links.mjs';
 import { mappedShares } from './mapped-drives.mjs';
 import { credentialPaths, readFile as readWorkspaceFile, readImage as readWorkspaceImage, listDirectory, guardedSave, createFile, createDirectory, moveFile, removeFile, openTrash, intoTrash, setProtection, protection, guardFolders, isGuarded, holdsWorkspace, HEAVY, WALK_SKIP, namesOf, lockedOn } from '../../packages/files/index.mjs';
 import { createXfer } from './xfer.mjs';
@@ -608,27 +608,35 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
     projectPicks.set(surface, { ...target, until: Date.now() + 120000 });
     return c.json({ folder: found.folder });
   });
-  // A file a chat's reply links outside the workspace is read and saved by its absolute path,
-  // the desktop's only, with authority from the chat that linked it. Its folder passes Dev Focus's root
+  // A file a chat's reply links outside the workspace is read and saved by its absolute path, on the desktop
+  // and an enrolled phone, with authority from the chat that linked it (a phone reads one in any chat mode). Its folder passes Dev Focus's root
   // checks (devCheck); P9's own folders and a locked name anywhere on it are refused, as the link check refuses them.
-  // folders: for a signed-in phone's link, its chat's (linkFolders), which phoneRefusal narrows further.
+  // folders: for a signed-in phone's link, its chat's (linkFolders), to which a mapped drive is added and which phoneRefusal narrows further.
   const absTarget = async (file, folders = null) => {
     if (file.length > 4096 || file.includes('\0')) return { status: 400, error: 'request-refused' };
-    if (folders && !inReach(file, folders)) return { status: 403, error: 'network-path' };
+    const reach = folders && await withMapped(file, folders, mappedShares);
+    if (reach && !inReach(file, reach)) return { status: 403, error: 'network-path' };
+    // A phone's file: the links on the way are read before they are followed, as when it was found.
+    try { if (reach) await checkNamed(file, reach, { phone: true, mapped: mappedShares }); }
+    catch (error) { return error.away ? { status: 403, error: 'network-path' } : { status: 404, error: 'not-found' }; }
     const real = await realpath(file).catch(() => null);
     if (!real) return { status: 404, error: 'not-found' };
-    if (isGuarded(real) || lockedOn(real)) return { status: 403, error: 'locked-path' };
-    const why = folders && phoneRefusal(real, folders);
+    // Asked for once: a look at a network drive that is off holds P9 until Windows gives up on it.
+    let names; try { names = namesOf(real); } catch { return { status: 503, error: 'storage-unavailable' }; }
+    if (isGuarded(real, undefined, names) || lockedOn(real, names)) return { status: 403, error: 'locked-path' };
+    const why = folders && phoneRefusal(real, await withMapped(real, folders, mappedShares), false, undefined, names);
     if (why) return { status: 403, error: why };
     const target = await devCheck(path.dirname(real));
+    // The folder was swapped since: the refusals above were asked of another one. The top of a share may come with its last slash or without.
+    if (folders && !target.error && path.relative(target.root, path.dirname(real))) return { status: 403, error: 'locked-path' };
     return target.error ? target : { ...target, file: path.basename(real) };
   };
-  const outsidePath = (c, file, source) => !c.get('device') && CHAT_ID.test(source ?? '')
-    && typeof file === 'string' && path.isAbsolute(file) && chat.providerCeiling(source) === 4;
   // An enrolled device's own session, on this machine or by its pass from a linked one; never a linked machine's window (link:<id>).
   const isPhone = (c) => !!c.get('device') && !c.get('device').startsWith('link:');
+  const outsidePath = (c, file, source) => (!c.get('device') || isPhone(c)) && typeof source === 'string' && CHAT_ID.test(source)
+    && typeof file === 'string' && path.isAbsolute(file) && chat.providerCeiling(source) === 4;
   // The desktop's reads stay in the workspace (its outside folder is read by Dev Focus's editor); a root here is the phone's.
-  // A phone reads a linked file outside the workspace (chat, source, project) in any chat mode; no list takes one, and writeTarget refuses its save.
+  // A phone reads a linked file outside the workspace (chat, source, project) in any chat mode; no list takes one, and writeTarget saves one only in Unrestricted mode.
   const readTarget = async (c, list = false) => {
     const closed = c.get('device') && (list || !isPhone(c));
     // A file in a chat's own temp or attachments folder, linked in its reply, in any mode, read-only.
@@ -731,9 +739,10 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
     if (!dev && body?.source !== undefined && c.req.method === 'PUT') {
       const { source, path: file, ...values } = body;
       const valid = () => outsidePath(c, file, source);
-      const target = valid() ? await absTarget(file) : null;
-      if (!target || !valid()) return { target: { status: 403, error: 'outside-folder', detail: 'Open this folder in Dev Focus.' } };
-      return { target, dev, outside: true, input: { ...values, path: target.file }, check: () => {
+      const refusal = { status: 403, error: 'outside-folder', detail: 'Open this folder in Dev Focus.' };
+      const target = valid() ? await absTarget(file, isPhone(c) ? await chat.linkFolders(source) : null) : null;
+      if (!target || !valid()) return { target: refusal };
+      return { target, dev, outside: true, narrowed: () => (valid() ? null : refusal), input: { ...values, path: target.file }, check: () => {
         stillAuthorized();
         if (!valid()) throw new Error('session-ended');
       } };
@@ -744,7 +753,7 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
   const fileRuns = fileRunRoutes({ api, json, reply, db: ledger.db, workspace, terminals, writeTarget, readOnly: (file) => readOnly(file), platform: terminalPlatform });
   api.put('/files', async (c) => {
     if (c.req.header('content-type') !== 'application/json') return c.json({ error: 'json-required' }, 415);
-    const { target, input: given, check = stillAuthorized } = await writeTarget(c, await c.req.json());
+    const { target, input: given, narrowed, check = stillAuthorized } = await writeTarget(c, await c.req.json());
     if (target.error) return reply(c, target);
     const input = parseSave(given);
     await reloadSettings();
@@ -767,7 +776,14 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
       if (picked.problem) return c.json({ error: 'request-refused', detail: picked.problem }, 400);
       content = picked.text;
     }
-    const result = await guardedSave(target.root, input.path, input.hash, content, recovery, check, { privateRoot: target.privateRoot, opened: target.opened, workspace, wide: target.wide });
+    const result = await guardedSave(target.root, input.path, input.hash, content, recovery, check, { privateRoot: target.privateRoot, opened: target.opened, workspace, wide: target.wide }).catch((error) => {
+      if (error.message !== 'session-ended' || !narrowed?.()) throw error;
+      stillAuthorized(); // narrowed while it waited behind another save: the mode is why, not the sign-in
+      return { kind: 'failed', reason: 'save-failed' };
+    });
+    if (result.kind === 'conflict') stillAuthorized(); // it carries the disk's text
+    const why = result.reason === 'save-failed' && narrowed?.(); // the chat's mode was narrowed on the way: nothing was written
+    if (why) return reply(c, why);
     if (result.draftRetained) console.error(JSON.stringify({ event: 'P9_DRAFT_RETAINED' }));
     if (result.kind === 'failed') console.error(JSON.stringify({ event: 'P9_REQUEST_FAILED', code: result.code, system: result.system }));
     // A text other than the one sent comes back, so the editor shows what the file holds.

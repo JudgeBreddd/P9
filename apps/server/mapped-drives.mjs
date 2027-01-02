@@ -1,4 +1,4 @@
-// The network shares Windows has mapped to a drive letter, for Change folder on a phone: a real path there starts with the
+// The network shares Windows has mapped to a drive letter, for a signed-in phone's files: a real path there starts with the
 // share's name, not the letter. A share of this computer is left out, as its folders open by their own path.
 import { lookup } from 'node:dns/promises';
 import os from 'node:os';
@@ -18,10 +18,16 @@ export async function connections() {
     return share && [0, 1201].includes(answer) ? [share] : [];
   });
 }
-// A name that cannot be looked up counts as this computer: its share stays closed.
+// A name that cannot be looked up counts as this computer: its share stays closed. One lookup at a time for a name: a message may
+// link many files of a drive whose computer is off, and each lookup holds one of the few threads that read the disk.
+const looking = new Map();
+function addresses(name) {
+  if (!looking.has(name)) looking.set(name, lookup(name, { all: true }).catch(() => []).finally(() => looking.delete(name)));
+  return looking.get(name);
+}
 async function thisComputer(share) {
   const bare = (address) => address.split('%')[0], own = Object.values(os.networkInterfaces()).flat().map((at) => bare(at.address));
-  const at = await lookup(/^\\\\([^\\]+)/.exec(share)?.[1] ?? '', { all: true }).catch(() => []);
+  const at = await addresses(/^\\\\([^\\]+)/.exec(share)?.[1].toLowerCase() ?? '');
   return !at.length || at.some(({ address }) => address.startsWith('127.') || own.includes(bare(address)));
 }
 // Only the share this path lies in, so a drive whose computer is off slows no other. list: a test's stand-in for Windows' own.

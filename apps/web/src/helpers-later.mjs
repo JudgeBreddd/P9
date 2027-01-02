@@ -1,5 +1,6 @@
 // The parts of helpers.mjs that nothing drawn at the start uses: their own file, so that /next's first load does not carry them.
 import { esc, modes } from './helpers.mjs';
+import { LOOSEST } from './security.mjs';
 import { paceOf } from '../../../packages/protocol/index.mjs';
 import { WINDOWS, EXTRA_WINDOWS, limitLine, limitLines } from './k9/limits.mjs';
 import { windowState } from './k9/window-state.mjs';
@@ -109,12 +110,17 @@ export const folderRefused = (r, to) => r?.body?.error === 'unrestricted-only' ?
   : r?.status === 404 ? `There is no folder at ${to} on the server.`
   : r?.status === 403 ? `P9 cannot open ${to}: it is a file, or the server does not let P9 read it.`
   : r?.status === 400 ? 'Type a full path, starting with /.' : 'The server did not answer. Try again.';
-// Why a save failed, in words, desktop and /next; the daemon's code word stays at the end for a bug report. host: the remote P9's, if any.
-export function saveWords(r, host) {
+// The mode a chat must be in to save a file outside the workspace, as its menu names it: every agent's where the chat's is not
+// known, '' for an agent that has none.
+const savesIn = agent => LOOSEST[agent] ?? (modes[agent] ? '' : [...new Set(Object.values(LOOSEST))].join(' or ') || 'Unrestricted mode');
+export const readOnlyWords = agent => savesIn(agent) ? `Read-only: to edit, this chat needs ${savesIn(agent)}, in its parent chat too, with the agent lock off. A mode set during a turn counts once it ends.` : 'Read-only from this chat.';
+// Why a save failed, in words, desktop and /next; the daemon's code word stays at the end for a bug report. host: the remote P9's, if any; agent: the chat's, where known.
+export function saveWords(r, host, agent) {
   const unsure = r.body?.reason === 'durability-uncertain' && r.body.reason, code = r.body?.error || unsure || r.body?.code || String(r.status), on = host ? ' on ' + host : '';
   const words = { 'registry-read-only': 'P9 keeps this file read-only (it holds Mission Control button commands)',
     'sign-in-file': 'P9 keeps the usual sign-in and key files closed on the phone',
-    'network-path': 'on the phone, a network file opens only in the workspace, your home folder or a mapped drive whose computer can be found',
+    'network-path': 'on the phone, a network file opens only in the workspace, your home folder, the chat\'s folders or a mapped drive whose computer can be found',
+    'outside-folder': savesIn(agent) ? `this chat may not save it now: it needs ${savesIn(agent)}, in its parent chat too, with the agent lock off and no older turn still running` : 'this file is read-only from this chat',
     'request-refused': 'P9 refused it: a locked or protected name, or not a text file',
     'daemon-unavailable': 'P9' + on + ' did not answer; check the connection and try again',
     'daemon-outdated': 'P9' + on + ' is older than this app; update it, then try again',
@@ -131,7 +137,7 @@ export function saveWords(r, host) {
 // A storage fault keeps its code. far: on a linked machine, not this window's own.
 export function openWords(code, name, far = false) {
   const on = name || 'the computer P9 runs on', words = { 'not-found': 'This file is not on ' + on + '.', 'daemon-unavailable': on[0].toUpperCase() + on.slice(1) + ' did not answer, so P9 cannot open this file now.',
-    'not-linked': 'The link to ' + on + ' is gone or needs checking in Settings.', 'link-unknown': 'P9 could not check the link to ' + on + '. Try again.', 'sign-in-file': 'P9 keeps the usual sign-in and key files closed on the phone. It goes by a file\'s name and place, not by what is in it.', 'network-path': 'On the phone, a network file opens only in the workspace, your home folder, its chat\'s folders or, from Change folder, a mapped drive whose computer can be found.', 'request-refused': 'P9 does not show this file: it is over 2 MB, not text, or a link.',
+    'not-linked': 'The link to ' + on + ' is gone or needs checking in Settings.', 'link-unknown': 'P9 could not check the link to ' + on + '. Try again.', 'sign-in-file': 'P9 keeps the usual sign-in and key files closed on the phone. It goes by a file\'s name and place, not by what is in it.', 'network-path': 'On the phone, a network file opens only in the workspace, your home folder, the chat\'s folders or a mapped drive whose computer can be found.', 'request-refused': 'P9 does not show this file: it is over 2 MB, not text, or a link.',
     'chat-moved': 'This chat is not on ' + on + ' any more. Open the file from the chat again.' };
   if (far) words['request-refused'] = on + ' did not open this file: a locked or protected name, too big, or not a text file.';
   return Object.hasOwn(words, code) ? words[code] : 'Not readable' + (far ? ' on ' + on : '') + ': ' + code;

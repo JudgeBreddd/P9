@@ -15,7 +15,7 @@ import { Input } from "@/components/ui/input"
 import { Panel, PanelRow } from "@/components/ui/panel"
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group"
 import { md, mdParts } from "../helpers.mjs"
-import { FILE_IMAGE, fileImageError, fileImageSrc, openWords, saveWords } from "../helpers-later.mjs"
+import { FILE_IMAGE, fileImageError, fileImageSrc, openWords, readOnlyWords, saveWords } from "../helpers-later.mjs"
 import { codeLanguage } from "@/lib/code-languages"
 import { CodeView } from "@/components/ui/code-view"
 import { cn } from "@/lib/utils"
@@ -52,7 +52,7 @@ export type Files = {
   // The machine the files are on, for the words; far: a linked one, not this window's own, for the chat it was opened from.
   on?: { name?: string; far: boolean; chat?: string }
   // A name that opens read-only (P9's own records, a closed sprint's files).
-  readOnly?: (name: string) => boolean
+  readOnly?: (name: string) => boolean | string
   // New file or folder, rename and delete of one file, through the daemon's guarded routes (error: the refusal in words); move gives a file a new name, in its folder or another.
   // Absent where the place cannot change files.
   edit?: {
@@ -81,12 +81,13 @@ const PROJECT = /^:project-files\/([0-9a-f-]{36})(?:\/(.*))?$/
 const CHAT = /^:chat-files\/([0-9a-f-]{36})\/(.+)$/
 const FULL = /^(?:[/\\]|[a-z]:[/\\])/i
 // What a phone asks for a file a chat links: outside the workspace by the chat or project it belongs to, or its full path and
-// the chat that linked it. Those open read-only (viewed).
+// the chat that linked it. The first two open read-only, and so does the last unless its chat may save it (viewed).
 const linked = (name: string, chat?: string): Record<string, string> => {
   const m = PROJECT.exec(name), c = CHAT.exec(name)
   return m ? { project: m[1], path: m[2] || "" } : c ? { chat: c[1], path: c[2] } : chat && FULL.test(name) ? { source: chat, path: name } : { path: name }
 }
-const viewed = (name: string) => FULL.test(name)
+// save: what the chat's machine said of it; one from before it could does not say.
+const viewed = (save?: boolean, on?: string, agent?: string) => (name: string) => FULL.test(name) && !save && (save === false ? readOnlyWords(agent) : "Read-only: P9 on " + (on || "this machine") + " needs an update before a phone can edit this file.")
 const why = (r: Answer) => r.body?.error || String(r.status)
 // Why a read failed. A P9 from before it said not-found answers a missing file 404 storage-unavailable; a disk fault is a 5xx.
 const unread = (r: Answer) => r.status === 404 && r.body?.error === "storage-unavailable" ? "not-found" : why(r)
@@ -120,7 +121,7 @@ const scratchFiles = (send: (body: { type?: string; folder?: string }) => Promis
 // A save that found another text. The same text is there: an earlier save whose answer was lost, so it is saved.
 const clash = (r: Answer, sent: string) => r.body?.diskContent === sent && typeof r.body.diskHash === "string" ? { hash: r.body.diskHash } : { conflict: { diskContent: r.body?.diskContent as string, diskHash: r.body?.diskHash as string | undefined } }
 // unsure: the text may be in the file all the same, so it is not called unsaved.
-const unsaved = (r: Answer, host?: string) => ({ error: saveWords(r, host), unsure: r.body?.reason === "durability-uncertain" || r.body?.error === "outcome-unknown" })
+const unsaved = (r: Answer, host?: string, agent?: string) => ({ error: saveWords(r, host, agent), unsure: r.body?.reason === "durability-uncertain" || r.body?.error === "outcome-unknown" })
 
 // The desktop's Files: the window's mission calls, which main lets through from this page (the daemon's checks decide).
 // host: the remote P9's name, for the save words. name: this machine's, for a file it does not have.
@@ -157,11 +158,11 @@ export function desktopFiles(mission: Mission, host?: string, name?: string, cha
 }
 
 // Files a chat on a linked machine names, on that machine (multi-store.mjs chatFile, which never answers for another one):
-// read, shown and saved in its workspace, by its own rules. No list, new file, rename, delete or run.
+// read, shown and saved by its own rules. No list, new file, rename, delete or run.
 /** Where drafts of a file on machine on are kept: apart from this window's own of the same name. */
 export const placeOn = (on?: string) => on ? "far:" + on : ""
 export type Home = { on: string; name?: string; own?: string; asking?: boolean }
-function farFiles({ on, name }: Home, chat: string, call: (action: string, body: object) => Promise<Answer> | undefined): Files {
+function farFiles({ on, name }: Home, chat: string, save: boolean | undefined, call: (action: string, body: object) => Promise<Answer> | undefined, agent?: string): Files {
   const chatCall = async (action: string, body: object): Promise<Answer> => {
     const r = await Promise.resolve(call(action, body)).catch(() => undefined) ?? { status: 503, body: { error: "daemon-unavailable" } }
     return r.status === 401 ? { status: 401, body: { error: "not-linked" } } : r
@@ -171,11 +172,11 @@ function farFiles({ on, name }: Home, chat: string, call: (action: string, body:
     list: async () => ({ error: "request-refused" }),
     read: async (path) => textOf(await chatCall("fileRead", linked(path, chat))),
     image: async (path) => imageOf(await chatCall("fileImage", linked(path, chat)), unread),
-    readOnly: viewed,
+    readOnly: viewed(save, name, agent),
     save: async (path, hash, content) => {
-      const r = await chatCall("fileSave", { path, hash, content })
+      const r = await chatCall("fileSave", { ...linked(path, chat), hash, content })
       if (r.status === 200) return saved(r)
-      return r.status === 409 && r.body?.kind === "conflict" ? clash(r, content) : unsaved(r, name)
+      return r.status === 409 && r.body?.kind === "conflict" ? clash(r, content) : unsaved(r, name, agent)
     },
   }
 }
@@ -445,7 +446,8 @@ export function FileTree({ files, root, query, current, onOpen, opened, reread, 
 // A file's text while it is open or has a draft: kept across closing the editor, as the old screen's docs. Keyed by
 // place and name, so a draft never shows on a file of the same name in another folder.
 // from: the chat a linked machine's file was opened from, and that machine's name.
-type Doc = { text: string; saved: string; hash: string; from?: { chat: string; name?: string } }
+// ok: saved since it was opened, so its chat may.
+type Doc = { text: string; saved: string; hash: string; ok?: boolean; from?: { chat: string; name?: string } }
 const docs = new Map<string, Doc>()
 const saving = new Set<string>()
 // Each file's run terminal, by the same key, so closing the editor leaves the program going and opening the file shows it again.
@@ -482,7 +484,9 @@ const keepDrafts = () => {
   if (DESKTOP) try { others = (JSON.parse(localStorage.getItem(KEPT) ?? "null")?.drafts ?? []).filter(([was, , on]: Kept) => { const k = draftAt(was, on, ownId); return k === null || (!docs.has(k) && !wrote.has(k)) }) } catch {}
   others.push(...held)
   for (const [k] of mine) wrote.add(k)
-  if (mine.length || others.length) localStorage.setItem(KEPT, JSON.stringify({ drafts: [...others, ...mine.map(([k, d]): Kept => [k, d, ownId])], shown }))
+  // On a phone a file outside the workspace is named only for its unsaved words.
+  const open = shown && !DESKTOP && FULL.test(shown.slice(shown.indexOf("\0") + 1)) && !mine.some(([k]) => k === shown) ? null : shown
+  if (mine.length || others.length) localStorage.setItem(KEPT, JSON.stringify({ drafts: [...others, ...mine.map(([k, d]): Kept => [k, d, ownId])], shown: open }))
   else if (DESKTOP) localStorage.removeItem(KEPT) // a phone's may still wait for its Files tab
 }
 beforeLogin.add(keepDrafts)
@@ -565,7 +569,8 @@ export function FileEditor({ files, name, line, n, onClose, readMd, ask }: { fil
   const project = name ? PROJECT.exec(name) : null, own = name ? CHAT.exec(name) : null
   const shownName = project ? project[2] ?? "" : own ? own[2] : name ?? ""
   const isImage = !!name && FILE_IMAGE.test(name)
-  const fixed = !!project || !!own || (!!name && !!files.readOnly?.(name))
+  // Words typed before the chat's mode was narrowed stay a draft: Save asks the daemon, which says why not.
+  const no = name && files.readOnly?.(name), why = typeof no === "string" && (drafted(files.place ?? "", name!) || docs.get((files.place ?? "") + "\0" + name)?.ok) ? false : no, fixed = !!project || !!own || !!why
   const mdFile = !!name && /\.md$/i.test(name), isMd = !!readMd && mdFile
   const lang = name && !isImage ? codeLanguage(name.match(/\.([^./]+)$/)?.[1]) : "text"
   const canRead = mdFile || lang !== "text"
@@ -613,7 +618,7 @@ export function FileEditor({ files, name, line, n, onClose, readMd, ask }: { fil
     saving.add(key); redraw()
     const text = d.text, r = await files.save(name, over ?? d.hash, text), clear = () => setConflict((c) => c?.name === name ? null : c)
     saving.delete(key)
-    if ("hash" in r) { const got = r.content ?? text; if (d.text === text) d.text = got; d.saved = got; d.hash = r.hash; clear(); say({ kind: "saved", txt: "Saved " + name + there, level: "ok" }, true) }
+    if ("hash" in r) { const got = r.content ?? text; if (d.text === text) d.text = got; d.saved = got; d.hash = r.hash; d.ok = true; clear(); say({ kind: "saved", txt: "Saved " + name + there, level: "ok" }, true) }
     else if ("conflict" in r) { setConflict({ name, ...r.conflict }); say({ kind: "not saved", txt: name + (r.conflict.diskHash === undefined ? " is no longer on " + (far || "disk") + "." : there + " changed on disk since you opened it.") + " Your text is still here.", level: "warn" }, true) }
     else say({ kind: r.unsure ? "not sure" : "not saved", txt: (r.unsure ? "Not sure if " + name + there + " was saved: " : "Could not save " + name + there + ": ") + r.error + ". Your text is still here.", level: "bad" }, true)
     redraw()
@@ -719,7 +724,7 @@ export function FileEditor({ files, name, line, n, onClose, readMd, ask }: { fil
             if (picked.current) { ask(askText(place + shownName, picked.current(), lang, project ? "a file of this project" : dirty ? "with changes not saved yet" : "")); onClose() }
           }}>Ask the agent</Button>}
           {canRead && d && (fixed || isImage) && <Button variant="outline" size="sm" onClick={() => setReading((r) => !r)}>{reading ? "Text" : "Preview"}</Button>}
-          {fixed || isImage ? <span>Read-only</span> : d && (
+          {fixed || isImage ? <span data-slot="file-read-only">{typeof why === "string" && !isImage ? why : "Read-only"}</span> : d && (
             <>
               <span className="max-sm:hidden">{keyText("Ctrl S")}</span>
               {canRun && (!shownRun ? <Button variant="outline" size="sm" disabled={starting || busy || offline} title={offline ? "Offline: runs once online" : "Saves the file, then runs it in a terminal here"} onClick={() => void start()}><PlayIcon />Run</Button>
@@ -739,12 +744,12 @@ export function FileEditor({ files, name, line, n, onClose, readMd, ask }: { fil
 // A path linked in a chat's reply (chat-paths.mjs marks and finds it; NextApp sets pathAsk): asked again on the click, since
 // the file may have gone since the reply, then the name FileEditor opens it by. A workspace file by its path, a project's own
 // file by its project, a file outside the workspace (Unrestricted mode) by its real path; the daemon checks each read and save
-// again. A phone opens the ones outside its workspace read-only, when the machine's P9 says it lets one (view). line: a `file:line`
+// again. A phone opens the ones outside its workspace when the machine's P9 says it lets one (view), to edit when it says save. line: a `file:line`
 // path's line, where the editor opens. dir: a workspace folder, for the Files panel. A pdf or any other kind goes to main, as
 // on the old screen; without main (the phone, a browser) a workspace one opens here (openHere). null: nothing for NextApp to open.
 // ask: the path is on another computer (server), and P9 has not looked at it: the user is asked with the path P9 would open.
 // Their yes is kept here for that chat and that computer, until the window loads again.
-type Found = { type: string; rel?: string; real?: string; project?: boolean; chat?: boolean; line?: number; view?: boolean; server?: string; path?: string }
+type Found = { type: string; rel?: string; real?: string; project?: boolean; chat?: boolean; line?: number; view?: boolean; save?: boolean; server?: string; path?: string }
 export type ShareQuestion = { path: string; server: string; done: (yes: boolean) => void }
 // One look at a time (looking: the computer waited for): one that does not answer holds a file thread of the daemon, which has four.
 const sharesOk = new Set<string>()
@@ -819,7 +824,7 @@ async function hand(file: File, pdf: boolean): Promise<boolean> {
   setTimeout(() => URL.revokeObjectURL(a.href), 60_000)
   return false
 }
-export async function openReplyPath(chat: string, text: string, project: string | null | undefined, phone: boolean, homeNow: () => Home | null, askShare: (q: Omit<ShareQuestion, "done">) => Promise<boolean>): Promise<{ name: string; line?: number; home: Home; share?: boolean } | { dir: string; outside?: boolean } | null> {
+export async function openReplyPath(chat: string, text: string, project: string | null | undefined, phone: boolean, homeNow: () => Home | null, askShare: (q: Omit<ShareQuestion, "done">) => Promise<boolean>): Promise<{ name: string; line?: number; home: Home; share?: boolean; save?: boolean } | { dir: string; outside?: boolean } | null> {
   const home = homeNow()
   const { askAgain, lookAt, missWords, openFound } = await import("../chat-paths.mjs")
   // Which machine the chat is on is not known: another one's file of that name is not opened instead.
@@ -858,15 +863,15 @@ export async function openReplyPath(chat: string, text: string, project: string 
   if (f.type === "pdf" || f.type === "other") { const why = await openFound(chat, text, say, look); if (why) say({ kind: "chat", txt: why, level: "warn" }, true); return null }
   if (f.project && !project) return say({ kind: "chat", txt: text + " is a project's own file, and this chat is not in a project any more.", level: "warn" }, true), null
   const name = f.chat ? ":chat-files/" + chat + "/" + f.real : f.rel === undefined ? f.real : f.project ? ":project-files/" + project + "/" + f.rel : f.rel
-  return name ? { name, line: f.line, home, share: !!look } : null
+  return name ? { name, line: f.line, home, share: !!look, save: f.save } : null
 }
 
 // The editor for a path opened from a reply: the desktop's files or the phone's workspace, as their Files panels read them,
 // or the linked machine's the chat is on. home: that machine, as it was when the file was opened, whatever is shown since.
-export function ReplyFile({ name, line, n, host, phone, chat, home: { on, name: machine }, onClose, ask }: { name: string | null; line?: number; n?: number; host?: string; phone: boolean; chat: string; home: Home; onClose: () => void; ask?: Ask }) {
+export function ReplyFile({ name, line, n, host, phone, chat, home: { on, name: machine }, save, agent, onClose, ask }: { name: string | null; line?: number; n?: number; host?: string; phone: boolean; chat: string; home: Home; save?: boolean; agent?: string; onClose: () => void; ask?: Ask }) {
   const mission = (window as unknown as { p9?: { mission?: Mission } }).p9?.mission
-  const files = React.useMemo(() => on ? farFiles({ on, name: machine }, chat, (action, body) => shownChat.file?.(chat, on, action, body))
-    : phone ? { ...phoneFiles(null, () => {}, undefined, undefined, chat), readOnly: viewed, on: { name: machine, far: false } } : mission ? desktopFiles(mission, host, machine, chat) : null, [phone, mission, host, chat, on, machine])
+  const files = React.useMemo(() => on ? farFiles({ on, name: machine }, chat, save, (action, body) => shownChat.file?.(chat, on, action, body), agent)
+    : phone ? { ...phoneFiles(null, () => {}, undefined, undefined, chat, agent), readOnly: viewed(save, machine, agent), on: { name: machine, far: false, chat } } : mission ? desktopFiles(mission, host, machine, chat) : null, [phone, mission, host, chat, on, machine, save, agent])
   return files && <FileEditor files={files} name={name} line={line} n={n} onClose={onClose} readMd={phone && !line} ask={ask} />
 }
 
@@ -958,7 +963,7 @@ type Net = Parameters<typeof phoneRequest>[3]
 const LOST = /^dev-root-(unset|changed)$/
 
 // wrote: called after each save, new file or folder, rename and delete that went through.
-export function phoneFiles(place: string | null, onLost: () => void, net?: Net, wrote: () => void = () => {}, chat?: string): Files {
+export function phoneFiles(place: string | null, onLost: () => void, net?: Net, wrote: () => void = () => {}, chat?: string, agent?: string): Files {
   const q = (p: string) => new URLSearchParams(place ? { path: p, root: place } : linked(p, chat))
   const get = async (route: string, p: string) => { const r = await phoneRequest("GET", route + "?" + q(p), undefined, net); if (place && LOST.test(r.body?.error ?? "")) onLost(); return r }
   const change = async (method: string, route: string, body: Record<string, unknown>) => {
@@ -978,7 +983,7 @@ export function phoneFiles(place: string | null, onLost: () => void, net?: Net, 
       // A save with no answer (lost, outcome-unknown, or a 5xx not the daemon's) keeps its ID: saving the same again is the
       // same operation, so the daemon replays one that did land instead of calling it a changed file (the old phone page's rule).
       // A failed save is the daemon's own answer, so the next Save is a new try; one that did land comes back as the same text (clash).
-      const body = { path, hash, content, ...(place && { root: place }) }, key = JSON.stringify(body)
+      const body = { ...linked(path, chat), hash, content, ...(place && { root: place }) }, key = JSON.stringify(body)
       const op = unsureSaves.get(key) ?? crypto.randomUUID()
       const r = await phoneRequest("PUT", "/files", body, { ...net, op })
       if (r.body?.unsure || r.body?.error === "outcome-unknown" || (r.status >= 500 && typeof r.body?.error !== "string" && r.body?.kind !== "failed")) unsureSaves.set(key, op)
@@ -987,7 +992,7 @@ export function phoneFiles(place: string | null, onLost: () => void, net?: Net, 
       if (r.status === 409 && r.body?.kind === "conflict") return clash(r, content)
       // Not onLost: the editor stays open with the text, and opening the folder again brings it back under the same place.
       if (place && LOST.test(r.body?.error ?? "")) return { error: "the outside folder closed (P9 restarted, or this phone was locked); open it again with Change folder, then save" }
-      if (r.status !== 200) return unsaved(r)
+      if (r.status !== 200) return unsaved(r, undefined, agent)
       wrote()
       return saved(r)
     },
@@ -1023,7 +1028,7 @@ const keepPlaces = (p: { last: string | null; recent: string[] }) => { try { loc
 let linkSeen: OpenAt | null = null // a folder link opens once, not again each time Files comes back
 const folderWhy = (code: unknown) => FOLDER_REFUSED[code as string] ?? "Try picking the folder again."
 // The old phone page's words for a refused folder.
-const FOLDER_REFUSED: Record<string, string> = { "root-not-found": "No folder there.", "not-found": "No folder there.", "private-folder": "P9 keeps that folder private.", "not-readable": "P9 cannot open that: it is a file, or P9 may not read it.", "root-refused": "P9 keeps that folder private. Choose a project folder.", "sign-in-file": "P9 keeps the usual sign-in and key files closed on the phone.", "system-file": "The phone does not open the system's own folders (/proc, /sys, /dev).", "network-path": "The phone opens a network folder only in the workspace, your home folder or a mapped drive whose computer can be found.", "inside-workspace": "That folder is in the workspace: open it from the list.", "request-refused": "Type the full path, starting with /." }
+const FOLDER_REFUSED: Record<string, string> = { "root-not-found": "No folder there.", "not-found": "No folder there.", "private-folder": "P9 keeps that folder private.", "not-readable": "P9 cannot open that: it is a file, or P9 may not read it.", "root-refused": "P9 keeps that folder private. Choose a project folder.", "sign-in-file": "P9 keeps the usual sign-in and key files closed on the phone.", "system-file": "The phone does not open the system's own folders (/proc, /sys, /dev).", "network-path": "The phone opens a network folder only in the workspace, your home folder, the chat's folders or a mapped drive whose computer can be found.", "inside-workspace": "That folder is in the workspace: open it from the list.", "request-refused": "Type the full path, starting with /." }
 
 // The phone's Files tab: the workspace (or the outside folder it was changed to), search, the tree, and the editor. The
 // daemon keeps the phone's folder until it restarts, so it is read first; then the drafts kept through a sign-in come back,
@@ -1041,29 +1046,38 @@ export function PhoneFiles({ net, openAt, find, found, ask, changes }: { net?: N
   const [query, setQuery] = React.useState("")
   React.useEffect(() => { if (shown) setQuery("") }, [shown]) // a search would hide the folder's files
   const [openName, setOpenName] = useBack<string | null>("files-open", null)
-  const [far, setFar] = React.useState<{ name: string; chat: string; home: Home } | null>(null) // a linked machine's file, open when the sign-in ended
+  const [far, setFar] = React.useState<{ name: string; chat: string; home: Home } | null>(null) // a chat's linked file, open when the sign-in ended
   const [pick, setPick] = React.useState<FolderPick | null>(null)
   const root = (body: Record<string, unknown>) => phoneRequest("POST", "/files/root", body, net)
   const allow = async (path: string, grant?: string) => { const r = await root({ path, ...(grant ? { grant } : { check: true }) }), b = r.body ?? {}
     return { status: r.status, body: r.status === 200 ? { folder: b.root as string, token: b.grant as string, machine: b.machine as string, wide: b.wide as boolean, wideKind: b.wideKind as string | null } : { why: folderWhy(b.error) } } }
   // The daemon opens a folder said yes to before with no question; null when it was not, or it is not to be opened.
   const again = async (path: string) => { const r = await root({ path }); return r.status === 200 ? r.body.root as string : null }
-  // The last one, as Files opens. Its drive may hang: after 5 seconds the page goes on and forgets it, as each try holds one of the daemon's few file workers.
+  // The last one, as Files opens. Its drive may hang: after 5 seconds the page goes on, as each try holds one of the daemon's few file workers. That one and a refused one are named once, then forgotten.
   const reopen = (last: string) => new Promise<string | null>((ok) => {
-    const late = setTimeout(() => { keepPlaces({ ...places(), last: null }); ok(null) }, 5000)
-    void again(last).then((at) => { clearTimeout(late); ok(at) })
+    let over = false
+    const end = (at: string | null, why?: string) => {
+      if (over) return
+      over = true
+      clearTimeout(late)
+      if (why) { keepPlaces({ ...places(), last: null }); say({ kind: "files", txt: seen(last) + " did not open: " + why, level: "warn" }, true) }
+      ok(at)
+    }
+    const late = setTimeout(() => end(null, "it took too long."), 5000)
+    void root({ path: last }).then((r) => end(r.status === 200 ? r.body.root as string : null, r.status === 200 ? undefined : FOLDER_REFUSED[r.body?.error]))
   })
   React.useEffect(() => {
     void phoneRequest("GET", "/files/root", undefined, net).then(async (r) => {
       if (r.status === 401) return // on the way to /login: leave the kept drafts for after it
       const at = r.status !== 200 || (openAt && !openAt.outside) ? null : typeof r.body?.root === "string" ? r.body.root : places().last ? await reopen(places().last!) : null, had = new Set(docs.keys()), open = takeKept()
       setPlace(at)
-      if (open?.startsWith((at ?? "") + "\0")) setOpenName(open.slice((at ?? "").length + 1))
+      const linkedHere = (key: string) => key[0] === "\0" && FULL.test(key.slice(1))
+      if (open?.startsWith((at ?? "") + "\0") && !linkedHere(open)) setOpenName(open.slice((at ?? "").length + 1))
       const left = []
-      for (const [key, { from, text, saved }] of docs) if (key.startsWith("far:") && !had.has(key) && from && text !== saved) {
+      for (const [key, { from, text, saved }] of docs) if ((key.startsWith("far:") || linkedHere(key)) && !had.has(key) && from && text !== saved) {
         const cut = key.indexOf("\0"), name = key.slice(cut + 1)
         if (key === open) setFar({ name, chat: from.chat, home: { on: key.slice(4, cut), name: from.name } })
-        else left.push(name + " on " + (from.name || "another machine"))
+        else left.push(name + (key[0] === "\0" ? "" : " on " + (from.name || "another machine")))
       }
       if (left.length) say({ kind: "not saved", txt: "What you typed in " + left.join(", ") + " is kept, not saved. Open it from its chat to go on.", level: "warn" }, true)
     })
@@ -1109,7 +1123,7 @@ export function PhoneFiles({ net, openAt, find, found, ask, changes }: { net?: N
       {files ? <FileTree key={(place ?? "") + "\0" + (shown?.n ?? "")} files={files} root="" query={query} current={openName} onOpen={setOpenName} opened={place ? undefined : shown?.dir} show={show} />
         : <p className="text-xs text-muted-foreground">Loading…</p>}
       {files && <FileEditor files={files} name={openName} onClose={() => setOpenName(null)} readMd ask={ask} />}
-      {far && <ReplyFile {...far} phone onClose={() => setFar(null)} ask={ask} />}
+      {far && <ReplyFile {...far} save phone onClose={() => setFar(null)} ask={ask} />}
       {pick && <React.Suspense fallback={null}><RemoteFolders pick={pick} /></React.Suspense>}
     </div>
   )

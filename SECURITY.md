@@ -2598,7 +2598,7 @@ What a click opens, by kind (F10 b reopened, 2026-12-06):
   (on a Windows server, not even that), and refuses a program's name or an execute bit there, since the copy has no execute bit.
   A file whose size, mtime, ctime or inode changes during the copy is not opened (ctime too, since a rewrite can put its
   mtime back). A second click reuses the copy while those four still match and the copy here has its own size and mtime.
-- **On a signed-in phone a linked file opens to read wherever it is on the machine.** That is the chat's temp and attachments
+- **On a signed-in phone a linked file opens wherever it is on the machine, and is saved there only while its chat is in Unrestricted mode.** That is the chat's temp and attachments
   folders, a project's own files and any other folder, in any chat mode: the page shows the file and nothing of it goes to the
   chat or its agent. It gives the phone no new reach, since Change folder in Files already opens such folders there and a
   terminal does too.
@@ -2607,18 +2607,28 @@ What a click opens, by kind (F10 b reopened, 2026-12-06):
     file is read, so a device removed meanwhile gets nothing of it. An agent has no such session, and none of its tools
     calls these routes.
   - *When.* Before the tap P9 only looks up whether the file is there and what kind it is. The answers carry `no-store`, and the
-    phone keeps no copy in its saved screen, its file drafts or its service worker.
-  - *Reading only, for now.* Saving such a file from its link is not part of this. The server refuses it, as it does a new file, a
-    rename, a delete, a run and a folder list, and the page shows Read-only. Change folder still edits as before.
-  - *What stays closed*, by the file's real path, so a link or `..` changes nothing: P9's own folders, File protection's locked
+    phone keeps no copy of a file that is only read, in its saved screen, its file drafts or its service worker.
+  - *Saving.* Only a file outside the workspace, and only while the chat it is opened from is in Unrestricted mode (`writeTarget`,
+    `outsidePath`, the desktop's own path): in any other mode, or with the agent lock on, the server refuses and the page says Read-only and
+    why. The server asks the chat's mode when the save arrives and again just before the file is replaced, and so whether the
+    device is still signed in. A linked machine asks its own chat. An archived chat still in Unrestricted counts, and a mode
+    widened during a turn counts only when that turn ends. The hash of the text that was opened must still match, and
+    everything that is closed to reading is closed to saving. P9 checks the mode of the chat the phone names, not that the chat
+    linked the file, so the mode guards against a slip, not against someone holding an unlocked enrolled phone, which has a terminal
+    too. A saved file can be one that runs later, such as a shell's start file. A new file, a rename, a delete, a run and a folder
+    list are refused, and the chat's and a project's own files stay read-only. Change folder belongs to no chat and edits as before, in any mode.
+  - *Words not saved.* When the sign-in ends, a file with unsaved changes is kept whole in the phone's local storage, as Files keeps
+    its own, so that a lock does not lose what was typed. It goes when Files takes it back after the next sign-in. Removing the device
+    ends its session but does not reach into the phone, so a copy kept there stays until its browser data is cleared. It is saved only by the checks above.
+  - *What stays closed*, by the file's real path, so a link or `..` changes nothing: this computer's P9 folders, File protection's locked
     names anywhere on the path, and, outside the workspace, the usual places where programs keep sign-ins and keys, these also
     with File protection off: `credentialPaths` (the agents' and git's saved sign-ins, browser profiles, key stores) and, by name
     anywhere on the path, folders such as `.ssh`, `.gnupg`, `.aws`, `.kube` and `.config/gh`, files such as `.docker/config.json`,
     `.claude/.credentials.json`, `.codex/auth.json`, `.netrc`, `.npmrc` and `id_rsa`, and names ending in `.pem`, `.key`, `.p12`, `.kdbx` and the like (`phoneRefusal`). P9 goes by a
     file's name and place, not by what is in it, so a password written in an ordinary file does open, and a public certificate
     stays closed. The chat's and the project's own files go by File protection's names. The phone also gets nothing under `/proc`, `/sys` and `/dev`, and on Windows no device
-    path, and a network path (`\\server\share`) only inside a folder the chat already uses (`inReach`), with no question to open another: another one is refused
-    from its words before the disk is asked. A drive with a letter opens unless its real path is on a share outside those folders; a home folder on a mapped drive counts as outside.
+    path, and a network path (`\\server\share`) only inside a folder the chat already uses (`inReach`), with no question to open another, or, on the phone alone, in a share Windows has mapped to a letter, as in Change folder (`withMapped`, `mapped-drives.mjs`), written out or reached by a folder link: another one is refused
+    from its words before the disk is asked, for a save as for a read. A drive with a letter opens by its real path, so its share must be one of those; a share of this computer, or of a name that cannot be looked up, does not count.
   - *How it is opened.* Outside the workspace each folder on the way is opened inside the one before, no link is followed, and only a
     regular file with one name on the disk opens, without waiting on a pipe. A file swapped for a link after the check is
     refused. A pdf or document in the chat's own folders or a project's own files is opened by its checked path, with no link
