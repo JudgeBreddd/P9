@@ -10,7 +10,9 @@ import { NOTICES, CHATS, DELEGATION, hoursText, minutesText } from "../delegatio
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogTitle } from "@/components/ui/dialog"
 import { modes, LOOSE } from "../helpers.mjs"
 import { defaultMode } from "../security.mjs"
-import { ownCall, ownChat } from "./phone-chat.mjs"
+import { ownCall, ownChat, phoneRequest } from "./phone-chat.mjs"
+import { lazy } from "./lazy"
+import type { FolderPick } from "./remote-folders"
 import type { Lib } from "./library-rows"
 import { LearnHow } from "./memory"
 import { lastModels, lastPickers, listDef, pickerKind } from "../model-lists.mjs"
@@ -251,6 +253,69 @@ function PromptEdit({ kind, front, save, reload, read, label = FRONT.prompts[kin
     </Popover>
   )
 }
+// The folders a front chat's workers start under without asking (the daemon's GET and POST /worker-parents). The folder picked is
+// looked up by P9 first, and its real path is what the user confirms.
+const RemoteFolders = lazy(() => import("./remote-folders"))
+const PARENTS = {
+  title: (name: string) => `Folders where ${name} may start workers`,
+  row: (name: string) => `In Auto mode, ${name} starts workers in any folder under these without asking. Removing one counts from the next worker.`,
+  note: (name: string) => `In Auto mode, ${name} chats can start workers in any folder under it without asking, in folders made later too. A repository's own instructions and hooks may run there. Removing it later does not stop workers already made, and does not take back a yes you gave on a card.`,
+  off: "Not found or changed. Choose it again.",
+  failed: "P9 could not save that. Try again.",
+}
+type Parents = { name: string; parents: { folder: string; ok: boolean }[] }
+function WorkerParents({ on }: { on: boolean }) {
+  const [now, setNow] = React.useState<Parents | null>(null), [pick, setPick] = React.useState<FolderPick | null>(null)
+  const [bad, setBad] = React.useState(""), [busy, setBusy] = React.useState(false)
+  const ask = async (body: object = {}): Promise<any> => ownCall("workerParents", body).catch(() => null)
+  const read = async () => { const r = await ask(); if (r?.status === 200) setNow(r.body) }
+  React.useEffect(() => { void read() }, []) // eslint-disable-line react-hooks/exhaustive-deps
+  if (!now || (!on && !now.parents.length)) return null
+  const confirm = async (path: string) => {
+    setBusy(true); setBad("")
+    const r = await ask({ path, check: true })
+    setBusy(false)
+    if (r?.status !== 200) return setBad(r?.body?.why ?? PARENTS.failed)
+    const folder: string = r.body.folder
+    setPick({
+      exact: folder, title: `Let ${now.name} start workers in every folder under this one?`, verb: "Allow this folder", note: PARENTS.note(now.name), ask: async () => null,
+      // The press is for the folder on screen: another real folder by then is refused.
+      authorize: async (path, token) => {
+        const got = await ask({ path, ...(token ? { token } : { check: true }) })
+        return got?.status === 200 && got.body.folder !== folder ? { status: 409, body: { why: PARENTS.failed } } : got
+      },
+      done: (saved) => { setPick(null); if (saved !== undefined) void read() },
+    })
+  }
+  const choose = () => {
+    const files = (globalThis as any).p9?.mission
+    setBad("")
+    setPick({
+      title: "Choose a parent folder", verb: "Parent folder", tap: !files,
+      ask: (kind, path) => files ? files(kind, { path }) : phoneRequest("GET", `/files/${kind}?` + new URLSearchParams({ path })),
+      done: (path) => { setPick(null); if (path !== undefined) void confirm(path) },
+    })
+  }
+  const remove = async (folder: string) => {
+    setBusy(true); setBad("")
+    const r = await ask({ remove: folder })
+    setBusy(false)
+    if (r?.status === 200) setNow(r.body); else setBad(PARENTS.failed)
+  }
+  return <div data-slot="settings-worker-parents">
+    <Row title={PARENTS.title(now.name)} note={PARENTS.row(now.name)}>
+      <Button variant="outline" size="sm" disabled={busy} onClick={choose}>Add a folder…</Button>
+    </Row>
+    {!!now.parents.length && <ul className="flex flex-col gap-1 pb-2 text-xs">{now.parents.map(({ folder, ok }) => (
+      <li key={folder} className="flex flex-wrap items-center gap-x-3 gap-y-1">
+        <span className="min-w-0 flex-1 basis-48"><span className="font-mono wrap-anywhere">{folder}</span>{!ok && <span className="block text-destructive">{PARENTS.off}</span>}</span>
+        <Button variant="outline" size="xs" className="pointer-coarse:h-11" disabled={busy} aria-label={`Remove ${folder}`} onClick={() => void remove(folder)}>Remove</Button>
+      </li>
+    ))}</ul>}
+    {bad && <Note alert>{bad}</Note>}
+    {pick && <React.Suspense fallback={null}><RemoteFolders pick={pick} /></React.Suspense>}
+  </div>
+}
 // The front chat's switch, beside Asks. Off until the user
 // turns it on; a save tells the live store ('p9:front'), so the button shows or hides at once.
 const frontCall = (body?: { on: boolean } | { wake: boolean } | { prompt: string; text: string | null }): Promise<any> => ownCall(body === undefined ? "front" : "frontSetting", body ?? {})
@@ -278,6 +343,7 @@ function Front() {
   return <>
     {front && <div data-slot="settings-front"><Box title={front.name} note={FRONT.front(front.name)} on={front.on} busy={false} change={(on) => turn({ on })} />
       {front.wake !== undefined && <Box title={`Let ${front.name} wake stopped chats`} note={FRONT.wake(front.name)} on={front.wake} busy={false} change={(wake) => turn({ wake })} />}
+      <WorkerParents on={front.on} />
       {front.prompts && <div className="flex flex-wrap gap-1.5 px-3 pb-2">{Object.keys(front.prompts).map((k) => <PromptEdit key={k} kind={k} front={front} save={savePrompt} reload={reload} read={() => void read()} />)}</div>}
     </div>}
     {note && <Note alert={note === CHATS.notSaved}>{note}</Note>}

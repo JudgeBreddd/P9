@@ -1465,9 +1465,31 @@ sprint. A worker is an ordinary chat: you can open it, type in it and stop it.
   The rules are the sprint folder's `rules.md` (see "Sprint files" below).
 - **Folders.** A worker's folder passes the same check as a folder the parent asks for itself:
   inside the workspace or the project's exact approved start folder. A new outside folder needs the owner's approval
-  below Bypass. Auto remembers a yes for the exact folder. The chat's own approval grants access to that folder
+  below Bypass. Auto remembers a yes for the exact folder. In Auto, a Prime chat's worker also starts without a question under
+  a parent folder you allowed (next item). The chat's own approval grants access to that folder
   and is inherited only when that chat is copied, forked or opens its back lane in the same folder. A back lane goes by
   its front chat's approval as it is now, since nobody can be asked in it.
+- **Parent folders (threat model row 24).** Settings > Chat Focus keeps up to 16 folders, none at first. In Auto, a Prime chat starts a worker in
+  any folder under one of them without a question.
+  - *What an agent can do with it that it could not before:* start a worker in any folder there, also one made a moment ago, such as a
+    repository an agent just cloned, whose own instructions, hooks and tool settings the worker's agent may load; give that worker
+    write access there, where Prime's own sandbox may not reach; and do both from the back lane while Prime is stopped, as the lane
+    already could in the workspace. Text Prime read could lead it there.
+  - *What stays:* the worker's mode is never wider than Prime's, and the worker limit, the agent lock, Pause and **Off** are checked as before.
+    Manual and Keep asking still ask. The worker gets that one folder, as after a yes on a card, never the parent. A linked machine's
+    folders, and every other chat, ask as before.
+  - *Who can give it:* the callers that can give a chat's folder (§ A chat's folder outside the workspace): this machine's window, a signed-in phone,
+    and a window signed in through a linked machine. P9 shows the real path, and one confirmation saves it: good for 2 minutes, once, for that
+    folder as it was, on the device that asked. No MCP tool reads, adds or removes one, a linked machine's agents cannot either, and it is no
+    shared setting. It is kept in P9's database, not in `settings.json`. A card names the Settings page in P9's fixed words; it has no button for it.
+  - *What cannot be one:* the home folder, a drive, share or mount, the workspace, P9's own folders, the usual places for sign-ins and keys, a
+    folder that holds one of these or is inside P9's or a sign-in folder, and on Windows any network path, a mapped drive too.
+  - *When it counts:* the parent's real path and identity are read again at each start, and the worker's folder and the parent once more right before
+    the chat is made. A parent that was renamed, replaced or became a link stops counting, and the card and Settings say so. Not covered: the parent
+    itself, a mount under it, and a folder with a name File protection locks. These ask.
+  - *Taking it back:* counts from the next `open_chat`. A worker already made keeps its folder, as after a yes on a card, and a yes given on a card
+    stays. A start under a parent saves no yes of its own.
+  - *What remains:* a swap in the instant between the last check and the agent's start, and what any program running as you can already do.
 - **Tokens.** Each worker gets its own token the way every chat does. Tokens live in memory
   only; Delegate saves nothing that grants access. What it adds to the ledger is which chat
   started which, and the name the parent gave it.

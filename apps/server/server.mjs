@@ -1463,6 +1463,9 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
   });
   // An authenticated owner's approval for an exact chat folder. The preview binds the device, chat, use and directory identity.
   api.post('/chat-folder', async (c) => reply(c, await chat.allowFolder(await json(c), c.get('device') ?? '')));
+  // The folders a front chat's workers start under without asking: read, added and removed by the callers of /chat-folder, never by a tool.
+  api.get('/worker-parents', async (c) => reply(c, await chat.workerParents.list()));
+  api.post('/worker-parents', async (c) => reply(c, await chat.workerParents.change(await json(c), c.get('device') ?? '')));
   // Server mode's Dev Focus (threat model row 50): the desktop asks the server's daemon for its editor, which listens on
   // editor.sock (0600) in the state folder; the tunnel's second forward carries it. Same answer as the desktop's own start:
   // the token, the release and the data folder; a failure names the cause as Dev Focus's page does, and whether Install can fix it.

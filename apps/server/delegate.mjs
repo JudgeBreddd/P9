@@ -20,6 +20,7 @@ import { createAsks, NONE, QUESTION_MAX, OPTION_MAX, OPTIONS_MAX, WHY_MAX, OPEN_
 import { createLimitResume, limitNews } from './limit-resume.mjs';
 import { quote, TOO_LONG } from './macro-tools.mjs';
 import { createLinkChats } from './link-chats.mjs';
+import { networkPath } from './path-links.mjs';
 import { carryKey, decide, fixLine } from './carry.mjs';
 import { coded, flat } from './project-memory.mjs';
 import { usageReport, noRoom } from './limits.mjs';
@@ -625,20 +626,25 @@ export function createDelegate({ chat, allowed, askFirst, tier = () => 1, usage,
     if (outside && !target) return { error: 'folder-refused', detail: 'Choose an existing folder outside P9’s private data.' };
     const remember = target && tier() === 3;
     const saved = remember && chat.folderConsent(caller, 'worker', target.folder, target.identity);
+    // The user chose a front chat when the chat started, which is the yes for its workers.
+    const front = chat.front(caller);
+    // A parent folder the user allowed in Settings is the yes too, for a front chat only.
+    const parent = remember && front && !saved ? await chat.workerParents.covers(target) : null, covered = parent === 'yes';
+    // P9's own fixed words, so nothing an agent wrote is in them.
+    const hint = !remember || !front || covered || saved ? '' : parent === 'changed' ? ' P9 asks because the allowed folder above this one was changed or not found: choose it again in Settings > Chat Focus.'
+      : target.wide || networkPath(target.folder) ? '' : ' To allow a parent folder once for all folders under it, use Settings > Chat Focus.';
     const title = args.title ?? args.text.trim().split('\n')[0].slice(0, 60);
     const ask = (target?.wide ? 'Open all of ' + quote(target.folder) + ' on ' + chat.machineName + '? The worker can use this whole folder. P9 file views hide protected files. ' : '')
       + 'P9 Delegate: start a ' + (named !== undefined ? (named ? 'profile' : SHORT[provider]) : profile ? quote(chat.profiles.list().profiles.find((p) => p.id === profile.profile)?.name ?? 'profile') : SHORT[provider]) + ' worker ' + quote(title) + ' in mode ' + quote(picked.mode)
-      + (folder ? ', folder ' + quote(folder) : '') + '. Its task: ' + quote(args.text.slice(0, 600)) + (args.text.length > 600 ? '...' : '');
+      + (folder ? ', folder ' + quote(folder) : '') + '.' + hint + ' Its task: ' + quote(args.text.slice(0, 600)) + (args.text.length > 600 ? '...' : '');
     // Ask me first (the default): the user is asked before the first worker of a chat the user started (O225: not a sprint's start),
     // in every mode, Unrestricted too. Later ones, and Agent decides, follow the same check as every acting P9 tool.
     const starts = set.start === 'ask' && depth === 0 && !family.some((c) => c.parent === caller);
     const shut = () => shutFor(caller);
     if (shut()) return shut();
-    const request = { toolCallId: 'p9-mcp-' + randomUUID(), title: (starts ? 'This chat\'s first worker (Settings > Chat Focus: Ask me first). ' : '') + ask, kind: 'execute' };
-    // The front chat (CAPCOM-PLAN phase 3): the user chose a front chat when the chat started, which is the yes for its workers.
-    const front = chat.front(caller);
+    const request = { toolCallId: 'p9-mcp-' + randomUUID(), title: (starts && !front ? 'This chat\'s first worker (Settings > Chat Focus: Ask me first). ' : '') + ask, kind: 'execute' };
     if ((!approved || target) && (!front || target) && !await (starts && !front ? chat.approve(caller, request, signal)
-      : allowed(caller, request, signal, target && !saved ? 4 : 3))) return { error: 'not-allowed', detail: 'The user did not allow it.' };
+      : allowed(caller, request, signal, target && !saved && !covered ? 4 : 3))) return { error: 'not-allowed', detail: 'The user did not allow it.' };
     // Checked again after the user was asked, and again after a worker folder's clone and setup (which can take
     // minutes): the agent lock, workers turned off, the cap, this chat's own mode, a cancelled call.
     const still = () => {
@@ -681,9 +687,13 @@ export function createDelegate({ chat, allowed, askFirst, tier = () => 1, usage,
     }
     // A front chat's worker is filed under the project that owns its folder (any project); others under the caller's.
     const project = (front && args.folder !== undefined && await chat.projects.chats.owning(folder)) || me.project;
+    // No card was shown for it, so the folder and the parent are looked at once more: either may have changed, or the parent been removed.
+    if (covered && ((await chat.outsideFolder(target.folder, target.identity))?.identity !== target.identity || await chat.workerParents.covers(target) !== 'yes'))
+      return { error: 'folder-changed', detail: 'The folder, or the allowed folder above it, changed or was removed while the worker was being made. Call open_chat again.' };
     const made = await chat.create({ provider, title, ...(own ? { folder: WORKER } : folder !== undefined && { folder }), ...(project && { project }), ...profile }, undefined, { parent: caller, key: args.key, ceiling: picked.ceiling, outside: target });
     if (made.status !== 201) return { error: made.error === 'key-taken' || made.error === 'project-archived' ? made.error : args.folder !== undefined ? 'folder-refused' : made.error ?? 'request-refused' };
-    if (remember) chat.folderConsent(caller, 'worker', target.folder, target.identity, true);
+    // A start under a parent saves no yes of its own, which would outlive the parent's removal.
+    if (remember && !covered) chat.folderConsent(caller, 'worker', target.folder, target.identity, true);
     if (args.skills !== undefined) chat.projects.setChildSkills(made.conversation, [...new Set(args.skills)]);
     if (args.item) chat.setSprint(made.conversation, { task: { item: args.item, doneMeans: args.done_means, checks: args.checks } });
     if (args.budget !== undefined) chat.setSprint(made.conversation, { budget: args.budget });

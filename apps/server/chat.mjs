@@ -50,6 +50,7 @@ import { git } from './folder-copy.mjs';
 import { inFlight } from './git-switch.mjs';
 import { createLinks } from './links.mjs';
 import { mappedShares } from './mapped-drives.mjs';
+import { createWorkerParents } from './worker-parents.mjs';
 import { MAX_PATHS, checkLinks, checkLinksSync, inReach, linkFolders, resolvePath } from './path-links.mjs';
 import { toolKind } from './heartbeat.mjs';
 import { FRONT_NAME, PROVIDER_RULE, agentKey, modeUnder, modesIn } from './agents.mjs';
@@ -4076,6 +4077,8 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
       const saved = keptPref('folder-grant:' + id + ':' + scope + ':' + createHash('sha256').update(folder).digest('hex'));
       return saved?.folder === folder && saved.project === (row(id)?.project ?? null);
     },
+    // The parent folders a front chat's workers start under without asking (SECURITY.md § Delegate).
+    workerParents: createWorkerParents({ db, workspace, check: outsideCheck, real: realpath, look: stat, machine: os.hostname(), stillAuthorized }),
     actionTier,
     providerCeiling,
     ownModeName(id) {
