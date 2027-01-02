@@ -2,9 +2,10 @@
 // window on the first one: each has its own workspace, some files at the same path with other words in them.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdir, mkdtemp, readFile, rename, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, mkdtemp, readFile, readdir, realpath, rename, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { DatabaseSync } from 'node:sqlite';
 import { _electron, chromium } from '@playwright/test';
 import { chatRoutes, NEXT_ACTIONS } from '../apps/desktop/chat-routes.mjs';
@@ -18,6 +19,10 @@ import { linkPeers, startPeer } from './link-peers.mjs';
 import { fileText, fileTextIs, fillFile } from './file-text.mjs';
 import { putAway } from './next-live-shared.mjs';
 
+const madePicture = async (t) => {
+  const browser = await chromium.launch(); t.after(() => browser.close()); const page = await browser.newPage({ viewport: { width: 640, height: 420 } });
+  await page.setContent('<body style="margin:0;height:100vh;display:grid;place-items:center;font:600 34px sans-serif;color:#fff;background:linear-gradient(135deg,#135,#2a8)">A made-up picture</body>'); return page.screenshot();
+};
 const put = async (peer, name, text) => { const file = path.join(peer.workspace, name); await mkdir(path.dirname(file), { recursive: true }); await writeFile(file, text); };
 const on = (peer, name) => readFile(path.join(peer.workspace, name), 'utf8').catch(() => null);
 const until = async (check, what, ms = 15000) => { for (const end = Date.now() + ms; !await check();) { assert.ok(Date.now() < end, 'timeout: ' + what); await new Promise((r) => setTimeout(r, 100)); } };
@@ -28,23 +33,23 @@ const shot = async (page, name) => {
 };
 
 // here: the window's own machine; far: the linked one. A chat on each, whose reply names the files.
-async function twoMachines(t, text) {
-  const here = await startPeer(t, 'here', null, { agents: true }), far = await startPeer(t, 'far', null, { agents: true });
+async function twoMachines(t, text, more = {}, mode = undefined, ready = async () => {}) {
+  const here = await startPeer(t, 'here', null, { agents: true }), far = await startPeer(t, 'far', null, { agents: true, ...more });
   await here.desk('/machine', 'POST', { name: 'Desk' }); await far.desk('/machine', 'POST', { name: 'Shelf' });
-  assert.equal((await linkPeers(here, far)).status, 200);
+  assert.equal((await linkPeers(here, far)).status, 200); await ready(far);
   const chat = async (peer, title) => {
     const id = (await peer.desk('/chat', 'POST', { provider: 'claude' })).body.conversation;
     await peer.desk(`/chat/${id}/rename`, 'POST', { title });
-    await peer.desk(`/chat/${id}/prompt`, 'POST', { text });
+    await peer.desk(`/chat/${id}/prompt`, 'POST', { text, mode });
     await until(async () => (await peer.desk('/chat/events?after=0&only=' + id)).text.includes('echo:' + text.slice(0, 5)), 'the reply');
     return id;
   };
   return { here, far, chats: { here: await chat(here, 'Chat on the desk'), far: await chat(far, 'Chat on the shelf') } };
 }
 
-async function openWindow(t, peer) {
+async function openWindow(t, peer, more = {}) {
   const top = await mkdtemp(path.join(os.tmpdir(), 'p9-far-file-'));
-  const env = { ...process.env, P9_NEXT: '1' }; delete env.ELECTRON_RUN_AS_NODE;
+  const env = { ...process.env, P9_NEXT: '1', ...more }; delete env.ELECTRON_RUN_AS_NODE;
   const app = await _electron.launch({ args: [path.join(root, 'apps/desktop/start.cjs'), '--state', peer.state, '--user-data-dir=' + path.join(top, 'profile')], env, timeout: 20000 });
   t.after(() => closeApp(app));
   const page = await app.firstWindow();
@@ -57,7 +62,7 @@ test('a chat\'s file link opens and saves the file on the machine the chat runs 
   const { here, far } = await twoMachines(t, 'see `docs/same.txt`, `docs/far-only.txt`, `docs/gone.txt`, `docs/paper.pdf` and `docs/lost.txt` now');
   for (const [name, text] of [['same.txt', 'the shelf copy\n'], ['far-only.txt', 'only on the shelf\n'], ['gone.txt', 'soon gone\n'], ['paper.pdf', '%PDF-1.4\n'], ['lost.txt', 'soon lost\n']]) await put(far, 'docs/' + name, text);
   await put(here, 'docs/same.txt', 'the desk copy\n'); await put(here, 'docs/gone.txt', 'the desk still has it\n');
-  const { page, open, link } = await openWindow(t, here);
+  const opener = await openedList(), { page, open, link } = await openWindow(t, here, opener.env);
   const text = page.locator('[data-slot="file-text"]'), editor = page.locator('[data-slot="file-editor"]');
   const toast = (words) => page.locator('[data-slot="toast-title"]', { hasText: words }).first().waitFor({ timeout: 15000 });
   const save = async (words) => { await fillFile(text, words); await text.press('Control+s'); };
@@ -96,7 +101,8 @@ test('a chat\'s file link opens and saves the file on the machine the chat runs 
   await shot(page, 'window-missing-toast');
   assert.equal(await editor.count(), 0, 'nothing opened in its place');
   await link('docs/paper.pdf').click();
-  await toast('docs/paper.pdf is on Shelf; only text files and pictures in its workspace open from here.');
+  await until(async () => (await opener.list()).length === 1, 'the pdf opened here');
+  assert.match((await opener.list())[0], /^pdf:.*[\\/]paper\.pdf$/);
   // Gone while it is open: said as a file that is not there, by its machine.
   await link('docs/lost.txt').click();
   await fileTextIs(page, 'soon lost\n', { timeout: 10000 });
@@ -122,6 +128,49 @@ test('a chat\'s file link opens and saves the file on the machine the chat runs 
   await shot(page, 'window-unlinked');
   await fileTextIs(page, 'typed after the unlink\n');
   assert.deepEqual([await on(here, 'docs/same.txt'), await on(far, 'docs/same.txt')], ['desk edit\n', 'a draft for the shelf\n']);
+});
+
+// What the app hands to this computer's own apps, as kind:path, one a line, in place of opening it.
+async function openedList() {
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'p9-opener-')), log = path.join(dir, 'log'), run = path.join(dir, 'open.sh');
+  await writeFile(log, ''); await writeFile(run, `#!/bin/sh\nprintf '%s\\n' "$1" >> '${log}'\n`); await chmod(run, 0o755);
+  return { env: { P9_OPEN_URL: run }, list: async () => (await readFile(log, 'utf8')).split('\n').filter(Boolean) };
+}
+
+test('files outside the workspace of a linked machine open in this window to read only, a slow one can be stopped, and a refusal says why', { timeout: 240000 }, async (t) => {
+  const at = ((dir) => (...name) => path.join(dir, ...name))(await realpath(await mkdtemp(path.join(os.tmpdir(), 'p9-made-up-')))), hold = path.join(await mkdtemp(path.join(os.tmpdir(), 'p9-hold-')), 'h');
+  await mkdir(at('.ssh'));
+  const shelf = { 'note.txt': 'words on the shelf\n', 'shot.png': await madePicture(t), 'doc.pdf': '%PDF-1.4 shelf', 'held.pdf': '%PDF-1.4 slow', 'sheet.docx': 'PK made up', '.ssh/plan.txt': 'closed words', '.ssh/plan.pdf': 'closed words', 'late.txt': 'late' };
+  for (const [name, data] of Object.entries(shelf)) await writeFile(at(...name.split('/')), data);
+  const { here, far } = await twoMachines(t, 'Files: ' + Object.keys(shelf).map((n) => '`' + at(...n.split('/')) + '`').join(' and ') + ' and `docs/reports`',
+    { env: { P9_HOLD_OPEN: hold, NODE_OPTIONS: '--import=' + pathToFileURL(path.resolve('test/hold-open.mjs')) } }, 'Bypass permissions', (peer) => put(peer, 'docs/reports/x.txt', 'x'));
+  const opener = await openedList(), { app, page, open, link } = await openWindow(t, here, opener.env), editor = page.locator('[data-slot="file-editor"]');
+  const toast = (words) => page.locator('[data-slot="toast-title"]', { hasText: words }).first(), says = (words) => toast(words).waitFor({ timeout: 15000 });
+  const copied = async () => (await readdir(path.join(await app.evaluate(({ app: a }) => a.getPath('userData')), 'opened'), { recursive: true }).catch(() => [])).filter((n) => /\.\w+$/.test(n)).map((n) => path.basename(n));
+  await open('Chat on the shelf');
+  await link(at('note.txt')).click({ timeout: 30000 }); await editor.getByText('words on the shelf').waitFor({ timeout: 15000 });
+  await editor.getByText('Read-only: on Shelf, outside its workspace.').filter({ visible: true }).first().waitFor({ timeout: 10000 });
+  assert.equal(await editor.getByRole('button', { name: /^(Save|Run|Discard)$/ }).count(), 0); await shot(page, 'window-outside-text'); await putAway(page);
+  await link(at('shot.png')).click(); await editor.locator('img').waitFor({ timeout: 15000 }); await shot(page, 'window-outside-picture'); await putAway(page);
+  await link(at('doc.pdf')).click(); await until(async () => (await opener.list()).length === 1, 'the pdf opened');
+  await link(at('sheet.docx')).click(); await until(async () => (await opener.list()).length === 2, 'the document handed to its app');
+  const handed = (await opener.list()).map((l) => [l.slice(0, l.indexOf(':')), l.slice(l.indexOf(':') + 1)]);
+  assert.deepEqual(handed.map(([kind, file]) => [kind, path.basename(file)]), [['pdf', 'doc.pdf'], ['other', 'sheet.docx']]);
+  assert.deepEqual(await Promise.all(handed.map(([, file]) => readFile(file, 'utf8'))), ['%PDF-1.4 shelf', 'PK made up']); assert.ok(handed.every(([, file]) => !file.startsWith(at())), 'a copy on this computer');
+  // Slow to come: its message has a Stop, and after it nothing opens, even when the file's last piece comes.
+  await writeFile(hold + '.on', ''); await link(at('held.pdf')).click(); await says(at('held.pdf') + ' is coming from Shelf.'); await shot(page, 'window-coming');
+  await page.getByRole('button', { name: 'Stop', exact: true }).last().click(); await says('P9 stopped ' + at('held.pdf') + '. Nothing was opened.'); await toast('is coming from Shelf').waitFor({ state: 'detached', timeout: 5000 }); await shot(page, 'window-stopped');
+  await writeFile(hold + '.go', ''); await page.waitForTimeout(1500);
+  assert.deepEqual([(await opener.list()).length, (await copied()).sort()], [2, ['doc.pdf', 'sheet.docx']]);
+  await link(at('held.pdf')).click(); await until(async () => (await opener.list()).length === 3, 'the next click opens it');
+  // Each refusal in its own words, with the machine's name.
+  await link(at('.ssh', 'plan.txt')).click(); const KEYS = 'P9 keeps the usual sign-in and key files on Shelf closed. It goes by a file\'s name and place, not by what is in it.';
+  await editor.getByText(KEYS).waitFor({ timeout: 15000 }); await shot(page, 'window-refused-key'); await putAway(page);
+  await link(at('.ssh', 'plan.pdf')).click(); await says(KEYS);
+  await link('docs/reports').click(); await says('docs/reports is a folder on Shelf. Files shows only the machine this window is on.'); await shot(page, 'window-refused-folder');
+  assert.equal((await far.desk('/agent-lock', 'POST', { on: true })).status, 200);
+  await link(at('late.txt')).click(); await says('late.txt is not on Shelf any more, or closed to this chat. A file outside the workspace on Shelf opens only while this chat is in Unrestricted mode, with the agent lock off.'); await shot(page, 'window-refused-mode');
+  assert.equal(await editor.count(), 0); assert.equal((await opener.list()).length, 3);
 });
 
 // An Ask listed from another chat: its links are that chat's, on its machine, whichever chat is open. Archived, it keeps them.
@@ -382,7 +431,7 @@ test('a linked machine takes the window\'s session for a workspace file, and not
   assert.equal((await far.desk('/machines/links/' + back + '/level', 'POST', { level: 'read' })).status, 200);
   const again = await read('docs/a.txt');
   assert.deepEqual([again.status, (await ask('PUT', '/files', { path: 'docs/a.txt', hash: again.body.hash, content: 'at Read only\n' })).status], [200, 200]);
-  // Unrestricted mode there still opens nothing outside the workspace to this session.
+  // File protection turned off opens nothing outside the workspace to this session: that takes a chat in Unrestricted mode (linked-window-files).
   await far.desk('/file-protection', 'POST', { on: false });
   assert.equal((await read(outside)).status, 400);
   await here.desk('/machines/links/' + peer + '/unlink', 'POST');

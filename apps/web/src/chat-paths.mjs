@@ -3,6 +3,7 @@
 // in the shell's startup JS; the phone imports it directly.
 import { linkReferences } from './next/github-reference.mjs';
 import { esc, pathAsk, mdReply, webLink } from './helpers.mjs';
+import { openWords } from './helpers-later.mjs';
 
 // F10 b: a word in a reply that looks like a file path (in backticks, or plain text) is marked data-path; pathLinks turns
 // the ones the daemon found (POST /chat/:id/paths) into links. Looks like one: no space, not a web link, has a letter, and
@@ -82,18 +83,26 @@ export async function askAgain(id, text) {
 }
 // A path on another computer, looked at after the user's yes to that path (look): the found entry, or null.
 export const lookAt = (id, text, look) => pathAsk.ask(id, [text], look).then(r => r?.[0] ?? null, () => null);
-export const missWords = (text, miss, where) => miss ? text + (where ? ' is not on ' + where + ' any more.' : ' is not there any more.') : (where || 'P9') + ' did not answer, so ' + text + ' did not open.';
+// closed: a linked machine finds a file outside its workspace only under a rule, so the answer may be that, not a missing file.
+export const missWords = (text, miss, where, closed) => miss ? text + (closed ? ' is not on ' + where + ' any more, or closed to this chat. ' + openWords('outside-folder', where, true) : where ? ' is not on ' + where + ' any more.' : ' is not there any more.') : (where || 'P9') + ' did not answer, so ' + text + ' did not open.';
 // A pdf or any other kind, sent to main (p9:open-found); both screens. Null once it opened, else the toast's words.
-// toast: a big file on a remote's server is copied here first, so say so when it takes a while, and nobody clicks again.
-// Only on a remote (main's p9:server names a host), asked once the open is slow: a slow open here copies nothing.
-export async function openFound(id, text, toast, look) {
-  let done = false;
-  const slow = setTimeout(() => window.p9.server?.().then(s => !done && s?.host && toast({ kind: 'chat', txt: text + ' is opening: a file on the server is copied here first.', level: 'ok' }, true), () => {}), 1500);
-  const r = await window.p9.openFound(id, text, look).catch(() => null);
-  done = true; clearTimeout(slow);
+// toast: a big file on another machine is copied here first, so say so when it takes a while, and nobody clicks again.
+// Only for a linked machine's file (on: its id, name) or on a remote (main's p9:server names a host), asked once the open is slow: a
+// slow open here copies nothing. coming(words, stop): says it with a Stop button, and gives back what takes it away.
+export async function openFound(id, text, toast, { look, on, name, coming } = {}) {
+  let done = false, close;
+  const say = words => { if (!done) close = coming ? coming(words, () => window.p9.stopFound(id, text, on || undefined).catch(() => {})) : toast({ kind: 'chat', txt: words, level: 'ok' }, true); };
+  const slow = setTimeout(() => on ? say(comingFrom(text, name)) : window.p9.server?.().then(s => s?.host && say(text + ' is opening: a file on the server is copied here first.'), () => {}), 1500);
+  const r = await window.p9.openFound(id, text, look, ...(on ? [on] : [])).catch(() => null);
+  done = true; clearTimeout(slow); close?.();
+  if (r?.why === 'stopped') return toast({ kind: 'chat', txt: stoppedWords(text), level: 'ok', plain: true }, true), null;
+  if (r?.why === 'too-big') return text + ' is over 1 GiB. Open it on ' + (name || 'the server') + '.';
+  if (on && r?.why === 'daemon-unavailable') return text + ' did not open: ' + name + ' did not answer.';
+  if (on && ['not-linked', 'sign-in-file', 'network-path'].includes(r?.why)) return openWords(r.why, name, true);
   return r?.opened ? null : text + (r?.why === 'no-app' ? ' has no app on this computer to open it.'
     : r?.why === 'program' ? ' did not open: P9 never runs a program from a link.' : ' did not open.');
 }
+export const comingFrom = (text, name) => text + ' is coming from ' + name + '.', stoppedWords = text => 'P9 stopped ' + text + '. Nothing was opened.';
 const outer = pathAsk.outer, OPENS = new Set(['text', 'image', 'svg', 'pdf', 'other', 'dir']);
 async function openPath(s, text) {
   const f = await askAgain(s.id, text);

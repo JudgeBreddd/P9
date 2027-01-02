@@ -4310,11 +4310,11 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
     // asks: this computer's own window asked, so a path on another computer, or one a link leads to, comes back as a question for the user (shareAsk);
     // look: the path that question showed, sent after the yes. Only that one path is then looked at.
     upload,
-    async paths(id, list, { asks = false, look, phone = false } = {}) {
+    async paths(id, list, { asks = false, look, phone = false, far = false } = {}) {
       const conversation = ID.test(id) && row(id);
       if (!conversation) return refused(404, 'unknown-conversation');
       if (!Array.isArray(list) || !list.length || list.length > MAX_PATHS || !list.every((p) => typeof p === 'string')) return refused(400, 'request-refused');
-      const o = { ...await linkPlaces(conversation), phone, asks, mapped: mappedShares, seen: new Map(), names: new Map() };
+      const o = { ...await linkPlaces(conversation), phone, far, asks, mapped: mappedShares, seen: new Map(), names: new Map() };
       if (look !== undefined && (!asks || list.length !== 1 || (await resolvePath(list[0], o).catch(() => null))?.path !== look)) return refused(400, 'request-refused');
       const found = await Promise.all([...new Set(list)].map(async (text) => resolvePath(text, { ...o, look }).catch(() => null)));
       return { status: 200, found: found.filter(Boolean) };
@@ -4333,15 +4333,15 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
     // opens the copy (main.mjs p9:open-found). Found again on each piece as on a click, and its last part opened without
     // following a link. Size, mtime, ctime and inode come with each piece, so main sees a file swapped between two pieces (ctime too: a rewrite can put its mtime back). The inode goes as text: packages/files gives a BigInt on Windows.
     // A program's kind or a file this machine could run is refused here, since the copy has no execute bit to show it.
-    // device: a request over the phone's listener, which gets workspace files only. phone: it is a signed-in phone's, which views
-    // a linked file anywhere; for one outside the workspace phone(real) gives the checked folder and name, or the refusal.
-    async foundPiece(id, body, device = false, phone = null) {
+    // view: a signed-in phone asks, or a linked machine's window (far); for a file outside the workspace view(real) gives the checked
+    // folder and name, or the refusal. The window gets one only in Unrestricted mode, asked before each piece and after it is read.
+    async foundPiece(id, body, view = null, far = false) {
       const { text, offset } = body ?? {};
       if (typeof text !== 'string' || !text || text.length > 1024 || !Number.isSafeInteger(offset) || offset < 0) return refused(400, 'request-refused');
-      const r = await api.paths(id, [text], { phone: !!phone }), f = r.found?.[0];
+      const r = await api.paths(id, [text], { phone: !!view && !far, far }), f = r.found?.[0];
       if (r.status !== 200) return r;
-      if (!f || typeof f.real !== 'string' || !['pdf', 'other'].includes(f.type) || device && !phone && (typeof f.rel !== 'string' || f.project)) return refused(404, 'gone');
-      const target = phone && f.rel === undefined && !f.chat ? await phone(f.real) : null;
+      if (!f || typeof f.real !== 'string' || !['pdf', 'other'].includes(f.type)) return refused(404, 'gone');
+      const target = view && f.rel === undefined && !f.chat ? await view(f.real) : null;
       if (target?.error) return target;
       const safe = target && await openSafe(target.root, target.file, target);
       const file = safe ? safe.file : await open(f.real, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0)).catch(() => null);
@@ -4350,7 +4350,9 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
         const info = await file.stat();
         if (!info.isFile()) return refused(404, 'gone');
         if (PROGRAM.test(f.real) || process.platform !== 'win32' && info.mode & 0o111) return refused(403, 'program');
-        return { ...await readPiece(file, offset), size: info.size, mtimeMs: info.mtimeMs, ctimeMs: info.ctimeMs, ino: String(info.ino), type: f.type, name: path.basename(f.real) };
+        const piece = await readPiece(file, offset);
+        if (far && target && providerCeiling(id) !== 4) return refused(403, 'outside-folder');
+        return { ...piece, size: info.size, mtimeMs: info.mtimeMs, ctimeMs: info.ctimeMs, ino: String(info.ino), type: f.type, name: path.basename(f.real) };
       } finally { await (safe ?? file).close(); }
     },
     // Confirm a token tied to the chat and directory. A used chat can only reconfirm its own work folder.

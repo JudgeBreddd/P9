@@ -611,12 +611,12 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
   // A file a chat's reply links outside the workspace is read and saved by its absolute path, on the desktop
   // and an enrolled phone, with authority from the chat that linked it (a phone reads one in any chat mode). Its folder passes Dev Focus's root
   // checks (devCheck); P9's own folders and a locked name anywhere on it are refused, as the link check refuses them.
-  // folders: for a signed-in phone's link, its chat's (linkFolders), to which a mapped drive is added and which phoneRefusal narrows further.
+  // folders: for a link of a signed-in phone or a linked machine's window, its chat's (linkFolders), to which a mapped drive is added and which phoneRefusal narrows further.
   const absTarget = async (file, folders = null) => {
     if (file.length > 4096 || file.includes('\0')) return { status: 400, error: 'request-refused' };
     const reach = folders && await withMapped(file, folders, mappedShares);
     if (reach && !inReach(file, reach)) return { status: 403, error: 'network-path' };
-    // A phone's file: the links on the way are read before they are followed, as when it was found.
+    // The links on the way are read before they are followed, as when it was found.
     try { if (reach) await checkNamed(file, reach, { phone: true, mapped: mappedShares }); }
     catch (error) { return error.away ? { status: 403, error: 'network-path' } : { status: 404, error: 'not-found' }; }
     const real = await realpath(file).catch(() => null);
@@ -633,17 +633,22 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
   };
   // An enrolled device's own session, on this machine or by its pass from a linked one; never a linked machine's window (link:<id>).
   const isPhone = (c) => !!c.get('device') && !c.get('device').startsWith('link:');
+  const isFar = (c) => !!c.get('device') && !isPhone(c);
   const outsidePath = (c, file, source) => (!c.get('device') || isPhone(c)) && typeof source === 'string' && CHAT_ID.test(source)
     && typeof file === 'string' && path.isAbsolute(file) && chat.providerCeiling(source) === 4;
   // The desktop's reads stay in the workspace (its outside folder is read by Dev Focus's editor); a root here is the phone's.
-  // A phone reads a linked file outside the workspace (chat, source, project) in any chat mode; no list takes one, and writeTarget saves one only in Unrestricted mode.
+  // A phone reads a linked file outside the workspace (chat, source, project) in any chat mode, a linked machine's window only in Unrestricted mode
+  // (narrowed: asked again once it is read); no list takes one, and writeTarget saves one only in Unrestricted mode and never for that window.
   const readTarget = async (c, list = false) => {
-    const closed = c.get('device') && (list || !isPhone(c));
+    const closed = c.get('device') && list;
     // A file in a chat's own temp or attachments folder, linked in its reply, in any mode, read-only.
     if (c.req.query('chat') !== undefined) return closed ? { status: 404, error: 'not-found' } : chat.mine(c.req.query('chat'), c.req.query('path'));
     if (c.req.query('source') !== undefined) {
       const source = c.req.query('source'), file = c.req.query('path');
-      if (c.get('device') && !closed && CHAT_ID.test(source) && typeof file === 'string' && path.isAbsolute(file)) return absTarget(file, await chat.linkFolders(source));
+      if (c.get('device') && !closed && CHAT_ID.test(source) && typeof file === 'string' && path.isAbsolute(file)) {
+        const refusal = { status: 403, error: 'outside-folder' }, narrowed = () => (isFar(c) && chat.providerCeiling(source) !== 4 ? refusal : null);
+        return narrowed() ?? { ...await absTarget(file, await chat.linkFolders(source)), narrowed };
+      }
       const target = outsidePath(c, file, source) ? await absTarget(file) : null;
       return target && outsidePath(c, file, source) ? target : { status: 403, error: 'outside-folder', detail: 'Open this folder in Dev Focus.' };
     }
@@ -660,7 +665,7 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
     return c.get('device') ? phoneTarget(c, c.req.query('root'), c.req.query()) : { root: workspace };
   };
   api.get('/files', async (c) => { const target = await readTarget(c); if (target.error) return reply(c, target);
-    try { const got = await readWorkspaceFile(target.root, target.file ?? c.req.query('path'), { privateRoot: target.privateRoot, opened: target.opened, workspace, wide: target.wide }); stillAuthorized(); return c.json(got); }
+    try { const got = await readWorkspaceFile(target.root, target.file ?? c.req.query('path'), { privateRoot: target.privateRoot, opened: target.opened, workspace, wide: target.wide }); stillAuthorized(); const narrowed = target.narrowed?.(); return narrowed ? reply(c, narrowed) : c.json(got); }
     catch (error) {
       if (target.privateRoot && error.message === 'locked-path') return c.json({ error: 'locked-path' }, 400);
       if (error.code === 'ENOENT') return c.json({ error: 'not-found' }, 404); // not there, not a disk fault
@@ -670,7 +675,7 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
   // byte checks; anything else is not-an-image or request-refused, and its bytes stay here.
   api.get('/files/image', async (c) => {
     const target = await readTarget(c); if (target.error) return reply(c, target);
-    try { const got = await readWorkspaceImage(target.root, target.file ?? c.req.query('path'), { privateRoot: target.privateRoot, opened: target.opened, workspace, wide: target.wide }); stillAuthorized(); return c.json(got); }
+    try { const got = await readWorkspaceImage(target.root, target.file ?? c.req.query('path'), { privateRoot: target.privateRoot, opened: target.opened, workspace, wide: target.wide }); stillAuthorized(); const narrowed = target.narrowed?.(); return narrowed ? reply(c, narrowed) : c.json(got); }
     catch (error) {
       if (error.message === 'not-an-image') return c.json({ error: 'not-an-image' }, 415);
       if (error.code === 'ENOENT') return c.json({ error: 'not-found' }, 404);
@@ -1115,11 +1120,11 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
   });
   api.get('/chat/:id/notes', (c) => reply(c, chat.workerNotes(c.req.param('id'))));
   api.get('/chat/:id/folder', async (c) => reply(c, await chat.folder(c.req.param('id'))));
-  api.post('/chat/:id/paths', async (c) => { const body = await c.req.json().catch(() => null); return reply(c, await chat.paths(c.req.param('id'), body?.paths, { asks: !c.get('device'), look: body?.look, phone: isPhone(c) })); });
+  api.post('/chat/:id/paths', async (c) => { const body = await c.req.json().catch(() => null); return reply(c, await chat.paths(c.req.param('id'), body?.paths, { asks: !c.get('device'), look: body?.look, phone: isPhone(c), far: isFar(c) })); });
   // A linked pdf or document in pieces: desktop main copies it to its own machine and opens it there; a phone builds the file
-  // from them and opens or shares it itself (files.tsx openReplyPath). A signed-in phone gets one from anywhere, another machine's window workspace files only (chat.foundPiece).
+  // from them and opens or shares it itself (files.tsx openReplyPath). A signed-in phone gets one from anywhere, a linked machine's window one outside the workspace only in Unrestricted mode (chat.foundPiece).
   api.post('/chat/:id/found-piece', async (c) => {
-    const got = await chat.foundPiece(c.req.param('id'), await json(c), !!c.get('device'), isPhone(c) ? async (real) => ({ ...await absTarget(real, await chat.linkFolders(c.req.param('id'))), workspace }) : null);
+    const got = await chat.foundPiece(c.req.param('id'), await json(c), c.get('device') ? async (real) => ({ ...await absTarget(real, await chat.linkFolders(c.req.param('id'))), workspace }) : null, isFar(c));
     stillAuthorized(); // a phone removed or locked while the file was read gets nothing of it
     return reply(c, got);
   });

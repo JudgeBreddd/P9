@@ -1,6 +1,6 @@
 import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, protocol, session, shell, WebContentsView } from 'electron';
 import { execFile, spawn } from 'node:child_process';
-import { appendFile, lstat, mkdir, mkdtemp, open, readFile, readdir, realpath, rename, rm, stat, writeFile } from 'node:fs/promises';
+import { appendFile, lstat, mkdir, open, readFile, readdir, realpath, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { appendFileSync, constants, openSync, readFileSync, watch } from 'node:fs';
 import { randomBytes, randomUUID } from 'node:crypto';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -34,7 +34,7 @@ import { dropFailed, isMac, keepRunning, menuTemplate, previousVersion } from '.
 import { readState, writeState, begin, timedOut, healthy, quit, rolledBack, startHealthy, failedStart, launcherCommand, promoteLauncher, readRollback, markShown,
   rollbackLog, sanitize, reportLink, shareRoot, START_MS } from './rollback.mjs';
 import { REPO, NEW_ISSUE } from '../server/anymouse.mjs';
-import { copyName } from '../server/file-kind.mjs';
+import { foundCopies } from './found-copies.mjs';
 import { updatedFrom } from './whats-new.mjs';
 import { createPeerChat, isPeerRequestAllowed, sendChat } from './peer-chat.mjs';
 import { trusted, setTrust, unrestricted, chatFolder, allowFolder, openFolder } from './dev-folder.mjs';
@@ -1565,69 +1565,24 @@ export async function createDesktop({ state, open } = {}) {
   // words as written; the daemon finds the file again now (POST /chat/:id/paths, its access rules), never a path the page
   // gives. A pdf shows in its own window (the built-in viewer: no preload, its own session, no navigation, no new windows);
   // the rest opens in this computer's default app. Programs never run on a click: an executable file or a program's kind is
-  // refused here even when the daemon calls it 'other'. A chat on a remote has the file there: it comes over the tunnel first
-  // (fromServer), then opens as a file here does.
-  // The copies: in this app's own folder, kept while P9 runs (the default app may read its file late), cleared at the next start.
-  const opened = path.join(app.getPath('userData'), 'opened');
-  const cleared = rm(opened, { recursive: true, force: true }).catch(() => {});
-  const OPEN_MAX = 1024 ** 3; // ponytail: a bigger file (each one) is refused rather than copied; raise when someone links one
-  // One copy per chat and words: a click while it comes waits for the same copy, and a later click reuses it while the
-  // server's file has the same size, mtime, ctime and inode (one empty piece asks; ctime as no writer can set it, cp -p
-  // and rsync -t put mtime back) and the copy here its own mtime (an app's save moves it; an opener's metadata touch moves only ctime), so clicks never pile up copies or pulls.
-  const copies = new Map();
-  const same = (a, b) => a.size === b.size && a.mtimeMs === b.mtimeMs && a.ctimeMs === b.ctimeMs && a.ino === b.ino;
-  function fromServer(chat, text) {
-    const key = chat + '\0' + text, was = copies.get(key);
-    if (was?.busy) return was.busy;
-    const busy = copyOver(chat, text, was?.done).catch(() => ({ why: 'gone' }));
-    copies.set(key, { busy });
-    busy.then((f) => copies.set(key, f.why ? {} : { done: f }));
-    return busy;
-  }
-  async function copyOver(chat, text, had) {
-    await cleared;
-    let out, at, offset = had?.size ?? 0;
-    try {
-      do {
-        const r = await daemonRequest(state, 'POST', `/chat/${chat}/found-piece`, { text, offset }, undefined, 120_000).catch(() => null), b = r?.body;
-        if (r?.status === 403 && b?.error === 'program') return { why: 'program' };
-        if (r?.status !== 200) return { why: r ? 'gone' : 'daemon-unavailable' };
-        const bytes = typeof b.data === 'string' ? Buffer.from(b.data, 'base64') : null, now = { size: b.size, mtimeMs: b.mtimeMs, ctimeMs: b.ctimeMs, ino: b.ino };
-        if (!at) {
-          // The server's name and kind are its word only: copyName works the kind out here again (a .js called a
-          // document is refused, never copied) and makes the name one Windows can hold.
-          const name = copyName(b.name, b.type);
-          if (!bytes || !Number.isSafeInteger(b.size) || b.size < 0 || b.size > OPEN_MAX || !name) return { why: 'gone' };
-          if (had) {
-            // The copy here changed (its app saved it, even at the same size): not the server's file any more.
-            const here = await stat(had.real).catch(() => null);
-            if (same(had, now) && here?.size === had.size && here.mtimeMs === had.here) return had;
-            return await copyOver(chat, text, null);
-          }
-          at = { ...now, type: b.type };
-          await mkdir(opened, { recursive: true, mode: 0o700 });
-          out = path.join(await mkdtemp(path.join(opened, 'f-')), name);
-          await writeFile(out, '', { mode: 0o600 });
-        }
-        // The file changed or was swapped on the server while it came: not opened half old, half new.
-        if (!bytes || !same(now, at) || (!bytes.length && offset < at.size)) return { why: 'gone' };
-        await appendFile(out, bytes); offset += bytes.length;
-      } while (offset < at.size);
-      const done = { real: out, ...at, here: (await stat(out)).mtimeMs }; out = null;
-      return done;
-    } finally { if (out) await rm(path.dirname(out), { recursive: true, force: true }).catch(() => {}); }
-  }
+  // refused here even when the daemon calls it 'other'. A chat on a remote, or on a linked machine (machine: its id), has the
+  // file there: it comes here in pieces first (found-copies.mjs), then opens as a file here does.
+  const copies = foundCopies(path.join(app.getPath('userData'), 'opened'));
+  const copyKey = (machine, chat, text) => [machine ?? '', chat, text].join('\0');
   ipcMain.handle('p9:open-found', async (event, ...args) => {
-    const [chat, text, look] = args; // look: the path on another computer the user said yes to
-    if (!fromPage(event) || args.length !== (look === undefined ? 2 : 3) || (look !== undefined && (typeof look !== 'string' || look.length > 1024 || serverHost)) || !uuid(chat) || typeof text !== 'string' || !text || text.length > 1024) throw new Error('ipc-sender-refused');
+    const [chat, text, look, machine] = args; // look: the path on another computer the user said yes to
+    if (!fromPage(event) || args.length !== (machine !== undefined ? 4 : look === undefined ? 2 : 3) || (look !== undefined && (typeof look !== 'string' || look.length > 1024 || serverHost || machine !== undefined)) || !isPeerRequestAllowed('filePiece', machine) || !uuid(chat) || typeof text !== 'string' || !text || text.length > 1024) throw new Error('ipc-sender-refused');
     if (!state || serverHost && !server) return { opened: false, why: 'daemon-unavailable' };
     let f;
-    if (serverHost) { f = await fromServer(chat, text); if (f.why) return { opened: false, why: f.why }; }
+    const piece = offset => ['POST', `/chat/${chat}/found-piece`, { text, offset }, undefined, 120_000];
+    const copy = machine || serverHost ? copies.start(copyKey(machine, chat, text), offset => machine ? peerChat.request(state, machine, ...piece(offset)) : daemonRequest(state, ...piece(offset))) : null;
+    if (copy) { f = await copy.file; if (f.why) return { opened: false, why: f.why }; }
     else { const r = await daemonRequest(state, 'POST', `/chat/${chat}/paths`, { paths: [text], look }).catch(() => null);
       f = r?.status === 200 && Array.isArray(r.body?.found) ? r.body.found[0] : null; }
     if (!f || typeof f.real !== 'string' || !path.isAbsolute(f.real) || !['pdf', 'other'].includes(f.type)) return { opened: false, why: 'gone' };
     const info = await stat(f.real).catch(() => null);
-    if (!info?.isFile() || PROGRAM.test(f.real) || process.platform !== 'win32' && info.mode & 0o111) return { opened: false, why: 'program' };
+    if (!info?.isFile() || PROGRAM.test(f.real) || process.platform !== 'win32' && info.mode & 0o111) { copy?.end(); return { opened: false, why: 'program' }; }
+    if (copy && !copy.hand()) return { opened: false, why: 'stopped' }; // the last look: nothing is awaited from here to the open
     if (process.env.P9_OPEN_URL) spawn(process.env.P9_OPEN_URL, [f.type + ':' + f.real], { shell: false, stdio: 'ignore' }).on('error', () => {});
     else if (f.type === 'pdf') {
       const view = new BrowserWindow({ width: 1000, height: 1200, title: path.basename(f.real), backgroundColor: '#000000',
@@ -1639,6 +1594,12 @@ export async function createDesktop({ state, open } = {}) {
       await view.loadURL(pathToFileURL(f.real).href);
     } else { const why = await shell.openPath(f.real); if (why) return { opened: false, why: 'no-app' }; }
     return { opened: true, type: f.type };
+  });
+  // Stop on a file that is coming: whether it will not open (false: it was handed over already).
+  ipcMain.handle('p9:stop-found', (event, ...args) => {
+    const [chat, text, machine] = args;
+    if (!fromPage(event) || args.length !== (machine === undefined ? 2 : 3) || !isPeerRequestAllowed('filePiece', machine) || !uuid(chat) || typeof text !== 'string') throw new Error('ipc-sender-refused');
+    return copies.stop(copyKey(machine, chat, text));
   });
   ipcMain.handle('p9:open-petdex', async (event, ...args) => {
     if (!fromPage(event) || args.length) throw new Error('ipc-sender-refused');

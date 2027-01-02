@@ -162,7 +162,9 @@ export function desktopFiles(mission: Mission, host?: string, name?: string, cha
 /** Where drafts of a file on machine on are kept: apart from this window's own of the same name. */
 export const placeOn = (on?: string) => on ? "far:" + on : ""
 export type Home = { on: string; name?: string; own?: string; asking?: boolean }
-function farFiles({ on, name }: Home, chat: string, save: boolean | undefined, call: (action: string, body: object) => Promise<Answer> | undefined, agent?: string): Files {
+// phone: a signed-in phone, which may also save a file outside the workspace; the window only reads one.
+const outsideThere = (on?: string) => (name: string) => (FULL.test(name) || CHAT.test(name) || PROJECT.test(name)) && "Read-only: on " + on + ", outside its workspace."
+function farFiles({ on, name }: Home, chat: string, phone: boolean, save: boolean | undefined, call: (action: string, body: object) => Promise<Answer> | undefined, agent?: string): Files {
   const chatCall = async (action: string, body: object): Promise<Answer> => {
     const r = await Promise.resolve(call(action, body)).catch(() => undefined) ?? { status: 503, body: { error: "daemon-unavailable" } }
     return r.status === 401 ? { status: 401, body: { error: "not-linked" } } : r
@@ -172,7 +174,7 @@ function farFiles({ on, name }: Home, chat: string, save: boolean | undefined, c
     list: async () => ({ error: "request-refused" }),
     read: async (path) => textOf(await chatCall("fileRead", linked(path, chat))),
     image: async (path) => imageOf(await chatCall("fileImage", linked(path, chat)), unread),
-    readOnly: viewed(save, name, agent),
+    readOnly: phone ? viewed(save, name, agent) : outsideThere(name),
     save: async (path, hash, content) => {
       const r = await chatCall("fileSave", { ...linked(path, chat), hash, content })
       if (r.status === 200) return saved(r)
@@ -658,7 +660,7 @@ export function FileEditor({ files, name, line, n, onClose, readMd, ask }: { fil
       {/* On a phone it is the whole visible screen, above the keyboard (as on any touch screen while its keyboard is up), and the text runs edge to edge: only the rows around it keep a margin. Ctrl S saves from anywhere in the editor, its title and buttons too (the old modal's own keys). */}
       <ViewContent data-slot="file-editor" onKeyDown={(e) => { if (undoesBehind(e)) e.preventDefault(); if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "s") { e.preventDefault(); if (!fixed && !isImage) void save() } }} className={cn("max-sm:z-[60]", EDITOR_FRAME, inTab && "gap-0 p-0")}>
         <ViewTitle className={cn("truncate pr-8 pl-1 font-mono text-sm max-sm:py-2 max-sm:pr-10 max-sm:pl-2", inTab && "px-4 py-2")}>{shownName}</ViewTitle>
-        <ViewDescription className="sr-only">{fixed || isImage ? "Read-only" : keyText("Edit, then Ctrl S to save.") + (canRun && !files.run!.phone ? " F6 leaves a run's terminal for its buttons." : "")}</ViewDescription>
+        <ViewDescription className="sr-only">{fixed || isImage ? typeof why === "string" && !isImage ? why : "Read-only" : keyText("Edit, then Ctrl S to save.") + (canRun && !files.run!.phone ? " F6 leaves a run's terminal for its buttons." : "")}</ViewDescription>
         {conflict && (
           <div data-slot="file-conflict" className={cn("flex flex-col gap-2 rounded-md border border-border bg-muted/50 p-3 text-xs max-sm:rounded-none max-sm:border-x-0 max-sm:border-b-0 max-sm:p-2", inTab && "rounded-none border-0 px-4")}>
             {conflict.diskHash !== undefined ? (
@@ -777,15 +779,24 @@ export function ShareAsk({ path, server, done }: ShareQuestion) {
 // Null once it opened (or the sheet was closed), else the toast's words.
 const OPEN_HERE_MAX = 64 * 1024 * 1024 // ponytail: the whole file sits in the phone's memory; a bigger one opens in the desktop app
 type Piece = { data?: unknown; size?: unknown; mtimeMs?: unknown; ctimeMs?: unknown; ino?: unknown; name?: unknown; error?: unknown }
-async function openHere(chat: string, text: string, pdf: boolean, on: string): Promise<string | null> {
+// A file that takes a while to come: the message stays, with Stop, until what this gives back is called.
+const coming = (title: string, stop: () => void) => {
+  const id = toast.add({ title, type: "success", timeout: 0, actionProps: { children: "Stop", onClick: () => { toast.close(id); stop() } } })
+  return () => toast.close(id)
+}
+async function openHere(chat: string, text: string, pdf: boolean, { on, name: machine }: Home): Promise<string | null> {
+  const { comingFrom, stoppedWords } = await import("../chat-paths.mjs")
+  let stopped = false, close: (() => void) | undefined
+  const stop = () => { stopped = true; say({ kind: "chat", txt: stoppedWords(text), level: "ok", plain: true }, true) }
   const began = Date.now(), parts: Uint8Array[] = []
   let size = 0, offset = 0, was = "", name = ""
-  const slow = setTimeout(() => say({ kind: "chat", txt: text + " is opening.", level: "ok" }, true), 1500)
+  const slow = setTimeout(() => { close = coming(on ? comingFrom(text, machine) : text + " is opening.", stop) }, 1500)
   try {
     do {
       const r = await (on ? shownChat.file?.(chat, on, "filePiece", { id: chat, text, offset }) : phoneRequest("POST", "/chat/" + chat + "/found-piece", { text, offset })) ?? { status: 503 } as Answer, b = (r.body ?? {}) as Piece
+      if (stopped) return null
       if (r.status === 403 && b.error === "program") return text + " did not open: P9 never runs a program from a link."
-      if (b.error === "sign-in-file") return openWords(b.error)
+      if (b.error === "sign-in-file" || on && b.error === "network-path") return openWords(b.error, machine, !!on)
       if (r.status !== 200 || typeof b.data !== "string" || typeof b.size !== "number" || !Number.isSafeInteger(b.size) || b.size < 0)
         return r.status === 404 ? text + " is not there any more." : text + " did not open."
       // Size, times and inode come with each piece, so a file swapped between two pieces is never opened half old, half new.
@@ -798,7 +809,7 @@ async function openHere(chat: string, text: string, pdf: boolean, on: string): P
       if (now !== was || (!bytes.length && offset < size)) return text + " changed while it came; tap it again."
       parts.push(bytes); offset += bytes.length
     } while (offset < size)
-  } finally { clearTimeout(slow) }
+  } finally { clearTimeout(slow); close?.() }
   const file = new File(parts as BlobPart[], name, { type: pdf ? "application/pdf" : "application/octet-stream" })
   // A fetch over a second has used up the tap (a share, or a pdf's new tab, which a browser blocks then): the toast's
   // button is the fresh one.
@@ -843,24 +854,19 @@ export async function openReplyPath(chat: string, text: string, project: string 
   }
   // The chat moved while its machine was asked: the answer is about the one it left.
   if (homeNow()?.on !== home.on) return say({ kind: "chat", txt: text + " did not open: this chat is not on the same machine any more. Open it again.", level: "warn" }, true), null
-  if (!f || f === "gone") return say({ kind: "chat", txt: missWords(text, f, home.name), level: "warn" }, true), null
-  const words = ["text", "image", "svg"].includes(f.type), away = f.rel === undefined || !!f.project || !!f.chat
-  if (phone && f.type !== "dir" && away && !f.view)
-    return say({ kind: "chat", txt: text + " did not open: P9 on " + (home.name || "this machine") + " needs an update before it opens this file on a phone.", level: "warn" }, true), null
-  if (home.on && phone && f.type === "dir") return say({ kind: "chat", txt: text + " is a folder on " + home.name + ". Files shows only the machine this phone is signed in to.", level: "warn" }, true), null
-  // On a linked machine: its workspace's text and pictures open here, and on a phone every linked file, by its rules.
-  if (home.on && !(phone && f.type !== "dir")) {
-    if (words && !away) return { name: f.rel!, line: f.line, home }
-    return say({ kind: "chat", txt: text + " is on " + home.name + "; only text files and pictures in its workspace open from here.", level: "warn" }, true), null
-  }
+  if (!f || f === "gone") return say({ kind: "chat", txt: missWords(text, f, home.name, !phone && !!home.on && (FULL.test(text) || text.startsWith("~"))), level: "warn" }, true), null
+  const away = f.rel === undefined || !!f.project || !!f.chat
+  if ((phone || home.on) && f.type !== "dir" && away && !f.view)
+    return say({ kind: "chat", txt: text + " did not open: P9 on " + (home.name || "this machine") + " needs an update before it opens this file" + (phone ? " on a phone." : "."), level: "warn" }, true), null
+  if (home.on && f.type === "dir") return say({ kind: "chat", txt: text + " is a folder on " + home.name + ". Files shows only the machine this " + (phone ? "phone is signed in to." : "window is on."), level: "warn" }, true), null
   if (f.type === "dir") return f.rel !== undefined ? { dir: f.rel } : phone ? { dir: f.real!, outside: true } : (say({ kind: "chat", txt: text + " is a folder outside the workspace; only its files open from here.", level: "warn" }, true), null)
   // No main (the phone, a browser): the file comes here in pieces and opens here.
   if ((f.type === "pdf" || f.type === "other") && !(window as { p9?: { openFound?: unknown } }).p9?.openFound) {
-    const why = await openHere(chat, text, f.type === "pdf", home.on)
+    const why = await openHere(chat, text, f.type === "pdf", home)
     if (why) say({ kind: "chat", txt: why, level: "warn" }, true)
     return null
   }
-  if (f.type === "pdf" || f.type === "other") { const why = await openFound(chat, text, say, look); if (why) say({ kind: "chat", txt: why, level: "warn" }, true); return null }
+  if (f.type === "pdf" || f.type === "other") { const why = await openFound(chat, text, say, { look, on: home.on, name: home.name, coming }); if (why) say({ kind: "chat", txt: why, level: "warn" }, true); return null }
   if (f.project && !project) return say({ kind: "chat", txt: text + " is a project's own file, and this chat is not in a project any more.", level: "warn" }, true), null
   const name = f.chat ? ":chat-files/" + chat + "/" + f.real : f.rel === undefined ? f.real : f.project ? ":project-files/" + project + "/" + f.rel : f.rel
   return name ? { name, line: f.line, home, share: !!look, save: f.save } : null
@@ -870,7 +876,7 @@ export async function openReplyPath(chat: string, text: string, project: string 
 // or the linked machine's the chat is on. home: that machine, as it was when the file was opened, whatever is shown since.
 export function ReplyFile({ name, line, n, host, phone, chat, home: { on, name: machine }, save, agent, onClose, ask }: { name: string | null; line?: number; n?: number; host?: string; phone: boolean; chat: string; home: Home; save?: boolean; agent?: string; onClose: () => void; ask?: Ask }) {
   const mission = (window as unknown as { p9?: { mission?: Mission } }).p9?.mission
-  const files = React.useMemo(() => on ? farFiles({ on, name: machine }, chat, save, (action, body) => shownChat.file?.(chat, on, action, body), agent)
+  const files = React.useMemo(() => on ? farFiles({ on, name: machine }, chat, phone, save, (action, body) => shownChat.file?.(chat, on, action, body), agent)
     : phone ? { ...phoneFiles(null, () => {}, undefined, undefined, chat, agent), readOnly: viewed(save, machine, agent), on: { name: machine, far: false, chat } } : mission ? desktopFiles(mission, host, machine, chat) : null, [phone, mission, host, chat, on, machine, save, agent])
   return files && <FileEditor files={files} name={name} line={line} n={n} onClose={onClose} readMd={phone && !line} ask={ask} />
 }

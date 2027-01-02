@@ -464,7 +464,7 @@ enrollment mutation; a missing or different Origin is 403.
   A linked machine says its own https address at each sync. A new one replaces the old only for a link that already had an
   address, only within the same tailnet, and never with this machine's or another linked machine's address.
   The window, and a phone signed in here, open a file linked in a chat that runs on a linked machine from that machine, and
-  save it there (§ File paths in chat).
+  save it there by that machine's rules; the window saves none outside its workspace (§ File paths in chat).
 - **One approval for all your machines.** Approving a machine links it with every machine its card names, up to 16 in all.
   **Only link with** links it with the one it asked alone. The approval itself links no
   machine it did not name; a later **Link them** can (What this trusts, below).
@@ -2570,7 +2570,7 @@ in P9's own window on that Windows computer, it shows as a dotted grey link, kno
   computer goes by, and its file views and folder checks use both paths. Can be missed: a disk here with no drive letter, or one
   formatted as FAT or exFAT.
 - The daemon takes a yes only from the window's own session, with the same path the question showed, and only while the chat is
-  Unrestricted. A phone and a linked machine get no such link and cannot send a yes. Once P9's page knows it is on a remote (its
+  Unrestricted. A phone and a linked machine's window get no such link and cannot send a yes. Once P9's page knows it is on a remote (its
   first status answer), it shows no such link there and sends no yes.
 - A file tab opened through this question waits for your press when the window loads again. Text you typed in it stays. One opened
   through a drive letter opens by itself, as any other file.
@@ -2589,7 +2589,7 @@ What a click opens, by kind (F10 b reopened, 2026-12-06):
 - A listed document or media file opens in this computer's default app. Desktop main asks the daemon again for the chat's path (the page
   sends only the chat and the words), then refuses anything that is not a regular file, has a program's name or has an
   execute bit (outside Windows).
-- A chat running on a remote daemon has the file on that server. Desktop main fetches it over the SSH tunnel in pieces
+- A chat running on a remote daemon or on a linked machine has the file there. Desktop main fetches it over the SSH tunnel, or the link, in pieces
   (`POST /chat/:id/found-piece`), copies it into a private folder in its own data
   folder (cleared at the next start; each file 1 GiB at most, the folder has no total), and opens the copy with the checks
   above. Desktop main does not take the server's word for the kind: it works it out again from the name and refuses a
@@ -2598,12 +2598,14 @@ What a click opens, by kind (F10 b reopened, 2026-12-06):
   (on a Windows server, not even that), and refuses a program's name or an execute bit there, since the copy has no execute bit.
   A file whose size, mtime, ctime or inode changes during the copy is not opened (ctime too, since a rewrite can put its
   mtime back). A second click reuses the copy while those four still match and the copy here has its own size and mtime.
+  A slow one shows a Stop: no further piece is asked for, the part that came is deleted and nothing opens. Once the copy is handed
+  to the viewer or the app, Stop does nothing more.
 - **On a signed-in phone a linked file opens wherever it is on the machine, and is saved there only while its chat is in Unrestricted mode.** That is the chat's temp and attachments
   folders, a project's own files and any other folder, in any chat mode: the page shows the file and nothing of it goes to the
   chat or its agent. It gives the phone no new reach, since Change folder in Files already opens such folders there and a
   terminal does too.
-  - *Who.* Only an enrolled device's own session: the passkey sign-in, or its pass on a linked machine. A window signed in through a linked
-    machine gets workspace files only. No session is 401 and a locked device 423. The session is checked again after the
+  - *Who.* Only an enrolled device's own session: the passkey sign-in, or its pass on a linked machine. A linked machine's window
+    goes by the table below. No session is 401 and a locked device 423. The session is checked again after the
     file is read, so a device removed meanwhile gets nothing of it. An agent has no such session, and none of its tools
     calls these routes.
   - *When.* Before the tap P9 only looks up whether the file is there and what kind it is. The answers carry `no-store`, and the
@@ -2627,7 +2629,7 @@ What a click opens, by kind (F10 b reopened, 2026-12-06):
     `.claude/.credentials.json`, `.codex/auth.json`, `.netrc`, `.npmrc` and `id_rsa`, and names ending in `.pem`, `.key`, `.p12`, `.kdbx` and the like (`phoneRefusal`). P9 goes by a
     file's name and place, not by what is in it, so a password written in an ordinary file does open, and a public certificate
     stays closed. The chat's and the project's own files go by File protection's names. The phone also gets nothing under `/proc`, `/sys` and `/dev`, and on Windows no device
-    path, and a network path (`\\server\share`) only inside a folder the chat already uses (`inReach`), with no question to open another, or, on the phone alone, in a share Windows has mapped to a letter, as in Change folder (`withMapped`, `mapped-drives.mjs`), written out or reached by a folder link: another one is refused
+    path, and a network path (`\\server\share`) only inside a folder the chat already uses (`inReach`), with no question to open another, or, on the phone and a linked machine's window in Unrestricted mode, in a share Windows has mapped to a letter, as in Change folder (`withMapped`, `mapped-drives.mjs`), written out or reached by a folder link: another one is refused
     from its words before the disk is asked, for a save as for a read. A drive with a letter opens by its real path, so its share must be one of those; a share of this computer, or of a name that cannot be looked up, does not count.
   - *How it is opened.* Outside the workspace each folder on the way is opened inside the one before, no link is followed, and only a
     regular file with one name on the disk opens, without waiting on a pipe. A file swapped for a link after the check is
@@ -2640,8 +2642,25 @@ What a click opens, by kind (F10 b reopened, 2026-12-06):
   anything else. HTML shows as text and an svg in an `<img>`, so a linked file's scripts never run. The pieces are reads, so the operation ledger keeps none of them.
 - A chat on a linked machine has the file there. The window or phone reads, shows and saves it on that machine, with the
   session the link already gives it: its own checks decide (workspace, File protection, the hash of the text that was opened).
-  The window gets only a text file or picture in that machine's workspace; a phone, enrolled there too, every linked file as
-  above. A machine with an older P9 does not open those, and the page says that it needs an update. The machine comes from the list of chats, never from
+  A phone, enrolled there too, gets every linked file as above; the window by this table. The machine that holds the file decides, for text,
+  pictures and pieces of a pdf or document alike, also for a path that no reply names.
+
+  | The file on the linked machine | This window |
+  |---|---|
+  | In its workspace | Opens in any mode; text can be saved. File protection's names are closed. |
+  | In the chat's temp or attachments folder, or its In P9 project's own files | Opens in any mode, to read only. Closed by File protection's names, not by the sign-in list. |
+  | Anywhere else on its disks | Opens only while the chat is in Unrestricted mode with the agent lock off, to read only |
+  | On a share Windows there has mapped to a letter | The same; the share must be another computer's, and its name must be found |
+  | On a share inside a folder the chat already uses | By the row of that folder |
+  | On any other share | Closed, refused from its words before the disk is asked |
+  | The usual sign-in and key files, locked names, P9's own folders on that machine (by a second name or a drive too), system paths | Closed in every mode |
+
+  The mode and the lock are asked before each read and each piece, and again once it is read, so a mode narrowed meanwhile lets
+  nothing of it out. They guard against a slip, not against someone who holds the window.
+  What a mapped drive adds: P9 knows its own folders on its own machine only, so an ordinary text file in another computer's P9 folders can be
+  read through such a drive. And a drive whose computer goes off can make P9 on the machine that holds the chat stand still until Windows gives up on it.
+  Written out as `\\server\share`, that machine's own window asks first; the linked window and the phone do not ask, and open it only on a mapped drive.
+  A machine with an older P9 does not open those, and the page says that it needs an update. The machine comes from the list of chats, never from
   the link's words, and P9 asks again at each read and save whether it is still linked. Unlinked, not answering or refused,
   the page says so with the machine's name, and never opens or saves a file of that name on another machine. Nothing else crosses: no
   folder list, new file, rename, delete, run or default app. Agents get no route from this.

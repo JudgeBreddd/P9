@@ -143,6 +143,20 @@ test('links: a signed-in phone finds a file on a share in the chat\'s folders or
   files.clear();
 });
 
+test('links: a linked machine\'s window finds a file on a mapped drive in Unrestricted mode only, on a share in the chat\'s folders as before, and never to save', async () => {
+  let free = true; const mapped = async (file) => (inReach(file, [MAPPED]) ? [MAPPED] : []), far = { ...LOCAL, far: true, mapped, loose: () => free }, at = async (word, o = far) => { const f = await resolvePath(word, o); return f && [f.view, f.save]; };
+  for (const [word, real] of [['C:\\far\\b.txt', 'C:\\far\\b.txt'], ['M:\\e.txt', MAPPED + '\\e.txt'], [MAPPED + '\\e.txt', MAPPED + '\\e.txt'], ['N:\\f.txt', '\\\\other\\share\\f.txt'], ['\\\\other\\share\\f.txt', '\\\\other\\share\\f.txt']]) files.set(word.toLowerCase(), real);
+  const outside = ['C:\\far\\b.txt', 'M:\\e.txt', MAPPED + '\\e.txt'];
+  for (const word of outside) assert.deepEqual(await at(word), [true, undefined], word);
+  assert.equal(await at('N:\\f.txt'), null, 'a letter that leads to a share not in the list'); read.length = 0;
+  assert.equal(await at('\\\\other\\share\\f.txt'), null, 'a share with no letter'); assert.deepEqual(read.filter(network), [], 'and not looked at');
+  assert.equal(await at('M:\\e.txt', { ...far, mapped: async () => [] }), null, 'a share of this computer, or of a name not found');
+  free = false; for (const word of outside) assert.equal(await at(word), null, 'not Unrestricted: ' + word);
+  files.set('\\\\nas\\team\\ws\\a.mjs', '\\\\nas\\team\\ws\\a.mjs');
+  assert.equal((await resolvePath('a.mjs', { ...far, workspace: '\\\\nas\\team\\ws', bases: ['\\\\nas\\team\\ws'] }))?.rel, 'a.mjs', 'the workspace is on a share');
+  files.clear();
+});
+
 // A share's link in an Unrestricted chat: known by its words alone, and looked at only with the path the question showed.
 const SHARE = '\\\\server\\share\\docs\\x.txt', FREE = { ...LOCAL, loose: () => true };
 test('share links: a plain path on another computer is offered by its words, without a look', () => {
@@ -324,9 +338,9 @@ test('share links: one that cannot be looked at is refused, and one of this comp
 test('share links: a phone or a linked machine never counts as this window', async () => {
   const given = []; let device;
   run(cut("api.post('/chat/:id/paths'", '\n', text('server.mjs')), { reply: (_c, r) => r, chat: { paths: (...a) => given.push(a) },
-    isPhone: run(cut('const isPhone =', '\n', text('server.mjs')) + 'return isPhone;', {}), api: { post: (_route, fn) => { given.route = fn; } } });
+    ...run(cut('const isPhone =', '\n', text('server.mjs')) + cut('const isFar =', '\n', text('server.mjs')) + 'return { isPhone, isFar };', {}), api: { post: (_route, fn) => { given.route = fn; } } });
   for (device of [undefined, 'phone-1', 'link:laptop']) await given.route({ get: (k) => (k === 'device' ? device : undefined), req: { param: () => 'c', json: async () => ({ paths: [SHARE], look: SHARE, asks: true }) } });
-  assert.deepEqual(given.map((a) => a[2]), [{ asks: true, look: SHARE, phone: false }, { asks: false, look: SHARE, phone: true }, { asks: false, look: SHARE, phone: false }]);
+  assert.deepEqual(given.map((a) => a[2]), [{ asks: true, look: SHARE, phone: false, far: false }, { asks: false, look: SHARE, phone: true, far: false }, { asks: false, look: SHARE, phone: false, far: true }]);
 });
 
 // The source text of one function in chat.mjs (or another file), up to its closing line.

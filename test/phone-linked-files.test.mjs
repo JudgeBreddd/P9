@@ -174,25 +174,6 @@ test('looking up a phone\'s links does not work out the sign-in list', async (t)
   assert.equal(home.mock.callCount(), 0);
 });
 
-test('a linked machine\'s window still opens only workspace files here', { timeout: 90000 }, async (t) => {
-  const here = await startPeer(t, 'here'), far = await startPeer(t, 'far', null, { agents: true });
-  assert.equal((await linkPeers(here, far)).status, 200);
-  const { createPeerChat } = await import('../apps/desktop/peer-chat.mjs');
-  const { at } = process.platform === 'win32' ? { at: (name) => path.join(os.tmpdir(), name) } : await outside();
-  const chat = await chatOf(far), peer = (await here.desk('/machines/links')).body.links[0].machineId;
-  const window = createPeerChat({ daemonRequest: async (_state, method, route, body) => here.desk(route, method, body) });
-  const ask = (method, route, body) => window.request(null, peer, method, route, body);
-  assert.equal((await ask('GET', '/files?' + new URLSearchParams({ path: at('note.txt'), source: chat }))).status, 403);
-  assert.equal((await ask('GET', '/files?' + new URLSearchParams({ path: at('note.txt'), chat }))).status, 404);
-  assert.deepEqual((await ask('POST', '/chat/' + chat + '/paths', { paths: [at('note.txt')] })).body.found, []);
-  assert.equal((await ask('POST', '/chat/' + chat + '/found-piece', { text: at('doc.pdf'), offset: 0 })).status, 404);
-  // A project's own files neither.
-  const project = (await far.desk('/projects', 'POST', { name: 'P', work: { kind: 'p9' } })).body.project.id;
-  await far.desk('/chat', 'POST', { provider: 'claude', project });
-  const own = path.join(await realpath(far.directory), '.local', 'state', 'p9-foundation', 'projects', project, 'files'); await mkdir(own, { recursive: true }); await writeFile(path.join(own, 'plan.md'), 'the plan');
-  for (const route of ['/files?', '/files/image?', '/files/list?']) assert.equal((await ask('GET', route + new URLSearchParams({ path: 'plan.md', project }))).status, 404, route);
-});
-
 // Without a browser, so it runs on Windows too, where an opened file's number is a BigInt, which JSON cannot carry.
 test('a linked pdf outside the workspace answers in words JSON can carry on every system', { timeout: 30000 }, async (t) => {
   const { createChat } = await import('../apps/server/chat.mjs'), { createLifecycle } = await import('../apps/server/lifecycle.mjs');
@@ -201,7 +182,7 @@ test('a linked pdf outside the workspace answers in words JSON can carry on ever
   const chat = createChat({ ledger: openLedger(path.join(dir, 'ledger.db')), workspace: dir, adapterOverride: fake, instance: 'piece-' + process.pid, lifecycle: createLifecycle() });
   t.after(() => chat.shutdown());
   const id = (await chat.create({ provider: 'claude' })).conversation;
-  const got = await chat.foundPiece(id, { text: path.join(far, 'doc.pdf'), offset: 0 }, true, async (real) => ({ root: path.dirname(real), file: path.basename(real), opened: true, workspace: dir }));
+  const got = await chat.foundPiece(id, { text: path.join(far, 'doc.pdf'), offset: 0 }, async (real) => ({ root: path.dirname(real), file: path.basename(real), opened: true, workspace: dir }));
   const sent = JSON.parse(JSON.stringify(got));
   assert.deepEqual([sent.status, Buffer.from(sent.data ?? '', 'base64').toString(), typeof sent.ino], [200, '%PDF-1.4 outside', 'string']);
 });
@@ -241,7 +222,7 @@ test('at 390 px a phone opens outside files of this machine and of a linked one,
   await page.goto(here.origin + '/next/');
   await page.evaluate((csrf) => sessionStorage.setItem('p9-csrf', csrf), session.csrf);
   await page.reload();
-  const shot = async (name) => { if (process.env.GITHUB_ACTIONS) return; await page.evaluate(() => document.documentElement.classList.add('dark')); await page.waitForTimeout(500); console.log(`P9_SHOT ${name} ` + (await page.screenshot()).toString('base64')); };
+  const shot = async (name) => { if (process.env.GITHUB_ACTIONS) return; for (const look of ['light', 'dark']) { await page.evaluate((d) => document.documentElement.classList.toggle('dark', d), look === 'dark'); await page.waitForTimeout(500); console.log(`P9_SHOT ${name}-${look} ` + (await page.screenshot()).toString('base64')); } };
   const link = (p) => page.locator(`[data-reply] [data-path="${p}"][data-path-link]`).first(), editor = page.locator('[data-slot="file-editor"]');
   const open = async (title) => { await page.getByRole('button', { name: 'Open threads sidebar' }).click({ timeout: 30000 }); await page.locator('[data-slot="sidebar-thread"]', { hasText: title }).click({ timeout: 40000 }); };
   const viewOnly = async () => { await editor.locator('[data-slot="file-read-only"]').waitFor(); assert.equal(await editor.getByRole('button', { name: /^(Save|Run|Discard)$/ }).count(), 0); };
@@ -257,13 +238,19 @@ test('at 390 px a phone opens outside files of this machine and of a linked one,
     assert.equal(await editor.locator('iframe').count(), 0); assert.notEqual(await page.title(), 'ran', 'no script of a linked file ran'); await putAway(page);
     await page.evaluate(() => { window.made.length = 0; });
     const slow = async (route) => { await new Promise((r) => setTimeout(r, 1200)); await route.continue(); };
+    // Stopped while it comes: nothing is offered or opened, and the next tap starts over.
+    const held = async (route) => { await new Promise((r) => setTimeout(r, 6000)); await route.continue().catch(() => {}); }, stopped = page.locator('[data-slot="toast-title"]', { hasText: 'P9 stopped ' + at('doc.pdf') + '. Nothing was opened.' }).first();
+    await context.route('**/found-piece', held); await link(at('doc.pdf')).click();
+    await page.locator('[data-slot="toast-title"]', { hasText: at('doc.pdf') + (machine === 'far' ? ' is coming from Shelf.' : ' is opening.') }).first().waitFor({ timeout: 5000 }); await shot(machine + '-coming');
+    await page.getByRole('button', { name: 'Stop', exact: true }).last().click(); await stopped.waitFor({ timeout: 5000 }); await shot(machine + '-stopped'); await page.waitForTimeout(6500);
+    assert.deepEqual([await page.evaluate(() => window.made.length), await page.getByRole('button', { name: 'Open doc.pdf' }).count()], [0, 0]); await context.unroute('**/found-piece', held);
     await context.route('**/found-piece', slow); await link(at('doc.pdf')).click();
     await page.getByRole('button', { name: 'Open doc.pdf' }).waitFor({ timeout: 15000 }); await shot(machine + '-pdf'); await context.unroute('**/found-piece', slow);
     await page.getByRole('button', { name: 'Open doc.pdf' }).click();
     await until(() => page.evaluate(() => window.made.length > 0), 'the pdf handed over');
     assert.deepEqual(await page.evaluate(async () => [window.made[0].type, await window.made[0].text()]), ['application/pdf', '%PDF-1.4 outside']);
     for (const other of context.pages()) if (other !== page) await other.close();
-    await link(keys).click(); await editor.getByText('P9 keeps the usual sign-in and key files closed on the phone. It goes by a file\'s name and place, not by what is in it.').waitFor({ timeout: 15000 }); await shot(machine + '-refused'); await putAway(page);
+    await link(keys).click(); await editor.getByText('P9 keeps the usual sign-in and key files ' + (machine === 'far' ? 'on Shelf closed' : 'closed on the phone') + '. It goes by a file\'s name and place, not by what is in it.').waitFor({ timeout: 15000 }); await shot(machine + '-refused'); await putAway(page);
   }
   // A linked machine whose P9 is from before this: its answer says nothing of view, and the page says what it needs.
   await page.evaluate(() => { window.old = true; });
