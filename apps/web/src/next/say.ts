@@ -9,8 +9,9 @@ import { stays } from "./phone-chat.mjs"
 
 // steps/after: commands to run by hand, then what next; start: where to start; setup/host: a remote's missing setup items.
 export type SetupItem = { id: string; why?: string; command: string | null }
-export type Notice = { kind: string; txt: string; level?: string; at?: number; key?: string; restart?: boolean
+export type Notice = { kind: string; txt: string; level?: string; at?: number; key?: string; restart?: boolean; plain?: boolean
   steps?: string[]; after?: string; start?: string; setup?: SetupItem[]; host?: string
+  // plain: a toast with no Open button, where it could be read as opening the file just stopped.
   // chat: the chat it is about; command: the one program of that chat it names, which Stop command ends.
   // join: a machine's request to join, by its id (machine-notices.ts).
   // machine: the linked machine it came from; none for this page's own P9.
@@ -54,7 +55,7 @@ export const alertWindow = {
 export function say(said: Notice, done = false, open?: () => void) {
   const a = { ...said, at: said.at ?? Date.now() }
   const id = toast.add({ id: open && a.key, title: a.txt, description: a.kind, type: a.level && TYPE[a.level], timeout: 6000, data: { ...a, done },
-    actionProps: { children: "Open", onClick: open ?? (() => alertWindow.show(a)) } })
+    actionProps: a.plain ? undefined : { children: "Open", onClick: open ?? (() => alertWindow.show(a)) } })
   if (a.key) up.set(a.key, id)
   if (!done) { kept = [...kept.filter((x) => !a.key || x.key !== a.key), a]; changed() }
 }

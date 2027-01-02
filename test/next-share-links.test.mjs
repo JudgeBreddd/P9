@@ -1,5 +1,6 @@
 // A link to a file on another computer (chat-paths.mjs, files.tsx openReplyPath): how it looks before P9 has looked at it, the
 // question its click asks, and a tab kept over a reload. The daemon's own part is in file-links-shares.test.mjs.
+import { isPeerRequestAllowed } from '../apps/desktop/peer-chat.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -181,7 +182,7 @@ test('main passes on the path the user said yes to, from P9\'s own page only and
   const handler = source.slice(from, source.indexOf('\n  });\n', from) + 6);
   const main = (given = {}) => {
     let fn; const sent = [];
-    const all = { ipcMain: { handle: (_name, f) => { fn = f; } }, fromPage: (e) => e.own, uuid: () => true, state: {}, serverHost: null, server: null, fromServer: async () => ({ why: 'gone' }),
+    const all = { ipcMain: { handle: (_name, f) => { fn = f; } }, fromPage: (e) => e.own, uuid: () => true, state: {}, serverHost: null, server: null, isPeerRequestAllowed, copyKey: () => '', copies: {},
       daemonRequest: async (_state, _method, _route, body) => { sent.push(JSON.parse(JSON.stringify(body))); return { status: 200, body: { found: [] } }; }, ...given };
     new Function(...Object.keys(all), handler)(...Object.values(all));
     return { sent, call: async (own, ...args) => fn({ own }, ...args) };
@@ -189,7 +190,7 @@ test('main passes on the path the user said yes to, from P9\'s own page only and
   const w = main();
   await w.call(true, A, TXT, TXT); await w.call(true, A, 'doc.pdf');
   assert.deepEqual(w.sent, [{ paths: [TXT], look: TXT }, { paths: ['doc.pdf'] }]);
-  for (const args of [[false, A, TXT, TXT], [true, A, TXT, 7], [true, A, TXT, 'x'.repeat(1025)], [true, A, TXT, TXT, 1]]) await assert.rejects(w.call(...args), /ipc-sender-refused/);
+  for (const args of [[false, A, TXT, TXT], [true, A, TXT, 7], [true, A, TXT, 'x'.repeat(1025)], [true, A, TXT, TXT, 1], [true, A, 'doc.pdf', undefined, 'shelf'], [true, A, TXT, TXT, A]]) await assert.rejects(w.call(...args), /ipc-sender-refused/);
   const far = main({ serverHost: 'studio', server: {} });
   await assert.rejects(far.call(true, A, TXT, TXT), /ipc-sender-refused/);
   assert.deepEqual([w.sent.length, far.sent.length], [2, 0]);

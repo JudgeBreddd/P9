@@ -88,7 +88,7 @@ const SIGN_IN = [/\/(?:\.(?:ssh|gnupg|aws|azure|kube|password-store)|\.config\/(
 const signIn = (real, whole, places = credentialPaths(), names = namesOf(real)) => names.some((each) => { const name = each.replaceAll(path.sep, '/');
   return SIGN_IN.some((closed) => closed.test(name)) || whole && /\/\.(?:docker|config(?:\/git)?)$/i.test(name)
     || places.some((secret) => within(secret, each) || whole && within(each, secret)); }) ? 'sign-in-file' : null;
-// Why a signed-in phone may not open the linked file at this real path, or null: over what the desktop refuses. folders: the chat's (linkFolders, withMapped).
+// Why a signed-in phone or a linked machine's window may not open the linked file at this real path, or null: over what the desktop refuses. folders: the chat's (linkFolders, withMapped).
 // whole: signIn's. places: worked out once by a caller that asks for many, as it reads the disk.
 export const phoneRefusal = (real, folders, whole = false, places, names) => outOfReach(real, folders) ?? signIn(real, whole, places, names);
 // The folders a chat already uses (o: resolvePath's).
@@ -118,21 +118,22 @@ const namesUnder = (real, kept = new Map()) => {
 // phone: a signed-in phone asks. It views a file anywhere, whatever the chat's mode (the page shows it, the agent gets nothing),
 // so each file outside the workspace comes with view; a sign-in file is found here and refused when it is opened. save: whether the
 // chat's mode lets the phone save one named by its full path (asked again at the save).
+// far: a linked machine's window asks. It gets what a phone does, with view, but a file outside the workspace only in Unrestricted mode, and never save.
 // o: workspace (its real path), named (the workspace as P9 was given it), home, loose() (Unrestricted mode), bases (the
 // chat's folder, then its project's, absolute), own (the chat's In P9 project files folder, or null), mine (the chat's own
 // temp and attachments folders, real paths: a file there is the chat's own, so it is found in every mode, as a real path
 // with chat set, and opens read-only), look (the path on another computer the user said yes to: only it is looked at),
 // asks (a path on another computer, named or reached by a link, comes back as shareAsk's question), seen (checkLinks'), names (namesUnder's kept),
-// mapped (withMapped's, for a phone).
+// mapped (withMapped's, for a phone or a linked machine's window).
 export async function resolvePath(text, o) {
   const parsed = parsePath(text); if (!parsed) return null;
   const { file } = parsed, tries = o.look ? [o.look] : file === '~' || file.startsWith('~/') ? [path.join(o.home, file.slice(1))]
     : path.isAbsolute(file) ? [file] : o.bases.filter(Boolean).map((base) => path.resolve(base, file));
-  const own = linkFolders(o), reach = (at) => (o.phone ? withMapped(at, own, o.mapped) : own);
+  const wide = o.phone || o.far && o.loose(), own = linkFolders(o), reach = (at) => (wide ? withMapped(at, own, o.mapped) : own);
   for (const full of tries) {
     const folders = await reach(full);
     if (!o.look && !inReach(full, folders)) continue;
-    try { if (!o.look) await checkNamed(full, folders, o); }
+    try { if (!o.look) await checkNamed(full, folders, { ...o, phone: wide }); }
     catch (error) { const ask = o.asks && error.away ? askFor(text, error.away, o) : null; if (ask) return ask; continue; }
     const real = await realpath(full).catch(() => null);
     const mine = real ? (o.mine ?? []).find((root) => within(root, real)) : undefined;
@@ -141,8 +142,8 @@ export async function resolvePath(text, o) {
     if (!mine && (!names || isGuarded(real, undefined, names)) && !(o.own && within(o.own, real))) continue;
     const info = await stat(real).catch(() => null);
     if (!info || !(info.isFile() || info.isDirectory())) continue;
-    if (o.phone && outOfReach(real, await reach(real))) continue;
-    const view = o.phone && info.isFile() && { view: true };
+    if ((o.phone || o.far) && outOfReach(real, await reach(real))) continue;
+    const view = (o.phone || o.far) && info.isFile() && { view: true };
     const found = { text, real, ...parsed.line && { line: parsed.line }, ...parsed.col && { col: parsed.col }, type: kindOf(real, info.isDirectory()) };
     if (mine) { if (info.isFile() && pathAllowed(path.relative(mine, real).split(path.sep).join('/'))) return { ...found, chat: true, ...view }; continue; }
     if (o.own && within(o.own, real)) {
@@ -151,7 +152,7 @@ export async function resolvePath(text, o) {
     } else if (within(o.workspace, real)) {
       const rel = path.relative(o.workspace, real).split(path.sep).join('/');
       if (!rel || pathAllowed(rel)) return { ...found, rel };
-    } else if ((o.phone || o.loose()) && !lockedOn(real, names)) return { ...found, ...view, ...view && { save: o.loose() } }; // a locked name nowhere on it
+    } else if ((o.phone || o.loose()) && !lockedOn(real, names)) return { ...found, ...view, ...view && o.phone && { save: o.loose() } }; // a locked name nowhere on it
   }
   return o.asks && !o.look ? shareAsk(text, o) : null;
 }

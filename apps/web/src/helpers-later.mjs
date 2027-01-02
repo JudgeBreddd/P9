@@ -139,7 +139,10 @@ export function openWords(code, name, far = false) {
   const on = name || 'the computer P9 runs on', words = { 'not-found': 'This file is not on ' + on + '.', 'daemon-unavailable': on[0].toUpperCase() + on.slice(1) + ' did not answer, so P9 cannot open this file now.',
     'not-linked': 'The link to ' + on + ' is gone or needs checking in Settings.', 'link-unknown': 'P9 could not check the link to ' + on + '. Try again.', 'sign-in-file': 'P9 keeps the usual sign-in and key files closed on the phone. It goes by a file\'s name and place, not by what is in it.', 'network-path': 'On the phone, a network file opens only in the workspace, your home folder, the chat\'s folders or a mapped drive whose computer can be found.', 'request-refused': 'P9 does not show this file: it is over 2 MB, not text, or a link.',
     'chat-moved': 'This chat is not on ' + on + ' any more. Open the file from the chat again.' };
-  if (far) words['request-refused'] = on + ' did not open this file: a locked or protected name, too big, or not a text file.';
+  if (far) Object.assign(words, { 'request-refused': on + ' did not open this file: a locked or protected name, too big, or not a text file.',
+    'sign-in-file': 'P9 keeps the usual sign-in and key files on ' + on + ' closed. It goes by a file\'s name and place, not by what is in it.',
+    'network-path': 'A network file on ' + on + ' opens only in its workspace, its home folder, the chat\'s folders or a mapped drive whose computer can be found.',
+    'outside-folder': 'A file outside the workspace on ' + on + ' opens only while this chat is in ' + savesIn() + ', its parent chat too, with the agent lock off. A mode set during a turn counts once it ends.' });
   return Object.hasOwn(words, code) ? words[code] : 'Not readable' + (far ? ' on ' + on : '') + ': ' + code;
 }
 
