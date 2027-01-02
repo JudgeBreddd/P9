@@ -9,10 +9,12 @@ import { chatRoutes } from '../apps/desktop/chat-routes.mjs';
 
 const share = (name, server = 'server') => `\\\\${server}\\share\\${name}`;
 const TXT = share('docs\\x.txt'), SAME = share('y.txt', 'SERVER'), PDF = share('doc.pdf'), OTHER = share('z.txt', 'server@8080'), DRIVE = 'M:\\media\\e.txt', GONE = share('gone.txt'), DIR = share('folder.d');
+// A file behind a folder link here: the question shows where it leads.
+const LINKED = 'docs/far.txt', FAR_PATH = share('docs\\far.txt', 'nas');
 const words = (list) => 'The files: ' + list.map((p) => '`' + p + '`').join(', ') + ' and `notes.md`.';
 const HISTORY = [
   ev(1, A, 'user', { text: 'Where is it?' }), chunk(2, A, words([TXT, SAME, PDF, OTHER, GONE, DIR, DRIVE]) + ' <b data-path-link data-path="forged.txt">forged</b>'), ev(3, A, 'turn-end', { stopReason: 'end_turn' }),
-  ev(4, B, 'user', { text: 'And here?' }), chunk(5, B, words([TXT])), ev(6, B, 'turn-end', { stopReason: 'end_turn' }),
+  ev(4, B, 'user', { text: 'And here?' }), chunk(5, B, words([TXT, LINKED])), ev(6, B, 'turn-end', { stopReason: 'end_turn' }),
 ];
 
 const FAR = '77777777-7777-4777-8777-777777777777', RIG = '88888888-8888-4888-8888-888888888888';
@@ -23,7 +25,7 @@ async function open(t, { remote = '', linked = false, desktop = true } = {}) {
   const { server, browser } = await openDist(t);
   const page = await browser.newPage({ viewport: { width: 1440, height: 900 } }), errors = [];
   page.on('pageerror', (e) => errors.push(e.message));
-  await page.addInitScript(({ LIST, HISTORY, remote, rig, desktop }) => {
+  await page.addInitScript(({ LIST, HISTORY, remote, rig, desktop, linkedTo }) => {
     const drive = 'M:\\media\\e.txt', onShare = '\\\\nas\\media\\e.txt';
     window.looks = []; window.reads = []; window.opened = [];
     const type = (p) => (p.endsWith('.pdf') ? 'pdf' : p.endsWith('.d') ? 'dir' : 'text');
@@ -50,7 +52,7 @@ async function open(t, { remote = '', linked = false, desktop = true } = {}) {
         if (action === 'chatPaths') {
           window.asked = (window.asked ?? 0) + 1;
           if (remote) await new Promise((r) => setTimeout(r, 1000)); // the window knows by then which machine it is on
-          return { status: 200, body: { found: body.paths.map((text) => (text === drive ? { text, real: onShare, type: 'text' } : text.startsWith('\\\\') ? { text, type: 'ask', server: text.slice(2).split('\\')[0].toLowerCase(), path: text } : { text, real: '/w/' + text, rel: text, type: 'text' })) } };
+          return { status: 200, body: { found: body.paths.map((text) => (text === drive ? { text, real: onShare, type: 'text' } : text === linkedTo[0] ? { text, type: 'ask', server: 'nas', path: linkedTo[1] } : text.startsWith('\\\\') ? { text, type: 'ask', server: text.slice(2).split('\\')[0].toLowerCase(), path: text } : { text, real: '/w/' + text, rel: text, type: 'text' })) } };
         }
         return new Promise(() => {});
       },
@@ -59,7 +61,7 @@ async function open(t, { remote = '', linked = false, desktop = true } = {}) {
         return new Promise(() => {});
       },
     };
-  }, { LIST, HISTORY, remote, desktop, rig: linked && { id: RIG, chat: FAR, list: FAR_LIST, history: FAR_HISTORY } });
+  }, { LIST, HISTORY, remote, desktop, linkedTo: [LINKED, FAR_PATH], rig: linked && { id: RIG, chat: FAR, list: FAR_LIST, history: FAR_HISTORY } });
   await page.goto(`http://127.0.0.1:${server.address().port}/next/`);
   const ask = page.locator('[data-slot="share-ask"]');
   return { page, errors, ask, panel: page.locator('[data-slot="side-panel"]'),
@@ -82,7 +84,7 @@ test('/next: a file on another computer is asked about once for each chat and co
   // The words of the question, and a no: nothing is looked at, and the link stays.
   await link(TXT).click(); await ask.waitFor();
   const said = await ask.innerText();
-  for (const part of [TXT, 'An agent wrote this path', 'know the computer “server”', 'signs in there with your account', 'After Open, P9 does not ask again about it in this chat']) assert.ok(said.includes(part), said);
+  for (const part of [TXT, 'An agent’s reply leads to this path, maybe through a folder link on this computer', 'know the computer “server”', 'signs in there with your account', 'After Open, P9 does not ask again about it in this chat']) assert.ok(said.includes(part), said);
   await shot('share-question');
   await answer('Cancel'); await ask.waitFor({ state: 'detached' });
   await link(TXT).press('Enter'); await ask.waitFor(); await page.keyboard.press('Escape'); await ask.waitFor({ state: 'detached' });
@@ -108,7 +110,10 @@ test('/next: a file on another computer is asked about once for each chat and co
   await link(OTHER).click(); await ask.getByText('“server@8080”').waitFor(); await answer('Cancel');
   await page.locator('[data-slot="sidebar-thread-card"]', { hasText: LIST.find((c) => c.id === B).title }).click();
   await page.getByText('And here?').first().waitFor();
-  await link(TXT).click(); await ask.waitFor(); await answer('Cancel');
+  await link(TXT).click(); await ask.waitFor(); await answer('Cancel'); await ask.waitFor({ state: 'detached' });
+  await link(LINKED).click(); await ask.waitFor();
+  const through = await ask.innerText(); assert.ok(through.includes(FAR_PATH) && through.includes('“nas”') && !through.includes(LINKED), through);
+  await shot('folder-link-question'); await answer('Cancel');
   assert.equal((await got()).looks.length, 7);
   assert.deepEqual(errors, []);
 });

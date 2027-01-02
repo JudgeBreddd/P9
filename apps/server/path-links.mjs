@@ -3,7 +3,8 @@
 // exists and the chat's own reads could reach it: inside the workspace (no locked name, no P9 folder), in the chat's In P9
 // project files, or anywhere else only in Unrestricted mode, P9's own folders never. The same call answers a click again.
 import path from 'node:path';
-import { realpath, stat } from 'node:fs/promises';
+import { lstatSync, readlinkSync } from 'node:fs';
+import { lstat, readlink, realpath, stat } from 'node:fs/promises';
 import { pathAllowed, isGuarded, lockedName, credentialPaths } from '../../packages/files/index.mjs';
 import { kindOf, copyName } from './file-kind.mjs';
 
@@ -26,6 +27,43 @@ export const inReach = (file, folders) => {
   const full = path.resolve(file);
   return networkPath(full) && folders.some((folder) => folder && networkPath(folder) && within(folder, full));
 };
+// The links on the way to file, by Windows' rules, each read before it is followed: yields every path to look at, and takes back
+// where it links to, or null. Throws at one that leads to another computer outside folders, with away: the path it leads to.
+// Looks start below the chat's own folder that holds the path: a folder the user chose may itself be a link.
+function* linksOf(file, folders) {
+  let full = path.resolve(file);
+  for (let left = 40; left; left--) {
+    const root = folders.filter((folder) => folder && within(folder, full)).sort((a, b) => b.length - a.length)[0] ?? path.parse(full).root;
+    const parts = path.relative(root, full).split(path.sep).filter(Boolean);
+    let at = root, to = null, i = 0;
+    while (!to && i < parts.length) { at = path.join(at, parts[i++]); to = yield at; }
+    if (!to) return;
+    // Windows may end another computer's path with a slash, which the question would show twice.
+    full = [networkPath(to) ? to.replace(/(?<=[^\\/])[\\/]+$/, '') : path.resolve(path.dirname(at), to), ...parts.slice(i)].join(path.sep);
+    if (!inReach(full, folders)) throw Object.assign(new Error('network-path'), { away: full });
+  }
+  throw new Error('too-many-links');
+}
+// Before realpath or an open of a path nobody clicked. Windows only; elsewhere nothing is looked at here. A look that fails
+// throws too, so what is behind it is not followed. seen: one Map for many paths, so each folder is looked at once.
+// ponytail: Node follows an entry whose target it cannot read, and a link can be swapped before the open; both take a program already running here.
+export async function checkLinks(file, folders, seen = new Map()) {
+  if (path.sep !== '\\') return;
+  const look = (at) => lstat(at).then((info) => info.isSymbolicLink() ? readlink(at) : null);
+  const links = linksOf(file, folders);
+  for (let step = links.next(); !step.done;) {
+    const at = step.value;
+    if (!seen.has(at)) seen.set(at, look(at));
+    step = links.next(await seen.get(at));
+  }
+}
+export function checkLinksSync(file, folders) {
+  if (path.sep !== '\\') return;
+  const links = linksOf(file, folders);
+  for (let step = links.next(); !step.done;) {
+    step = links.next(lstatSync(step.value).isSymbolicLink() ? readlinkSync(step.value) : null);
+  }
+}
 const SYSTEM = process.platform === 'win32' ? [] : ['/proc', '/sys', '/dev']; // process secrets, and files whose read never ends
 const outOfReach = (real, folders) => !inReach(real, folders) ? 'network-path' : SYSTEM.some((root) => within(root, real)) ? 'system-file' : null;
 // The usual places of sign-ins and keys, by name anywhere on the path, so a copy in a backup counts too. Of .docker only its
@@ -49,8 +87,9 @@ export const climbs = (file) => file.split(/[\\/]/).some((part) => /^\.\.[. ]*$/
 // looked at here. Only \\server\share\name (or with slashes, unless it reads as a web address), in Unrestricted mode, and
 // with nothing in it that would make the question show another place than the one it opens: the server's name is plain
 // letters, as another alphabet's can look the same.
-export function shareAsk(text, o) {
-  const file = parsePath(text)?.file;
+export const shareAsk = (text, o) => askFor(text, parsePath(text)?.file, o);
+// file: the path text names, or the one a link on its way leads to.
+function askFor(text, file, o) {
   if (!file || !o.loose() || climbs(file) || /^\/\/[^\\/]*\./.test(file) || inReach(file, linkFolders(o))) return null;
   const full = path.resolve(file), [server, ...rest] = full.slice(2).split(path.sep);
   if (!/^(?:[\w-][\w.-]*(?:@ssl)?(?:@\d+)?|wsl\$)$/i.test(server) || rest.length < 2
@@ -62,7 +101,8 @@ export function shareAsk(text, o) {
 // o: workspace (its real path), named (the workspace as P9 was given it), home, loose() (Unrestricted mode), bases (the
 // chat's folder, then its project's, absolute), own (the chat's In P9 project files folder, or null), mine (the chat's own
 // temp and attachments folders, real paths: a file there is the chat's own, so it is found in every mode, as a real path
-// with chat set, and opens read-only), look (the path on another computer the user said yes to: only it is looked at).
+// with chat set, and opens read-only), look (the path on another computer the user said yes to: only it is looked at),
+// asks (a path on another computer, named or reached by a link, comes back as shareAsk's question), seen (checkLinks').
 export async function resolvePath(text, o) {
   const parsed = parsePath(text); if (!parsed) return null;
   const { file } = parsed, tries = o.look ? [o.look] : file === '~' || file.startsWith('~/') ? [path.join(o.home, file.slice(1))]
@@ -70,6 +110,8 @@ export async function resolvePath(text, o) {
   const folders = linkFolders(o);
   for (const full of tries) {
     if (!o.look && !inReach(full, folders)) continue;
+    try { if (!o.look) await checkLinks(full, folders, o.seen); }
+    catch (error) { const ask = o.asks && error.away ? askFor(text, error.away, o) : null; if (ask) return ask; continue; }
     const real = await realpath(full).catch(() => null);
     const mine = real ? (o.mine ?? []).find((root) => within(root, real)) : undefined;
     if (!real || !mine && isGuarded(real) && !(o.own && within(o.own, real))) continue;
@@ -87,5 +129,5 @@ export async function resolvePath(text, o) {
       if (!rel || pathAllowed(rel)) return { ...found, rel };
     } else if ((o.phone || o.loose()) && !real.split(path.sep).some((part) => part && lockedName(part))) return { ...found, ...view }; // a locked name nowhere on it
   }
-  return null;
+  return o.asks && !o.look ? shareAsk(text, o) : null;
 }
