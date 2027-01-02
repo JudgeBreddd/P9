@@ -224,3 +224,33 @@ test('Delete permanently of a folder on another drive says why it is refused, an
   assert.deepEqual(await post('/files/remove', { path: 'box', folder: true, permanent: true, root: opened.body.root }), { status: 409, body: { error: 'recovery-elsewhere' } });
   assert.equal(await diskRead(path.join(at.local, 'in', 'box', 'kept.txt'), 'utf8'), 'kept');
 });
+
+test("a share of this computer opens nothing its local path does not: P9's own folders and the workspace's locks hold", { skip }, async (t) => {
+  const made = await share(t);
+  if (!made) return;
+  const { local, recovery, root } = made, own = path.join(local, 'own'), name = path.basename(root) + 'in';
+  await mkdir(path.join(own, 'deep'), { recursive: true });
+  for (const file of ['own/a.txt', 'own/deep/a.txt', '.env']) await writeFile(path.join(local, file), 'original');
+  files.guardFolders(own);
+  execFileSync('net', ['share', `${name}=${path.join(own, 'deep')}`, `/grant:${process.env.USERNAME},FULL`], { stdio: 'pipe' });
+  t.after(() => execFileSync('net', ['share', name, '/delete', '/y'], { stdio: 'ignore' }));
+  for (const server of ['localhost', '127.0.0.1', process.env.COMPUTERNAME]) {
+    const top = await realpath(`\\\\${server}\\${path.basename(root)}`), deep = await realpath(`\\\\${server}\\${name}`);
+    assert.deepEqual(files.namesOf(top), [top, local]); assert.deepEqual(files.namesOf(deep), [deep, path.join(own, 'deep')]);
+    for (const [at, file] of [[top, 'own/a.txt'], [path.join(top, 'own'), 'a.txt'], [deep, 'a.txt']]) {
+      const closed = { message: 'private-folder' }, o = { opened: true };
+      await assert.rejects(files.listDirectory(path.dirname(path.join(at, file)), '', o), closed);
+      await assert.rejects(files.readFile(at, file, o), closed);
+      await assert.rejects(files.guardedSave(at, file, old(), 'new', recovery, undefined, o), closed);
+      await assert.rejects(files.createFile(at, file + '.new', 'new', o), closed);
+      await assert.rejects(files.moveFile(at, file, 'moved.txt', o), closed);
+      await assert.rejects(files.removeFile(at, file, old(), recovery, 'tag', o), closed);
+    }
+    await assert.rejects(files.readFile(top, '.env', { opened: true, workspace: local }), { message: 'locked-path' });
+    const note = await files.readFile(top, 'in/note.txt', { opened: true });
+    assert.equal((await files.guardedSave(top, 'in/note.txt', note.hash, 'from ' + server, recovery, undefined, { opened: true })).kind, 'saved', 'any other folder there');
+  }
+  assert.equal(await diskRead(path.join(own, 'deep', 'a.txt'), 'utf8'), 'original');
+  const all = []; for (let i = 0; i < 50; i++) { await new Promise(setImmediate); const from = performance.now(); files.namesOf(root); all.push(performance.now() - from); }
+  t.diagnostic('one look, ms: ' + all.sort((a, b) => a - b)[25].toFixed(2));
+});

@@ -14,7 +14,7 @@ import { WebSocketServer } from 'ws';
 import { ORIGIN, MAX_BYTES, PUBLIC_ROUTES, FRAME_CSP, parseSave, SIGN_IN_ORIGINS, DEVICE_CODE, signInUrl, LINK_PREVIEW_ROUTE } from '../../packages/protocol/index.mjs';
 import { inReach, networkPath, phoneRefusal } from './path-links.mjs';
 import { mappedShares } from './mapped-drives.mjs';
-import { credentialPaths, readFile as readWorkspaceFile, readImage as readWorkspaceImage, listDirectory, guardedSave, createFile, createDirectory, moveFile, removeFile, openTrash, intoTrash, setProtection, protection, guardFolders, isGuarded, holdsWorkspace, lockedName, HEAVY, WALK_SKIP } from '../../packages/files/index.mjs';
+import { credentialPaths, readFile as readWorkspaceFile, readImage as readWorkspaceImage, listDirectory, guardedSave, createFile, createDirectory, moveFile, removeFile, openTrash, intoTrash, setProtection, protection, guardFolders, isGuarded, holdsWorkspace, HEAVY, WALK_SKIP, namesOf, lockedOn } from '../../packages/files/index.mjs';
 import { createXfer } from './xfer.mjs';
 import { createUpdate, toolPath } from './update.mjs';
 import { childEnv, TOOL_NAMES } from './child-env.mjs';
@@ -271,7 +271,7 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
     archivedNow = [id];
     setImmediate(() => { const ids = archivedNow; archivedNow = null; try { idleStop(ids); } catch { /* the 5-minute check tries again */ } });
   });
-  const xfer = createXfer({ workspace, ownership, recovery, configReadOnly: (root, file) => readOnlyAt(root, file) });
+  const xfer = createXfer({ workspace, ownership, recovery, configReadOnly: (...args) => readOnlyAt(...args) });
   const update = createUpdate({ ownership, state, chat, lifecycle, version: updateVersion, root: updateRoot, archive: updateArchive, releases: updateReleases, turnLimit: updateTurnMs, nightly: () => nightlyHere() });
   // Rebuild + reload (remoteApp /rebuild): source checkouts only, as on the desktop (main.mjs source). A bundled daemon has no
   // lockfile or web sources; P9_PACKAGED=1 lets a test see what one answers (under the test home only, as P9_BUILD). Fixed argv, no shell, 10 minutes, one at a
@@ -423,11 +423,12 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
     || (settings?.space && name === settings.space.toLowerCase())
     // workspace-hub still runs its own Python beside its registry until it retires, so the same rule covers that file.
     || (settings?.registry !== undefined && name === path.posix.join(path.posix.dirname(settings.registry), 'mission_control.py').toLowerCase()));
-  const workspaceFile = (root, file) => {
-    const absolute = path.resolve(root, file);
-    return inside(workspace, absolute) ? path.relative(workspace, absolute).split(path.sep).join('/') : null;
+  // names: the root's (namesOf), when a caller asks for many files.
+  const workspaceFile = (root, file, names = namesOf(root)) => {
+    const absolute = names.map((at) => path.resolve(at, file)).find((full) => inside(workspace, full));
+    return absolute ? path.relative(workspace, absolute).split(path.sep).join('/') : null;
   };
-  const readOnlyAt = (root, file) => readOnly(workspaceFile(root, file) ?? '');
+  const readOnlyAt = (root, file, names) => readOnly(workspaceFile(root, file, names) ?? '');
   // The space P9 made on the first space write (threat model row 69) goes into settings.json through the same queue as Settings saves.
   const useSpace = (file) => {
     const turn = settingsSaves.then(async () => {
@@ -616,7 +617,7 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
     if (folders && !inReach(file, folders)) return { status: 403, error: 'network-path' };
     const real = await realpath(file).catch(() => null);
     if (!real) return { status: 404, error: 'not-found' };
-    if (isGuarded(real) || real.split(path.sep).some((part) => part && lockedName(part))) return { status: 403, error: 'locked-path' };
+    if (isGuarded(real) || lockedOn(real)) return { status: 403, error: 'locked-path' };
     const why = folders && phoneRefusal(real, folders);
     if (why) return { status: 403, error: why };
     const target = await devCheck(path.dirname(real));
@@ -687,13 +688,15 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
     if (browse && !await phoneReach(asked)) return c.json({ error: 'network-path' }, 403);
     let at; try { at = await realpath(asked); } catch { return c.json({ error: 'not-found', ...(browse && { nearest: await nearestFolder(asked) }) }, 404); }
     const folders = browse ? await phoneFolders(at) : [];
-    const closed = (full) => (isGuarded(full) ? 'private-folder' : browse && phoneRefusal(full, folders, false, places)) || null;
+    let names; try { names = namesOf(at); } catch { return c.json({ error: 'not-readable' }, 403); }
+    // One look for the whole list: a listed folder is no link, so its names are the folder's with its own added.
+    const closed = (name = '') => { const each = names.map((dir) => path.join(dir, name)); return (isGuarded(each[0], undefined, each) ? 'private-folder' : browse && phoneRefusal(each[0], folders, false, places, each)) || null; };
     // Review 3 L8: P9's own folders (U5) are neither walked nor listed; a chat cannot start in one either (folderCheck).
-    if (closed(at)) return c.json({ error: closed(at) }, 403);
+    const shut = closed(); if (shut) return c.json({ error: shut }, 403);
     const entries = await listDirectory(at, '', { wide: true, workspace, opened: true, ...(browse && { credentials: [] }) }).catch(() => null);
     if (!entries) return c.json({ error: 'not-readable' }, 403);
     const parent = path.dirname(at);
-    const dirs = entries.filter((e) => e.dir).map((e) => e.name).sort().map((name) => { const full = path.join(at, name), why = closed(full); return { name, path: full, ...(why && { closed: why }) }; });
+    const dirs = entries.filter((e) => e.dir).map((e) => e.name).sort().map((name) => { const full = path.join(at, name), why = closed(name); return { name, path: full, ...(why && { closed: why }) }; });
     return c.json({ path: at, workspace: await realpath(workspace), parent: parent === at ? null : parent, ...(browse && { home: os.homedir(), drives: await mountedDrives() }),
       dirs: browse ? dirs : dirs.filter((dir) => !dir.closed) });
   });
@@ -800,7 +803,7 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
     if (![undefined, true].includes(folder) || ![undefined, ...(deleting ? [true] : [])].includes(permanent) || Object.keys(input).sort().join() !== (folder ? keys.replace('hash,', '') : keys) || Object.values(input).some((value) => typeof value !== 'string')) return { status: 400, error: 'request-refused' };
     if (target.error) return target;
     // A whole folder is renamed or deleted only in a folder opened outside the workspace, and never one holding the workspace.
-    if (folder && (!target.opened || [input.path, input.to].some((name) => name !== undefined && holdsWorkspace(path.resolve(target.root, name), workspace, savedWorkspace)))) return { status: 403, error: 'folder-in-workspace' };
+    if (folder && (!target.opened || [input.path, input.to].some((name) => name !== undefined && holdsWorkspace(target.root, name, workspace, savedWorkspace)))) return { status: 403, error: 'folder-in-workspace' };
     if ([input.path, input.to].some((name) => name !== undefined && readOnlyAt(target.root, name))) return { status: 403, error: 'registry-read-only' };
     return { root: target.root, input, folder, permanent: permanent === true, options: { privateRoot: target.privateRoot, opened: target.opened, workspace, wide: target.wide, folder } };
   };

@@ -5,7 +5,7 @@
 import path from 'node:path';
 import { lstatSync, readlinkSync } from 'node:fs';
 import { lstat, readlink, realpath, stat } from 'node:fs/promises';
-import { pathAllowed, isGuarded, lockedName, credentialPaths } from '../../packages/files/index.mjs';
+import { pathAllowed, isGuarded, lockedName, lockedOn, credentialPaths, namesOf } from '../../packages/files/index.mjs';
 import { kindOf, copyName } from './file-kind.mjs';
 
 export { kindOf, copyName };
@@ -73,12 +73,13 @@ const SIGN_IN = [/\/(?:\.(?:ssh|gnupg|aws|azure|kube|password-store)|\.config\/(
   /^\/etc\/shadow$/, /\.(?:pem|key|p12|pfx|ppk|jks|keystore|kdbx)$/i];
 // whole: a folder to be moved or deleted, which may not hold such a file either.
 // ponytail: .docker, .config and .config/git go by name alone here, not by a look inside; the terminal moves one that holds none.
-const signIn = (real, whole, places = credentialPaths()) => { const name = real.replaceAll(path.sep, '/');
+// names: the path's names (namesOf), when the caller has them.
+const signIn = (real, whole, places = credentialPaths(), names = namesOf(real)) => names.some((each) => { const name = each.replaceAll(path.sep, '/');
   return SIGN_IN.some((closed) => closed.test(name)) || whole && /\/\.(?:docker|config(?:\/git)?)$/i.test(name)
-    || places.some((secret) => within(secret, real) || whole && within(real, secret)) ? 'sign-in-file' : null; };
+    || places.some((secret) => within(secret, each) || whole && within(each, secret)); }) ? 'sign-in-file' : null;
 // Why a signed-in phone may not open the linked file at this real path, or null: over what the desktop refuses. folders: the chat's (linkFolders).
 // whole: signIn's. places: worked out once by a caller that asks for many, as it reads the disk.
-export const phoneRefusal = (real, folders, whole = false, places) => outOfReach(real, folders) ?? signIn(real, whole, places);
+export const phoneRefusal = (real, folders, whole = false, places, names) => outOfReach(real, folders) ?? signIn(real, whole, places, names);
 // The folders a chat already uses (o: resolvePath's).
 export const linkFolders = (o) => [o.workspace, o.named, o.home, ...o.bases, o.own, ...o.mine ?? []];
 /** A .. part, as Windows reads one: the path leads somewhere else than it says. */
@@ -96,13 +97,20 @@ function askFor(text, file, o) {
     || rest.some((part) => !part || /[<>:"|?*\p{C}\p{Zl}\p{Zp}]/u.test(part) || lockedName(part))) return null;
   return { text, type: 'ask', server: server.toLowerCase(), path: full };
 }
+// A real path's names (namesOf), or null when it cannot be looked at. A real path is no link, so they are its folder's with its
+// own name added; kept: the folders already asked, so a reply with many links into one folder waits for it once.
+const namesUnder = (real, kept = new Map()) => {
+  const dir = path.dirname(real);
+  if (!kept.has(dir)) { let names = null; try { names = namesOf(dir); } catch {} kept.set(dir, names); }
+  return kept.get(dir)?.map((at) => path.join(at, path.relative(dir, real))) ?? null;
+};
 // phone: a signed-in phone asks. It views a file anywhere, whatever the chat's mode (the page shows it, the agent gets nothing),
 // so each file outside the workspace comes with view; a sign-in file is found here and refused when it is opened.
 // o: workspace (its real path), named (the workspace as P9 was given it), home, loose() (Unrestricted mode), bases (the
 // chat's folder, then its project's, absolute), own (the chat's In P9 project files folder, or null), mine (the chat's own
 // temp and attachments folders, real paths: a file there is the chat's own, so it is found in every mode, as a real path
 // with chat set, and opens read-only), look (the path on another computer the user said yes to: only it is looked at),
-// asks (a path on another computer, named or reached by a link, comes back as shareAsk's question), seen (checkLinks').
+// asks (a path on another computer, named or reached by a link, comes back as shareAsk's question), seen (checkLinks'), names (namesUnder's kept).
 export async function resolvePath(text, o) {
   const parsed = parsePath(text); if (!parsed) return null;
   const { file } = parsed, tries = o.look ? [o.look] : file === '~' || file.startsWith('~/') ? [path.join(o.home, file.slice(1))]
@@ -114,7 +122,9 @@ export async function resolvePath(text, o) {
     catch (error) { const ask = o.asks && error.away ? askFor(text, error.away, o) : null; if (ask) return ask; continue; }
     const real = await realpath(full).catch(() => null);
     const mine = real ? (o.mine ?? []).find((root) => within(root, real)) : undefined;
-    if (!real || !mine && isGuarded(real) && !(o.own && within(o.own, real))) continue;
+    if (!real) continue;
+    const names = mine ? null : namesUnder(real, o.names);
+    if (!mine && (!names || isGuarded(real, undefined, names)) && !(o.own && within(o.own, real))) continue;
     const info = await stat(real).catch(() => null);
     if (!info || !(info.isFile() || info.isDirectory())) continue;
     if (o.phone && outOfReach(real, folders)) continue;
@@ -127,7 +137,7 @@ export async function resolvePath(text, o) {
     } else if (within(o.workspace, real)) {
       const rel = path.relative(o.workspace, real).split(path.sep).join('/');
       if (!rel || pathAllowed(rel)) return { ...found, rel };
-    } else if ((o.phone || o.loose()) && !real.split(path.sep).some((part) => part && lockedName(part))) return { ...found, ...view }; // a locked name nowhere on it
+    } else if ((o.phone || o.loose()) && !lockedOn(real, names)) return { ...found, ...view }; // a locked name nowhere on it
   }
   return o.asks && !o.look ? shareAsk(text, o) : null;
 }

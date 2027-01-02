@@ -7,6 +7,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { stillAuthorized } from './authority.mjs';
 import { endTree, launchTree, lookup, system32 } from './process-tree.mjs';
+import { namesOf } from '../../packages/files/index.mjs';
 import { applySprint, closeOf, copyKeptBecause, git, previewSprint, startCopy } from './folder-copy.mjs';
 
 const ID = /^[0-9a-f-]{36}$/;
@@ -208,7 +209,8 @@ export function createWorkerFolders({ home, setupMs = SETUP_MS, protocols = ['ht
     // alone (startCopy), never cloned: the parent's files and history are not read.
     const real = await realpath(source).catch(() => null), realTop = await realpath(top).catch(() => null);
     if (!real || !realTop) return { error: 'folder-refused', detail: 'The worker\'s folder is not one P9 may use.' };
-    if ([home, os.homedir(), path.join(os.homedir(), 'workspace')].some((x) => inside(x, real)) || inside(real, home)) {
+    let names; try { names = namesOf(real); } catch { return { error: 'folder-refused', detail: 'The worker\'s folder is not one P9 may use.' }; }
+    if (names.some((at) => [home, os.homedir(), path.join(os.homedir(), 'workspace')].some((x) => inside(x, at)) || inside(at, home))) {
       return { error: 'folder-refused', detail: 'A sprint cannot start from this folder: it holds, or sits inside, P9\'s own state, the home folder or the workspace. Name another folder.' };
     }
     const origin = real === realTop ? await one(top, ['remote', 'get-url', 'origin']) : null;

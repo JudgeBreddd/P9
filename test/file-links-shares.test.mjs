@@ -361,7 +361,7 @@ test('chat files: one of the chat\'s own is found by its path, one on another co
 
 test('phone files: a path on another computer is refused before the disk is asked, and by where it really is', async () => {
   const seen = [], real = new Map([['M:\\e.txt', '\\\\nas\\media\\e.txt']]), folders = linkFolders({ ...LOCAL, home: '\\\\nas\\people\\me' });
-  const target = run(cut('const absTarget = async', '\n  };\n', text('server.mjs')) + 'return absTarget;', { inReach, phoneRefusal, path: win, isGuarded: () => false, lockedName: () => false,
+  const target = run(cut('const absTarget = async', '\n  };\n', text('server.mjs')) + 'return absTarget;', { inReach, phoneRefusal, path: win, isGuarded: () => false, lockedOn: () => false,
     realpath: async (p) => { seen.push(p); return real.get(p) ?? p; }, devCheck: async (root) => ({ root }) });
   for (const file of ['\\\\server\\share\\x.txt', '//server/share/x.txt', '\\\\?\\UNC\\server\\share\\x.txt', '\\\\.\\pipe\\x', '\\\\nas\\people\\me\\..\\you\\x.txt']) assert.equal((await target(file, folders)).error, 'network-path', file);
   assert.deepEqual(seen, []);
@@ -376,7 +376,7 @@ test('Change folder on a phone takes a network path only in a folder in use or o
   const api = { get: (route, run) => { routes['GET ' + route] = run; }, post: (route, run) => { routes['POST ' + route] = run; } }, kept = new Map([['phone', own]]);
   const target = run(cut('const phoneFolders = async', '\n  // A preview can be confirmed', server) + '\n' + cut("api.get('/files/folders'", '\n  });\n', server) + cut("api.post('/files/root'", '\n  });\n', server) + 'return phoneTarget;', {
     api, path: win, networkPath, inReach, phoneRefusal, phoneRoots: kept, workspace: '\\\\nas\\team\\ws', os: { homedir: () => 'C:\\Users\\me' }, mappedShares: async () => ['\\\\nas\\media'],
-    realpath: async (p) => { if (p !== '\\\\nas\\team\\ws') seen.push(p); return real.get(p) ?? p; }, rooted: async (at) => at, rootChanged: {}, isPhone: () => true, credentialPaths: () => [], isGuarded: () => false,
+    realpath: async (p) => { if (p !== '\\\\nas\\team\\ws') seen.push(p); return real.get(p) ?? p; }, rooted: async (at) => at, rootChanged: {}, isPhone: () => true, credentialPaths: () => [], isGuarded: () => false, namesOf: (p) => [p],
     listDirectory: async () => [], mountedDrives: async () => [], nearestFolder: async () => null, json: async (at) => at.body, devCheck: async (root) => { seen.push(root); return { root: real.get(root) ?? root }; },
     reply: (at, got) => got, stillAuthorized: () => {}, previewRoot: (_, got) => got, rootPreviews: new Map() });
   const list = (at) => routes['GET /files/folders'](c(at)), check = (at) => routes['POST /files/root'](c(at, { path: at, check: true })), act = (at) => target(c(), own.root, { path: at }), ways = { list, check, act };

@@ -28,7 +28,8 @@ export async function quietFfi(load) {
 
 export const hash = (content) => createHash('sha256').update(content).digest('hex');
 
-function partsFor(relative, root, isLocked = locked, privateRoot = false) {
+// names: the root's (namesOf), when a caller asks for many paths.
+function partsFor(relative, root, isLocked = locked, privateRoot = false, names) {
   if (typeof relative !== 'string' || !relative || !relative.isWellFormed() || relative.length > 4096
       || path.isAbsolute(relative) || /[\\\x00-\x1f:]/.test(relative)) throw new Error('unsafe-path');
   const parts = relative.split('/');
@@ -36,7 +37,7 @@ function partsFor(relative, root, isLocked = locked, privateRoot = false) {
   // The name File protection locks goes with the refusal (error.locked), so the person is told which one and why.
   const lockedPart = parts.find((part, index) => isLocked(part, parts.slice(0, index)));
   if (lockedPart !== undefined) throw Object.assign(new Error('locked-path'), { locked: lockedPart });
-  if (root !== undefined) notPrivate(root, parts, privateRoot);
+  if (root !== undefined) notPrivate(root, parts, privateRoot, names);
   return parts;
 }
 // v0.1.6 U5 (threat model rows 34 and 41): P9's own state, recovery and ownership folders. Unrestricted mode lets a root hold
@@ -65,15 +66,39 @@ export const desktopFolders = ({ platform = process.platform, home = os.homedir(
   return bases.flatMap((at) => [path.join(at, 'P9 Event Horizon'), ...['p9', 'Electron'].flatMap((app) => own.map((name) => path.join(at, app, name)))]);
 };
 const within = (parent, child) => { const relative = path.relative(parent, child); return !relative || (relative !== '..' && !relative.startsWith('..' + path.sep) && !path.isAbsolute(relative)); };
+// A path's names: itself, and on Windows, for a network path that leads to this same computer, its local path. Every rule
+// about a closed folder asks all of them, so a share of this computer opens nothing its local path does not.
+// Throws when the network path cannot be looked at. The last answer is kept for the running step only, as one action asks a few times.
+// Only for a path that may be looked at: a look contacts the other computer.
+let lastNames = null;
+export const namesOf = (full) => {
+  if (!win || !full.startsWith('\\\\')) return [full];
+  if (lastNames?.full !== full) {
+    lastNames = { full };
+    queueMicrotask(() => { lastNames = null; });
+    try { const here = win.localName(full, () => [...guarded, ...credentialPaths()]); lastNames.names = here ? [full, here] : [full]; }
+    catch (error) { lastNames.error = error; }
+  }
+  if (lastNames.error) throw lastNames.error;
+  return lastNames.names;
+};
 // Review 3 L8: for the U4 folder picker, which lists folders by absolute path outside packages/files' reads.
-// A whole folder that holds the workspace or is inside it (a folder move from a root above it, Unrestricted mode).
-export const holdsWorkspace = (full, ...workspaces) => workspaces.some((w) => w && [path.resolve(w), realOf(path.resolve(w))].some((each) => within(full, each) || within(each, full)));
+// A whole folder, name in root, that holds the workspace or is inside it (a folder move from a root above it, Unrestricted mode).
+// Only the root is looked at: the name is not checked yet, and may say another computer.
+export const holdsWorkspace = (root, name, ...workspaces) => {
+  const names = namesOf(path.resolve(root)).map((at) => path.resolve(at, name));
+  return workspaces.some((w) => w && [path.resolve(w), realOf(path.resolve(w))].some((each) => names.some((full) => within(full, each) || within(each, full))));
+};
 // A Mac's disk has a second name, /System/Volumes/Data: a folder in it is the same one without that start.
 const diskName = (full, platform) => platform === 'darwin' ? full.replace(/^\/System\/Volumes\/Data(?=\/)/i, '') : full;
-export const isGuarded = (full, platform = process.platform) => { for (const folder of guarded) if (within(diskName(folder, platform), diskName(full, platform))) return true; return false; };
-function notPrivate(root, parts, privateRoot = false) {
-  const full = path.join(path.resolve(root), ...parts);
-  for (const folder of guarded) if (within(folder, full) && !(privateRoot && within(folder, path.resolve(root)))) throw new Error('private-folder');
+// names: the path's names when the caller has them; one that cannot be looked at counts as guarded.
+export const isGuarded = (full, platform = process.platform, names) => {
+  try { names ??= namesOf(full); } catch { return true; }
+  return [...guarded].some((folder) => names.some((name) => within(diskName(folder, platform), diskName(name, platform))));
+};
+function notPrivate(root, parts, privateRoot = false, names = namesOf(path.resolve(root))) {
+  for (const at of names) for (const folder of guarded)
+    if (within(folder, path.join(at, ...parts)) && !(privateRoot && within(folder, at))) throw new Error('private-folder');
 }
 // File protection (threat model row 4): on unless the desktop turned it off (server.mjs keeps the choice in the ledger).
 let protect = true;
@@ -81,6 +106,8 @@ export const setProtection = (on) => { protect = on !== false; }; // anything bu
 export const protection = () => protect;
 const locked = (name) => protect && (/^(?:_private|\.git|secrets)$/i.test(name) || /^\.env/i.test(name) || /^\.p9-/i.test(name));
 export const lockedName = (name) => locked(name);
+// A locked name anywhere on a real path.
+export const lockedOn = (full, names = namesOf(full)) => names.some((name) => name.split(path.sep).some((part) => part && locked(part)));
 // #579 r2 (O299): the writer's own path rules (partsFor), for a caller choosing a path before it writes one.
 export const pathAllowed = (relative) => { try { partsFor(relative); return true; } catch { return false; } };
 // P11 (no restriction on access to a person's own machine or files): Mission's own reads of the folders the
@@ -114,13 +141,13 @@ export const credentialPaths = () => {
   ].flatMap((name) => [path.resolve(name), realOf(path.resolve(name))]);
 };
 const lockOf = (root, relative, { opened = false, space = false, workspace, wide = false, folder = false, credentials = wide ? credentialPaths() : [] } = {}) => {
-  const inWorkspace = workspace && typeof relative === 'string' && within(workspace, path.resolve(root, relative));
+  const roots = namesOf(path.resolve(root));
+  const inWorkspace = workspace && typeof relative === 'string' && roots.some((at) => within(workspace, path.resolve(at, relative)));
   const names = opened && !inWorkspace ? unlocked : space && !(wide && inWorkspace) ? spaceLocked : locked;
   if (!wide) return names;
   return (name, parents = []) => {
-    const target = path.join(root, ...parents, name);
-    const moved = folder && target === path.resolve(root, relative);
-    return names(name) || credentials.some((secret) => within(secret, target) || (moved && within(target, secret)));
+    const moved = folder && path.join(root, ...parents, name) === path.resolve(root, relative);
+    return names(name) || roots.some((at) => { const target = path.join(at, ...parents, name); return credentials.some((secret) => within(secret, target) || (moved && within(target, secret))); });
   };
 };
 
@@ -173,8 +200,8 @@ async function resolveSafe(root, relative, maxBytes = MAX_BYTES, isLocked = lock
 // A workspace file of any size, opened like readFile (no links, locked names refused): a tunnel send reads it in pieces.
 export const openSafe = (root, relative, options) => resolveSafe(root, relative, Infinity, lockOf(root, relative, options));
 export function pathFilter(root, options) {
-  const lock = lockOf(root, '', options);
-  return (relative) => { try { partsFor(relative, root, lock); return true; } catch { return false; } };
+  const lock = lockOf(root, '', options), names = namesOf(path.resolve(root));
+  return (relative) => { try { partsFor(relative, root, lock, false, names); return true; } catch { return false; } };
 }
 
 function textFrom(buffer) {
@@ -238,7 +265,7 @@ export async function readFile(root, relative, { space = false, privateRoot = fa
 export async function listDirectory(root, relative, { space = false, privateRoot = false, opened = false, workspace, wide = false, credentials = wide ? credentialPaths() : [] } = {}) {
   const isLocked = lockOf(root, relative, { opened, space, workspace, wide, credentials });
   const parts = relative === '' ? [] : partsFor(relative, root, isLocked, privateRoot);
-  if (credentials.some((secret) => within(secret, root))) throw new Error('locked-path');
+  if (credentials.length && namesOf(path.resolve(root)).some((at) => credentials.some((secret) => within(secret, at)))) throw new Error('locked-path');
   notPrivate(root, parts, privateRoot);
   if (win) return win.listDirectory(root, parts, (name) => isLocked(name, parts));
   const handles = [];
@@ -413,11 +440,11 @@ export function movedBackName(name) {
 // or the system trash's files) under the name to, so it can be brought back. One on another drive fails with EXDEV and
 // nothing moves.
 export async function moveFile(root, relative, to, { privateRoot = false, opened = false, workspace, wide = false, folder = false, recovery = null } = {}) {
-  if (folder && (!opened || (workspace && [relative, ...(!recovery ? [to] : [])].some((name) => holdsWorkspace(path.resolve(root, name), workspace))))) throw new Error('folder-in-workspace');
+  if (folder && (!opened || (workspace && [relative, ...(!recovery ? [to] : [])].some((name) => holdsWorkspace(root, name, workspace))))) throw new Error('folder-in-workspace');
   const lock = lockOf(root, relative, { opened, workspace, wide, folder }), parts = partsFor(relative, root, lock, privateRoot), canonicalRoot = path.resolve(root);
   if (recovery && (!/^[^\\/\0]{1,255}$/.test(to) || to === '.' || to === '..')) throw new Error('bad-input: recovery name');
   const toParts = recovery ? [to] : partsFor(to, root, lockOf(root, to, { opened, workspace, wide, folder }), privateRoot);
-  if (folder) for (const own of guarded) if (within(path.join(canonicalRoot, ...parts), own)) throw new Error('private-folder');
+  if (folder) for (const at of namesOf(canonicalRoot)) for (const own of guarded) if (within(path.join(at, ...parts), own)) throw new Error('private-folder');
   // A folder moved into itself is refused here, the same on every system: Windows says EPERM for it, like a file held open.
   if (folder && !recovery && toParts.length > parts.length && parts.every((part, i) => win ? part.toLowerCase() === toParts[i].toLowerCase() : part === toParts[i])) throw Object.assign(new Error('into-itself'), { code: 'EINVAL' });
   // The folder moves into: one in the root, or the recovery folder (the daemon gives its real path).
