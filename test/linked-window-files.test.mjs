@@ -19,6 +19,8 @@ const PDF = Buffer.concat([Buffer.from('%PDF-1.4 '), Buffer.alloc(5 * 1024 * 102
 const until = async (check, what) => { for (const end = Date.now() + 15000; !await check();) { assert.ok(Date.now() < end, 'timeout: ' + what); await new Promise((r) => setTimeout(r, 50)); } };
 
 async function setUp(t, more = {}) {
+  // Windows CI gives its temp folder by a short name (RUNNER~1), and P9 opens a project's own files only by the full one.
+  if (WINDOWS) { const full = await realpath(os.tmpdir()); for (const key of ['TEMP', 'TMP']) process.env[key] = full; }
   const here = await startPeer(t, 'here'), far = await startPeer(t, 'far', null, { agents: true, ...more });
   assert.equal((await linkPeers(here, far)).status, 200);
   const peer = (await here.desk('/machines/links')).body.links[0].machineId, chat = (await far.desk('/chat', 'POST', { provider: 'claude' })).body.conversation;
