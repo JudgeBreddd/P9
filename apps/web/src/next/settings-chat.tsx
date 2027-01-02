@@ -262,7 +262,7 @@ const PARENTS = {
   title: (name: string) => `Folders where ${name} may start workers`,
   row: (name: string) => `In Auto mode, ${name} starts workers in any folder under these without asking. Removing one counts from the next worker.`,
   note: (name: string) => `In Auto mode, ${name} chats can start workers in any folder under it without asking, in folders made later too. A repository's own instructions and hooks may run there. Removing it later does not stop workers already made, and does not take back a yes you gave on a card.`,
-  off: "Not found or changed. Choose it again.",
+  off: "Not found, changed, or a disk does not answer.",
   failed: "P9 could not save that. Try again.",
   workspace: "The workspace needs no yes here: workers start in it without one.",
 }

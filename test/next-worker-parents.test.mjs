@@ -125,7 +125,7 @@ for (const [device, viewport] of [['desktop', { width: 1360, height: 900 }], ['p
   fs.renameSync(repos, repos + '-moved');
   await page.keyboard.press('Escape'); await win.waitFor({ state: 'detached' });
   await openSettings();
-  await group.getByText('Not found or changed. Choose it again.').waitFor();
+  await group.getByText('Not found, changed, or a disk does not answer.').waitFor();
   await inView('gone');
   await group.getByRole('button', { name: 'Remove /srv/sam/repos' }).click();
   await group.getByRole('listitem').waitFor({ state: 'detached' });
