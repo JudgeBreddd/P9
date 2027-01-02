@@ -10,7 +10,7 @@ import { chatRoutes } from '../apps/desktop/chat-routes.mjs';
 import { AGENT_IDS } from '../apps/server/agents.mjs';
 import { agent, until } from './delegate-helpers.mjs';
 
-for (const [device, viewport] of [['desktop', { width: 1360, height: 900 }], ['phone', { width: 390, height: 844 }]]) test('the allowed parent folders in Settings, ' + device, { timeout: 120000 }, async (t) => {
+for (const [device, viewport] of [['desktop', { width: 1360, height: 900 }], ['phone', { width: 390, height: 844 }]]) test('the allowed parent folders in Settings, ' + device, { skip: process.platform === 'win32' && 'no browser', timeout: 120000 }, async (t) => {
   const instance = await remoteDaemon(t, { setup });
   assert.equal((await instance.desk('/front/setting', 'POST', { on: true })).status, 200);
   const base = fs.realpathSync.native(instance.directory), repos = path.join(base, 'repos');

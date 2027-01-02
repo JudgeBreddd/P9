@@ -213,11 +213,13 @@ test('Capcom in Auto: one yes for a parent starts workers in any folder under it
   for (const folder of [dir(made, 'repos-old', 'x'), dir(made, 'other'), repos, dir(repos, 'one', '.git'), path.join(repos, '..', 'other')]) assert.ok((await opens(instance, p, { folder })).asked, folder + ' did not ask');
   fs.symlinkSync(path.join(made, 'other'), path.join(repos, 'link'), 'junction');
   assert.equal((await opens(instance, p, { folder: path.join(repos, 'link') })).error, 'folder-refused');
-  // Renamed: the card says why.
-  fs.renameSync(repos, repos + '-moved');
-  const moved = await opens(instance, p, { folder: path.join(made, 'repos-moved', 'later') });
+  // Renamed: the card says why. A parent with no worker in it, whose folder Windows would not rename.
+  const away = dir(made, 'away'); dir(away, 'later');
+  await allow(instance, away);
+  fs.renameSync(away, away + '-moved');
+  const moved = await opens(instance, p, { folder: path.join(away + '-moved', 'later') });
   assert.ok(moved.asked.includes('. ' + CHANGED + ' Its task: '), moved.asked);
-  fs.renameSync(repos + '-moved', repos);
+  assert.equal((await call(instance, '/worker-parents', 'POST', { remove: away })).body.parents.length, 1);
   // Removed: the next start asks, the card's own yes still counts, and a worker already made goes on.
   assert.deepEqual((await call(instance, '/worker-parents', 'POST', { remove: repos })).body.parents, []);
   assert.ok((await opens(instance, p, { folder: path.join(repos, 'one') })).asked);
@@ -268,7 +270,7 @@ test('the back lane of a stopped Capcom starts a worker under a parent as it doe
   assert.equal((await lane.tool('open_chat', { text: 'hello', folder: dir(made, 'other') })).error, 'front-stopped');
 });
 
-test('who may add one: each caller that may give a chat\'s folder, no other; a worker on a linked machine still asks', { timeout: 300000 }, async (t) => {
+test('who may add one: each caller that may give a chat\'s folder, no other; a worker on a linked machine still asks', { skip: process.platform === 'win32' && 'no browser for the passkeys', timeout: 300000 }, async (t) => {
   const [a, b] = await Promise.all([startPeer(t, 'alpha', null, { agents: true }), startPeer(t, 'bravo', null, { agents: true })]);
   assert.equal((await linkPeers(a, b)).status, 200);
   const browser = await chromium.launch(); t.after(() => browser.close());
