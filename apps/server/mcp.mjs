@@ -381,7 +381,7 @@ export function createMcp({ workspace, recovery, state, settingsFile, settings: 
     if (before !== undefined && !await keep(file, before)) return { error: 'save-failed', file, detail: 'P9 could not keep a copy of the space before adding section ids, so nothing was written.' };
     const saved = await guardedSave(...(which === 'space' ? spaceAt(workspace, file) : [workspace, file]), disk.hash, text, recovery, check);
     if (saved.kind === 'conflict') return { error: saved.reason, file, ...(saved.diskHash ? { diskHash: saved.diskHash } : {}) };
-    if (saved.kind !== 'saved') return { error: 'save-failed', file, code: saved.code };
+    if (saved.kind !== 'saved') return { error: saved.reason, file, code: saved.code, ...(saved.reason === 'durability-uncertain' && { detail: 'The change may or may not be in the file. Read it again before the next write.' }) };
     return { file, ...done.changed, hash: saved.hash };
   }
   // The Bento board (#661). place_tile changes one tile's place; a board that is there but bad is named, never replaced.

@@ -353,7 +353,7 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
     const invalid = error instanceof SyntaxError || ['unsafe-path', 'locked-path', 'unsafe-file', 'path-changed',
       'binary-or-oversize', 'invalid-save', 'json-required'].includes(error.message) || ['ELOOP', 'ENOTDIR'].includes(error.code);
     const code = Object.hasOwn(statuses, error.code) ? error.code : invalid ? 'REQUEST_REFUSED' : 'INTERNAL_FAILURE';
-    if (code !== 'REQUEST_REFUSED') console.error(JSON.stringify({ event: 'P9_REQUEST_FAILED', code }));
+    if (code !== 'REQUEST_REFUSED') console.error(JSON.stringify({ event: 'P9_REQUEST_FAILED', code, system: error.system }));
     // locked: the name in the path File protection locks (packages/files partsFor), so a refusal can say which one.
     const locked = code === 'REQUEST_REFUSED' && typeof error.locked === 'string' ? { locked: error.locked } : {};
     return new Response(JSON.stringify({ error: code === 'REQUEST_REFUSED' ? 'request-refused' : 'storage-unavailable', ...locked }), {
@@ -766,7 +766,7 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
     }
     const result = await guardedSave(target.root, input.path, input.hash, content, recovery, check, { privateRoot: target.privateRoot, opened: target.opened, workspace, wide: target.wide });
     if (result.draftRetained) console.error(JSON.stringify({ event: 'P9_DRAFT_RETAINED' }));
-    if (result.kind === 'failed') console.error(JSON.stringify({ event: 'P9_REQUEST_FAILED', code: result.code }));
+    if (result.kind === 'failed') console.error(JSON.stringify({ event: 'P9_REQUEST_FAILED', code: result.code, system: result.system }));
     // A text other than the one sent comes back, so the editor shows what the file holds.
     return c.json(result.kind === 'saved' && content !== input.content ? { ...result, content } : result, result.kind === 'saved' ? 200 : result.kind === 'conflict' ? 409 : statuses[result.code] ?? 500);
   });
@@ -851,7 +851,7 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
           // drive's trash), then removed there: rm only ever runs on that new path, never on the person's folder.
           let place = recovery;
           try { await into(place, kept); }
-          catch (error) { if (error.code !== 'EXDEV') throw error; place = (await openTrash(abs)).files; await into(place, kept); }
+          catch (error) { if (error.code !== 'EXDEV' || process.platform === 'win32' /* no trash to open there */) throw error; place = (await openTrash(abs)).files; await into(place, kept); }
           // The folder has left its place now: an rm that stops part way (a read-only folder inside) is not a refusal.
           // What is left stays where it was moved, and the reply says where.
           try { await rm(path.join(place, kept), { recursive: true, force: true }); }
@@ -1611,7 +1611,7 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
     if (!keys.includes('board') || !keys.includes('space') || !keys.every((k) => ['board', 'space', 'base', 'confirm', 'file'].includes(k))
       || (body.confirm !== undefined && typeof body.confirm !== 'boolean') || (body.file !== undefined && body.file !== null && typeof body.file !== 'string')) return c.json({ error: 'request-refused' }, 400);
     const { error, ...result } = await mcp.saveBoard(body.space, body.board, body.base, body.confirm, body.file);
-    return c.json(error ? { error, ...result } : result, !error ? 200 : error === 'registry-read-only' ? 403 : ['space-changed', 'hash-conflict', 'board-changed'].includes(error) ? 409 : ['save-failed', 'file-missing'].includes(error) ? 500 : 400);
+    return c.json(error ? { error, ...result } : result, !error ? 200 : error === 'registry-read-only' ? 403 : ['space-changed', 'hash-conflict', 'board-changed'].includes(error) ? 409 : ['save-failed', 'durability-uncertain', 'file-missing'].includes(error) ? 500 : 400);
   });
   // Send to server (threat model row 51, move.mjs): a chat moves to another P9, its pieces carried by the desktop over ssh or
   // by a signed-in page between two linked machines.

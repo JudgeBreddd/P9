@@ -111,7 +111,7 @@ export const folderRefused = (r, to) => r?.body?.error === 'unrestricted-only' ?
   : r?.status === 400 ? 'Type a full path, starting with /.' : 'The server did not answer. Try again.';
 // Why a save failed, in words, desktop and /next; the daemon's code word stays at the end for a bug report. host: the remote P9's, if any.
 export function saveWords(r, host) {
-  const code = r.body?.error || r.body?.code || String(r.status), on = host ? ' on ' + host : '';
+  const unsure = r.body?.reason === 'durability-uncertain' && r.body.reason, code = r.body?.error || unsure || r.body?.code || String(r.status), on = host ? ' on ' + host : '';
   const words = { 'registry-read-only': 'P9 keeps this file read-only (it holds Mission Control button commands)',
     'sign-in-file': 'P9 keeps the usual sign-in and key files closed on the phone',
     'network-path': 'on the phone, a network file opens only in the workspace, your home folder or a mapped drive whose computer can be found',
@@ -122,8 +122,9 @@ export function saveWords(r, host) {
     'link-unknown': 'P9 could not check the link to ' + (host || 'that machine') + '; try again',
     'chat-moved': 'this chat is not' + (on || ' there') + ' any more; copy your text, then open the file from the chat again',
     'outcome-unknown': 'no answer came' + (host ? ' from ' + host : '') + ', so it may or may not have saved; try again',
+    'durability-uncertain': 'the disk gave no sure answer, so it may or may not have saved; try again',
     EACCES: 'no permission to write it', EPERM: 'no permission to write it', EROFS: 'the disk is read-only', ENOSPC: 'the disk is full',
-    EDQUOT: 'the disk quota is full', EBUSY: 'the file is busy; try again', ENOENT: 'its folder is gone' }[code];
+    EDQUOT: 'the disk quota is full', EBUSY: 'it is open in another program, or you may not change it', ENOENT: 'its folder is gone' }[code];
   return (words || 'P9 could not write it') + (['not-linked', 'link-unknown', 'chat-moved'].includes(code) ? '' : ' (' + code + ')');
 }
 // Why a file did not open, in words, naming the machine it was looked for on (name; none: the one this P9 runs on, unnamed).

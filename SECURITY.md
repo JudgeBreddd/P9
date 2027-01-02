@@ -130,7 +130,10 @@ the API returns 507 without claiming a draft. The actual ENOSPC tests cover both
 shared and separate storage; only the tested separate-storage case retains the complete draft.
 Death after replacement leaves the complete new file. A rename or directory-sync
 failure returns a durability-uncertain failure with the recovery draft;
-it does not claim the original remains. Tests cover process death, not sudden power loss.
+it does not claim the original remains. On Windows a rename refused outright (the file is
+open in another program, or no right) returns save-failed instead: the original is there.
+On a Windows network drive P9 has to let go of the file right before the rename, so a
+change another program writes in that moment can be lost; the file is still one whole text. Tests cover process death, not sudden power loss.
 
 All processes running as your account remain inside the trust boundary. Extensions,
 terminals, language servers and agents can access what you can. P9 does not sandbox

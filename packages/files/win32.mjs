@@ -45,22 +45,30 @@ const DIRECTORY_ACCESS = 0x0001 /* list */ | 0x0020 /* traverse */ | 0x0080 /* r
 const SHARE_ALL = 7, SHARE_READ = 1, SHARE_DELETE = 4, FILE_OPEN = 1, FILE_CREATE = 2, FILE_OPEN_IF = 3;
 const FILE_DIRECTORY_FILE = 0x1, FILE_NON_DIRECTORY_FILE = 0x40, FILE_SYNCHRONOUS_IO_NONALERT = 0x20, FILE_OPEN_REPARSE_POINT = 0x00200000;
 const ATTRIBUTE_DIRECTORY = 0x10, ATTRIBUTE_REPARSE = 0x400;
-const FileRenameInformationEx = 65, FileDispositionInformationEx = 64, FileFullDirectoryInformation = 2, FileIdInfo = 18;
+const FileRenameInformationEx = 65, FileDispositionInformationEx = 64, FileRenameInformation = 10, FileDispositionInformation = 13, FileFullDirectoryInformation = 2, FileIdInfo = 18;
 const STATUS_NO_MORE_FILES = 0x80000006 | 0;
 
 // NTSTATUS → the errno codes the shared code and the API already map (index.mjs isPathConflict, server.mjs onError).
 const STATUS = { 0xc0000034: 'ENOENT', 0xc000003a: 'ENOENT', 0xc0000033: 'ENOENT', 0xc0000056: 'ENOENT', 0xc0000035: 'EEXIST',
   0xc0000022: 'EACCES', 0xc0000103: 'ENOTDIR', 0xc000007f: 'ENOSPC', 0xc0000043: 'EBUSY', 0xc0000044: 'EDQUOT',
-  0xc0000054: 'EBUSY' /* lock conflict */, 0xc000005a: 'EPERM' /* invalid owner: the target's owner cannot be restored */, 0xc000005b: 'EPERM' /* invalid primary group, likewise */, 0xc00000a2: 'EROFS' /* write-protected */, 0xc0000121: 'EACCES' /* cannot delete: read-only */ };
-const fail = (code, operation) => Object.assign(new Error(`${code}: ${operation}`), { code });
+  0xc0000054: 'EBUSY' /* lock conflict */, 0xc000005a: 'EPERM' /* invalid owner: the target's owner cannot be restored */, 0xc000005b: 'EPERM' /* invalid primary group, likewise */, 0xc00000a2: 'EROFS' /* write-protected */, 0xc0000121: 'EACCES' /* cannot delete: read-only */,
+  0xc00000d4: 'EXDEV' /* not the same device */ };
+// A network drive's answers to a call it does not know: invalid parameter (seen on Windows' own share), invalid class, not supported,
+// invalid device request.
+const UNKNOWN_CALL = new Set([0xc000000d, 0xc0000003, 0xc00000bb, 0xc0000010]);
+// A rename's answers that surely mean nothing was renamed: no right (also a file open elsewhere), in use, read-only, name taken.
+const NOT_DONE = new Set([0xc0000022, 0xc0000043, 0xc0000121, 0xc0000035]);
+// system: Windows' own number for it, for the log.
+const fail = (code, operation, system) => Object.assign(new Error(`${code}: ${operation}`), { code, system });
 const statusError = (status, operation) => {
   const unsigned = status >>> 0;
   if (unsigned === 0xc00000ba) return new Error('unsafe-file'); // FILE_IS_A_DIRECTORY: Linux reaches the same refusal via stat
-  return fail(STATUS[unsigned] ?? 'EIO', `${operation} (NTSTATUS 0x${unsigned.toString(16)})`);
+  const system = `NTSTATUS 0x${unsigned.toString(16)}`;
+  return Object.assign(fail(STATUS[unsigned] ?? 'EIO', `${operation} (${system})`, system), { notDone: NOT_DONE.has(unsigned) });
 };
 const lastError = (operation) => {
   const error = kernel32.GetLastError();
-  return fail({ 2: 'ENOENT', 3: 'ENOENT', 5: 'EACCES', 32: 'EBUSY', 112: 'ENOSPC', 183: 'EEXIST' }[error] ?? 'EIO', `${operation} (Win32 ${error})`);
+  return fail({ 2: 'ENOENT', 3: 'ENOENT', 5: 'EACCES', 32: 'EBUSY', 112: 'ENOSPC', 183: 'EEXIST' }[error] ?? 'EIO', `${operation} (Win32 ${error})`, `Win32 ${error}`);
 };
 
 const wide = (text) => Buffer.from(`${text}\0`, 'utf16le');
@@ -132,7 +140,12 @@ class Handle {
     // save as durability-uncertain with its draft kept (index.mjs), never as saved.
     // Walk handles are read-only, so a directory reopens itself (empty name relative to its own handle) to flush.
     const target = this.directory ? openRelative(this, '', { access: 0x0002 /* add file: write on a directory */, options: FILE_DIRECTORY_FILE }) : this;
-    try { if (!kernel32.FlushFileBuffers(target.handle)) throw lastError('FlushFileBuffers'); }
+    try {
+      if (kernel32.FlushFileBuffers(target.handle)) return;
+      const error = lastError('FlushFileBuffers');
+      // A network drive has no flush for a folder (invalid function, not supported): its server writes the folder itself.
+      if (!this.directory || !['Win32 1', 'Win32 50'].includes(error.system)) throw error;
+    }
     finally { if (target !== this) await target.close(); }
   }
   async close() {
@@ -198,11 +211,15 @@ const openDirectory = (parent, name) => {
   return handle;
 };
 
+// Windows names the top of a share without a last slash (\\server\share), path.resolve and path.join with one: the same folder.
+const withTop = (place) => (/^\\\\[^\\]+\\[^\\]+$/.test(place) ? place + '\\' : place);
+export const samePlace = (a, b) => withTop(a) === withTop(b);
+
 // Linux: open(root, O_DIRECTORY|O_NOFOLLOW) and realpath(/proc/self/fd/N) === root.
 export function openRoot(root) {
   const handle = openDirectoryPath(root);
   return checked(handle.handle, () => {
-    if (finalPath(handle.handle) !== root) throw new Error('path-changed');
+    if (!samePlace(finalPath(handle.handle), root)) throw new Error('path-changed');
     return handle;
   });
 }
@@ -231,7 +248,7 @@ export async function listDirectory(root, parts, locked) {
     let parent = openRoot(root);
     handles.push(parent);
     for (const part of parts) { parent = openDirectory(parent, part); handles.push(parent); }
-    if (finalPath(parent.handle) !== path.join(root, ...parts)) throw new Error('path-changed');
+    if (!samePlace(finalPath(parent.handle), path.join(root, ...parts))) throw new Error('path-changed');
     const entries = [];
     const buffer = Buffer.alloc(64 * 1024);
     // NtQueryDirectoryFile returns the end-of-listing status directly, so a failure cannot pass as the end of the list.
@@ -262,7 +279,7 @@ export async function createNamed(root, parts) {
     let parent = openRoot(root);
     handles.push(parent);
     for (const part of parts.slice(0, -1)) { parent = openDirectory(parent, part); handles.push(parent); }
-    if (finalPath(parent.handle) !== path.join(root, ...parts.slice(0, -1))) throw new Error('path-changed');
+    if (!samePlace(finalPath(parent.handle), path.join(root, ...parts.slice(0, -1)))) throw new Error('path-changed');
     const name = parts.at(-1);
     const file = stage(parent, name, openRelative(parent, name, { access: FILE_GENERIC_WRITE | DELETE, disposition: FILE_CREATE,
       options: FILE_NON_DIRECTORY_FILE, share: SHARE_READ }));
@@ -280,7 +297,7 @@ export async function createDirectory(root, parts) {
     let parent = openRoot(root);
     handles.push(parent);
     for (const part of parts.slice(0, -1)) { parent = openDirectory(parent, part); handles.push(parent); }
-    if (finalPath(parent.handle) !== path.join(root, ...parts.slice(0, -1))) throw new Error('path-changed');
+    if (!samePlace(finalPath(parent.handle), path.join(root, ...parts.slice(0, -1)))) throw new Error('path-changed');
     handles.push(openRelative(parent, parts.at(-1), { access: DIRECTORY_ACCESS, disposition: FILE_CREATE, options: FILE_DIRECTORY_FILE }));
   } finally { await Promise.all(handles.map((handle) => handle.close())); }
 }
@@ -402,9 +419,28 @@ export function matchSecurity(temporary, latest) {
 
 // ntdll directly: kernel32's SetFileInformationByHandle resolves a bare rename target against the process's current
 // directory (seen on the Windows desktop 2026-10-17: the file left its folder for the cwd), so it cannot anchor on the parent.
-function setInformation(handle, infoClass, buffer, operation) {
-  const result = ntdll.NtSetInformationFile(handle.handle, Buffer.alloc(16), buffer, buffer.length, infoClass);
+// older: the same change for a network drive, which does not know the newer calls; made only when Windows says so.
+function setInformation(handle, infoClass, buffer, operation, older) {
+  const set = (kind, data) => ntdll.NtSetInformationFile(handle.handle, Buffer.alloc(16), data, data.length, kind);
+  let result = set(infoClass, buffer);
+  if (UNKNOWN_CALL.has(result >>> 0)) result = older(set);
   if (result !== 0) throw statusError(result, operation);
+}
+// Renames the open source to a name in the folder `into` (moved: another folder than its own). The older call replaces in
+// one step on the file server too, but not while anyone has the target open, so P9 lets go of its own holds right before it.
+// ponytail: a program writing to the target in that moment loses its change; no call for network drives closes that gap.
+function renameHeld(source, into, to, operation, { replace = false, moved = false, holds = [] } = {}) {
+  const name = Buffer.from(to, 'utf16le'), info = Buffer.alloc(24 + name.length);
+  info.writeUInt32LE((replace ? 0x1 /* REPLACE_IF_EXISTS */ : 0) | 0x2 /* POSIX_SEMANTICS */, 0);
+  info.writeBigUInt64LE(BigInt(into.handle), 8);
+  info.writeUInt32LE(name.length, 16);
+  name.copy(info, 20);
+  setInformation(source, FileRenameInformationEx, info, operation, (set) => {
+    info.writeUInt32LE(replace ? 1 : 0, 0);
+    if (!moved) info.writeBigUInt64LE(0n, 8); // a plain name stays in the folder the file is in
+    for (const hold of holds) hold.close(); // closes at once; nothing is waited for before the rename
+    return set(FileRenameInformation, info);
+  });
 }
 
 // Linux: rename(`/proc/self/fd/N/from`, `/proc/self/fd/N/to`). RootDirectory = the parent handle anchors the target the
@@ -422,22 +458,23 @@ const done = async (parent, name, handle, ok) => {
   staged.set(stagedKey(parent, name), handle); // a failed rename leaves the file staged for the caller's unlinkAt
 };
 // replace false: a name already there fails with EEXIST (a tunnel send's new file, as Linux's link()).
-export async function renameAt(parent, from, to, replace = true) {
+// holds: P9's own handles on the target, which renameHeld may have to let go.
+export async function renameAt(parent, from, to, replace = true, holds = []) {
   // The recovery folder keeps holding a draft record after its rename (Sol round 3 M1), so draft.remove() deletes the
   // record it wrote, by handle. The record it replaces is let go first: a held name cannot be renamed over.
   if (parent.keep) await takeStaged(parent, to)?.release();
   const source = openSource(parent, from);
-  let ok = false;
+  let over = false, kept = false;
   try {
-    const name = Buffer.from(to, 'utf16le'), info = Buffer.alloc(24 + name.length);
-    info.writeUInt32LE((replace ? 0x1 /* REPLACE_IF_EXISTS */ : 0) | 0x2 /* POSIX_SEMANTICS */, 0);
-    info.writeBigUInt64LE(BigInt(parent.handle), 8);
-    info.writeUInt32LE(name.length, 16);
-    name.copy(info, 20);
-    setInformation(source, FileRenameInformationEx, info, `rename(${from})`);
-    ok = true;
-    if (parent.keep && source.release) { staged.set(stagedKey(parent, to), source); return; }
-  } finally { if (!(ok && parent.keep && source.release)) await done(parent, from, source, ok); }
+    renameHeld(source, parent, to, `rename(${from})`, { replace, holds });
+    over = true;
+    if (parent.keep && source.release) { staged.set(stagedKey(parent, to), source); kept = true; }
+  } catch (error) {
+    // Without a sure no, the rename may have happened: this handle may be the saved file now, so the caller's cleanup must
+    // not delete through it. Let go, and unlinkAt finds the temp by its own name or not at all.
+    over = !error.notDone;
+    throw error;
+  } finally { if (!kept) await done(parent, from, source, over); }
 }
 
 // Linux: renameFile's link then unlink, moveFile's renameat2. Without REPLACE_IF_EXISTS a name already there fails with
@@ -459,29 +496,29 @@ export async function renameNamed(root, parts, to, folder, whole = {}) {
     if (whole.folder ? !stat.isDirectory() : !stat.isFile() || stat.nlink !== 1) throw new Error('unsafe-file');
     // Round 3: every path here is compared without case (NTFS names are case-insensitive), so Undo of a file archived into
     // an existing _Archive under a configured _archive finds it; an 8.3 alias still differs in more than case and is refused.
-    const same = (a, b) => a.toLowerCase() === b.toLowerCase();
+    const same = (a, b) => samePlace(a.toLowerCase(), b.toLowerCase());
     if (!same(finalPath(source.handle), path.join(root, ...parts))) throw new Error('path-changed');
     // Review #659 3: the folder renamed into is checked as createNamed checks its own, so a short (8.3) alias of it or a
     // folder swapped since cannot send the file somewhere File protection never checked.
     // Round 2: compared without case (NTFS folders are case-insensitive), so a configured _archive opens an existing
     // _Archive; an 8.3 alias (ARCHIV~1) still differs in more than case and is refused.
     if (into !== parent && !same(finalPath(into.handle), whole.recovery ?? path.join(root, ...folder))) throw new Error('path-changed');
-    const name = Buffer.from(to, 'utf16le'), info = Buffer.alloc(24 + name.length);
-    info.writeUInt32LE(0x2 /* POSIX_SEMANTICS */, 0);
-    info.writeBigUInt64LE(BigInt(into.handle), 8);
-    info.writeUInt32LE(name.length, 16);
-    name.copy(info, 20);
-    setInformation(source, FileRenameInformationEx, info, `rename(${parts.at(-1)})`);
+    renameHeld(source, into, to, `rename(${parts.at(-1)})`, { moved: into !== parent });
     await parent.sync();
     if (into !== parent) await into.sync();
   } finally { await Promise.all(handles.map((handle) => handle.close())); }
 }
 
 // Deletes the file this handle has open (DELETE access), whatever its name is now. POSIX semantics: the name goes at once.
+// The older call takes the name when the last handle closes, so this one closes here (a program that has the file open keeps it until then).
 export function deleteHeld(handle, operation = 'delete') {
   const info = Buffer.alloc(4);
   info.writeUInt32LE(0x1 /* DELETE */ | 0x2 /* POSIX_SEMANTICS */, 0);
-  setInformation(handle, FileDispositionInformationEx, info, operation);
+  setInformation(handle, FileDispositionInformationEx, info, operation, (set) => {
+    const result = set(FileDispositionInformation, Buffer.from([1]));
+    if (result === 0) (handle.release ?? handle.close).call(handle);
+    return result;
+  });
 }
 
 // Linux: unlink(`/proc/self/fd/N/name`).
@@ -508,7 +545,7 @@ export async function anchored(root, parts, create) {
       parent.directory = true;
       handles.push(parent);
     }
-    if (finalPath(parent.handle) !== path.dirname(expected)) throw new Error('path-changed');
+    if (!samePlace(finalPath(parent.handle), path.dirname(expected))) throw new Error('path-changed');
     let file = null;
     try {
       file = openRelative(parent, parts.at(-1), { access: FILE_GENERIC_READ | (create ? 0 : DELETE), options: FILE_NON_DIRECTORY_FILE,
