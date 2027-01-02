@@ -10,6 +10,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { createPeerChat } from '../apps/desktop/peer-chat.mjs';
+import { ledgerPath } from './helpers.mjs';
 import { linkPeers, startPeer } from './link-peers.mjs';
 
 const WIDE = 'Bypass permissions', WINDOWS = process.platform === 'win32';
@@ -75,7 +76,7 @@ test('a linked machine\'s window saves, lists and runs nothing outside the works
 });
 
 test('the chat\'s own temp folder and its project\'s own files open in a linked machine\'s window in any mode', { timeout: 120000 }, async (t) => {
-  const w = await setUp(t), own = path.join(await realpath(w.far.directory), '.local', 'state', 'p9-foundation'); await w.lock(true);
+  const w = await setUp(t), own = path.dirname(ledgerPath({ directory: await realpath(w.far.directory) })); await w.lock(true);
   const project = (await w.far.desk('/projects', 'POST', { name: 'P', work: { kind: 'p9' } })).body.project.id, files = path.join(own, 'projects', project, 'files');
   await mkdir(files, { recursive: true }); await writeFile(path.join(files, 'plan.md'), 'the plan'); await writeFile(path.join(files, '.env'), 'closed words');
   const plan = await w.read('plan.md', { project }); assert.deepEqual([plan.status, plan.body.content], [200, 'the plan']);
