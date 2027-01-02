@@ -621,8 +621,10 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
     catch (error) { return error.away ? { status: 403, error: 'network-path' } : { status: 404, error: 'not-found' }; }
     const real = await realpath(file).catch(() => null);
     if (!real) return { status: 404, error: 'not-found' };
-    if (isGuarded(real) || lockedOn(real)) return { status: 403, error: 'locked-path' };
-    const why = folders && phoneRefusal(real, await withMapped(real, folders, mappedShares));
+    // Asked for once: a look at a network drive that is off holds P9 until Windows gives up on it.
+    let names; try { names = namesOf(real); } catch { return { status: 503, error: 'storage-unavailable' }; }
+    if (isGuarded(real, undefined, names) || lockedOn(real, names)) return { status: 403, error: 'locked-path' };
+    const why = folders && phoneRefusal(real, await withMapped(real, folders, mappedShares), false, undefined, names);
     if (why) return { status: 403, error: why };
     const target = await devCheck(path.dirname(real));
     // The folder was swapped since: the refusals above were asked of another one. The top of a share may come with its last slash or without.

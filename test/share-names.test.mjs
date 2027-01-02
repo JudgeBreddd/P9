@@ -257,6 +257,16 @@ test("a folder picker, a linked file, an agent's skill and a sprint's folder go 
   // A phone's linked file on a mapped drive that leads to this computer.
   const phone = run(cut('server.mjs', 'const absTarget = async', '\n  };\n') + 'return absTarget;', { ...given, isGuarded, lockedOn, phoneRefusal, withMapped, checkNamed, inReach, mappedShares: async () => ['\\\\pc\\keys', '\\\\pc\\deep', '\\\\pc\\pub'], devCheck: async (root) => ({ root }) });
   for (const [file, error] of [['\\\\pc\\keys\\id', 'sign-in-file'], ['\\\\pc\\deep\\a.txt', 'locked-path'], ['\\\\pc\\pub\\x.txt', undefined]]) { await step(); assert.equal((await phone(file, [WORK])).error, error, file); }
+  // The network goes off as the file is found, or while its share is looked up after that: the file's names are asked for once.
+  const offAt = async (when) => {
+    let asked = 0;
+    const off = async (now) => { if (now) { await step(); down = true; } };
+    const target = run(cut('server.mjs', 'const absTarget = async', '\n  };\n') + 'return absTarget;', { ...given, isGuarded, lockedOn, phoneRefusal, withMapped, checkNamed, inReach, devCheck: async (root) => ({ root }),
+      realpath: async (p) => { await off(when === 'found'); return p; }, mappedShares: async () => { await off(when === 'shares' && ++asked === 2); return ['\\\\pc\\pub']; } });
+    await step(); try { return await target('\\\\pc\\pub\\x.txt', [WORK]); } finally { down = false; await step(); }
+  };
+  assert.deepEqual(await offAt('found'), { status: 503, error: 'storage-unavailable' });
+  assert.equal((await offAt('shares')).file, 'x.txt');
 
   const skill = run('return async (folder) => {' + cut('mcp.mjs', 'const real = await realpath(folder).catch(() => null);\n    if (real && (isGuarded', "own folders' };\n") + '};', { ...given, isGuarded, lockedOn });
   assert.equal((await skill('\\\\pc\\hidden'))?.error, 'skill-refused'); assert.equal((await skill('\\\\pc\\deep'))?.error, 'skill-refused'); assert.equal(await skill('\\\\pc\\pub'), undefined);
