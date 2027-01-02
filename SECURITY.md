@@ -2649,7 +2649,7 @@ What a click opens, by kind (F10 b reopened, 2026-12-06):
   |---|---|
   | In its workspace | Opens in any mode; text can be saved. File protection's names are closed. |
   | In the chat's temp or attachments folder, or its In P9 project's own files | Opens in any mode, to read only. Closed by File protection's names, not by the sign-in list. |
-  | Anywhere else on its disks | Opens only while the chat, and its parent chat, are in Unrestricted mode with the agent lock off, to read only. A mode set during a turn counts once it ends. |
+  | Anywhere else on its disks | Opens only while the chat, and its parent chat, are in Unrestricted mode with the agent lock off, to read only. A wider mode set during a turn counts once it ends; a narrower one counts at once. |
   | On a share Windows there has mapped to a letter | The same; the share must be another computer's, and its name must be found |
   | On a share inside a folder the chat already uses | By the row of that folder |
   | On any other share | Closed, refused from its words before the disk is asked |
@@ -2662,8 +2662,10 @@ What a click opens, by kind (F10 b reopened, 2026-12-06):
   Written out as `\\server\share`, that machine's own window asks first; the linked window and the phone do not ask, and open it only on a mapped drive.
   A machine with an older P9 does not open those, and the page says that it needs an update. The machine comes from the list of chats, never from
   the link's words, and P9 asks again at each read and save whether it is still linked. Unlinked, not answering or refused,
-  the page says so with the machine's name, and never opens or saves a file of that name on another machine. Nothing else crosses: no
-  folder list, new file, rename, delete, run or default app. Agents get no route from this.
+  the page says so with the machine's name, and never opens or saves a file of that name on another machine. A file link
+  asks for nothing else there: no folder list, new file, rename, delete or run, and no app is started on that machine. The link's
+  session itself reaches more: it can list and change files in that machine's workspace, list folder names across its disks and
+  open a terminal there (one trust zone). Agents get no route from this.
   A file tab and its unsaved text keep the machine they were opened on, over a restart too. While P9 does not know yet which
   machine that is, it reads nothing.
 - A markdown link whose target is a path (or `file://`; `file:///C:/x` is the Windows path `C:/x`) is a path like the rest. Any other scheme (`javascript:`,
