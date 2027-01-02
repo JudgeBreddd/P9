@@ -96,6 +96,13 @@ export const isGuarded = (full, platform = process.platform, names) => {
   try { names ??= namesOf(full); } catch { return true; }
   return [...guarded].some((folder) => names.some((name) => within(diskName(folder, platform), diskName(name, platform))));
 };
+// A folder that is, holds or is inside one of P9's own folders or the usual places for sign-ins and keys. One that cannot be looked at counts.
+export const touchesPrivate = (full) => {
+  let names;
+  try { names = namesOf(full); } catch { return true; }
+  const at = (folder) => diskName(folder, process.platform);
+  return [...guarded, ...credentialPaths()].some((folder) => names.some((name) => within(at(folder), at(name)) || within(at(name), at(folder))));
+};
 function notPrivate(root, parts, privateRoot = false, names = namesOf(path.resolve(root))) {
   for (const at of names) for (const folder of guarded)
     if (within(folder, path.join(at, ...parts)) && !(privateRoot && within(folder, at))) throw new Error('private-folder');

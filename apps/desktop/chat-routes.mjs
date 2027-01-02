@@ -126,7 +126,7 @@ export const NEXT_ACTIONS = [
   'githubArtifacts',
   'lock',
   'setLock',
-  'delegation',
+  'delegation', 'workerParents',
   'notices',
   'autoArchive',
   'importChats',
@@ -329,6 +329,8 @@ export const chatRoutes = (AGENT_IDS) => {
     stopAll: body => !Object.keys(body).length && ['POST', '/stop-all', body],
     // Who may start workers (Settings > Chat Focus): {} reads it, anything else saves it (the daemon checks the shape).
     delegation: body => !Object.keys(body).length ? ['GET', '/delegation'] : ['POST', '/delegation', body],
+    // The folders a front chat's workers start under: {} reads them, anything else shows, saves or removes one (the daemon checks the shape).
+    workerParents: body => !Object.keys(body).length ? ['GET', '/worker-parents'] : ['POST', '/worker-parents', body],
     // Settings > New chats start in: {} reads them, anything else saves them (the daemon checks the shape).
     newChatDefaults: body => !Object.keys(body).length ? ['GET', '/start-defaults'] : ['POST', '/start-defaults', body],
     // Settings > Git: {} reads the words marked as personal in a pull request, { words } saves them.

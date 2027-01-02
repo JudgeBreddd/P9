@@ -365,7 +365,7 @@ jobs:
         # at each start, so a GITHUB_ENV value does not hold (run 42431371413).
         run: |
           $env:PSModulePath = (($env:PSModulePath -split ';') | Where-Object { $_ -notmatch '\\PowerShell\\' }) -join ';'
-          node scripts/retry-once.mjs node --test test/files-windows.test.mjs test/files-windows-share.test.mjs test/file-links-shares.test.mjs test/phone-linked-files.test.mjs test/linked-window-files.test.mjs test/share-folders.test.mjs *>&1 | Tee-Object -Append "$env:RUNNER_TEMP\evidence\tests.log"; exit $LASTEXITCODE
+          node scripts/retry-once.mjs node --test test/files-windows.test.mjs test/files-windows-share.test.mjs test/file-links-shares.test.mjs test/phone-linked-files.test.mjs test/linked-window-files.test.mjs test/share-folders.test.mjs test/worker-parents.test.mjs *>&1 | Tee-Object -Append "$env:RUNNER_TEMP\evidence\tests.log"; exit $LASTEXITCODE
       - name: Windows editor host test
         if: ${{ !cancelled() && !inputs.files && matrix.part != 1 }}
         # BL9: Windows PowerShell 5.1 started from this pwsh 7 step inherits its module folders and fails to load Get-Acl's
