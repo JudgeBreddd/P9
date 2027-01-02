@@ -22,6 +22,14 @@ globalThis.__disk = {
   lstat: async (p) => { const to = linkAt(p); return { isSymbolicLink: () => to !== undefined }; }, readlink: async (p) => linkAt(p),
   lstatSync: (p) => { const to = linkAt(p); return { isSymbolicLink: () => to !== undefined }; }, readlinkSync: (p) => linkAt(p),
 };
+// The shares as packages/files sees them on Windows: one of this computer has its local path as a second name, one that
+// cannot be looked at throws, and any other is another computer's.
+const HERE = { '\\\\pc\\team': 'C:\\team', '\\\\pc\\shut': 'C:\\team\\_private' };
+globalThis.__localName = (full) => {
+  if (full.startsWith('\\\\off\\')) throw Object.assign(new Error('EIO: ' + full), { code: 'EIO' });
+  const share = Object.keys(HERE).find((at) => (full + '\\').startsWith(at + '\\'));
+  return share ? HERE[share] + full.slice(share.length) : null;
+};
 const fake = (code) => ({ url: 'data:text/javascript,' + encodeURIComponent(code), shortCircuit: true });
 registerHooks({ resolve(specifier, context, next) {
   if (/\/apps\/server\/path-links\.mjs$/.test(context.parentURL ?? '')) {
@@ -29,9 +37,16 @@ registerHooks({ resolve(specifier, context, next) {
     if (specifier === 'node:fs/promises') return fake('export const { realpath, stat, lstat, readlink } = globalThis.__disk;');
     if (specifier === 'node:fs') return fake('export const { lstatSync, readlinkSync } = globalThis.__disk;');
   }
+  if (/\/packages\/files\/index\.mjs$/.test(context.parentURL ?? '')) {
+    if (specifier === 'node:path') return fake('import p from "node:path"; export default p.win32;');
+    if (specifier === './win32.mjs') return fake('export const localName = globalThis.__localName;');
+  }
   return next(specifier, context);
 } });
+const platform = Object.getOwnPropertyDescriptor(process, 'platform');
+Object.defineProperty(process, 'platform', { ...platform, value: 'win32' }); // packages/files loads its Windows part only there
 const { resolvePath, shareAsk, checkLinks, checkLinksSync, inReach, linkFolders, networkPath, phoneRefusal } = await import('../apps/server/path-links.mjs');
+Object.defineProperty(process, 'platform', platform);
 const { mdReply, pathAsk } = await import('../apps/web/src/helpers.mjs');
 const { pathLinks } = await import('../apps/web/src/chat-paths.mjs');
 
@@ -273,6 +288,13 @@ test('folder links: real ones on Windows are read, not followed', { skip: proces
   const repo = fileURLToPath(new URL('..', import.meta.url)), list = execFileSync('git', ['-C', repo, 'ls-files'], { encoding: 'utf8' }).split('\n').filter(Boolean), some = Array.from({ length: 100 }, (_, i) => path.join(repo, list[i * Math.floor(list.length / 100)]));
   const took = async (run) => { const all = []; for (let i = 0; i < 9; i++) { const from = performance.now(); await run(); all.push(performance.now() - from); } return all.sort((a, b) => a - b)[4].toFixed(1) + ' ms'; };
   t.diagnostic('100 paths: realpath alone ' + await took(() => Promise.all(some.map((p) => realpath(p)))) + ', links read first ' + await took(() => { const seen = new Map(); return Promise.all(some.map((p) => real.checkLinks(p, [dir], seen).then(() => realpath(p)))); }));
+});
+test('share links: one that cannot be looked at is refused, and one of this computer goes by its local path too', async () => {
+  linked();
+  for (const [at, opens] of [['\\\\off\\team\\x.txt', false], ['\\\\pc\\team\\x.txt', true], ['\\\\pc\\shut\\x.txt', false], ['\\\\server\\share\\x.txt', true]]) {
+    files.set(at, at); assert.equal(!!await resolvePath(at, { ...FREE, look: at }), opens, at);
+  }
+  files.clear();
 });
 test('share links: a phone or a linked machine never counts as this window', async () => {
   const given = []; let device;
