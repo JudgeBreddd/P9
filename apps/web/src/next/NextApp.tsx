@@ -643,7 +643,9 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
   // until it is docked (Dev docks it only). A browser has no terminal, so its footer Terminal stays the page that says so.
   const termHere = !isPhone && !pane && !!(window as { p9?: { terminalOpen?: unknown } }).p9?.terminalOpen
   const [term, setTerm] = React.useState<Record<string, boolean>>({}), [termDocked, setTermDocked] = React.useState<Record<string, boolean>>({})
-  const toggleTerm = () => { const f = termFocus(storeRef.current.getState().focus); setTerm((t) => ({ ...t, [f]: !t[f] })) }
+  const termNow = React.useRef(term); termNow.current = term // for the shortcut, which holds an older toggleTerm
+  const showTerm = (f: string, on: boolean) => { setTerm((t) => ({ ...t, [f]: on })); if (!on && f !== "dev") void import("./dev").then((m) => m.sayRunning(() => showTerm(termFocus(storeRef.current.getState().focus), true))).catch(() => {}) }
+  const toggleTerm = () => { const f = termFocus(storeRef.current.getState().focus); showTerm(f, !termNow.current[f]) }
   const usageNames = React.useMemo(() => ({ claude: "Claude", codex: "Codex", ...Object.fromEntries((snap.agents as ModelAgent[]).map((a) => [a.id, a.name])) }), [snap.agents])
   const [sprintScripts, setSprintScripts] = React.useState<{ project: string; lead: string | null } | null>(null)
   // The sprint whose Setup (prep: not started yet; setup: a started one's, opened from its page) or page shows in the
@@ -3259,7 +3261,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
       {dev && (
         <React.Suspense fallback={null}>
           <DevFocus chat={devChat} setChat={setDevChat} left={devLeft} setLeft={setDevLeft} clear={floatStack && hasRightPanel ? 300 : 0}
-            term={!!term.dev} setTerm={(on) => setTerm((t) => ({ ...t, dev: on }))} />
+            term={!!term.dev} setTerm={(on) => showTerm("dev", on)} />
         </React.Suspense>
       )}
       {deskBento && (

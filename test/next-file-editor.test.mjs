@@ -50,7 +50,8 @@ async function open(t, { width = 1440, height = 900, touch = false, dark = true 
       },
       // The desktop's terminal relay: a run's terminal opens and says which one it is. list: a plain shell, and big.py's run from before.
       terminal: async (action, body) => {
-        if (action === 'list') return { status: 200, body: { terminals: [{ id: 'old', state: 'stopped', file: 'small.py' }, { id: 'mine', state: 'running' }, { id: 'live', state: 'running', file: 'big.py' }] } };
+        if (action === 'list') await window.held;
+        if (action === 'list') return window.listFails ? { status: 503, body: {} } : { status: 200, body: { terminals: [{ id: 'old', state: 'stopped', file: 'small.py' }, { id: 'mine', state: window.mineEnded ? 'stopped' : 'running', created: Date.now() }, { id: 'live', state: 'running', file: window.longRun ?? 'big.py', created: Date.now() }] } };
         window.term.push(action + ' ' + body?.id); return { status: 200, body: { result: 'stopped' } }; },
       terminalOpen: async (id) => { const s = 's' + id; window.term.push('open ' + id); setTimeout(() => { window.relay(s, { open: true }); window.relay(s, { text: '{"lease":"0123456789abcdef"}' }); window.relay(s, { bytes: new TextEncoder().encode('output of ' + id + '\r\n').buffer }); }, 50); return s; },
       terminalSend: () => {}, terminalClose: () => {}, onTerminal: (cb) => { window.relay = cb; },
@@ -434,6 +435,7 @@ test('/next Files editor: Run saves first, runs nothing after a save that failed
   assert.deepEqual(await runs(), [{ path: 'small.py', hash: 'h2' }], 'the saved text runs, by its hash');
   await settled();
   await shot('desktop-editor-run');
+  for (const name of ['Choose terminal', 'New terminal', 'Stop terminal']) assert.equal(await pane.getByRole('button', { name }).count(), 0, 'the Run view has no ' + name);
   // F6 leaves the terminal, which keeps Tab and Escape, for its X; hidden, it goes on and comes back.
   await pane.locator('.xterm-helper-textarea').focus();
   await page.keyboard.press('F6');
@@ -473,6 +475,41 @@ test('/next Files editor: Run saves first, runs nothing after a save that failed
   await putAway(page);
   await page.keyboard.press('Control+Backquote');
   await page.waitForFunction(() => window.term.includes('open mine'), null, { timeout: 15000 });
+  // Its picker names a file's run by the file. A list that fails leaves the rows as they were.
+  const dock = page.locator('[data-slot="dev-terminal"]').filter({ has: page.getByRole('button', { name: 'Choose terminal' }) }), picker = page.locator('[data-slot="terminal-picker"]');
+  let tall; // the rows' heights: one line each
+  const rows = async (name) => { await dock.getByRole('button', { name: 'Choose terminal' }).click(); await picker.waitFor(); await page.waitForTimeout(200); const r = await picker.getByRole('menuitemradio').allInnerTexts(); tall = await picker.getByRole('menuitemradio').evaluateAll((xs) => xs.map((x) => x.offsetHeight)); if (name) await shot(name); await page.keyboard.press('Escape'); await picker.waitFor({ state: 'detached' }); return r.map((x) => x.replace(/[\d:]+$/, '').trim()); };
+  assert.deepEqual(await rows(), ['big.py ·', 'Terminal ·']);
+  await answer('longRun', 'build-the-weekly-report.py');
+  assert.deepEqual(await rows('terminal-picker-long'), ['build-the-weekly-report.py ·', 'Terminal ·']);
+  assert.equal(tall[0], tall[1], "a long file's name stays on one line: " + tall);
+  await answer('longRun', undefined); await rows();
+  await answer('listFails', true);
+  assert.deepEqual(await rows(), ['big.py ·', 'Terminal ·'], 'a failed list keeps the rows');
+  await answer('listFails', false);
+  // Hidden beside a file's Run view, it still says so, and the file's run is not counted; with that run alone, nothing is said.
+  const hides = async () => { await page.keyboard.press('Control+Backquote'); await dock.waitFor({ state: 'detached' }); };
+  await hides();
+  await link('big.py').click();
+  await shows('output of live');
+  const note = page.locator('[data-slot="toast"]', { hasText: 'still running' });
+  await page.keyboard.press('Control+Backquote'); await dock.waitFor(); await note.waitFor({ state: 'detached' });
+  await hides();
+  await note.getByText('Terminal still running', { exact: true }).waitFor({ timeout: 5000 });
+  await page.keyboard.press('Control+Backquote'); await dock.waitFor(); await note.waitFor({ state: 'detached' });
+  // Hidden, opened and hidden again before the first list answers: one notice comes, not one that replaces another.
+  await page.evaluate(() => {
+    window.held = new Promise((r) => { window.release = r; }); window.came = [];
+    new MutationObserver((all) => { for (const m of all) for (const n of m.addedNodes) if (n.nodeType === 1 && n.matches('[data-slot="toast"]')) window.came.push(n.textContent); }).observe(document.body, { childList: true, subtree: true });
+  });
+  await hides(); await page.keyboard.press('Control+Backquote'); await dock.waitFor(); await hides();
+  await page.evaluate(() => { window.held = undefined; window.release(); });
+  await note.getByText('Terminal still running', { exact: true }).waitFor({ timeout: 5000 }); await page.waitForTimeout(300);
+  assert.deepEqual(await page.evaluate(() => window.came), ['Terminal still runningOpen'], 'one notice for two quick hides');
+  await page.keyboard.press('Control+Backquote'); await dock.waitFor(); await note.waitFor({ state: 'detached' });
+  await answer('mineEnded', true);
+  await hides(); await page.waitForTimeout(1000);
+  assert.equal(await note.count(), 0, "a file's run alone is not said");
   assert.deepEqual(errors, []);
 });
 

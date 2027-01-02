@@ -539,6 +539,7 @@ test('/next: a 100001-character paste shows too long and Save stays off; a row\'
   await view.getByText('watching: 3 of 9 done').waitFor();
   assert.deepEqual(await page.evaluate(() => window.term), ['open t-watch'], 'the run\'s own terminal opens, no other is picked or made');
   await shot('macro-output-running');
+  for (const name of ['Choose terminal', 'New terminal', 'Stop terminal']) assert.equal(await view.getByRole('button', { name }).count(), 0, 'Output has no ' + name);
   // Escape goes to the terminal (a program may want it): the terminal's own Hide (the only X) shuts the view and its link.
   assert.equal(await view.locator('[data-slot="dialog-close"]').count(), 0, 'one X, not two');
   await view.getByRole('button', { name: 'Hide the terminal', exact: true }).click();
@@ -1330,7 +1331,10 @@ test('/next: Dev Focus lays the editor view over its area, steps aside under a d
       onFocus: (cb) => { window.focusKey = cb; },
       onToChat: (cb) => { window.toChat = cb; },
       openLink: async () => true,
-      terminal: async (action) => { window.term.push(action); return action === 'list' ? { status: 200, body: { terminals: [{ id: 'old', state: 'exited' }] } } : { status: 201, body: { terminal: 'tm1' } }; },
+      // lists: how many more list calls are answered before they fail; made: the terminal this stand-in started.
+      terminal: async (action) => { window.term.push(action); await window.slow;
+        if (action === 'list') return window.lists !== undefined && window.lists-- <= 0 ? { status: 503, body: {} } : { status: 200, body: { terminals: window.shells ?? window.made ?? [{ id: 'old', state: 'exited' }] } };
+        window.made = [{ id: 'tm1', state: 'running', created: Date.now() }]; return { status: 201, body: { terminal: 'tm1' } }; },
       terminalOpen: async (id) => { window.term.push('open ' + id); setTimeout(() => { window.relay('s1', { open: true }); window.relay('s1', { text: '{"lease":"0123456789abcdef"}' }); }, 50); return 's1'; },
       terminalSend: () => {}, terminalClose: (serial) => window.term.push('close ' + serial),
       onTerminal: (cb) => { window.relay = cb; },
@@ -1560,8 +1564,12 @@ test('/next: Dev Focus lays the editor view over its area, steps aside under a d
   const before = (await last()).height;
   await pane.getByRole('button', { name: 'Terminal' }).click();
   await page.locator('[data-slot="dev-terminal-state"]', { hasText: 'Connected' }).waitFor();
-  assert.deepEqual(await page.evaluate(() => window.term), ['list', 'create', 'open tm1'], 'no running shell: a new one is made and opened');
+  assert.deepEqual(await page.evaluate(() => window.term), ['list', 'create', 'open tm1', 'list'], 'no running shell: a new one is made and opened, and the picker reads the list');
   await page.waitForFunction((h) => window.asks.at(-1)?.visible && window.asks.at(-1).height < h - 150, before);
+  // The picker is ready with the terminal's time, once its list is read.
+  const choose = pane.getByRole('button', { name: 'Choose terminal' }), timed = () => page.waitForFunction(() => { const b = document.querySelector('[data-slot="dev-terminal"] [aria-label="Choose terminal"]'); return b && !b.disabled && /^Terminal · \d\d:\d\d$/.test(b.textContent); }, null, { timeout: 5000 });
+  await timed();
+  if (!process.env.GITHUB_ACTIONS) await page.waitForTimeout(400); // the buttons' fade from disabled
   if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT dev-terminal ' + (await page.screenshot()).toString('base64'));
   // The chat off again: the cards float beside the editor once more, and the view keeps clear of them.
   await pane.getByRole('button', { name: 'Chat beside the editor' }).click();
@@ -1570,6 +1578,40 @@ test('/next: Dev Focus lays the editor view over its area, steps aside under a d
   await column.waitFor();
   const alone = await want(), card2 = await column.locator('[data-slot="panel-header"]').first().boundingBox();
   assert.ok(alone.x + alone.width <= card2.x - 8, 'chat off: the editor ends left of the cards: ' + JSON.stringify([alone, card2]));
+  // The terminal hidden with the chat off: the header says it still runs, and the editor stays, with no notice over it.
+  await page.evaluate(() => { window.shells = [{ id: 'tm1', state: 'running', created: Date.now() }]; });
+  const sofar = await page.evaluate(() => window.asks.length), left = pane.locator('[data-slot="dev-terminal-left"]');
+  await pane.getByRole('button', { name: 'Hide the terminal' }).click();
+  await left.getByText('Terminal still running', { exact: true }).waitFor({ timeout: 5000 });
+  await page.waitForTimeout(1000);
+  assert.ok(await page.evaluate((n) => window.asks.length > n && window.asks.slice(n).every(a => a.visible), sofar), 'the editor stayed up');
+  assert.equal(await page.locator('[data-slot="dev-still"], [data-slot="toast"]').count(), 0);
+  if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT dev-terminal-hidden ' + (await page.screenshot()).toString('base64'));
+  await pane.getByRole('button', { name: 'Open the terminal' }).click();
+  await page.locator('[data-slot="dev-terminal-state"]', { hasText: 'Connected' }).waitFor();
+  assert.equal(await left.innerText(), '', 'open again, the header says nothing');
+  // A list that answers after the line's 6 seconds is not said: nothing would take it away.
+  await page.evaluate(() => { window.slow = new Promise((r) => { window.answerNow = r; }); });
+  await pane.getByRole('button', { name: 'Hide the terminal' }).click();
+  await page.waitForTimeout(6500);
+  await page.evaluate(() => { window.slow = undefined; window.answerNow(); });
+  await page.waitForTimeout(500);
+  assert.equal(await left.innerText(), '', 'a late list is not said');
+  await pane.getByRole('button', { name: 'Terminal', exact: true }).click();
+  await page.locator('[data-slot="dev-terminal-state"]', { hasText: 'Connected' }).waitFor();
+  // The list fails right after the terminal opened: the picker can still be pressed, which reads the list again.
+  await timed();
+  await pane.getByRole('button', { name: 'Hide the terminal' }).click();
+  await left.getByText('Terminal still running', { exact: true }).waitFor({ timeout: 5000 });
+  await page.evaluate(() => { window.lists = 1; });
+  await pane.getByRole('button', { name: 'Terminal', exact: true }).click();
+  await page.locator('[data-slot="dev-terminal-state"]', { hasText: 'Connected' }).waitFor();
+  await page.waitForFunction(() => window.lists < 0);
+  await page.evaluate(() => { window.lists = undefined; });
+  await choose.click({ timeout: 5000 });
+  await page.locator('[data-slot="terminal-picker"]').getByRole('menuitemradio', { name: /^Terminal · / }).waitFor({ timeout: 5000 });
+  await page.keyboard.press('Escape'); await timed();
+  await page.evaluate(() => { window.shells = window.made = undefined; });
   // Ctrl or Alt 1 typed inside the editor comes back as a focus: Chat, and the view goes.
   await page.evaluate(() => window.focusKey('chat'));
   await pane.waitFor({ state: 'detached' });
@@ -1581,7 +1623,7 @@ test('/next: Dev Focus lays the editor view over its area, steps aside under a d
   await page.locator('[data-sidebar="footer"], [data-slot="sidebar-footer"]').getByRole('button', { name: 'Terminal' }).click();
   await page.locator('[data-slot="dev-terminal-state"]', { hasText: 'Connected' }).waitFor();
   assert.equal(await dock.getAttribute('data-float'), 'true', 'Chat floats its terminal first');
-  const at = await dock.boundingBox(), bar = await dock.getByText('Shell', { exact: true }).boundingBox();
+  const at = await dock.boundingBox(), bar = await dock.locator('[data-slot="dev-terminal-state"]').boundingBox();
   await page.mouse.move(bar.x + 4, bar.y + 4); await page.mouse.down(); await page.mouse.move(bar.x - 196, bar.y - 96, { steps: 4 }); await page.mouse.up();
   const moved = await dock.boundingBox();
   assert.ok(Math.abs(moved.x - (at.x - 200)) < 3 && Math.abs(moved.y - (at.y - 100)) < 3, 'the bar drags it: ' + JSON.stringify([at, moved]));
