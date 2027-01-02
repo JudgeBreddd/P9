@@ -59,6 +59,21 @@ for (const [device, viewport] of [['desktop', { width: 1360, height: 900 }], ['p
   await both(page, 'parents-' + device + '-confirm');
   await picker.getByRole('button', { name: 'Cancel' }).click();
   assert.deepEqual((await instance.desk('/worker-parents')).body.parents, []);
+  // The yes is for the folder as it was when the question came up.
+  await choose('/srv/sam/repos');
+  await picker.getByRole('button', { name: 'Allow this folder' }).waitFor();
+  fs.renameSync(repos, repos + '-was'); fs.mkdirSync(repos);
+  await picker.getByRole('button', { name: 'Allow this folder' }).click();
+  await picker.getByText('That folder changed, or the question is too old. Choose it again.').waitFor();
+  await picker.getByRole('button', { name: 'Cancel' }).click();
+  assert.deepEqual((await instance.desk('/worker-parents')).body.parents, []);
+  fs.rmdirSync(repos); fs.renameSync(repos + '-was', repos);
+  // The workspace, which the picker starts at, says why not.
+  await group.getByRole('button', { name: 'Add a folder…' }).click();
+  await picker.getByText('Parent folder: ', { exact: false }).waitFor();
+  await picker.getByRole('button', { name: 'Select', exact: true }).click();
+  await group.getByRole('alert').getByText('The workspace needs no yes here: workers start in it without one.').waitFor();
+  await inView('workspace');
   await choose('/srv/sam/repos');
   await picker.getByRole('button', { name: 'Allow this folder' }).click();
   await group.getByRole('listitem').getByText('/srv/sam/repos', { exact: true }).waitFor();
@@ -92,8 +107,20 @@ for (const [device, viewport] of [['desktop', { width: 1360, height: 900 }], ['p
   // The home folder is refused with why.
   await choose('/srv/sam');
   await group.getByRole('alert').getByText(/your home folder/).waitFor();
+  assert.match(await group.getByRole('alert').textContent(), /^\/srv\/sam: That is a whole drive/, 'the folder refused is named');
   await inView('refused');
   assert.deepEqual(await sticksOut(page, '[data-slot="settings-worker-parents"]'), []);
+  // A character that turns the text round shows as its code.
+  const odd = path.join(base, 'odd\u202Egnp');
+  fs.mkdirSync(odd);
+  const { token } = (await instance.desk('/worker-parents', 'POST', { path: odd, check: true })).body;
+  assert.equal((await instance.desk('/worker-parents', 'POST', { path: odd, token })).status, 200);
+  await page.keyboard.press('Escape'); await win.waitFor({ state: 'detached' });
+  await openSettings();
+  await group.getByText('/srv/sam/odd\\u{202e}gnp', { exact: true }).waitFor();
+  await inView('odd');
+  await group.getByRole('button', { name: 'Remove /srv/sam/odd\\u{202e}gnp' }).click();
+  await group.getByText('odd', { exact: false }).waitFor({ state: 'detached' });
   // A folder that is gone says so, and Remove takes it back.
   fs.renameSync(repos, repos + '-moved');
   await page.keyboard.press('Escape'); await win.waitFor({ state: 'detached' });

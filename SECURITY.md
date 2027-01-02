@@ -865,7 +865,7 @@ draws the chat neither asks the question nor sees how it was answered; it gets t
   `open_chat` without a folder is refused, since a worker takes its parent's folder.
 - **What is refused before the question.** P9's own folders. Your home folder, a whole drive or share and a folder that holds the workspace
   are asked in red, as they open far more. The folder is checked again at every start: one replaced by a link since is refused.
-- **Who can give it.** P9's window on the computer, or a signed-in phone for its own chat; neither can use the other's confirmation.
+- **Who can give it.** P9's window on the computer, a signed-in phone, or a window signed in through a linked machine; none can use another's confirmation.
 - **A folder an agent names on another computer (Windows).** `allow_folder`, `add_skill` and a worker's `folder` can name a network path
   (`\\server\share\folder`). P9 asks with the path as written, looks at the folder only after your yes, then asks its usual question with what it found.
   - Not asked about: a path in the workspace or the chat's own folder, or one that Auto saved your yes for (the same path and the same use). Bypass does not ask. Plan refuses it.
@@ -1474,19 +1474,24 @@ sprint. A worker is an ordinary chat: you can open it, type in it and stop it.
   - *What an agent can do with it that it could not before:* start a worker in any folder there, also one made a moment ago, such as a
     repository an agent just cloned, whose own instructions, hooks and tool settings the worker's agent may load; give that worker
     write access there, where Prime's own sandbox may not reach; and do both from the back lane while Prime is stopped, as the lane
-    already could in the workspace. Text Prime read could lead it there.
+    already could in the workspace. Text Prime read could lead it there. With `worktree: true`, the setup command of the project runs in a
+    clone of any repository under the parent, with no card first: as you, and outside the agent's sandbox.
   - *What stays:* the worker's mode is never wider than Prime's, and the worker limit, the agent lock, Pause and **Off** are checked as before.
     Manual and Keep asking still ask. The worker gets that one folder, as after a yes on a card, never the parent. A linked machine's
-    folders, and every other chat, ask as before.
+    folders, and every other chat, ask as before. Switching Prime off in Settings does not end this for a Prime chat that is still open;
+    removing the parent does.
   - *Who can give it:* the callers that can give a chat's folder (§ A chat's folder outside the workspace): this machine's window, a signed-in phone,
-    and a window signed in through a linked machine. P9 shows the real path, and one confirmation saves it: good for 2 minutes, once, for that
-    folder as it was, on the device that asked. No MCP tool reads, adds or removes one, a linked machine's agents cannot either, and it is no
+    and a window signed in through a linked machine. P9 shows the real path, and one confirmation saves it: good for 2 minutes
+    from when it is shown, once, for that folder as it was then, on the device that asked. No MCP tool reads, adds or removes one, a linked machine's agents cannot either, and it is no
     shared setting. It is kept in P9's database, not in `settings.json`. A card names the Settings page in P9's fixed words; it has no button for it.
   - *What cannot be one:* the home folder, a drive, share or mount, the workspace, P9's own folders, the usual places for sign-ins and keys, a
-    folder that holds one of these or is inside P9's or a sign-in folder, and on Windows any network path, a mapped drive too.
+    folder that holds one of these or is inside P9's or a sign-in folder, outside Windows a folder that every user of the computer may
+    write in (such as `/var/tmp`), and on Windows any network path, a mapped drive too.
   - *When it counts:* the parent's real path and identity are read again at each start, and the worker's folder and the parent once more right before
-    the chat is made. A parent that was renamed, replaced or became a link stops counting, and the card and Settings say so. Not covered: the parent
-    itself, a mount under it, and a folder with a name File protection locks. These ask.
+    the chat is made, with Auto, the lock and Pause, and before a worker folder is prepared. A parent that was renamed, replaced or became a link stops counting, and the card and Settings say so. Not covered: the parent
+    itself, a mount under it, and a folder with a name File protection locks. These ask. The identity is the disk's number and the folder's:
+    a parent deleted and made again at the same path can get the same number, and then still counts; a disk that gets another number
+    at a restart makes its parents ask again until you choose them again.
   - *Taking it back:* counts from the next `open_chat`. A worker already made keeps its folder, as after a yes on a card, and a yes given on a card
     stays. A start under a parent saves no yes of its own.
   - *What remains:* a swap in the instant between the last check and the agent's start, and what any program running as you can already do.
@@ -2795,7 +2800,7 @@ change carries its operation id. Deleting a chat (from its menu) removes its row
 memory and telemetry databases recorded from it, and its photos no other chat uses. What it already spent (tokens and
 cost) stays in the usage totals, carried on the ledger's `deleted` event, so the totals are the same after a restart.
 
-**Chat starting folder (row 24).** An empty chat shows its full starting path. The desktop and an authenticated phone may read any chat's path by chat ID. The authenticated folder picker lists directory names across the host, skipping P9's private folders and hiding credential directories. In Files > Change folder a signed-in phone (`for=files`) sees those listed as closed, by name and with the reason, and also gets the home folder, the mounted drives and, for a path that is not there, the nearest folder that is. Change folder on a phone checks a network path for the list, the folder it opens and each file action there: it is refused from its words before the disk is asked, or by its real path, unless it is in the workspace, the home folder or a share Windows has mapped to a letter (`mapped-drives.mjs`; a share of this computer, or of a name that cannot be looked up, does not count, so a letter for a WebDAV address, a share some virtual machine or sync programs make, or one made with `subst` for a share stays closed on the phone, and a drive whose computer is off may too). On a Mac, `/System/Volumes/Data` is the disk's second name, and a folder of P9's own counts as the same folder under it (`isGuarded`). Browsing grants no file access. The owner on desktop or a signed-in phone can approve an exact outside folder as the chat's start (§ A chat's folder outside the workspace). The daemon validates the selected folder again. A deletion keeps anonymous cursor placeholders with no chat ID, message or timestamp so other devices do not mistake it for missing history; the cursor numbers remain in the ledger. Changing the folder replaces the chat only if it has never been sent a message; a race with Send keeps the original chat. Project chats cannot change their folder this way. Revealing a path may reveal user and project names to a signed-in phone.
+**Chat starting folder (row 24).** An empty chat shows its full starting path. The desktop and an authenticated phone may read any chat's path by chat ID. The authenticated folder picker lists directory names across the host, skipping P9's private folders and hiding credential directories. In Files > Change folder a signed-in phone (`for=files`) sees those listed as closed, by name and with the reason, and also gets the home folder, the mounted drives and, for a path that is not there, the nearest folder that is. Change folder on a phone checks a network path for the list, the folder it opens and each file action there: it is refused from its words before the disk is asked, or by its real path, unless it is in the workspace, the home folder or a share Windows has mapped to a letter (`mapped-drives.mjs`; a share of this computer, or of a name that cannot be looked up, does not count, so a letter for a WebDAV address, a share some virtual machine or sync programs make, or one made with `subst` for a share stays closed on the phone, and a drive whose computer is off may too). On a Mac, `/System/Volumes/Data` is the disk's second name, and a folder of P9's own counts as the same folder under it (`isGuarded`). Browsing grants no file access. The owner on desktop or a signed-in phone can approve an exact outside folder as the chat's start (§ A chat's folder outside the workspace), or a parent folder under which a Prime chat in Auto starts workers without a question (§ Delegate, "Parent folders"). The daemon validates the selected folder again. A deletion keeps anonymous cursor placeholders with no chat ID, message or timestamp so other devices do not mistake it for missing history; the cursor numbers remain in the ledger. Changing the folder replaces the chat only if it has never been sent a message; a race with Send keeps the original chat. Project chats cannot change their folder this way. Revealing a path may reveal user and project names to a signed-in phone.
 
 Switching an empty chat's agent (the Agent pill) makes a new chat on the other agent, in the same folder or project, and
 deletes the old one with `{ "empty": true }` (threat model row O29). With it, the daemon deletes only a chat never sent

@@ -20,7 +20,6 @@ import { createAsks, NONE, QUESTION_MAX, OPTION_MAX, OPTIONS_MAX, WHY_MAX, OPEN_
 import { createLimitResume, limitNews } from './limit-resume.mjs';
 import { quote, TOO_LONG } from './macro-tools.mjs';
 import { createLinkChats } from './link-chats.mjs';
-import { networkPath } from './path-links.mjs';
 import { carryKey, decide, fixLine } from './carry.mjs';
 import { coded, flat } from './project-memory.mjs';
 import { usageReport, noRoom } from './limits.mjs';
@@ -632,7 +631,7 @@ export function createDelegate({ chat, allowed, askFirst, tier = () => 1, usage,
     const parent = remember && front && !saved ? await chat.workerParents.covers(target) : null, covered = parent === 'yes';
     // P9's own fixed words, so nothing an agent wrote is in them.
     const hint = !remember || !front || covered || saved ? '' : parent === 'changed' ? ' P9 asks because the allowed folder above this one was changed or not found: choose it again in Settings > Chat Focus.'
-      : target.wide || networkPath(target.folder) ? '' : ' To allow a parent folder once for all folders under it, use Settings > Chat Focus.';
+      : target.wide || !await chat.workerParents.helps(target) ? '' : ' To allow a parent folder once for all folders under it, use Settings > Chat Focus.';
     const title = args.title ?? args.text.trim().split('\n')[0].slice(0, 60);
     const ask = (target?.wide ? 'Open all of ' + quote(target.folder) + ' on ' + chat.machineName + '? The worker can use this whole folder. P9 file views hide protected files. ' : '')
       + 'P9 Delegate: start a ' + (named !== undefined ? (named ? 'profile' : SHORT[provider]) : profile ? quote(chat.profiles.list().profiles.find((p) => p.id === profile.profile)?.name ?? 'profile') : SHORT[provider]) + ' worker ' + quote(title) + ' in mode ' + quote(picked.mode)
@@ -659,6 +658,11 @@ export function createDelegate({ chat, allowed, askFirst, tier = () => 1, usage,
       if (again.mode !== picked.mode) return { error: 'not-allowed', detail: 'This chat\'s mode changed while the user was asked. Call open_chat again.' };
       return null;
     };
+    // A start with no card goes by the folder, its parent and Auto. Each may have changed while the worker was being made.
+    const gone = async () => (covered && ((await chat.outsideFolder(target.folder, target.identity))?.identity !== target.identity || await chat.workerParents.covers(target) !== 'yes')
+      ? { error: 'folder-changed', detail: 'The folder, or the allowed folder above it, changed or was removed while the worker was being made. Call open_chat again.' } : null);
+    const narrowed = () => still() ?? (covered && chat.actionTier(caller) < 3
+      ? { error: 'not-allowed', detail: 'This chat\'s mode changed while the worker was being made. Call open_chat again.' } : null);
     const changed = still();
     if (changed) return changed;
     // The sprint's scripts (SECURITY.md § Sprint scripts): a blocking one refuses the worker before anything is made for it.
@@ -679,6 +683,9 @@ export function createDelegate({ chat, allowed, askFirst, tier = () => 1, usage,
       if (set?.source && args.folder !== undefined) return { error: 'folder-refused', detail: 'This project\'s sprints are cloned from the address its owner set. Leave folder out.' };
       const source = set?.source ? null : folder === undefined ? await chat.startFolder(caller) : target?.folder ?? await chat.checkedFolder(folder);
       if (!set?.source && !source) return { error: 'folder-refused', detail: 'A worker folder is made from the folder the worker would start in; P9 could not use that folder.' };
+      // The project's setup command runs in the folder made here, so what the start goes by is looked at again before it too.
+      const early = await gone() ?? narrowed();
+      if (early) return early;
       own = await chat.workers.make(caller, args.key, source, set?.setup || '', set?.source ?? '');
       if (own.error) return { ...own, detail: own.detail ?? 'Give the worker a key that is also a git branch name.' };
       await notice(caller, 'worker-folder-made', { key: args.key ?? null, folder: own.folder ?? null, branch: own.branch ?? null });
@@ -687,9 +694,10 @@ export function createDelegate({ chat, allowed, askFirst, tier = () => 1, usage,
     }
     // A front chat's worker is filed under the project that owns its folder (any project); others under the caller's.
     const project = (front && args.folder !== undefined && await chat.projects.chats.owning(folder)) || me.project;
-    // No card was shown for it, so the folder and the parent are looked at once more: either may have changed, or the parent been removed.
-    if (covered && ((await chat.outsideFolder(target.folder, target.identity))?.identity !== target.identity || await chat.workerParents.covers(target) !== 'yes'))
-      return { error: 'folder-changed', detail: 'The folder, or the allowed folder above it, changed or was removed while the worker was being made. Call open_chat again.' };
+    const swapped = await gone();
+    if (swapped) return swapped;
+    const late = narrowed(); // nothing is waited for between this and the chat
+    if (late) return late;
     const made = await chat.create({ provider, title, ...(own ? { folder: WORKER } : folder !== undefined && { folder }), ...(project && { project }), ...profile }, undefined, { parent: caller, key: args.key, ceiling: picked.ceiling, outside: target });
     if (made.status !== 201) return { error: made.error === 'key-taken' || made.error === 'project-archived' ? made.error : args.folder !== undefined ? 'folder-refused' : made.error ?? 'request-refused' };
     // A start under a parent saves no yes of its own, which would outlive the parent's removal.

@@ -130,7 +130,7 @@ test('at most 16 parents', async () => {
 test('Windows paths: another computer and a mapped drive are never a parent, a neighbour and another spelling are not covered', async () => {
   const p = path.win32, ids = new Map(), looked = [], mapped = new Map([['Z:\\repos', '\\\\server\\share\\repos']]);
   const id = (at) => { if (!ids.has(at)) ids.set(at, ids.size + 1); return ids.get(at); };
-  const disk = { p, real: async (at) => { looked.push(at); return mapped.get(at) ?? p.resolve(at); }, look: async (at) => { looked.push(at); return { dev: 7n, ino: BigInt(id(at)) }; }, kind: async () => null, network: (at) => at.startsWith('\\\\'), closed: () => false };
+  const disk = { p, real: async (at) => { looked.push(at); return mapped.get(at) ?? p.resolve(at); }, look: async (at) => { looked.push(at); return { dev: 7n, ino: BigInt(id(at)), mode: 0n }; }, kind: async () => null, network: (at) => at.startsWith('\\\\'), closed: () => false };
   const parents = createWorkerParents({ db: memory(), workspace: 'C:\\ws', machine: 'here', disk, check: async (at) => ({ folder: at, identity: '7:' + id(at), wideKind: null }) });
   assert.match((await add(parents, '\\\\server\\share\\repos')).why, /another computer/);
   assert.deepEqual(looked, [], 'a network path was looked at');
@@ -142,21 +142,68 @@ test('Windows paths: another computer and a mapped drive are never a parent, a n
   assert.deepEqual(looked.filter((at) => at.startsWith('\\\\')), [], 'a network folder was looked at');
 });
 
-// startWorker up to the moment the chat is made, with something done while the worker is being prepared.
-async function starting(during = () => {}) {
+test('a disk that does not answer holds one look for the list and one for adding, however often they are asked', { timeout: 60000 }, async () => {
+  const { base, workspace } = kept(), away = new Set(), waiting = []; // real paths asked for on a disk that is away
+  const real = (at) => away.has(at) ? new Promise((done) => waiting.push(() => done(at))) : realpath(at);
+  const parents = createWorkerParents({ db: memory(), workspace, check: look(workspace), real, look: stat, machine: 'here' });
+  const four = [0, 1, 2, 3].map((i) => dir(base, 'many', 'p' + i));
+  for (const at of four) await add(parents, at);
+  const lost = dir(base, 'lost');
+  for (const at of [...four, lost]) away.add(at);
+  const began = performance.now(), lists = await Promise.all([parents.list(), parents.list()]);
+  assert.ok(performance.now() - began < 8000, 'the list waited on each folder of the same disk'); // one wait is 3 s
+  for (const { parents: shown } of lists) assert.deepEqual(shown, four.map((folder) => ({ folder, ok: false })));
+  assert.equal(waiting.length, 1, 'looks left open by the list');
+  const tries = await Promise.all([1, 2, 3].map(() => parents.change({ path: lost, check: true })));
+  assert.ok(tries.every(({ status, why }) => status === 403 && /does not answer/.test(why)), JSON.stringify(tries));
+  assert.equal(waiting.length, 2, 'looks left open by adding');
+  away.clear(); for (const answer of waiting) answer();
+  await new Promise(setImmediate);
+  assert.ok((await parents.list()).parents.every(({ ok }) => ok), 'the disk answers again');
+  assert.equal((await add(parents, lost)).status, 200);
+});
+
+test('a parent every user may write in is refused, and stops counting when it becomes one', { skip: process.platform === 'win32' && 'rights are not in a mode there' }, async () => {
+  const { repos, parents, under } = kept(), one = dir(repos, 'one');
+  for (const mode of [0o777, 0o1777]) { fs.chmodSync(repos, mode); assert.match((await add(parents, repos)).why ?? 'allowed', /Every user of this computer/); }
+  fs.chmodSync(repos, 0o755);
+  await add(parents, repos);
+  assert.equal(await under(one), 'yes');
+  fs.chmodSync(repos, 0o777);
+  assert.equal(await under(one), 'changed');
+});
+
+test('the card names Settings only where a parent would help', async () => {
+  const { base, repos, parents } = kept(), helps = (folder) => parents.helps({ folder });
+  assert.equal(await helps(dir(repos, 'one')), true);
+  assert.equal(await helps(dir(repos, '.git')), false, 'a locked name is asked about under a parent too');
+  assert.equal(await helps(path.join(fs.realpathSync.native(os.homedir()), 'x')), false, 'the home folder cannot be a parent');
+  assert.equal(await helps(dir(base, 'next-to-the-workspace')), false, 'its folder holds the workspace');
+  await add(parents, repos);
+  for (const at of [repos, dir(repos, 'disk', 'x')]) assert.equal(await helps(at), false, 'an allowed parent is above it, or is it: ' + at);
+  fs.renameSync(repos, repos + '-moved');
+  assert.equal(await helps(path.join(repos + '-moved', 'one')), true, 'a parent that stopped counting is not above it');
+});
+
+// startWorker up to the moment the chat is made, with something done while the worker is being prepared: in the script that runs
+// first, or with after: n, as the nth look at the parent ends. now: what the chat's state reads from then on.
+async function starting(during = () => {}, { after, worktree } = {}) {
+  const now = {}, prepared = []; let looks = 0;
   const { workspace, repos, parents } = kept(), one = dir(repos, 'one'), check = look(workspace), made = [], grants = [], asked = [];
   await add(parents, repos);
   const text = (file) => fs.readFileSync(new URL('../apps/server/' + file, import.meta.url), 'utf8').replaceAll('\r\n', '\n');
   const cut = (file, from, end) => { const source = text(file), at = source.indexOf(from); assert.ok(at > 0, from); return source.slice(at, source.indexOf(end, at) + end.length); };
   const run = (code, given) => new Function(...Object.keys(given), code)(...Object.values(given));
-  const chat = { workerParents: parents, front: () => true, folderConsent: (...args) => { if (args[4]) grants.push(args); return false; }, workspaceFolderName: (x) => x, lock: () => ({ on: false }), paused: () => false,
+  const change = () => during({ repos, one, parents, now });
+  const chat = { workerParents: { ...parents, covers: async (at) => { const got = await parents.covers(at); if (++looks === after) await change(); return got; } }, front: () => true, actionTier: () => now.tier ?? 3,
+    workers: { make: async (...args) => { prepared.push(args); return { folder: '/made' }; } }, folderConsent: (...args) => { if (args[4]) grants.push(args); return false; }, workspaceFolderName: (x) => x, lock: () => ({ on: now.lock === true }), paused: () => now.paused === true,
     delegation: () => ({ start: 'agent' }), family: () => [], sprintFiles: { ensure: () => null }, projects: { chats: { owning: async () => null } }, create: async (...args) => { made.push(args); return { status: 500 }; },
     ...run('return {' + cut('chat.mjs', 'outsideFolder: async (folder, expected) => {', '\n    },') + '};', { path, realpath, outsideCheck: async (at, expected) => { const got = await check(at); if (expected && got.identity !== expected) throw new Error('unsafe-path'); return got; } }) };
   const startWorker = run(cut('delegate.mjs', 'async function startWorker(', '\n  }\n') + 'return startWorker;', { chat, path, randomUUID, networkPath, quote: JSON.stringify, askFirst: async (_id, at) => at, tier: () => 3, pick: () => ({ provider: 'claude' }), SHORT: { claude: 'Claude' },
-    startMode: () => 'Auto', modeFor: () => ({ mode: 'Auto', ceiling: 3 }), shutFor: () => null, running: () => 0, holding: new Map([['c', [0]]]), MAX_CHILDREN: 20, WORKER: ':worker',
-    allowed: async (_id, request, _signal, least) => { if (least > 3) asked.push(request.title); return least <= 3; }, hooks: { fire: async () => { await during({ repos, one, parents }); return null; } } });
-  const answer = await startWorker('c', { text: 'x', folder: one }, undefined, { me: { folder: '' }, family: [], set: { start: 'agent' }, depth: 0 });
-  return { answer, made, grants, asked, one };
+    startMode: () => 'Auto', modeFor: () => ({ mode: 'Auto', ceiling: 3 }), PAUSED: { error: 'paused' }, notice: async () => {}, shutFor: () => null, running: () => 0, holding: new Map([['c', [0]]]), MAX_CHILDREN: 20, WORKER: ':worker',
+    allowed: async (_id, request, _signal, least) => { if (least > 3) asked.push(request.title); return least <= 3; }, hooks: { fire: async () => { if (!after) await change(); return null; } } });
+  const answer = await startWorker('c', { text: 'x', folder: one, ...(worktree && { key: 'k', worktree }) }, undefined, { me: { folder: '' }, family: [], set: { start: 'agent' }, depth: 0 });
+  return { answer, made, grants, asked, one, prepared };
 }
 test('the folder and its parent are looked at again right before the chat is made', async () => {
   const plain = await starting();
@@ -171,7 +218,24 @@ test('the folder and its parent are looked at again right before the chat is mad
   for (const [what, during] of Object.entries(swaps)) {
     const got = await starting(during);
     assert.deepEqual([got.answer.error, got.made, got.grants], ['folder-changed', [], []], what);
+    const own = await starting(during, { worktree: true });
+    assert.deepEqual([own.answer.error, own.made, own.prepared], ['folder-changed', [], []], what + ', before its folder is prepared');
   }
+});
+
+test('Auto, the lock and Pause are read again after the last look, and before the worker\'s folder is prepared', async () => {
+  const own = await starting(undefined, { worktree: true });
+  assert.deepEqual([own.prepared.length, own.made.length], [1, 1]);
+  // Keep asking and a narrower mode both read as a lower tier; a wider one goes on.
+  const states = { 'Keep asking': [{ tier: 1 }, 'not-allowed'], 'a narrower mode': [{ tier: 2 }, 'not-allowed'], 'the agent lock': [{ lock: true }, 'agent-lock-on'], Pause: [{ paused: true }, 'paused'] };
+  for (const [what, [state, error]] of Object.entries(states)) {
+    const change = ({ now }) => { Object.assign(now, state); };
+    const last = await starting(change, { after: 2 });
+    assert.deepEqual([last.answer.error, last.made], [error, []], what + ', in the last look');
+    const early = await starting(change, { after: 2, worktree: true });
+    assert.deepEqual([early.answer.error, early.made, early.prepared], [error, [], []], what + ', before the folder is prepared');
+  }
+  assert.equal((await starting(({ now }) => { now.tier = 4; }, { after: 2 })).made.length, 1, 'Bypass');
 });
 
 // What a start does: { asked }, the title of the card it asked with (answered with `choice`), or the worker it made.
@@ -211,6 +275,7 @@ test('Capcom in Auto: one yes for a parent starts workers in any folder under it
   assert.equal(ceiling(one.chat), ceiling(carded.answer.chat));
   // Outside it, and what is never covered: a card.
   for (const folder of [dir(made, 'repos-old', 'x'), dir(made, 'other'), repos, dir(repos, 'one', '.git'), path.join(repos, '..', 'other')]) assert.ok((await opens(instance, p, { folder })).asked, folder + ' did not ask');
+  for (const folder of [repos, path.join(repos, 'one', '.git')]) assert.ok(!(await opens(instance, p, { folder })).asked.includes('Settings > Chat Focus'), folder + ': Settings cannot help');
   fs.symlinkSync(path.join(made, 'other'), path.join(repos, 'link'), 'junction');
   assert.equal((await opens(instance, p, { folder: path.join(repos, 'link') })).error, 'folder-refused');
   // Renamed: the card says why. A parent with no worker in it, whose folder Windows would not rename.

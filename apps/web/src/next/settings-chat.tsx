@@ -12,6 +12,8 @@ import { modes, LOOSE } from "../helpers.mjs"
 import { defaultMode } from "../security.mjs"
 import { ownCall, ownChat, phoneRequest } from "./phone-chat.mjs"
 import { lazy } from "./lazy"
+import { ORDER } from "./macro-form"
+import { seen } from "../schedule-rules.mjs"
 import type { FolderPick } from "./remote-folders"
 import type { Lib } from "./library-rows"
 import { LearnHow } from "./memory"
@@ -262,45 +264,43 @@ const PARENTS = {
   note: (name: string) => `In Auto mode, ${name} chats can start workers in any folder under it without asking, in folders made later too. A repository's own instructions and hooks may run there. Removing it later does not stop workers already made, and does not take back a yes you gave on a card.`,
   off: "Not found or changed. Choose it again.",
   failed: "P9 could not save that. Try again.",
+  workspace: "The workspace needs no yes here: workers start in it without one.",
 }
 type Parents = { name: string; parents: { folder: string; ok: boolean }[] }
 function WorkerParents({ on }: { on: boolean }) {
   const [now, setNow] = React.useState<Parents | null>(null), [pick, setPick] = React.useState<FolderPick | null>(null)
-  const [bad, setBad] = React.useState(""), [busy, setBusy] = React.useState(false)
+  const [bad, setBad] = React.useState<{ why: string; folder?: string } | null>(null), [busy, setBusy] = React.useState(false)
   const ask = async (body: object = {}): Promise<any> => ownCall("workerParents", body).catch(() => null)
   const read = async () => { const r = await ask(); if (r?.status === 200) setNow(r.body) }
   React.useEffect(() => { void read() }, []) // eslint-disable-line react-hooks/exhaustive-deps
   if (!now || (!on && !now.parents.length)) return null
   const confirm = async (path: string) => {
-    setBusy(true); setBad("")
+    setBusy(true); setBad(null)
     const r = await ask({ path, check: true })
     setBusy(false)
-    if (r?.status !== 200) return setBad(r?.body?.why ?? PARENTS.failed)
+    if (r?.status !== 200) return setBad({ why: r?.body?.why ?? PARENTS.failed, folder: path })
     const folder: string = r.body.folder
     setPick({
       exact: folder, title: `Let ${now.name} start workers in every folder under this one?`, verb: "Allow this folder", note: PARENTS.note(now.name), ask: async () => null,
-      // The press is for the folder on screen: another real folder by then is refused.
-      authorize: async (path, token) => {
-        const got = await ask({ path, ...(token ? { token } : { check: true }) })
-        return got?.status === 200 && got.body.folder !== folder ? { status: 409, body: { why: PARENTS.failed } } : got
-      },
+      // The press is for the folder as it was when it came on screen, so it sends that look's token and asks for no new one.
+      authorize: async (path, token) => token ? ask({ path, token }) : r,
       done: (saved) => { setPick(null); if (saved !== undefined) void read() },
     })
   }
   const choose = () => {
     const files = (globalThis as any).p9?.mission
-    setBad("")
+    setBad(null)
     setPick({
       title: "Choose a parent folder", verb: "Parent folder", tap: !files,
       ask: (kind, path) => files ? files(kind, { path }) : phoneRequest("GET", `/files/${kind}?` + new URLSearchParams({ path })),
-      done: (path) => { setPick(null); if (path !== undefined) void confirm(path) },
+      done: (path) => { setPick(null); if (path === "") setBad({ why: PARENTS.workspace }); else if (path !== undefined) void confirm(path) },
     })
   }
   const remove = async (folder: string) => {
-    setBusy(true); setBad("")
+    setBusy(true); setBad(null)
     const r = await ask({ remove: folder })
     setBusy(false)
-    if (r?.status === 200) setNow(r.body); else setBad(PARENTS.failed)
+    if (r?.status === 200) setNow(r.body); else setBad({ why: PARENTS.failed, folder })
   }
   return <div data-slot="settings-worker-parents">
     <Row title={PARENTS.title(now.name)} note={PARENTS.row(now.name)}>
@@ -308,11 +308,11 @@ function WorkerParents({ on }: { on: boolean }) {
     </Row>
     {!!now.parents.length && <ul className="flex flex-col gap-1 pb-2 text-xs">{now.parents.map(({ folder, ok }) => (
       <li key={folder} className="flex flex-wrap items-center gap-x-3 gap-y-1">
-        <span className="min-w-0 flex-1 basis-48"><span className="font-mono wrap-anywhere">{folder}</span>{!ok && <span className="block text-destructive">{PARENTS.off}</span>}</span>
-        <Button variant="outline" size="xs" className="pointer-coarse:h-11" disabled={busy} aria-label={`Remove ${folder}`} onClick={() => void remove(folder)}>Remove</Button>
+        <span className="min-w-0 flex-1 basis-48"><span className={"font-mono wrap-anywhere " + ORDER}>{seen(folder)}</span>{!ok && <span className="block text-destructive">{PARENTS.off}</span>}</span>
+        <Button variant="outline" size="xs" className="pointer-coarse:h-11" disabled={busy} aria-label={`Remove ${seen(folder)}`} onClick={() => void remove(folder)}>Remove</Button>
       </li>
     ))}</ul>}
-    {bad && <Note alert>{bad}</Note>}
+    {bad && <Note alert>{bad.folder && <><span className={"font-mono wrap-anywhere " + ORDER}>{seen(bad.folder)}</span>: </>}{bad.why}</Note>}
     {pick && <React.Suspense fallback={null}><RemoteFolders pick={pick} /></React.Suspense>}
   </div>
 }
