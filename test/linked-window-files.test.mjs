@@ -79,7 +79,8 @@ test('the chat\'s own temp folder and its project\'s own files open in a linked 
   const w = await setUp(t), own = path.dirname(ledgerPath({ directory: await realpath(w.far.directory) })); await w.lock(true);
   const project = (await w.far.desk('/projects', 'POST', { name: 'P', work: { kind: 'p9' } })).body.project.id, files = path.join(own, 'projects', project, 'files');
   await mkdir(files, { recursive: true }); await writeFile(path.join(files, 'plan.md'), 'the plan'); await writeFile(path.join(files, '.env'), 'closed words');
-  const plan = await w.read('plan.md', { project }); assert.deepEqual([plan.status, plan.body.content], [200, 'the plan']);
+  const plan = await w.read('plan.md', { project }), there = (await w.far.desk('/files?' + new URLSearchParams({ path: 'plan.md', project }))).body;
+  assert.deepEqual([plan.status, plan.body.content], [200, 'the plan'], JSON.stringify([plan.body, 'in its own window', there]));
   assert.notEqual((await w.read('.env', { project })).status, 200);
   const temp = path.join(own, 'tmp', w.chat.replace(/-/g, '').slice(0, 12)); await mkdir(temp, { recursive: true });
   await writeFile(path.join(temp, 'out.txt'), 'made here'); await writeFile(path.join(temp, 'out.pdf'), '%PDF made'); await writeFile(path.join(temp, '.env'), 'closed words');
