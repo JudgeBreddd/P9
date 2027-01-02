@@ -9,7 +9,7 @@ import path from 'node:path';
 import * as links from '../apps/server/path-links.mjs';
 import { connections, mappedShares } from '../apps/server/mapped-drives.mjs';
 import { inside, rootRefused, wideFolderKind } from '../apps/server/mission.mjs';
-import { guardedSave, isGuarded, lockedName, readFile } from '../packages/files/index.mjs';
+import { guardedSave, isGuarded, lockedOn, readFile } from '../packages/files/index.mjs';
 
 export function notThisComputer() {
   const real = dns.lookup;
@@ -19,7 +19,7 @@ export function notThisComputer() {
 export function phoneFile({ workspace, home, recovery, state, list = connections, server = new URL('../apps/server/server.mjs', import.meta.url) }) {
   const text = readFileSync(server, 'utf8').replaceAll('\r\n', '\n');
   const cut = (from) => { const at = text.indexOf(from), end = text.indexOf('\n  };\n', at); if (at < 0 || end < 0) throw new Error('not in server.mjs: ' + from); return text.slice(at, end + 6); };
-  const mapped = (file) => mappedShares(file, list), given = { ...links, mappedShares: mapped, path, realpath, stat, isGuarded, lockedName, inside, rootRefused, wideFolderKind, workspace, recovery, state, ownership: null, ownProjectFiles: async () => false };
+  const mapped = (file) => mappedShares(file, list), given = { ...links, mappedShares: mapped, path, realpath, stat, isGuarded, lockedOn, inside, rootRefused, wideFolderKind, workspace, recovery, state, ownership: null, ownProjectFiles: async () => false };
   const absTarget = new Function(...Object.keys(given), cut('const devCheck = async') + cut('const absTarget = async') + 'return absTarget;')(...Object.values(given));
   const o = { workspace, named: workspace, home, bases: [workspace], own: null, mine: [], loose: () => true, phone: true, mapped };
   const at = async (file, then) => { const target = await absTarget(file, links.linkFolders(o)); return target.error ? { error: target.error } : then(target, { privateRoot: target.privateRoot, opened: target.opened, workspace, wide: target.wide }); };

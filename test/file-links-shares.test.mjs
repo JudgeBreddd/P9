@@ -437,7 +437,7 @@ test('phone files: a path on another computer is refused before the disk is aske
 
 test('a save from a phone to a path on another computer follows the chat\'s folders, as its read does', async () => {
   const seen = [], real = new Map([['M:\\e.txt', '\\\\nas\\media\\e.txt']]), server = text('server.mjs'); let wide = true, slow = () => {};
-  const write = run(cut('const absTarget = async', '\n  };\n', server) + cut('const writeTarget = async', '\n  };\n', server) + 'return writeTarget;', { inReach, phoneRefusal, withMapped, checkNamed, mappedShares, path: win, isGuarded: () => false, lockedName: () => false,
+  const write = run(cut('const absTarget = async', '\n  };\n', server) + cut('const writeTarget = async', '\n  };\n', server) + 'return writeTarget;', { inReach, phoneRefusal, withMapped, checkNamed, mappedShares, path: win, isGuarded: () => false, lockedOn: () => false,
     realpath: async (p) => { seen.push(p); return real.get(p) ?? p; }, devCheck: async (root) => ({ root }), isPhone: () => true, outsidePath: () => wide, stillAuthorized: () => {},
     chat: { linkFolders: async () => { slow(); return linkFolders({ ...LOCAL, home: '\\\\nas\\people\\me' }); } } });
   const save = async (file) => (await write({ req: { method: 'PUT' }, get: () => 'phone' }, { path: file, source: 'c' })).target;

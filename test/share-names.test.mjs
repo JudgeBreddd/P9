@@ -63,7 +63,7 @@ for (const name of ['XDG_CONFIG_HOME', 'XDG_DATA_HOME', 'CODEX_HOME', 'CLAUDE_CO
 const platform = Object.getOwnPropertyDescriptor(process, 'platform');
 Object.defineProperty(process, 'platform', { ...platform, value: 'win32' });
 const files = await import('../packages/files/index.mjs');
-const { phoneRefusal, resolvePath } = await import('../apps/server/path-links.mjs');
+const { phoneRefusal, resolvePath, withMapped, checkNamed, inReach } = await import('../apps/server/path-links.mjs');
 Object.defineProperty(process, 'platform', platform);
 assert.equal(os.homedir(), HOME);
 files.guardFolders(STATE, 'E:\\p9');
@@ -198,7 +198,7 @@ test('a reply with many links into one network folder looks at it once', async (
 
 test('the daemon keeps the names for a whole reply', async () => {
   const at = { workspace: WORK, named: WORK, home: HOME, bases: ['\\\\nas\\files'], own: null, mine: [], loose: () => true };
-  const { paths } = run('return {' + cut('chat.mjs', 'async paths(id, list', '\n    },') + '};', { ID: /./, row: () => ({}), refused: (status) => ({ status }), MAX_PATHS: 100, linkPlaces: async () => at, resolvePath });
+  const { paths } = run('return {' + cut('chat.mjs', 'async paths(id, list', '\n    },') + '};', { ID: /./, row: () => ({}), refused: (status) => ({ status }), MAX_PATHS: 100, linkPlaces: async () => at, mappedShares: async () => [], resolvePath });
   await step(); looks.length = 0;
   const list = Array.from({ length: 40 }, (_, i) => (i % 2 ? 'docs\\f' : 'more\\f') + i + '.txt'); // two folders, by turns
   globalThis.__names.wait = async (p) => { for (let left = Number(/f(\d+)\.txt$/.exec(p)[1]); left >= 0; left--) await step(); }; // the disk answers one after the other
@@ -254,6 +254,9 @@ test("a folder picker, a linked file, an agent's skill and a sprint's folder go 
 
   const absTarget = run(cut('server.mjs', 'const absTarget = async', '\n  };\n') + 'return absTarget;', { ...given, isGuarded, lockedOn, phoneRefusal, inReach: () => true, devCheck: async (root) => ({ root }) });
   assert.equal((await absTarget('\\\\pc\\hidden\\x.txt')).error, 'locked-path'); assert.equal((await absTarget('\\\\pc\\pub\\x.txt')).file, 'x.txt');
+  // A phone's linked file on a mapped drive that leads to this computer.
+  const phone = run(cut('server.mjs', 'const absTarget = async', '\n  };\n') + 'return absTarget;', { ...given, isGuarded, lockedOn, phoneRefusal, withMapped, checkNamed, inReach, mappedShares: async () => ['\\\\pc\\keys', '\\\\pc\\deep', '\\\\pc\\pub'], devCheck: async (root) => ({ root }) });
+  for (const [file, error] of [['\\\\pc\\keys\\id', 'sign-in-file'], ['\\\\pc\\deep\\a.txt', 'locked-path'], ['\\\\pc\\pub\\x.txt', undefined]]) { await step(); assert.equal((await phone(file, [WORK])).error, error, file); }
 
   const skill = run('return async (folder) => {' + cut('mcp.mjs', 'const real = await realpath(folder).catch(() => null);\n    if (real && (isGuarded', "own folders' };\n") + '};', { ...given, isGuarded, lockedOn });
   assert.equal((await skill('\\\\pc\\hidden'))?.error, 'skill-refused'); assert.equal((await skill('\\\\pc\\deep'))?.error, 'skill-refused'); assert.equal(await skill('\\\\pc\\pub'), undefined);
