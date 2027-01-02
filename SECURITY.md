@@ -2649,14 +2649,14 @@ What a click opens, by kind (F10 b reopened, 2026-12-06):
   |---|---|
   | In its workspace | Opens in any mode; text can be saved. File protection's names are closed. |
   | In the chat's temp or attachments folder, or its In P9 project's own files | Opens in any mode, to read only. Closed by File protection's names, not by the sign-in list. |
-  | Anywhere else on its disks | Opens only while the chat is in Unrestricted mode with the agent lock off, to read only |
+  | Anywhere else on its disks | Opens only while the chat, and its parent chat, are in Unrestricted mode with the agent lock off, to read only. A mode set during a turn counts once it ends. |
   | On a share Windows there has mapped to a letter | The same; the share must be another computer's, and its name must be found |
   | On a share inside a folder the chat already uses | By the row of that folder |
   | On any other share | Closed, refused from its words before the disk is asked |
-  | The usual sign-in and key files, locked names, P9's own folders on that machine (by a second name or a drive too), system paths | Closed in every mode |
+  | Outside the workspace and the chat's own folders: the usual sign-in and key files, locked names, system paths; and P9's own folders on that machine, on Windows through a share or drive of that machine too | Closed in every mode |
 
   The mode and the lock are asked before each read and each piece, and again once it is read, so a mode narrowed meanwhile lets
-  nothing of it out. They guard against a slip, not against someone who holds the window.
+  nothing of it out. The window cannot open a folder outside the workspace there either: Change folder (`POST /files/root`) is a phone's. They guard against a slip, not against someone who holds the window.
   What a mapped drive adds: P9 knows its own folders on its own machine only, so an ordinary text file in another computer's P9 folders can be
   read through such a drive. And a drive whose computer goes off can make P9 on the machine that holds the chat stand still until Windows gives up on it.
   Written out as `\\server\share`, that machine's own window asks first; the linked window and the phone do not ask, and open it only on a mapped drive.

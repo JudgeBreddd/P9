@@ -77,6 +77,14 @@ test('a linked machine\'s window saves, lists and runs nothing outside the works
   for (const where of [{ source: chat }, { chat }]) assert.notEqual((await w.ask('GET', '/files/list?' + new URLSearchParams({ path: at(), ...where }))).status, 200);
 });
 
+test('a linked machine\'s window cannot set a folder outside the workspace and read, list or save in it', { timeout: 120000 }, async (t) => {
+  const w = await setUp(t), root = w.at(); await writeFile(w.at('note.txt'), 'first\n'); await w.mode('Manual'); await w.lock(true);
+  const check = await w.ask('POST', '/files/root', { path: root, check: true }), grant = await w.ask('POST', '/files/root', { path: root, grant: check.body.grant ?? 'none' });
+  const got = [check, grant, await w.read('note.txt', { root }), await w.ask('GET', '/files/list?' + new URLSearchParams({ path: '', root })),
+    await w.ask('PUT', '/files', { path: 'note.txt', root, hash: createHash('sha256').update('first\n').digest('hex'), content: 'no' })];
+  assert.deepEqual([got.map((r) => r.status), await readFile(w.at('note.txt'), 'utf8')], [[404, 404, 409, 409, 409], 'first\n']);
+});
+
 test('the chat\'s own temp folder and its project\'s own files open in a linked machine\'s window in any mode', { timeout: 120000 }, async (t) => {
   const w = await setUp(t), own = path.dirname(ledgerPath({ directory: await realpath(w.far.directory) })); await w.lock(true);
   const project = (await w.far.desk('/projects', 'POST', { name: 'P', work: { kind: 'p9' } })).body.project.id, files = path.join(own, 'projects', project, 'files');
@@ -84,6 +92,7 @@ test('the chat\'s own temp folder and its project\'s own files open in a linked 
   const plan = await w.read('plan.md', { project }), there = (await w.far.desk('/files?' + new URLSearchParams({ path: 'plan.md', project }))).body;
   assert.deepEqual([plan.status, plan.body.content], [200, 'the plan'], JSON.stringify([plan.body, 'in its own window', there]));
   assert.notEqual((await w.read('.env', { project })).status, 200);
+  assert.equal((await w.ask('GET', '/files/list?' + new URLSearchParams({ path: '', project }))).status, 404, 'no folder list');
   const temp = path.join(own, 'tmp', w.chat.replace(/-/g, '').slice(0, 12)); await mkdir(temp, { recursive: true });
   await writeFile(path.join(temp, 'out.txt'), 'made here'); await writeFile(path.join(temp, 'out.pdf'), '%PDF made'); await writeFile(path.join(temp, '.env'), 'closed words');
   const found = await w.find(path.join(temp, 'out.txt')); assert.deepEqual([found?.chat, found?.view], [true, true]);
@@ -125,7 +134,7 @@ test('a mapped drive on a linked Windows machine opens in this window only in Un
     assert.notEqual((await w.piece(`${drive}\\${dir}\\plan.pdf`)).status, 200, drive + ' ' + dir);
   }
   for (const ask of [w.read, w.image]) assert.equal((await ask('\\\\localhost\\p9other\\media\\note.txt')).body.error, 'network-path', 'a share with no letter');
-  assert.notEqual((await w.piece('\\\\localhost\\p9other\\media\\doc.pdf')).status, 200);
+  const far = await w.piece('\\\\localhost\\p9other\\media\\doc.pdf'); assert.deepEqual([far.status, far.body.error], [404, 'gone']);
   const second = Buffer.from((await w.piece('U:\\media\\doc.pdf')).body.data, 'base64').length; assert.ok(second < PDF.length);
   await w.mode('Manual'); assert.notEqual((await w.piece('U:\\media\\doc.pdf', second)).status, 200, 'the mode changed between two pieces');
 });

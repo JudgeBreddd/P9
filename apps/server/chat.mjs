@@ -4334,7 +4334,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
     // following a link. Size, mtime, ctime and inode come with each piece, so main sees a file swapped between two pieces (ctime too: a rewrite can put its mtime back). The inode goes as text: packages/files gives a BigInt on Windows.
     // A program's kind or a file this machine could run is refused here, since the copy has no execute bit to show it.
     // view: a signed-in phone asks, or a linked machine's window (far); for a file outside the workspace view(real) gives the checked
-    // folder and name, or the refusal. The window gets one only in Unrestricted mode, asked before each piece and after it is read.
+    // folder and name, or the refusal, and narrowed() the refusal once the piece is read.
     async foundPiece(id, body, view = null, far = false) {
       const { text, offset } = body ?? {};
       if (typeof text !== 'string' || !text || text.length > 1024 || !Number.isSafeInteger(offset) || offset < 0) return refused(400, 'request-refused');
@@ -4351,8 +4351,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
         if (!info.isFile()) return refused(404, 'gone');
         if (PROGRAM.test(f.real) || process.platform !== 'win32' && info.mode & 0o111) return refused(403, 'program');
         const piece = await readPiece(file, offset);
-        if (far && target && providerCeiling(id) !== 4) return refused(403, 'outside-folder');
-        return { ...piece, size: info.size, mtimeMs: info.mtimeMs, ctimeMs: info.ctimeMs, ino: String(info.ino), type: f.type, name: path.basename(f.real) };
+        return target?.narrowed?.() ?? { ...piece, size: info.size, mtimeMs: info.mtimeMs, ctimeMs: info.ctimeMs, ino: String(info.ino), type: f.type, name: path.basename(f.real) };
       } finally { await (safe ?? file).close(); }
     },
     // Confirm a token tied to the chat and directory. A used chat can only reconfirm its own work folder.

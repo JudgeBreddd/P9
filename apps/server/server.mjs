@@ -636,19 +636,20 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
   const isFar = (c) => !!c.get('device') && !isPhone(c);
   const outsidePath = (c, file, source) => (!c.get('device') || isPhone(c)) && typeof source === 'string' && CHAT_ID.test(source)
     && typeof file === 'string' && path.isAbsolute(file) && chat.providerCeiling(source) === 4;
+  // A linked file outside the workspace, for a phone in any chat mode, for a linked machine's window only in Unrestricted mode (narrowed: asked again once it is read).
+  const linkedTarget = async (c, source, file) => {
+    const narrowed = () => (isFar(c) && chat.providerCeiling(source) !== 4 ? { status: 403, error: 'outside-folder' } : null);
+    return narrowed() ?? { ...await absTarget(file, await chat.linkFolders(source)), narrowed };
+  };
   // The desktop's reads stay in the workspace (its outside folder is read by Dev Focus's editor); a root here is the phone's.
-  // A phone reads a linked file outside the workspace (chat, source, project) in any chat mode, a linked machine's window only in Unrestricted mode
-  // (narrowed: asked again once it is read); no list takes one, and writeTarget saves one only in Unrestricted mode and never for that window.
+  // No list takes a linked file's place (chat, source, project), and writeTarget saves one outside the workspace only in Unrestricted mode and never for a linked machine's window.
   const readTarget = async (c, list = false) => {
     const closed = c.get('device') && list;
     // A file in a chat's own temp or attachments folder, linked in its reply, in any mode, read-only.
     if (c.req.query('chat') !== undefined) return closed ? { status: 404, error: 'not-found' } : chat.mine(c.req.query('chat'), c.req.query('path'));
     if (c.req.query('source') !== undefined) {
       const source = c.req.query('source'), file = c.req.query('path');
-      if (c.get('device') && !closed && CHAT_ID.test(source) && typeof file === 'string' && path.isAbsolute(file)) {
-        const refusal = { status: 403, error: 'outside-folder' }, narrowed = () => (isFar(c) && chat.providerCeiling(source) !== 4 ? refusal : null);
-        return narrowed() ?? { ...await absTarget(file, await chat.linkFolders(source)), narrowed };
-      }
+      if (c.get('device') && !closed && CHAT_ID.test(source) && typeof file === 'string' && path.isAbsolute(file)) return linkedTarget(c, source, file);
       const target = outsidePath(c, file, source) ? await absTarget(file) : null;
       return target && outsidePath(c, file, source) ? target : { status: 403, error: 'outside-folder', detail: 'Open this folder in Dev Focus.' };
     }
@@ -715,7 +716,7 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
   });
   api.get('/files/root', (c) => (c.get('device') ? c.json({ root: phoneRoots.get(c.get('device'))?.root ?? null }) : c.json({ error: 'not-found' }, 404)));
   api.post('/files/root', async (c) => {
-    if (!c.get('device')) return c.json({ error: 'not-found' }, 404); // the desktop's is POST /dev/root, from main
+    if (!isPhone(c)) return c.json({ error: 'not-found' }, 404); // the desktop's is POST /dev/root, from main; a linked machine's window has none
     const input = await json(c), device = c.get('device');
     const fields = input && typeof input === 'object' && Object.keys(input).sort().join();
     if (input?.path === null && fields === 'path') {
@@ -1122,9 +1123,9 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
   api.get('/chat/:id/folder', async (c) => reply(c, await chat.folder(c.req.param('id'))));
   api.post('/chat/:id/paths', async (c) => { const body = await c.req.json().catch(() => null); return reply(c, await chat.paths(c.req.param('id'), body?.paths, { asks: !c.get('device'), look: body?.look, phone: isPhone(c), far: isFar(c) })); });
   // A linked pdf or document in pieces: desktop main copies it to its own machine and opens it there; a phone builds the file
-  // from them and opens or shares it itself (files.tsx openReplyPath). A signed-in phone gets one from anywhere, a linked machine's window one outside the workspace only in Unrestricted mode (chat.foundPiece).
+  // from them and opens or shares it itself (files.tsx openReplyPath). A signed-in phone gets one from anywhere, a linked machine's window by linkedTarget's rule.
   api.post('/chat/:id/found-piece', async (c) => {
-    const got = await chat.foundPiece(c.req.param('id'), await json(c), c.get('device') ? async (real) => ({ ...await absTarget(real, await chat.linkFolders(c.req.param('id'))), workspace }) : null, isFar(c));
+    const got = await chat.foundPiece(c.req.param('id'), await json(c), c.get('device') ? async (real) => ({ ...await linkedTarget(c, c.req.param('id'), real), workspace }) : null, isFar(c));
     stillAuthorized(); // a phone removed or locked while the file was read gets nothing of it
     return reply(c, got);
   });

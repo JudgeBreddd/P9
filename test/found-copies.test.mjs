@@ -51,10 +51,10 @@ test('the same words on two machines give two copies', async () => {
 
 test('what does not open says why and leaves no part behind', async () => {
   const cases = [['program', { before: async () => answer('program', 403) }], ['program', { name: 'run.js', type: 'other' }],
-    ['sign-in-file', { before: async () => answer('sign-in-file', 403) }], ['network-path', { before: async () => answer('network-path', 403) }],
+    ['sign-in-file', { before: async () => answer('sign-in-file', 403) }], ['outside-folder', { before: async () => answer('outside-folder', 403) }],
     ['daemon-unavailable', { before: async (offset) => offset ? answer('daemon-unavailable', 503) : undefined }], ['daemon-unavailable', { before: async () => { throw new Error('off'); } }],
     ['not-linked', { before: async () => answer('login-required', 401) }], ['gone', { before: async () => answer('gone', 404) }],
-    ['too-big', { size: 1024 ** 3 + 1 }]];
+    ['gone', { size: 3 }], ['gone', { size: 6 }], ['too-big', { size: 1024 ** 3 + 1 }]]; // 3, 6: more comes than was said, at once or later
   for (const [why, given] of cases) {
     const { copies, files } = await here();
     assert.deepEqual([(await copies.start('k', far(given).ask).file).why, await files()], [why, []], why + ' ' + JSON.stringify(given));

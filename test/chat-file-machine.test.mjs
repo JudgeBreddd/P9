@@ -2,6 +2,7 @@
 // window on the first one: each has its own workspace, some files at the same path with other words in them.
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { existsSync } from 'node:fs';
 import { chmod, mkdir, mkdtemp, readFile, readdir, realpath, rename, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -142,8 +143,8 @@ test('files outside the workspace of a linked machine open in this window to rea
   await mkdir(at('.ssh'));
   const shelf = { 'note.txt': 'words on the shelf\n', 'shot.png': await madePicture(t), 'doc.pdf': '%PDF-1.4 shelf', 'held.pdf': '%PDF-1.4 slow', 'sheet.docx': 'PK made up', '.ssh/plan.txt': 'closed words', '.ssh/plan.pdf': 'closed words', 'late.txt': 'late' };
   for (const [name, data] of Object.entries(shelf)) await writeFile(at(...name.split('/')), data);
-  const { here, far } = await twoMachines(t, 'Files: ' + Object.keys(shelf).map((n) => '`' + at(...n.split('/')) + '`').join(' and ') + ' and `docs/reports`',
-    { env: { P9_HOLD_OPEN: hold, NODE_OPTIONS: '--import=' + pathToFileURL(path.resolve('test/hold-open.mjs')) } }, 'Bypass permissions', (peer) => put(peer, 'docs/reports/x.txt', 'x'));
+  const { here, far } = await twoMachines(t, 'Files: ' + Object.keys(shelf).map((n) => '`' + at(...n.split('/')) + '`').join(' and ') + ' and `docs/reports` and `../beside.txt`',
+    { env: { P9_HOLD_OPEN: hold, NODE_OPTIONS: '--import=' + pathToFileURL(path.resolve('test/hold-open.mjs')) } }, 'Bypass permissions', async (peer) => { await put(peer, 'docs/reports/x.txt', 'x'); await put(peer, '../beside.txt', 'beside'); });
   const opener = await openedList(), { app, page, open, link } = await openWindow(t, here, opener.env), editor = page.locator('[data-slot="file-editor"]');
   const toast = (words) => page.locator('[data-slot="toast-title"]', { hasText: words }).first(), says = (words) => toast(words).waitFor({ timeout: 15000 });
   const copied = async () => (await readdir(path.join(await app.evaluate(({ app: a }) => a.getPath('userData')), 'opened'), { recursive: true }).catch(() => [])).filter((n) => /\.\w+$/.test(n)).map((n) => path.basename(n));
@@ -168,8 +169,13 @@ test('files outside the workspace of a linked machine open in this window to rea
   await editor.getByText(KEYS).waitFor({ timeout: 15000 }); await shot(page, 'window-refused-key'); await putAway(page);
   await link(at('.ssh', 'plan.pdf')).click(); await says(KEYS);
   await link('docs/reports').click(); await says('docs/reports is a folder on Shelf. Files shows only the machine this window is on.'); await shot(page, 'window-refused-folder');
-  assert.equal((await far.desk('/agent-lock', 'POST', { on: true })).status, 200);
-  await link(at('late.txt')).click(); await says('late.txt is not on Shelf any more, or closed to this chat. A file outside the workspace on Shelf opens only while this chat is in Unrestricted mode, with the agent lock off.'); await shot(page, 'window-refused-mode');
+  // Agents locked while a piece is read: the reason, not only that it did not open.
+  const WHY = /A file outside the workspace on Shelf opens only while this chat is in .*Bypass permissions.*, its parent chat too, with the agent lock off\. A mode set during a turn counts once it ends\.$/;
+  for (const end of ['.on', '.waiting', '.go']) await rename(hold + end, hold + end + '.old'); await writeFile(at('held.pdf'), '%PDF-1.4 changed'); await writeFile(hold + '.on', '');
+  await link(at('held.pdf')).click(); await until(() => existsSync(hold + '.waiting'), 'the piece to be read');
+  assert.equal((await far.desk('/agent-lock', 'POST', { on: true })).status, 200); await writeFile(hold + '.go', ''); await says(WHY);
+  await link(at('late.txt')).click(); await says(/late\.txt is not on Shelf any more, or closed to this chat\. A file outside/); await says(WHY); await shot(page, 'window-refused-mode');
+  await link('../beside.txt').click(); await says(/beside\.txt is not on Shelf any more, or closed to this chat\./);
   assert.equal(await editor.count(), 0); assert.equal((await opener.list()).length, 3);
 });
 

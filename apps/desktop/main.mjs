@@ -1581,6 +1581,7 @@ export async function createDesktop({ state, open } = {}) {
       f = r?.status === 200 && Array.isArray(r.body?.found) ? r.body.found[0] : null; }
     if (!f || typeof f.real !== 'string' || !path.isAbsolute(f.real) || !['pdf', 'other'].includes(f.type)) return { opened: false, why: 'gone' };
     const info = await stat(f.real).catch(() => null);
+    if (copy?.stopped) return { opened: false, why: 'stopped' }; // Stop deletes the copy, so it may be gone already
     if (!info?.isFile() || PROGRAM.test(f.real) || process.platform !== 'win32' && info.mode & 0o111) { copy?.end(); return { opened: false, why: 'program' }; }
     if (copy && !copy.hand()) return { opened: false, why: 'stopped' }; // the last look: nothing is awaited from here to the open
     if (process.env.P9_OPEN_URL) spawn(process.env.P9_OPEN_URL, [f.type + ':' + f.real], { shell: false, stdio: 'ignore' }).on('error', () => {});

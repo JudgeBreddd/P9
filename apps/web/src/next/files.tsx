@@ -796,7 +796,7 @@ async function openHere(chat: string, text: string, pdf: boolean, { on, name: ma
       const r = await (on ? shownChat.file?.(chat, on, "filePiece", { id: chat, text, offset }) : phoneRequest("POST", "/chat/" + chat + "/found-piece", { text, offset })) ?? { status: 503 } as Answer, b = (r.body ?? {}) as Piece
       if (stopped) return null
       if (r.status === 403 && b.error === "program") return text + " did not open: P9 never runs a program from a link."
-      if (b.error === "sign-in-file" || on && b.error === "network-path") return openWords(b.error, machine, !!on)
+      if (b.error === "sign-in-file") return openWords(b.error, machine, !!on)
       if (r.status !== 200 || typeof b.data !== "string" || typeof b.size !== "number" || !Number.isSafeInteger(b.size) || b.size < 0)
         return r.status === 404 ? text + " is not there any more." : text + " did not open."
       // Size, times and inode come with each piece, so a file swapped between two pieces is never opened half old, half new.
@@ -837,9 +837,10 @@ async function hand(file: File, pdf: boolean): Promise<boolean> {
 }
 export async function openReplyPath(chat: string, text: string, project: string | null | undefined, phone: boolean, homeNow: () => Home | null, askShare: (q: Omit<ShareQuestion, "done">) => Promise<boolean>): Promise<{ name: string; line?: number; home: Home; share?: boolean; save?: boolean } | { dir: string; outside?: boolean } | null> {
   const home = homeNow()
-  const { askAgain, lookAt, missWords, openFound } = await import("../chat-paths.mjs")
+  const { askAgain, lookAt, missWords, openFound, pathFound } = await import("../chat-paths.mjs")
   // Which machine the chat is on is not known: another one's file of that name is not opened instead.
   if (!home) return say({ kind: "chat", txt: text + " did not open: P9 does not know which machine this chat is on now.", level: "warn" }, true), null
+  const was = pathFound(chat, text) as Found | null
   let f = await askAgain(chat, text) as Found | "gone" | null, look: string | undefined
   if (f && f !== "gone" && f.type === "ask") {
     const { path, server } = f as Required<Found>, key = chat + "\0" + server
@@ -854,7 +855,7 @@ export async function openReplyPath(chat: string, text: string, project: string 
   }
   // The chat moved while its machine was asked: the answer is about the one it left.
   if (homeNow()?.on !== home.on) return say({ kind: "chat", txt: text + " did not open: this chat is not on the same machine any more. Open it again.", level: "warn" }, true), null
-  if (!f || f === "gone") return say({ kind: "chat", txt: missWords(text, f, home.name, !phone && !!home.on && (FULL.test(text) || text.startsWith("~"))), level: "warn" }, true), null
+  if (!f || f === "gone") return say({ kind: "chat", txt: missWords(text, f, home.name, !phone && !!home.on && !!was && was.rel === undefined && !was.chat), level: "warn" }, true), null
   const away = f.rel === undefined || !!f.project || !!f.chat
   if ((phone || home.on) && f.type !== "dir" && away && !f.view)
     return say({ kind: "chat", txt: text + " did not open: P9 on " + (home.name || "this machine") + " needs an update before it opens this file" + (phone ? " on a phone." : "."), level: "warn" }, true), null

@@ -9,7 +9,7 @@ const OPEN_MAX = 1024 ** 3; // ponytail: a bigger file (each one) is refused rat
 const same = (a, b) => a.size === b.size && a.mtimeMs === b.mtimeMs && a.ctimeMs === b.ctimeMs && a.ino === b.ino;
 // Why no piece came, from the other machine's answer (r; null: none).
 const whyNot = (r) => !r || r.status === 503 && r.body?.error === 'daemon-unavailable' ? 'daemon-unavailable' : r.status === 401 ? 'not-linked'
-  : ['program', 'sign-in-file', 'network-path'].includes(r.body?.error) ? r.body.error : 'gone';
+  : ['program', 'sign-in-file', 'outside-folder'].includes(r.body?.error) ? r.body.error : 'gone';
 
 export function foundCopies(folder) {
   const cleared = rm(folder, { recursive: true, force: true }).catch(() => {});
@@ -46,8 +46,8 @@ export function foundCopies(folder) {
           out = path.join(await mkdtemp(path.join(folder, 'f-')), name);
           await writeFile(out, '', { mode: 0o600 });
         }
-        // The file changed or was swapped there while it came: not opened half old, half new.
-        if (!bytes || !same(now, at) || (!bytes.length && offset < at.size)) return { why: 'gone' };
+        // The file changed or was swapped there while it came, or more came than was said: not opened.
+        if (!bytes || !same(now, at) || bytes.length > at.size - offset || (!bytes.length && offset < at.size)) return { why: 'gone' };
         await appendFile(out, bytes); offset += bytes.length;
       } while (!job.stopped && offset < at.size);
       if (job.stopped) return { why: 'stopped' };

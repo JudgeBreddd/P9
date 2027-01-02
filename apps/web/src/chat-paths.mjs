@@ -98,7 +98,7 @@ export async function openFound(id, text, toast, { look, on, name, coming } = {}
   if (r?.why === 'stopped') return toast({ kind: 'chat', txt: stoppedWords(text), level: 'ok', plain: true }, true), null;
   if (r?.why === 'too-big') return text + ' is over 1 GiB. Open it on ' + (name || 'the server') + '.';
   if (on && r?.why === 'daemon-unavailable') return text + ' did not open: ' + name + ' did not answer.';
-  if (on && ['not-linked', 'sign-in-file', 'network-path'].includes(r?.why)) return openWords(r.why, name, true);
+  if (on && ['not-linked', 'sign-in-file', 'outside-folder'].includes(r?.why)) return openWords(r.why, name, true);
   return r?.opened ? null : text + (r?.why === 'no-app' ? ' has no app on this computer to open it.'
     : r?.why === 'program' ? ' did not open: P9 never runs a program from a link.' : ' did not open.');
 }
