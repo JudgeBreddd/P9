@@ -4313,7 +4313,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
       const conversation = ID.test(id) && row(id);
       if (!conversation) return refused(404, 'unknown-conversation');
       if (!Array.isArray(list) || !list.length || list.length > MAX_PATHS || !list.every((p) => typeof p === 'string')) return refused(400, 'request-refused');
-      const o = { ...await linkPlaces(conversation), phone, asks, seen: new Map() };
+      const o = { ...await linkPlaces(conversation), phone, asks, seen: new Map(), names: new Map() };
       if (look !== undefined && (!asks || list.length !== 1 || (await resolvePath(list[0], o).catch(() => null))?.path !== look)) return refused(400, 'request-refused');
       const found = await Promise.all([...new Set(list)].map(async (text) => resolvePath(text, { ...o, look }).catch(() => null)));
       return { status: 200, found: found.filter(Boolean) };

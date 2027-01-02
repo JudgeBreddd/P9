@@ -7,7 +7,7 @@ import { randomUUID } from 'node:crypto';
 import os from 'node:os';
 import { appendFile, lstat, mkdir, readdir, realpath, rm, stat } from 'node:fs/promises';
 import path from 'node:path';
-import { HEAVY, credentialPaths, listDirectory, pathFilter, handleHash, openSafe, removeFile, replaceFile } from '../../packages/files/index.mjs';
+import { HEAVY, credentialPaths, listDirectory, namesOf, pathFilter, handleHash, openSafe, removeFile, replaceFile } from '../../packages/files/index.mjs';
 import { appendPiece, checkStaged, readPiece, validPiece } from './pieces.mjs';
 import { childEnv } from './child-env.mjs';
 import { runGit } from './git-program.mjs';
@@ -181,10 +181,10 @@ export function createXfer({ workspace, ownership, recovery, configReadOnly = ()
         return refused(409, absent ? 'folder-absent' : 'folder-not-comparable', { folder });
       }
       const skipped = { ignored: 0, links: 0, large: 0, special: 0, locked: 0 }, kept = [];
-      const allowed = pathFilter(base, options), excluded = new Set();
+      const allowed = pathFilter(base, options), names = namesOf(base), excluded = new Set(); // one look for the whole list
       const whole = await list(folder ? path.join(base, folder) : base, folder ? folder + '/' : '', skipped, kept,
         (name) => {
-          if (allowed(name) && !configReadOnly(base, name)) return true;
+          if (allowed(name) && !configReadOnly(base, name, names)) return true;
           excluded.add(name);
           return false;
         }, excluded).catch(() => null);

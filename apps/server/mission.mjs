@@ -7,7 +7,7 @@ import { randomUUID, createHash } from 'node:crypto';
 import os from 'node:os';
 import path from 'node:path';
 import { realpath, stat, readdir as fsReaddir, readFile as fsReadFile, writeFile as fsWriteFile, rename as fsRename } from 'node:fs/promises';
-import { readFile, listDirectory, guardedSave, createFile, createDirectory, moveFile, lockedName, isGuarded, WALK_SKIP } from '../../packages/files/index.mjs';
+import { readFile, listDirectory, guardedSave, createFile, createDirectory, moveFile, lockedName, isGuarded, WALK_SKIP, namesOf, lockedOn } from '../../packages/files/index.mjs';
 const SPACE = { space: true }; // P11: Mission's reads of the folders a space names see _private (packages/files spaceLocked)
 import { launchTree, endTree, stopScopes, system32, windowsArgv, windowsJobCommand } from './process-tree.mjs';
 import { ID, web, problem, unknownFields, boardProblem, extras, sectionId, dataShape, RECORD, PAGE, SECTION, FOLDER, CHECKLIST, MARK, DATA, CARD, CARD_BYTES, WEBLINK, DATA_LIMITS, SETTINGS, spaceName, portableName } from './mission-fields.mjs';
@@ -300,7 +300,8 @@ export const driveRoot = (folder, p = path) => p.parse(folder).root === folder;
 export const wideFolder = async (root, workspace) => Boolean(await wideFolderKind(root, workspace));
 export async function wideFolderKind(root, workspace) {
   const home = await realpath(os.homedir()).catch(() => os.homedir());
-  if (driveRoot(root)) return process.platform === 'win32' && root.startsWith('\\\\') ? 'share' : 'drive';
+  const names = namesOf(root);
+  if (names.some((name) => driveRoot(name))) return process.platform === 'win32' && root.startsWith('\\\\') ? 'share' : 'drive';
   try {
     const [here, parent] = await Promise.all([stat(root), stat(path.dirname(root))]);
     if (here.dev !== parent.dev) return 'drive';
@@ -308,7 +309,7 @@ export async function wideFolderKind(root, workspace) {
       const mounts = await fsReadFile('/proc/self/mountinfo', 'utf8');
       if (mounts.split('\n').some((line) => line.split(' ')[4]?.replace(/\\([0-7]{3})/g, (_, octal) => String.fromCharCode(parseInt(octal, 8))) === root)) return 'drive';
     }
-    return inside(root, home) || inside(root, workspace) ? 'folder' : null;
+    return names.some((name) => inside(name, home) || inside(name, workspace)) ? 'folder' : null;
   } catch { return 'folder'; }
 }
 // The drives a folder picker offers: what is mounted where a person's drives go, by name only, so a drive that is away is not waited on.
@@ -329,7 +330,7 @@ export async function nearestFolder(full) {
 }
 export async function rootRefused(root, { workspace, recovery, also = [], loose = false }) {
   const home = await realpath(os.homedir()).catch(() => os.homedir());
-  return (!loose && [workspace, recovery, home, ...also].some((guarded) => inside(root, guarded))) || [recovery, ...also].some((folder) => inside(folder, root));
+  return namesOf(root).some((name) => (!loose && [workspace, recovery, home, ...also].some((guarded) => inside(name, guarded))) || [recovery, ...also].some((folder) => inside(folder, name)));
 }
 
 // allowed: the file holding the user's Allow answers for data tiles (threat model row 70), beside settings.json; none keeps them in memory.
@@ -488,7 +489,7 @@ export function createMission({ workspace, recovery, settings, instance = 'test'
   // Notes (threat model row 34): a folder named in settings.notes_roots and shown by a space section. Every path is
   // relative to the folder's realpath and goes through packages/files, so links out of it and locked names are refused.
   const refused = { status: 400, error: 'request-refused' };
-  const configFile = (root, relative) => { const full = path.join(root, ...relative.split('/')); return inside(workspace, full) && configReadOnly(path.relative(workspace, full).split(path.sep).join('/')); };
+  const configFile = (root, relative) => namesOf(root).some((at) => { const full = path.join(at, ...relative.split('/')); return inside(workspace, full) && configReadOnly(path.relative(workspace, full).split(path.sep).join('/')); });
   const fields = (body, keys) => body && typeof body === 'object' && !Array.isArray(body) && Object.keys(body).sort().join(',') === keys;
   // .md only; a name starting with a dot (.obsidian, .trash, .git, .env) is neither listed nor opened.
   const note = (value) => typeof value === 'string' && value.length <= 1024 && /\.md$/i.test(value) && !value.split('/').some((part) => part.startsWith('.'));
@@ -509,7 +510,7 @@ export function createMission({ workspace, recovery, settings, instance = 'test'
     const wide = await wideFolder(root, workspace);
     if (isGuarded(root) || await rootRefused(root, { workspace, recovery, loose: true }) || !await notesRootAllowed(name, root, wide))
       return { status: 403, error: 'root-refused', detail: 'Confirm this folder in Settings first.' };
-    if (write && (!samePath(root, path.resolve(folder)) || root.split(path.sep).some((part) => part && lockedName(part)))) return { status: 403, error: 'root-refused' };
+    if (write && (!samePath(root, path.resolve(folder)) || lockedOn(root))) return { status: 403, error: 'root-refused' };
     return { root, wide };
   }
   // ponytail: a breadth-first walk of at most 2,000 folders, 8 deep; the newest 500 notes are sent, with the total found.

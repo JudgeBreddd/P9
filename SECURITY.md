@@ -2565,8 +2565,10 @@ in P9's own window on that Windows computer, it shows as a dotted grey link, kno
 - No link for a path with a `..` part, a locked name, a hidden or odd character that could make it read as another path, the long
   form (`\\?\UNC\...`) or a whole share. A computer's name with anything but plain letters, digits, `.`, `-` and `_`
   gets none either, apart from `wsl$` and a port or `SSL` after an `@`.
-- What the path leads to is checked again after the look: P9's own folders, by their usual path, and locked names are refused. A
-  share of this same computer can still lead to them.
+- What the path leads to is checked again after the look: P9's own folders and locked names are refused, through a share of this
+  same computer too. P9 finds its local path by the volume, number and creation time of what the share opens, whatever name the
+  computer goes by, and its file views and folder checks use both paths. Can be missed: a disk here with no drive letter, or one
+  formatted as FAT or exFAT.
 - The daemon takes a yes only from the window's own session, with the same path the question showed, and only while the chat is
   Unrestricted. A phone and a linked machine get no such link and cannot send a yes. Once P9's page knows it is on a remote (its
   first status answer), it shows no such link there and sends no yes.

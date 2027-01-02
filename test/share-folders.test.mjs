@@ -47,7 +47,7 @@ function world({ yes = [], real = {}, folder = 'app', tier = 3, workspace = 'C:\
   };
   const given = { chat, path: win, randomUUID, quote: (x) => JSON.stringify(x), string: (v, max = 4000) => typeof v === 'string' && v.length <= max, tier: () => tier, stillAuthorized: () => {},
     allowed: async (_id, request, _signal, minimum = 4) => tier > 0 && (tier >= minimum || ask(request)), realpath: async (p) => look(p), stat: async (p) => { look(p); return { isDirectory: () => true, dev: 1n, ino: 2n }; },
-    workspace, recovery: 'C:\\r', state: 'C:\\s', isGuarded: () => false, lockedName: () => false, rootRefused: async () => false, wideFolder: async () => false, checkLinks, climbs, inReach };
+    workspace, recovery: 'C:\\r', state: 'C:\\s', isGuarded: () => false, lockedOn: () => false, rootRefused: async () => false, wideFolder: async () => false, checkLinks, climbs, inReach };
   given.askFirst = run(cut('mcp.mjs', 'const looked = new Map();', '\n  };\n') + 'return askFirst;', given);
   return { steps, added, given, chat, kinds: () => steps.map((s) => (s.startsWith('ask P9: look at') ? 'may I' : s.split(' ')[0])).filter((s, i, all) => s !== all[i - 1]) };
 }

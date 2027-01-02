@@ -13,6 +13,8 @@ const ffi = process.getBuiltinModule('node:ffi');
 
 const kernel32 = ffi.dlopen('kernel32.dll', {
   CreateFileW: { return: 'pointer', arguments: ['buffer', 'uint32', 'uint32', 'pointer', 'uint32', 'uint32', 'pointer'] },
+  OpenFileById: { return: 'pointer', arguments: ['pointer', 'buffer', 'uint32', 'uint32', 'pointer', 'uint32'] },
+  GetDriveTypeW: { return: 'uint32', arguments: ['buffer'] },
   GetFinalPathNameByHandleW: { return: 'uint32', arguments: ['pointer', 'buffer', 'uint32', 'uint32'] },
   GetFileInformationByHandle: { return: 'int32', arguments: ['pointer', 'buffer'] },
   GetFileInformationByHandleEx: { return: 'int32', arguments: ['pointer', 'int32', 'buffer', 'uint32'] },
@@ -96,9 +98,14 @@ function information(handle) {
   // which has no FileIdInfo, falls back to the legacy pair (unique there); any other failure fails closed.
   const id = Buffer.alloc(24);
   const full = kernel32.GetFileInformationByHandleEx(handle, FileIdInfo, id, 24);
-  if (!full && !/^(FAT|FAT32|exFAT)$/i.test(fileSystem(handle))) throw fail('EIO', 'FileIdInfo unavailable');
+  if (!full) {
+    // noNumber: this place does not know the question (localName), which is not a look that failed.
+    const noNumber = [1, 50, 87, 120, 124].includes(kernel32.GetLastError());
+    let kind = ''; try { kind = fileSystem(handle); } catch { /* it does not know that either */ }
+    if (!/^(FAT|FAT32|exFAT)$/i.test(kind)) throw Object.assign(fail('EIO', 'FileIdInfo unavailable'), { noNumber });
+  }
   return {
-    attributes,
+    attributes, made: buffer.readBigUInt64LE(4), // when it was created
     dev: full ? id.readBigUInt64LE(0) : BigInt(buffer.readUInt32LE(28)),
     ino: full ? (id.readBigUInt64LE(16) << 64n) | id.readBigUInt64LE(8) : (BigInt(buffer.readUInt32LE(44)) << 32n) | BigInt(buffer.readUInt32LE(48)),
     size: buffer.readUInt32LE(32) * 2 ** 32 + buffer.readUInt32LE(36), nlink: buffer.readUInt32LE(40), mtimeMs: filetimeMs(fileTime, 0),
@@ -191,10 +198,47 @@ function openRelative(parent, name, { access, disposition = FILE_OPEN, options, 
   });
 }
 
+// \\?\ lifts the 260-character limit; the paths are canonical already, so nothing relies on Win32 normalisation.
+const long = (full) => wide(full.startsWith('\\\\') ? `\\\\?\\UNC\\${full.slice(2)}` : `\\\\?\\${full}`);
+
+// What is at this path, looked at by its attributes alone, or null when nothing is there. how: a folder link counts as ITSELF, or as what it LEADS_TO.
+const LOOK = [0x0080 /* read attributes */, SHARE_ALL, 0n], LEADS_TO = 0x02000000 /* BACKUP_SEMANTICS */, ITSELF = LEADS_TO | FILE_OPEN_REPARSE_POINT;
+function look(full, use, how = ITSELF) {
+  const handle = kernel32.CreateFileW(long(full), ...LOOK, 3 /* OPEN_EXISTING */, how, 0n);
+  if (handle === INVALID_HANDLE) { const error = lastError(`CreateFileW(${full})`); if (error.code === 'ENOENT') return null; throw error; }
+  try { return use(handle); } finally { kernel32.CloseHandle(handle); }
+}
+const same = (a, b) => a.dev === b.dev && a.ino === b.ino && a.made === b.made;
+// The local path of a network path that leads to this same computer, or null for another computer's. A computer has any
+// number of names, so it goes by the thing itself: the same volume, number and creation time on a disk here. A path that
+// is not there yet goes by its nearest folder. A place that gives no number counts as another computer's; no file opens there.
+// closed: gives the closed folders, which decide when the one here cannot be opened by number.
+// ponytail: disks with a drive letter; one mounted only in a folder is not searched, and FAT and exFAT open nothing by number.
+export function localName(full, closed) {
+  let at = full, there;
+  try { while (!(there = look(at, information, LEADS_TO))) { if (path.dirname(at) === at) return null; at = path.dirname(at); } }
+  catch (error) { if (error.noNumber) return null; throw error; }
+  const rest = path.relative(at, full), quiet = (run) => { try { return run(); } catch { return null; } };
+  for (const letter of 'CDEFGHIJKLMNOPQRSTUVWXYZAB') {
+    const disk = letter + ':\\';
+    if (![2, 3, 6].includes(kernel32.GetDriveTypeW(wide(disk))) /* removable, fixed, memory: a network letter is never touched */) continue;
+    if (quiet(() => look(disk, information))?.dev !== there.dev) continue;
+    const id = Buffer.alloc(24);
+    id.writeUInt32LE(24, 0); id.writeUInt32LE(2 /* ExtendedFileIdType */, 4);
+    id.writeBigUInt64LE(BigInt.asUintN(64, there.ino), 8); id.writeBigUInt64LE(there.ino >> 64n, 16);
+    const handle = look(disk, (near) => kernel32.OpenFileById(near, id, ...LOOK, ITSELF)) ?? INVALID_HANDLE;
+    let here = null;
+    try {
+      if (handle !== INVALID_HANDLE) { if (!same(information(handle), there)) continue; here = quiet(() => finalPath(handle)); }
+    } finally { if (handle !== INVALID_HANDLE) kernel32.CloseHandle(handle); }
+    here ??= closed().find((folder) => quiet(() => look(folder, (own) => same(information(own), there))));
+    if (here) return path.join(here, rest); // else the next disk: a cloned one has the same volume number
+  }
+  return null;
+}
+
 function openDirectoryPath(directory) {
-  // \\?\ lifts the 260-character limit; the roots are canonical already, so nothing relies on Win32 normalisation.
-  const long = directory.startsWith('\\\\') ? `\\\\?\\UNC\\${directory.slice(2)}` : `\\\\?\\${directory}`;
-  const handle = kernel32.CreateFileW(wide(long), DIRECTORY_ACCESS, SHARE_ALL, 0n, 3 /* OPEN_EXISTING */,
+  const handle = kernel32.CreateFileW(long(directory), DIRECTORY_ACCESS, SHARE_ALL, 0n, 3 /* OPEN_EXISTING */,
     0x02000000 /* BACKUP_SEMANTICS */ | 0x00200000 /* OPEN_REPARSE_POINT */, 0n);
   if (handle === INVALID_HANDLE) throw lastError(`CreateFileW(${directory})`);
   const result = new Handle(handle);

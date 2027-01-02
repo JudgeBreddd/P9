@@ -16,7 +16,7 @@ import { AsyncLocalStorage } from 'node:async_hooks';
 import { authority, stillAuthorized } from './authority.mjs';
 import path from 'node:path';
 import { checkLinks, climbs, inReach } from './path-links.mjs';
-import { readFile, guardedSave, createFile, isGuarded, lockedName } from '../../packages/files/index.mjs';
+import { readFile, guardedSave, createFile, isGuarded, lockedOn } from '../../packages/files/index.mjs';
 import { parseSettings, parseRegistry, parseSpace, combine, argvFor, argRefusal, stripBom, rootRefused, wideFolder, withIds, dropRetired, spaceAt, draftAt, spaceFile, fileId } from './mission.mjs';
 import { problem, unknownFields, jsonSchema, describeMission, sectionId, SCHEMAS, RECORD, PAGE, SECTION, WIDGETS, PLACES, SPACE_FILE, CARD_BYTES, ID, SPACES_DIR, SPACE_NAME_RULE, spaceName, BOARD, BOARD_KEYS, BOARD_SECTION, BOARD_VIEWS, boardProblem, boardNameKey, activeOnly, pickedText, COMMUNITY } from './mission-fields.mjs';
 import { childEnv } from './child-env.mjs';
@@ -874,7 +874,7 @@ export function createMcp({ workspace, recovery, state, settingsFile, settings: 
     // so its ask cannot show what is in _private, .git, secrets or P9's state. The resolved path is what is copied. The
     // desktop's own Add skill is the user's pick and is not limited.
     const real = await realpath(folder).catch(() => null);
-    if (real && (isGuarded(real) || real.split(path.sep).some((part) => part && lockedName(part)))) return { error: 'skill-refused', reason: 'it is in a folder File protection locks (_private, .git, secrets, .env, .p9-) or in P9\'s own folders' };
+    if (real && (isGuarded(real) || lockedOn(real))) return { error: 'skill-refused', reason: 'it is in a folder File protection locks (_private, .git, secrets, .env, .p9-) or in P9\'s own folders' };
     const staged = await chat.projects.stageSkill(id, real ?? folder);
     if (staged.error) return staged;
     try {
